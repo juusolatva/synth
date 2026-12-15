@@ -16,7 +16,7 @@ Context7 was queried during the subsystem designs and was not re-queried for thi
 | `ron` | Verified (docs show 0.12): `from_str`, `ser::to_string_pretty`. |
 | `hound` | API verified (`WavSpec`, `WavWriter`, `finalize`). Version not confirmed. |
 | `arc-swap` | Verified, but deliberately not used on the audio path. |
-| `midir`, `egui`/`eframe`, `assert_no_alloc`, `arrayvec`, `proptest`, `criterion`, `rustfft`, `directories`, `tracing`, `toml`, `libm` | **Unverified.** Context7 had no match or was not queried. Check docs.rs and crates.io before depending on them. |
+| `midir`, `symphonia`, `egui`/`eframe`, `assert_no_alloc`, `arrayvec`, `proptest`, `criterion`, `rustfft`, `directories`, `tracing`, `toml`, `libm` | **Unverified.** Context7 had no match or was not queried. Check docs.rs and crates.io before depending on them. |
 
 ---
 
@@ -30,10 +30,15 @@ Context7 was queried during the subsystem designs and was not re-queried for thi
 - Save and load projects, and export WAV faster than real time.
 - The audio engine is a UI-agnostic library. Both frontends share one application-logic crate.
 
-### Non-goals (v1)
-- Plugin hosting (VST3/CLAP). Audio-clip recording and sample editing. Microtonal pitch. Notation. Network collaboration.
-- Group/sub-buses, stem export, markers, time-signature changes, per-clip transpose and velocity scale, note probability, pattern audition mode.
-- True-peak limiting, LUFS metering, sidechain, PDC and wavetable/FM synthesis (all v2).
+- **Platform: Linux only**, with kitty as the primary terminal. Remote use over SSH is not a requirement.
+- **Sidechain compression** (M12): any compressor can key off another track.
+- **Sampler instrument** later (M19), with the format and engine prepared for it now (section 3.9).
+
+### Non-goals
+- **Never**: plugin hosting (VST3/CLAP/LV2). The app stays self-contained, and every instrument and effect is built in.
+- **v1**: macOS/Windows, audio-clip recording and sample editing, microtonal pitch, notation, network collaboration.
+- **v1**: group/sub-buses, stem export, markers, time-signature changes, per-clip transpose and velocity scale, note probability, pattern audition mode.
+- **v1**: true-peak limiting, LUFS metering, PDC, wavetable/FM synthesis, export formats other than WAV (section 7.3).
 
 ### Language recommendation
 | Option | Verdict |
@@ -83,7 +88,7 @@ Rules, checkable with `cargo tree`:
 | Event timing | The sequencer emits `TimedEvent { frame, ev }`, with `frame = frame_of(tick) - block_start` (integer, so it is identical for any callback size). Instruments split the block at event frames. Live input (UI keys, MIDI) is applied at frame 0 of the next internal block. |
 | Who owns the clock | The transport and sequencer run **inside the audio callback**, on the same sample clock as the synth. |
 | UI to engine | **One `rtrb` command queue with a single producer** (the UI thread, through the `Outbox`). MIDI uses its **own** single-producer `rtrb` live-note queue (producer: the midir thread), drained by the engine alongside the command queue. This gives zero extra latency and keeps both queues SPSC. The worker thread forwards through `std::mpsc` to the UI thread. Anything beyond one pointer is boxed into a payload struct, so `Command` is `!Copy` and at most 32 B. |
-| `Outbox` (UI side) | All commands go through it. A failed push stays queued in order. `SetParam` coalesces per id in place. A new `SetScore` removes the older one and is appended at the tail. Structural and discrete commands (strip, insert, instrument, patch, transport, note-off, panic) are **never dropped**, and the queue is 4096 deep. Only live `NoteOn` from keys may be dropped when full. This removes any need for a resync protocol. |
+| `Outbox` (UI side) | All commands go through it. A failed push stays queued in order. `SetParam` coalesces per id in place. A new `SetScore` or `SetRouting` removes the older unsent one of the same kind and is appended at the tail. Commands from one `Edit::Group` are wrapped in `BatchBegin`/`BatchEnd`, and the engine never stops draining in the middle of a batch, so a group is never seen half-applied. Structural and discrete commands (strip, insert, instrument, patch, transport, note-off, panic) are **never dropped**, and the queue is 4096 deep. Only live `NoteOn` from keys may be dropped when full. This removes any need for a resync protocol. |
 | Engine to UI | (a) **Atomics** in `Arc<EngineShared>`: playhead, CPU load, xruns, stream-error flag, leaked count, meters. Peaks and load use `fetch_max` and the UI reads with `swap(0)`, so nothing is lost between UI reads. (b) An `rtrb` **event queue** whose only producer is the audio thread. `Event` is small and `Copy`, with no heap data. The audio side drops on `Full` and counts it. (c) An `rtrb` **garbage queue** returns retired values (policy in 2.5). |
 | Stream errors | The cpal error callback runs on another thread (or the audio thread on some backends). It only stores an error code in `EngineShared::stream_error` (atomic), never pushes to a queue and never allocates. |
 | Score delivery | `Command::SetScore(Arc<Score>)`. `arc-swap` is rejected because of drop-on-audio-thread and ordering races. |
@@ -102,7 +107,7 @@ Rules, checkable with `cargo tree`:
   |  Project, History,   |   +-- LiveNote (rtrb, 1 prod) ->|  drain cmds, sequencer, |
   |  Outbox, compile()   |   |                            |  synth, mixer, limiter  |
   |                      | <---- Event (rtrb) ----------- |  (no alloc/lock/block)  |
-  |  ~30 fps draw        | <---- Garbage (rtrb) --------- |                         |
+  |  ~60 fps draw        | <---- Garbage (rtrb) --------- |                         |
   |                      | <---- Arc<EngineShared> atomics|                         |
   +----+-----------+-----+   (meters, playhead, cpu,      +-------------------------+
        ^           |          stream_error)
@@ -147,12 +152,14 @@ pub enum Command {                             // size_of <= 32 B (asserted in a
     AddStrip(Box<StripSwap>), RemoveStrip(StripRef),
     InsertEffect(Box<InsertSwap>),             // {strip, slot, Box<dyn Effect>}
     RemoveInsert{strip: StripRef, slot: u8}, MoveInsert{strip: StripRef, from: u8, to: u8},
-    SetRoute{..}, SetSolo{..}, SetMute{..}, SetPanLaw(PanLaw), SetMetronome(bool),
+    SetRouting(Box<RoutingTable>),             // outputs, sidechain map, track processing order (5.8)
+    SetSolo{..}, SetMute{..}, SetPanLaw(PanLaw), SetMetronome(bool),
+    BatchBegin, BatchEnd,                      // brackets the commands of one Edit::Group
 }
 pub enum TransportCmd { Play, Stop, Pause, Seek(i64), SetLoop(Option<(i64,i64)>) }
 pub enum Event { RecordedNote{..}, ScoreAck(u64), TransportStopped, LoopWrapped, EventOverflow, XRun }  // Copy, no heap
 pub enum Garbage { Score(Arc<Score>), Patch(Box<CompiledPatch>), Strip(Box<Strip>),
-                   Effect(Box<dyn Effect>), Instrument(Box<dyn Instrument>) }
+                   Effect(Box<dyn Effect>), Instrument(Box<dyn Instrument>), Routing(Box<RoutingTable>) }
 
 pub struct EngineHandle { cmd_tx, live_tx, evt_rx, garbage_rx, pub shared: Arc<EngineShared> }
 // Engine::process(&mut self, out: &mut [f32] /*interleaved stereo*/) is the same call used by cpal AND offline export.
@@ -168,7 +175,13 @@ pub struct EngineHandle { cmd_tx, live_tx, evt_rx, garbage_rx, pub shared: Arc<E
 No strings or hashing on the audio path.
 
 ### 2.6 Audio I/O (`audio-io`)
-- `cpal::default_host()`, with device enumeration for a picker and `--host/--device` flags. The device name and sample rate are persisted in app config, falling back to the default device.
+- **Linux only.** Fedora runs PipeWire, which holds the ALSA `default` device. Order of preference:
+  1. cpal's native **`pipewire`** host feature, if the released cpal version has it (it is in the cpal README; check the version at M1). Needs `pipewire-devel`.
+  2. Otherwise the ALSA host with the **`pipewire`** bridge device, not `default` and not `hw:`.
+  3. The **`jack`** feature (works with PipeWire's JACK layer) as an option for low-latency setups.
+- **Fedora build prerequisites**: `alsa-lib-devel` (always), `pipewire-devel` (`pipewire` feature), `dbus-devel` (`realtime-dbus`), `pipewire-jack-audio-connection-kit-devel` (`jack`).
+- Consider cpal's `realtime-dbus` feature (rtkit via D-Bus) to give the audio thread real-time priority without root. Needs `dbus-devel`.
+- `cpal::host_from_id`/`available_hosts`, with device enumeration for a picker and `--host/--device` flags. The device name and sample rate are persisted in app config, falling back to the default device.
 - Request 2 channels. For more channels, write L/R to the first two and zero the rest. For mono, sum.
 - Try `BufferSize::Fixed(256)` if `SupportedBufferSize::Range` contains it. Otherwise use `Default`. The callback length can vary, so the engine accepts any frame count and uses a 64-frame carry.
 - Match on `SampleFormat` with a generic `build::<T: SizedSample + FromSample<f32>>`.
@@ -222,7 +235,7 @@ Coefficients are computed on parameter change. Minimum attack is 1 ms and minimu
 
 ### 3.6 LFO and fixed routings
 - One LFO per voice (sine, triangle, saw, square, S&H) with rate in Hz, optional retrigger and fade-in.
-- Fixed destinations with amount fields on the patch: LFO to pitch (semitones), cutoff (octaves), amp (tremolo) and pulse width. The filter envelope has `filter_env_octaves`. Velocity has `vel_to_cutoff` and `vel_sens`. Keytrack is a field.
+- Fixed destinations with amount fields on the patch: LFO to pitch (semitones), cutoff (octaves), amp (tremolo) and pulse width. The filter envelope has `filter_env_oct`. Velocity has `routing.vel_to_cutoff_oct` and the top-level `vel_sens`. Keytrack is `filter.keytrack`. All `FixedRouting` fields: `filter_env_oct`, `lfo_to_pitch_semis`, `lfo_to_cutoff_oct`, `lfo_to_amp`, `lfo_to_pw`, `vel_to_cutoff_oct`.
 - Destination scales are fixed (cutoff 5 octaves per 1.0, pitch 12 semitones, pulse width 0.4). The UI shows amounts as ±100%.
 - **Later (M17)**: an 8-slot `ModSlot { src, dst, amount, via }` matrix evaluated per control tick into a `ModBus` array, then a second LFO, a mod envelope, unison and tempo-synced LFOs. These are added as `#[serde(default)]` fields, so old presets still load, and the fixed routings then compile into default slots.
 
@@ -230,18 +243,33 @@ Coefficients are computed on parameter change. Minimum attack is 1 ms and minimu
 ```rust
 // project crate: serde, human-editable, stable
 #[derive(Serialize, Deserialize, Clone)] #[serde(default)]
-pub struct PatchSpec { pub format_version: u32, pub name: String, pub voices: u8, pub legato: bool, pub glide_ms: f32,
-    pub oscs: [OscSpec; 3], pub noise: NoiseSpec, pub filter: FilterSpec,
+pub struct PatchSpec { pub id: PatchId /*project-local; 0 in preset files, reassigned on import*/, pub name: String, pub voices: u8, pub legato: bool, pub glide_ms: f32,
+    pub oscs: Vec<OscSpec> /*1..=3, padded to 3 by compile_patch*/, pub noise: NoiseSpec, pub filter: FilterSpec,
     pub amp_env: AdsrSpec, pub filter_env: AdsrSpec, pub lfo: LfoSpec, pub routing: FixedRouting,
     pub pan: f32, pub vel_sens: f32, pub trim_db: f32 }
 // engine crate: pub fn compile_patch(&PatchSpec, sr: f32) -> CompiledPatch  (clamps all values, precomputes coefficients)
+pub enum Wave { Sine, Triangle, Saw, Square }        pub enum NoiseKind { White, Pink /*M17*/ }
+pub enum FilterMode { LowPass, HighPass, BandPass, Notch }
 ```
+- Lists use `Vec`, never fixed arrays: RON writes a fixed-size array as a tuple `( )`, which is awkward to hand-edit, and a `Vec` lets a file give fewer than 3 oscillators. There is no per-patch format version, because the file-level `version` covers it.
 - Do not use `deny_unknown_fields`, so presets from newer versions still load partially. Units are in field names (seconds, Hz, dB, cents).
 - Live knob tweaks go through `SetParam` with no recompile. Structural changes recompile and send `SetPatch(Box<PatchSwap>)`, and the old box returns through the garbage queue.
 - Factory presets (`presets/*.ron`, via `include_str!`): Sub Pluck Bass, Saw Lead, Warm Pad. Kick, Snare and Closed/Open Hat arrive with M13.
 
 ### 3.8 Parameter smoothing
 A one-pole `Smoothed` (5-20 ms) for synth parameters. The mixer uses per-block linear ramps (section 5.2). Smooth in the perceptual domain (octaves for cutoff, linear amplitude for gain). Discrete parameters (waveform, mode) switch immediately.
+
+### 3.9 Sampler instrument (M19, prepared now)
+Wanted, but not immediately. Prepared for now so it drops in without format or engine changes:
+- **Engine**: `SamplerInstrument` implements the existing `Instrument` trait and is installed with `SetInstrument`, like `DrumKit`. It reuses the voice pool, ADSR, SVF and LFO code from the synth.
+- **Sample data** is immutable: `SampleData { sr: u32, frames: u64, channels: Box<[Box<[f32]>]> }`, decoded on the worker thread to f32 (mono, or the first two channels; mono is centred). Each channel is padded with 2 guard frames at both ends so interpolation never reads out of bounds.
+- **Ownership**: `Arc<SampleData>` lives only in the instrument's zone table. **Voices never hold an `Arc`**; they store a zone index and a position. The whole instrument is retired through `Garbage::Instrument`, so the last `Arc` is always dropped on the UI side.
+- **Edits**: zone and sample structure edits (add zone, change sample, start/end, loop points) are structural. The UI builds a new `SamplerInstrument` and sends `SetInstrument`, and sounding notes fade out over 2 ms (4.4 row: `sampler zone/sample edit -> SetInstrument`). Continuous parameters (zone gain and tune, ADSR, filter) use `SetParam` with `param = zone:6 | index:10` inside the 16-bit field.
+- **Playback**: samples keep their native rate, and voices play at `ratio = sample_sr / device_sr * pitch_ratio`, so a device rate change needs no reload. The position is a `u64` frame plus an `f64` fraction (f32 loses precision after about 6 minutes). Interpolation is cubic Hermite. It does not filter aliasing, so v1 clamps the ratio to 0.25..4 per zone and accepts some aliasing above 2. Pre-filtered copies are a later improvement.
+- **Zones**: key range, velocity range, root note, tune, gain, start/end, `loop_range: Option<(u64,u64)>` with a forward loop and a crossfade of at most half the loop length, and a one-shot mode for drums. One-shot voices free themselves at the sample end. Stealing uses the synth's rule with a 2 ms fade. `DrumKit` pads can point at a sample instead of a synth patch.
+- **Project format**: `Project.samples: Vec<SampleRef { id, name, path, hash }>`, with paths relative to the project file and an xxh3 hash of the file bytes (a mismatch only warns). A `:collect` command copies used samples into `samples/` next to the project. A missing file loads as silence with a warning and keeps its reference.
+- **Decoding**: WAV via `hound` first. FLAC/OGG/MP3 import later through a decoding crate such as `symphonia` (unverified).
+- **Limits**: samples load fully into RAM (no disk streaming), which is fine for one-shots and short loops. A per-project RAM cap (default 512 MB) is checked on the worker at import, with a clear error.
 
 ---
 
@@ -251,16 +279,18 @@ A one-pole `Smoothed` (5-20 ms) for synth parameters. The mixer uses per-block l
 ```rust
 pub const PPQ: i64 = 960;  pub type Tick = i64;
 pub struct Project { meta, timing: Timing /*tempo map + one time signature*/, tracks: Vec<Track>, patterns: Vec<Pattern>,
-    patches: Vec<PatchSpec>, mixer: MixerModel, loop_region: Option<LoopRegion>, next_id: u64 }
-pub struct Track { id: TrackId, name, patch: PatchId, slot: Slot /*mixer+engine slot*/, clips: Vec<Clip>,
-    automation: Vec<AutomationLane> /*M16*/, armed: bool, color: u32 }
-pub struct Clip { id, pattern: PatternId, start: Tick, length: Tick, offset: Tick, muted }
+    patches: Vec<PatchSpec>, samples: Vec<SampleRef> /*M19*/, mixer: MixerModel, loop_region: Option<LoopRegion>, next_id: u64 }
+pub struct Track { id: TrackId, name, color: u8 /*palette index*/, instrument: InstrumentRef, strip: StripModel,
+    clips: Vec<Clip>, automation: Vec<AutomationLane> /*M16*/, armed: bool,
+    #[serde(skip)] slot: Slot /*mixer+engine slot, assigned on load*/ }
+pub enum InstrumentRef { Synth(PatchId), DrumKit(KitId) /*M13*/, Sampler(SamplerId) /*M19*/ }
+pub struct Clip { #[serde(skip)] id, pattern: PatternId, start: Tick, length: Tick, offset: Tick, muted }
 pub struct Pattern { id, name, length: Tick, notes: Vec<Note> /*sorted (start,pitch)*/, swing: f32 }
-pub struct Note { id: NoteId, start: Tick, length: Tick, pitch: u8 /*C4=60*/, velocity: u8 }
+pub struct Note { #[serde(skip)] id: NoteId, start: Tick, length: Tick, pitch: u8 /*C4=60*/, velocity: u8 }
 ```
 - **Pattern pool plus clips** (FL/Ableton style). Edits to a pattern appear in every clip using it. Duplicating a clip shares its pattern, and cloning a pattern is a plain "new pattern" copy.
 - Clips on one track cannot overlap, which an edit validator enforces. For layering, use two tracks, which also means two mixer channels.
-- Notes carry stable `NoteId`s (undo and selection use ids) and stay in a sorted `Vec` with `partition_point` range queries.
+- Notes and clips carry `NoteId`/`ClipId`s for undo and selection. These are session-only (not saved) and reassigned on load. Notes stay in a sorted `Vec` with `partition_point` range queries.
 - **Swing is applied at compile time** on a fixed 1/16 grid (`g = PPQ/4`), never stored in notes. For a note-on whose grid index `i` is odd, `s' = s + swing * g * 2/3`. Note-offs preserve length.
 - A track references its `Slot` (a stable mixer index). Display order is the `Vec` order, so reordering never touches the audio thread.
 
@@ -288,15 +318,20 @@ pub struct ScoreEvent { tick: Tick, pitch: u8, velocity: u8, len_ticks: u32 }   
 
 Every `Edit` has an explicit engine translation. Undo applies the inverse `Edit` and runs the same translation, so there is no diff mechanism.
 
+All commands for one edit go inside `BatchBegin`/`BatchEnd`, in the order listed.
+
 | Edit | Command(s) |
 |---|---|
 | note, clip, pattern, timing, loop edits | `SetScore` (incremental compile) |
-| add/remove track | `AddStrip`/`RemoveStrip` + `SetPatch` or `SetInstrument` + `SetScore` |
+| add track | `AddStrip` + `SetPatch` or `SetInstrument` + `SetScore` (+ `SetRouting` after `AddStrip`) |
+| remove track | `SetRouting` (clears key routes from or to it) + `RemoveStrip` + `SetScore` |
 | patch knob | `SetParam` |
 | patch structural change | `SetPatch` |
 | strip gain, trim, pan, send level | `SetParam` |
-| mute, solo, route, pan law | `SetMute`, `SetSolo`, `SetRoute`, `SetPanLaw` |
-| insert add, remove, move | `InsertEffect`, `RemoveInsert`, `MoveInsert` |
+| mute, solo, pan law | `SetMute`, `SetSolo`, `SetPanLaw` |
+| output route, sidechain source | `SetRouting` (whole table, recomputed on the UI thread) |
+| insert add, remove, move | `InsertEffect`, `RemoveInsert`, `MoveInsert` (+ `SetRouting` when the strip has a key route, so the key follows its effect) |
+| sampler zone/sample edit (M19) | `SetInstrument` |
 | insert param, bypass | `SetParam` |
 
 ### 4.5 Live input and recording
@@ -308,7 +343,7 @@ Every `Edit` has an explicit engine translation. Undo applies the inverse `Edit`
 ## 5. Mixer and mastering
 
 ### 5.1 Topology (fixed, no general graph)
-Tracks send to returns (aux) and output to master. Returns output to master and have no sends, so cycles are impossible. Groups/sub-buses are v2: the `Output` enum starts with only `Master`, leaving room for `Group(u8)`. Invalid routes are rejected on the UI thread.
+Tracks send to returns (aux) and output to master. Returns output to master and have no sends, so cycles are impossible. Groups/sub-buses are v2: the `Output` enum starts with `Master` and `None` (a key-only track that feeds a sidechain but is not heard, section 5.8), leaving room for `Group(u8)`. Invalid routes are rejected on the UI thread.
 
 ```
 input -> trim -> [insert 1..8] -> pre-fader sends -> fader*mute_gain -> pan -> post-fader sends -> post meter -> master / return inputs
@@ -319,15 +354,16 @@ pub struct Strip { kind: StripKind /*Track|Return|Master*/, input: StereoBuf, in
     gain: Smoothed, trim: Smoothed, pan: Smoothed, mute: bool, solo: bool, solo_safe: bool,
     sends: [SendState; 8], mute_gain: Smoothed, meter_pre: MeterAcc, meter_post: MeterAcc }
 pub struct Mixer { tracks: [Option<Box<Strip>>;64], returns: [Option<Box<Strip>>;8], master: Strip,
+                   sc_taps: Box<[StereoBuf; 64]> /*sidechain taps, 32 KB, section 5.8*/, routing: Box<RoutingTable>,
                    master_limiter: Limiter, any_solo: bool, pan_law: PanLaw, ... }
 ```
-Strips are built on the UI thread and moved in with `AddStrip`. Processing runs tracks, then returns, then master. Tracks add directly into the `returns[*].input` and `master.input` fields, which are disjoint fields of `Mixer`, so there are no borrow problems.
+Strips are built on the UI thread and moved in with `AddStrip`. Processing runs tracks, then returns, then master. Tracks add directly into the `returns[*].input` and `master.input` fields, which are disjoint fields of `Mixer`, so there are no borrow problems. Sidechain taps are also a separate field (`sc_taps`), for the same reason (section 5.8).
 
 ### 5.2 Details
 - Gain-like parameters ramp linearly across each 64-frame block. The model stores dB (floor -90, fader range -inf..+6) and converts to linear when a command arrives.
 - **Pan law**: -3 dB constant power (`gl = cos(theta)`, `gr = sin(theta)`, `theta = (pan+1)*pi/4`), set per project (0, -3, -4.5, -6).
 - **Mute/solo**: solo-in-place. `audible = !mute && !(any_solo && !solo && !solo_safe)`. Returns are `solo_safe` by default. Changes ramp over 5 ms through `mute_gain`.
-- A silent strip with no active tails can be skipped (optional optimization).
+- A silent strip with no active tails can be skipped (optional optimization), but a strip whose `tapped` bit is set must still write its sidechain tap (zeros if silent).
 
 ### 5.3 Effects
 ```rust
@@ -335,15 +371,20 @@ pub trait Effect: Send {
     fn prepare(&mut self, sr: f32, max_block: usize);  // allocates, on the UI thread
     fn reset(&mut self);
     fn set_param(&mut self, id: u16, v: f32);          // RT-safe
-    fn process(&mut self, buf: &mut StereoBuf, n: usize);
+    fn process(&mut self, buf: &mut StereoBuf, ctx: &ProcessCtx, n: usize);
+    fn accepts_sidechain(&self) -> bool { false }
     fn latency(&self) -> usize { 0 }  fn tail_samples(&self) -> usize { 0 }  fn meter(&self) -> Option<f32> { None }
 }
+pub struct ProcessCtx<'a> {
+    pub sidechain: Option<&'a StereoBuf>,   // key signal for this insert, if routed (section 5.8)
+    pub bpm: f32, pub playing: bool,        // for tempo-synced effects later
+}
 ```
-The trait is **frozen for v1**. Sidechain or plugin hosting would revise it, and that decision is open question 3. `EffectKind` (in `project`) is an enum, and `engine::create(kind, sr) -> Box<dyn Effect>` is the single constructor. Every effect declares `ParamDesc`s (name, unit, range, scale, step), so **both UIs render generic parameter controls with no per-effect UI code**. Saved state is `{kind, bypass, params: Vec<(u16, f32)>}`, where unknown params are ignored and missing ones take defaults. Bypass is a ramped crossfade, disabled for effects with latency.
+The trait is **frozen for v1**, and sidechain is part of it from M8 (section 5.8) so no effect needs to change later. Plugin hosting is permanently out of scope. `EffectKind` (in `project`) is an enum, and `engine::create(kind, sr) -> Box<dyn Effect>` is the single constructor. Every effect declares `ParamDesc`s (name, unit, range, scale, step), so **both UIs render generic parameter controls with no per-effect UI code**. Every `ParamDesc` also has a **stable string key** (`threshold_db`, `ratio`). Saved state is `{kind, bypass, params: {key: value}, sidechain}`, with `params` a `BTreeMap<String, f32>` so the order written is deterministic (alphabetical). Files stay readable and survive reordering of parameter indexes. Unknown keys are ignored and missing ones take defaults. Keys are mapped to `u16` indexes on load, on the UI thread, so the audio path never sees strings. Bypass is a ramped crossfade, disabled for effects with latency.
 
 Built-ins (shipped in stages, section 9):
 1. **EQ** (M8): 4 bands plus HP/LP as RBJ biquads (f64 coefficients and state), and a **Filter** (TPT SVF).
-2. **Compressor** (M12): feed-forward, stereo-linked, log-domain, soft knee, attack/release smoothing, makeup, dry/wet mix, GR meter.
+2. **Compressor** (M12): feed-forward, stereo-linked, log-domain, soft knee, attack/release smoothing, makeup, dry/wet mix, GR meter. **Sidechain input** (section 5.8) with a key high-pass filter (`key_hpf_hz`: 0 = off, otherwise 20-500 Hz) and a key-listen switch.
 3. **Delay** (M12): stereo, 4 s preallocated buffer, free time, feedback low-pass, smoothed fractional read. Ping-pong and tempo-sync are later.
 4. **Reverb** (M12): Freeverb-style (8 combs, 4 allpasses per channel, lengths scaled by `sr/44100`, right channel offset by 23 samples). FDN is a later upgrade.
 5. **Drive** (M12): tanh or hard clip, with tone filter and output compensation. Oversampling comes later.
@@ -354,7 +395,7 @@ Master inserts (typically EQ, then compressor), then the master fader, then the 
 
 ### 5.5 Metering
 `MeterBank` is an array of `MeterSlot` atomics (peak L/R, RMS L/R, clip count, GR dB, stored as f32 bits) inside `EngineShared`. The audio thread accumulates with plain floats in `MeterAcc` and publishes once per callback:
-- **Peaks and GR** use `fetch_max` on the f32 bits. This is valid because they are non-negative floats, whose bit patterns order like integers. The UI reads with `swap(0)`, so the value is the true maximum since the last UI read and no peaks are lost between 30 fps reads.
+- **Peaks and GR** use `fetch_max` on the f32 bits. This is valid because they are non-negative floats, whose bit patterns order like integers. The UI reads with `swap(0)`, so the value is the true maximum since the last UI read and no peaks are lost between ~60 fps UI reads.
 - RMS uses the latest value, and clip count is a monotonic counter.
 
 **The UI owns the ballistics**: peak hold of 1.5 s then a 20 dB/s fall, RMS smoothing of about 300 ms, and a clip latch triggered by a changed `clip_count`. A separate `rtrb` queue of fixed `[f32; 512]` chunks is reserved for future scope and spectrum views.
@@ -363,7 +404,40 @@ Master inserts (typically EQ, then compressor), then the master fader, then the 
 Internal f32 never clips. Patches are normalized to about -12 dBFS peak for a single note. Faders default to 0 dB. Aim for mixes peaking near -6 dBFS before the limiter, with a -1 dBFS ceiling. Faders above 0 dB show a distinct "over" colour.
 
 ### 5.7 Mixer in the project
-`MixerModel { tracks, returns, master, pan_law, next_insert_id }` holds `StripModel`s (slot, name, trim, fader, pan, mute/solo flags, `Vec<InsertModel>`, sends). It lives in the `Project` and is the source of truth. On load, the loader builds `Box<Strip>` and `Box<dyn Effect>` values (create, prepare, apply params), then sends the commands before the stream starts. Edits emit matching commands (table in 4.4).
+Each `Track` owns its `StripModel` (trim, fader, pan, mute/solo flags, output, `Vec<InsertModel>`, sends), so a track and its channel live together in the file (section 7.2). `MixerModel { returns, master, pan_law }` holds the rest. Both live in the `Project`, which is the source of truth.
+```rust
+pub struct StripModel { trim_db: f32, fader_db: f32, pan: f32, mute: bool, solo: bool, solo_safe: bool,
+    output: Output, inserts: Vec<InsertModel>, sends: Vec<SendModel> }
+pub enum Output { Master, None /*key-only track, 5.8*/ }        pub enum Tap { PreFader, PostFader }
+pub enum PanLaw { Zero, Minus3dB, Minus4_5dB, Minus6dB }
+pub struct InsertModel { kind: EffectKind, bypass: bool, params: BTreeMap<String, f32>,
+    #[serde(skip_serializing_if = "Option::is_none")] sidechain: Option<SidechainRef> }
+pub struct SidechainRef { track: TrackId, tap: Tap }
+pub struct SendModel { to: ReturnId, level_db: f32, pre_fader: bool }
+pub struct ReturnModel { id: ReturnId, name: String, strip: StripModel /*solo_safe defaults to true*/ }
+pub struct MasterModel { fader_db: f32, inserts: Vec<InsertModel>, limiter: LimiterSpec { ceiling_db: f32, release_ms: f32 } }
+``` On load, the loader builds `Box<Strip>` and `Box<dyn Effect>` values (create, prepare, apply params), then sends the commands before the stream starts. Edits emit matching commands (table in 4.4).
+
+### 5.8 Sidechain (M12)
+- **Source**: any track strip. The **pre-fader** tap (default) is after trim and inserts. The **post-fader** tap is after the gain ramp, before `mute_gain` and pan. Returns and master cannot be sources, because they are processed after all tracks. A track cannot key itself.
+- **Destination**: any insert with `accepts_sidechain()` on a track, return or master strip. In v1 that is the compressor; a gate or ducker can use the same path later.
+- **Mute and solo never affect the key.** They only gate a strip's contribution to its output and sends (`mute_gain`). A muted or non-soloed source still runs its instrument and inserts and still writes its tap, so its destination keeps ducking. Soloing a destination does not require soloing its source.
+- **Buffers**: taps live in the `Mixer` (`sc_taps: Box<[StereoBuf; 64]>`, 32 KB), not in `Strip`. When processing strip *i*, the engine borrows `&self.sc_taps` for the inserts' `ProcessCtx`, runs the inserts, releases the borrow, then writes `self.sc_taps[i]` if bit *i* of `routing.tapped` is set. The borrows never overlap, and a strip never reads its own tap because a self-key is rejected. A tapped strip that is empty or silent writes zeros.
+- **`ProcessCtx::sidechain`** is `None` only when the insert has no key route; the compressor then detects on its own input. With a route it is always `Some`, and a missing or empty source gives a zeroed buffer, which means zero gain reduction (never a fallback to internal detection). Changing the route resets the key filter and detector state.
+- **`RoutingTable`** is one fixed-size struct (about 1.5 KB) built on the UI thread: per-strip outputs, the key map indexed by unified strip index (0-63 tracks, 64-71 returns, 72 master) times 8 inserts as `[Option<KeyRoute { src: u8, tap: Tap }>; 73*8]`, the `tapped: u64` mask, and the track processing `order: [u8; 64]`. It ships as `Command::SetRouting(Box<RoutingTable>)` when an edit is committed (not every drag frame; the Outbox keeps only the newest unsent one), and the old table returns through the garbage queue.
+- **Processing order**: Kahn's topological sort with the ready set taken in ascending slot order, so the same project always gives the same order. Edges are only track source to track destination. Returns and master always run after all tracks and need no ordering. In debug builds the engine asserts on `SetRouting` that `order` is a permutation of live tracks with every source before its destinations, and each tap carries a block counter that is checked when read.
+- **Cycles** (A keys B while B keys A, directly or through a chain, or A keys A) are rejected on the UI thread with a status message. The engine never sees an invalid table.
+- **Key-only tracks** (`Output::None`, tracks only): processed and tapped but not summed into any bus. This is the classic "ghost kick" for pumping without an audible kick. Their meter works. They are excluded from `any_solo` (the UI greys out their solo), so soloing one never silences the mix. Their sends still work; pull the sends down if that is unwanted.
+- **Timing**: source and destination are in the same 64-frame block. Every v1 insert reports latency 0 (asserted in a test over `engine::create`), so the key is sample-aligned without PDC. If an effect ever reports latency, the UI warns on routes that cross it until PDC (v2).
+- **Missing source** (track deleted): the UI removes the key routing in the same `Edit::Group`, and undo restores both.
+- **Tests**:
+  - A silent key gives zero gain reduction. With attack 1 ms and ratio 10, an impulse on the key reaches at least 90% of steady-state gain reduction within 3 ms.
+  - A muted source and a non-soloed source still duck. A soloed key-only track leaves the other tracks audible. The post-fader tap follows the fader but not mute.
+  - Return and master compressors keyed by a track work.
+  - `MoveInsert` and `RemoveInsert` on the destination move or clear the key as specified. `SetRouting` that names a not-yet-added strip gives a silent key and no panic.
+  - An unrouted compressor equals the internal-detector result.
+  - Output for any two valid processing orders matches within 1e-6 (float summation order differs), and repeated renders of the same table are bit-identical.
+  - Cycle and self-key rejection. Delete-and-undo of a source track. The allocation guard covers the `SetRouting` swap and its garbage retire.
 
 ---
 
@@ -376,7 +450,7 @@ Internal f32 never clips. Patches are normalized to about -12 dBFS peak for a si
 - `Keymap` is data (TOML via serde) with string keys: nested tables per mode, or `"mode.chord" = "action"` entries. A `HashMap<(Mode, KeyChord), _>` is built from it at load, because tuple keys cannot serialize to TOML. The help overlay is generated from it, so it cannot drift.
 
 ### 6.2 Event loop
-A single thread at a fixed ~30 fps. Input is drained until the frame deadline, then `app.tick()`, then draw. The draw is skipped when idle and nothing is dirty (which matters over SSH). Live notes are dispatched at input time, so key-to-sound latency does not depend on the frame rate. MIDI bypasses this loop entirely (2.2). There is no async runtime. Install a **panic hook** that restores the terminal, pops the keyboard flags and signals the engine to fade out. With `panic = "abort"` the hook runs before the abort. Never `println!` while the TUI is up. Logging goes to a file from non-audio threads only.
+A single thread at a fixed ~60 fps (local kitty only, since SSH is not a target; `--fps` lowers it). Input is drained until the frame deadline, then `app.tick()`, then draw. The draw is skipped when idle and nothing is dirty. Live notes are dispatched at input time, so key-to-sound latency does not depend on the frame rate. MIDI bypasses this loop entirely (2.2). There is no async runtime. Install a **panic hook** that restores the terminal, pops the keyboard flags and signals the engine to fade out. With `panic = "abort"` the hook runs before the abort. Never `println!` while the TUI is up. Logging goes to a file from non-audio threads only.
 
 ### 6.3 Layout mock (120x36)
 ```
@@ -432,8 +506,8 @@ Not in the first song-making slice. When added: mouse capture with a `:mouse off
 ### 6.9 Terminal application vs GUI application
 | | **Terminal UI (ratatui)** | **GUI (egui)** |
 |---|---|---|
-| Advantages | Fast to build and iterate. Tiny dependencies and a single static binary. Works over SSH. Keyboard-centric workflow suits tracker-style composing. Low CPU and GPU use. Looks distinctive. Forces a clean engine/UI split, which pays off later. | Pixel-precise timeline, piano roll and sample-accurate drag editing. Real key-up events, so proper keyboard playing. Rich visuals: waveforms, spectrum, smooth meters, envelope and filter curves. Mouse-first workflow is familiar to DAW users. Easier discoverability. Native file dialogs. |
-| Disadvantages | Cell-resolution editing (mitigated with eighth blocks and braille, but a ceiling remains). **Key release is unreliable** without the kitty protocol. Terminal-dependent glyph, colour and mouse quirks. Meters and playhead redraws depend on terminal bandwidth and emulator speed, and terminal latency is typically 5-20 ms. Weak for sample waveforms and spectrum. Chord keys are ambiguous. Not everyone finds it pleasant for long sessions. | Slower to build, with more UI code (custom widgets for faders, knobs and a timeline). GPU, windowing and font dependencies. egui is immediate-mode, so complex layouts need care. Heavier binary and more platform differences (Wayland, macOS, Windows). Idle CPU needs management with repaint throttling. |
+| Advantages | Fast to build and iterate. Tiny dependencies and a single static binary. Works over SSH (not needed here). Keyboard-centric workflow suits tracker-style composing. Low CPU and GPU use. Looks distinctive. Forces a clean engine/UI split, which pays off later. | Pixel-precise timeline, piano roll and sample-accurate drag editing. Real key-up events, so proper keyboard playing. Rich visuals: waveforms, spectrum, smooth meters, envelope and filter curves. Mouse-first workflow is familiar to DAW users. Easier discoverability. Native file dialogs. |
+| Disadvantages | Cell-resolution editing (mitigated with eighth blocks and braille, but a ceiling remains). **Key release is unreliable** without the kitty protocol. Terminal-dependent glyph, colour and mouse quirks. Meters and playhead redraws depend on terminal bandwidth and emulator speed, and terminal latency is typically 5-20 ms. Weak for sample waveforms and spectrum. Chord keys are ambiguous. Not everyone finds it pleasant for long sessions. | Slower to build, with more UI code (custom widgets for faders, knobs and a timeline). GPU, windowing and font dependencies. egui is immediate-mode, so complex layouts need care. Heavier binary and more platform differences (X11 vs Wayland). Idle CPU needs management with repaint throttling. |
 
 Recommendation: TUI first. It validates the engine quickly, and the shared `app-core` makes the GUI an incremental addition rather than a rewrite.
 
@@ -441,15 +515,173 @@ Recommendation: TUI first. It validates the engine quickly, and the shared `app-
 
 ## 7. Persistence and export
 
-- **Project file**: `*.song.ron`, a `ProjectFile { format: "synth-project", version: u32, project: Project }`. It embeds patches and the mixer model. Floats round-trip exactly. All new fields use `#[serde(default)]`.
+### 7.1 Files and versioning
+- **Project file**: `*.song.ron`, one self-contained text file (section 7.2). It embeds patches and the whole mixer. Samples (M19) are the only external files, and they use paths relative to the project.
 - **Versioning**: first deserialize a small `Header { format, version }` struct. serde ignores unknown fields by default, so the rest of the file is skipped. Then run `migrate_vN_to_vN+1` over old typed structs kept in `project::legacy::vN` (never delete them). An M5 test pins this behaviour against the real `ron` crate.
-- **Atomic write**: write `*.tmp`, `fsync`, then `rename`. Autosave every 60 s while dirty to `.autosave`, with recovery on start (M15). Save runs on the worker for large projects.
-- **Not saved**: transport position, undo history. UI view state is optional in a `ui` block.
-- **Presets**: `PatchSpec` and `InsertModel`/`StripModel` as RON. Factory presets are embedded and user presets live in the config directory (`directories` crate, unverified).
-- **Keymap and app config** (device, buffer size, theme): TOML.
-- **Offline render** (WAV export, harness from M1, WAV writer from M6): the worker builds a fresh `Engine` from `Score`, with the metronome and live input disabled, wraps the loop in an `FtzGuard` and calls the same `process()` as live playback. It renders blocks of 512 frames until the song end, then keeps going until the master is below -80 dBFS for 0.5 s (max tail 10 s, configurable). It discards the limiter's initial latency samples. Progress is reported through an `Arc<AtomicU32>`. Noise and dither are seeded, so repeated exports on one machine are **bit-identical**.
-- **Output** (hound): 32-bit float, or 16/24-bit int with TPDF dither. Always `finalize()`, via a drop-safe wrapper. Options: range (song, loop), sample rate, depth, tail length. Stem export is v2.
-- External samples (a later audio-clip feature) are stored as paths relative to the project plus a content hash.
+- **Atomic write**: write `*.tmp`, `fsync`, then `rename`. Autosave every 60 s while dirty to `<name>.song.ron.autosave`, with recovery on start (M15). Save runs on the worker for large projects.
+- **Not saved**: transport position, undo history, note and clip ids. UI view state (screen, zoom, scroll) is an optional `ui` block.
+- **Presets**: `PatchSpec` and `InsertModel`/`StripModel` as RON, the same syntax as inside a project. Factory presets are embedded. User presets live in `~/.config/synth/presets/` (via the `directories` crate, unverified).
+- **Keymap and app config** (device, host, buffer size, theme, fps): TOML in `~/.config/synth/`.
+
+### 7.2 Project file format (`*.song.ron`)
+RON (Rusty Object Notation) is a text format that looks like Rust struct literals. It maps one-to-one onto the serde-derived model types, so the file is the model:
+
+| RON | Meaning |
+|---|---|
+| `(name: "Bass", voices: 8)` | a struct (struct names are not written) |
+| `[a, b, c]` | a list (`Vec`; the model uses no fixed-size arrays, which RON would write as tuples) |
+| `{"ratio": 4.0}` | a map |
+| `(4, 4)` | a tuple |
+| `Saw`, `Synth(2)` | enum variants, with or without data |
+| `Some(x)`, `None` | optional values. Fields that are `None` are not written at all |
+| `// ...` | comments (allowed when hand-editing; the app does not preserve them on save) |
+
+**Conventions**
+- **Time is in integer ticks at 960 PPQ**, stated in the file as `ppq: 960`. Cheat sheet: 1/16 = 240, 1/8 = 480, quarter = 960, one 4/4 bar = 3840. Integers keep positions exact (triplets are 320) and the app shows bars and beats.
+- **Pitch** is a MIDI note number (60 = C4, 36 = C2). **Velocity** is 1-127.
+- **Units are in field names**: `_hz`, `_s`, `_ms`, `_db`, `_semis`, `_oct`. Levels without a unit are linear 0.0-1.0. Pan is -1.0 (left) to 1.0 (right).
+- **Ids** (`TrackId`, `PatternId`, `PatchId`, return ids) are small integers used for references: a clip names its pattern, a track's `instrument: Synth(id)` names its patch, a send names its return, a sidechain names its source track.
+- **Effect parameters are saved by stable name** (`"threshold_db"`), not by index.
+- **Everything has defaults** (`#[serde(default)]`). Saved files contain every field, but a hand-written file can leave fields out. Unknown fields are ignored, so an older app can open a newer file (losing the new features).
+- **Layout**: mostly one item per line, so the file diffs well in git. Tested with ron 0.12: `to_string_pretty(&v, PrettyConfig::new().depth_limit(5))` puts each note, clip, oscillator and master insert on one line. Tempo points spread over a few lines, and a track's inserts and sends collapse onto one long line. v1 accepts that, and a small custom writer for those lists can fix it later. `compact_structs` is not used (it collapses the whole file). Saved files write every field in struct declaration order, so they are longer than the hand-written example below. A golden-file test pins the output at M5.
+- **Enum spellings**: `Wave = Sine | Triangle | Saw | Square`, `FilterMode = LowPass | HighPass | BandPass | Notch`, `PanLaw = Zero | Minus3dB | Minus4_5dB | Minus6dB`, `Output = Master | None`, `Tap = PreFader | PostFader`, `InstrumentRef = Synth(id) | DrumKit(id) | Sampler(id)`.
+- **Validation on load**: notes are sorted, values are clamped to their ranges, and dangling references (a clip naming a missing pattern) or overlapping clips are reported with the track name instead of silently fixed.
+
+**Example**: a 4-bar loop with a kick, a bass ducked by the kick through a sidechain compressor, a lead with a reverb send, and a master chain.
+```ron
+(
+    format: "synth-project",
+    version: 1,
+    project: (
+        meta: (title: "First Loop", author: "", notes: "sidechain test"),
+        timing: (
+            ppq: 960,
+            tempo: [(tick: 0, bpm: 124.0)],
+            time_signature: (4, 4),
+        ),
+        loop_region: Some((start: 0, end: 15360)),   // bars 1-4
+
+        patches: [
+            (
+                id: 1,
+                name: "Saw Lead",
+                voices: 8,
+                legato: false,
+                glide_ms: 0.0,
+                oscs: [
+                    (wave: Saw,    level: 0.8, semis: 0,   cents: -7.0, pulse_width: 0.5),
+                    (wave: Saw,    level: 0.8, semis: 0,   cents: 7.0,  pulse_width: 0.5),
+                    (wave: Square, level: 0.0, semis: -12, cents: 0.0,  pulse_width: 0.5),
+                ],
+                noise: (kind: White, level: 0.0),
+                filter: (mode: LowPass, cutoff_hz: 1800.0, resonance: 0.35, keytrack: 0.5, drive: 0.0),
+                amp_env: (attack_s: 0.005, decay_s: 0.2, sustain: 0.7, release_s: 0.25),
+                filter_env: (attack_s: 0.0, decay_s: 0.35, sustain: 0.2, release_s: 0.3),
+                lfo: (wave: Sine, rate_hz: 5.0, retrigger: false, fade_in_s: 0.3),
+                routing: (filter_env_oct: 2.5, lfo_to_pitch_semis: 0.1, lfo_to_cutoff_oct: 0.0,
+                          lfo_to_amp: 0.0, lfo_to_pw: 0.0, vel_to_cutoff_oct: 1.0),
+                pan: 0.0,
+                vel_sens: 0.6,
+                trim_db: -3.0,
+            ),
+            // Hand-written short form: every omitted field takes its default.
+            (
+                id: 2,
+                name: "Sub Pluck Bass",
+                voices: 1,
+                oscs: [(wave: Square, level: 0.7, pulse_width: 0.3), (wave: Sine, level: 0.6, semis: -12), (level: 0.0)],
+                filter: (mode: LowPass, cutoff_hz: 400.0, resonance: 0.2),
+                amp_env: (attack_s: 0.002, decay_s: 0.3, sustain: 0.4, release_s: 0.08),
+                filter_env: (decay_s: 0.15, sustain: 0.0),
+                routing: (filter_env_oct: 3.0),
+            ),
+            (
+                id: 3,
+                name: "Sine Kick",
+                voices: 1,
+                oscs: [(wave: Sine, level: 1.0, semis: -24), (level: 0.0), (level: 0.0)],
+                amp_env: (attack_s: 0.001, decay_s: 0.25, sustain: 0.0, release_s: 0.05),
+            ),
+        ],
+
+        patterns: [
+            (id: 1, name: "Kick 4/4", length: 3840, swing: 0.0, notes: [
+                (start: 0,    length: 240, pitch: 36, velocity: 110),
+                (start: 960,  length: 240, pitch: 36, velocity: 100),
+                (start: 1920, length: 240, pitch: 36, velocity: 110),
+                (start: 2880, length: 240, pitch: 36, velocity: 100),
+            ]),
+            (id: 2, name: "Bass A", length: 3840, swing: 0.15, notes: [
+                (start: 480,  length: 240, pitch: 33, velocity: 100),   // A1 on the off-beats
+                (start: 1440, length: 240, pitch: 33, velocity: 90),
+                (start: 2400, length: 240, pitch: 36, velocity: 100),
+                (start: 3360, length: 240, pitch: 31, velocity: 90),
+            ]),
+            (id: 3, name: "Lead hook", length: 7680, swing: 0.0, notes: [
+                (start: 0,    length: 720,  pitch: 69, velocity: 96),
+                (start: 960,  length: 480,  pitch: 72, velocity: 90),
+                (start: 1920, length: 1920, pitch: 76, velocity: 100),
+                (start: 5760, length: 960,  pitch: 74, velocity: 88),
+            ]),
+        ],
+
+        tracks: [
+            (
+                id: 1, name: "Kick", color: 1, instrument: Synth(3),
+                clips: [(pattern: 1, start: 0, length: 15360, offset: 0, muted: false)],   // 1-bar pattern looped for 4 bars
+                strip: (trim_db: 0.0, fader_db: -2.0, pan: 0.0, mute: false, solo: false, output: Master,
+                        inserts: [], sends: []),
+            ),
+            (
+                id: 2, name: "Bass", color: 4, instrument: Synth(2),
+                clips: [(pattern: 2, start: 0, length: 15360, offset: 0, muted: false)],
+                strip: (fader_db: -4.0, output: Master, inserts: [
+                    (kind: Compressor, bypass: false,
+                     params: {"threshold_db": -24.0, "ratio": 4.0, "attack_ms": 2.0, "release_ms": 120.0},
+                     sidechain: Some((track: 1, tap: PreFader))),   // duck the bass under the kick
+                ], sends: []),
+            ),
+            (
+                id: 3, name: "Lead", color: 6, instrument: Synth(1),
+                clips: [
+                    (pattern: 3, start: 0,    length: 7680, offset: 0, muted: false),
+                    (pattern: 3, start: 7680, length: 7680, offset: 0, muted: false),
+                ],
+                strip: (fader_db: -6.0, pan: 0.15, output: Master,
+                        inserts: [(kind: Eq, params: {"hp_hz": 150.0, "b3_hz": 3000.0, "b3_gain_db": 2.0})],
+                        sends: [(to: 1, level_db: -10.0, pre_fader: false)]),
+            ),
+        ],
+
+        mixer: (
+            pan_law: Minus3dB,
+            returns: [
+                (id: 1, name: "Reverb", strip: (fader_db: 0.0, inserts: [
+                    (kind: Reverb, params: {"size": 0.8, "damping": 0.5, "wet": 1.0, "dry": 0.0}),
+                ])),
+            ],
+            master: (
+                fader_db: 0.0,
+                inserts: [
+                    (kind: Eq, params: {"lp_hz": 18000.0}),
+                    (kind: Compressor, params: {"threshold_db": -12.0, "ratio": 2.0, "attack_ms": 20.0, "release_ms": 200.0}),
+                ],
+                limiter: (ceiling_db: -1.0, release_ms: 80.0),
+            ),
+        ),
+    ),
+)
+```
+Field names in this example are the ones the model types should use. Section 3.7 lists the patch fields. A typical 3-minute song is a few thousand lines (mostly notes), loads in milliseconds, and works fine in git.
+
+### 7.3 Export
+- **Offline render** (harness from M1, WAV writer from M6): the worker builds a fresh `Engine` from `Score`, with the metronome and live input disabled, wraps the loop in an `FtzGuard` and calls the same `process()` as live playback. It renders blocks of 512 frames until the song end, then keeps going until the master is below -80 dBFS for 0.5 s (max tail 10 s, configurable). It discards the limiter's initial latency samples. Progress is reported through an `Arc<AtomicU32>`. Noise and dither are seeded, so repeated exports on one machine are **bit-identical**.
+- **WAV output** (hound, v1): 32-bit float, or 16/24-bit int with TPDF dither. Always `finalize()`, via a drop-safe wrapper. Options: range (song, loop), sample rate, depth, tail length. Stem export is v2.
+- **Other formats (v2)**: for now, convert the WAV outside the app (`ffmpeg`, `flac`, `opusenc`). To make adding formats local later, the renderer writes into an `AudioSink` trait (`write(&[f32] interleaved)`, `finish()`) from the start, and WAV is its first implementation. Later options, all running on the worker thread so any library is fine:
+  - **FLAC**: a pure-Rust encoder crate (unverified).
+  - **Ogg Opus / Vorbis**: `libopus`/`libvorbis` bindings (unverified).
+  - **MP3**: LAME bindings (unverified).
+  - **Pragmatic shortcut**: pipe the rendered PCM into `ffmpeg` when it is installed, which covers every format with one sink.
 
 ---
 
@@ -457,7 +689,8 @@ Recommendation: TUI first. It validates the engine quickly, and the shared `app-
 
 | Crate | Purpose | Status |
 |---|---|---|
-| `cpal` | audio device I/O (`audio-io` only) | verified |
+| `cpal` | audio device I/O (`audio-io` only). Features `pipewire`, `jack`, `realtime-dbus` are in the README but unconfirmed for the released version (2.6) | verified |
+| `symphonia` | FLAC/OGG/MP3 sample import on the worker (after M19) | unverified |
 | `rtrb` | wait-free SPSC queues (commands, live notes, events, garbage) | verified |
 | `serde` (derive) | model serialization | verified |
 | `ron` | project/preset files | verified |
@@ -484,26 +717,27 @@ Sizes: S is up to about 1 day, M is 2-4 days, L is about 1-2 weeks. All are esti
 
 | # | Milestone | Size | Done when |
 |---|---|---|---|
-| **M0** | Workspace, CI (`fmt`, `clippy`, `test`), `panic = "abort"` profile, panic hook and terminal guard skeleton | S | `cargo test` is green in CI and an empty ratatui app starts and quits cleanly |
+| **M0** | Workspace, system devel packages (2.6), CI (`fmt`, `clippy`, `test`), `panic = "abort"` profile, panic hook and terminal guard skeleton | S | `cargo test` is green in CI and an empty ratatui app starts and quits cleanly |
 | **M1** | **Sine beep, safe**: `audio-io` opens the default device and plays a sine. A `Command` over `rtrb` changes note and gain (`Smoothed`). 64-frame carry. `FtzGuard`. **`dsp::Limiter` plus NaN guard and clamp on the master from the start.** Thread-local allocation guard. Offline `Engine::process` harness. | S | You hear a sine at the commanded pitch with no clicks on gain changes. The output is identical for callback sizes 1, 17, 64 and 1021 in the offline test (commands queued before frame 0 or injected at 64-frame boundaries by the harness). The limiter never exceeds its ceiling on a full-scale sweep. The allocation guard is green over the process loop. |
 | **M2** | Voice and oscillators: `Osc` (sine, saw/square PolyBLEP, tri, white noise), ADSR (per-stage targets), poly `SynthInstrument` with stealing, mono/legato/glide. `audio-io/examples/keyboard.rs`: a minimal crossterm raw-mode example with the gate fallback (and kitty release when available). | M | You can play poly chords from the keyboard with no clicks. Zero-crossing frequency tests pass. Stealing and legato tests pass. |
 | **M3** | Filter and fixed modulation: TPT SVF with modes, keytrack, filter env, velocity routing, 1 LFO with fixed destinations | M | The SVF magnitude test passes (about -3 dB at cutoff). A resonant sweep sounds stable and has no NaN. |
 | **M4** | Patch model: `PatchSpec` in `project`, `engine::compile_patch`, RON load/save, factory bass/lead/pad, `SetPatch` with the garbage queue and its full-queue policy | M | Presets load, and swapping a patch live causes no allocation or free on the audio thread (verified by the allocator guard). A forced full garbage queue leaks and counts instead of dropping. |
-| **M5** | Project model and timing, no audio: `project` crate types, `frame_of`, `Edit` plus `History`, RON save/load with header probe, `compile` to `Score` | M | Undo round-trip and RON round-trip property tests pass. The header-probe test passes. Swing, clip looping and truncation golden tests pass. |
+| **M5** | Project model and timing, no audio: `project` crate types, `frame_of`, `Edit` plus `History`, RON save/load with header probe, `compile` to `Score` | M | Undo round-trip and RON round-trip property tests pass. The header-probe test passes. The 7.2 example parses, and a golden test pins the `depth_limit(5)` output. Swing, clip looping and truncation golden tests pass. |
 | **M6** | Sequencer core: transport, frame-based scheduling, active notes, `SetScore` and retire queue, loop wrap. WAV render (hound, fixed seed) with a `render` example. A hard-coded song plays and renders. | M | **Event frame positions are identical across block sizes 1/17/64/512/1021.** No stuck notes after a score swap, seek or wrap. The song renders to a WAV. |
 | **M7** | **Thin vertical slice**: `tui` + `app-core` skeleton (`Action`, `Keymap`, `Outbox`), transport bar, one-pattern step grid, track patch picker (factory presets), play/stop/loop | M | You can toggle steps in the terminal and hear the loop, with CPU and xrun display live. The sequencer is exercised by ear. |
-| **M8** | **Mixer core**: strips (trim, fader, pan law, mute/solo), returns with sends, master chain, `MeterBank` (`fetch_max` peaks), `Effect` trait with EQ/Filter insert, the mixer rows of the Edit-to-Command table | L | The solo/mute truth table passes (incl. solo-safe returns). The flat-EQ null test passes. A single-callback peak is observed by a UI-rate reader. |
+| **M8** | **Mixer core**: strips (trim, fader, pan law, mute/solo), returns with sends, master chain, `MeterBank` (`fetch_max` peaks), `Effect` trait (with `ProcessCtx` and sidechain slot) and EQ/Filter insert, `RoutingTable` with processing order, the mixer rows of the Edit-to-Command table | L | The solo/mute truth table passes (incl. solo-safe returns). The flat-EQ null test passes. A single-callback peak is observed by a UI-rate reader. |
 | **M9** | **Engine hardening**: stream rebuild from `Project` (fresh `Engine`), `stream_error` flag handling, `--host/--device` and buffer selection, CPU-load measurement, `criterion` budget | M | An unplugged device recovers through a rebuild. The callback uses under 25% of its budget with 16 tracks and 4 inserts each (release). |
 | **M10** | Full TUI shell and instrument screen: generic `ParamDesc` list, envelope and filter braille views, live audition with the fixed-gate fallback | L | You can edit a patch live in the terminal and hear the change. The meter and CPU display animate. |
 | **M11** | Pattern editor (piano roll, velocity lane, grid/snap) and arrangement timeline (clips, ruler, zoom/scroll, follow, loop, seek), save/load in the UI | L | You can compose a multi-track 16-bar song entirely in the TUI, save it, reload it and get an identical result. |
-| **M12** | Mixer screen (strips, eighth-block meters with ballistics, inserts and sends UI) and the remaining effects: compressor, delay, reverb, drive | L | You can add a reverb return and a master chain from the TUI. The reverb decays below -100 dB with no denormals, and the compressor static curve matches the formula. |
+| **M12** | Mixer screen (strips, eighth-block meters with ballistics, inserts and sends UI) and the remaining effects: compressor, delay, reverb, drive. **Sidechain routing** (section 5.8) with key-only tracks | L | You can add a reverb return, a master chain and a kick-ducked bass from the TUI. The reverb decays below -100 dB with no denormals, the compressor static curve matches the formula, and the sidechain tests in 5.8 pass. |
 | **M13** | Percussion: `pitch_env`, per-osc `level_env`, `fixed_freq_hz`, `DrumKit` with choke groups, `SetInstrument`, kick/snare/hat presets | M | A drum loop plays through the mixer, and swapping a track between synth and drum instrument allocates nothing on the audio thread. |
 | **M14** | Live input and recording: kitty piano mode, MIDI (own live-note queue), recording with count-in and quantize, export polish (tail detection, int depths, dither) | L | Held keys sustain in a kitty-capable terminal. A MIDI take records into a clip as one undo step. A repeated export is bit-identical on the same machine, and CI compares against the golden render with a tolerance (or a per-target hash of 16-bit output with the pinned dither seed). |
 | **M15** | Polish: autosave and recovery, help overlay generated from the keymap, optional mouse support | M | Killing the app mid-edit recovers the project. Every binding appears in the overlay. |
 | **M16** | Automation lanes | M | A filter-cutoff lane plays back identically across block sizes. |
 | **M17** | Synth depth: unison, 8-slot mod matrix, second LFO and mod envelope, tempo-synced LFO, pink noise | M | Old presets still load. Alias-energy tests pass for unison. |
 | **M18** | GUI spike: `gui` crate with egui (arrangement and mixer) reusing `app-core` | M | The same project plays and edits in both frontends with no changes to `engine`, `project` or `app-core`. |
-| v2 | Groups/sub-buses, stem export, markers, time-signature changes, wavetable/FM, hard sync, 24 dB filter, true-peak limiter, LUFS, sidechain, PDC, arpeggiator, sustain pedal, plugin hosting, audio clips | | |
+| **M19** | Sampler instrument (section 3.9): WAV import on the worker, zones, loop, one-shot, sample pool in the project, `:collect`, DrumKit pads on samples. Can be moved before M18. | L | A drum kit built from WAV one-shots plays through the mixer, a looped pad sample sustains without clicks, and moving the project folder keeps samples working. |
+| v2 | Groups/sub-buses, stem export, FLAC/Opus/MP3 export (section 7.3), sample import beyond WAV, markers, time-signature changes, wavetable/FM, hard sync, 24 dB filter, true-peak limiter, LUFS, PDC, arpeggiator, sustain pedal, audio clips | | |
 
 ---
 
@@ -540,11 +774,11 @@ Sizes: S is up to about 1 day, M is 2-4 days, L is about 1-2 weeks. All are esti
 4. **NaN poisoning**: clamp cutoff and Q before `tan`, and add a per-voice and per-strip NaN guard that resets state.
 5. **Stuck notes** on score swap, seek or loop wrap, solved by engine-owned note-offs. Keep the `Panic` command.
 6. **Command queue overflow** during fast knob drags. The `Outbox` coalesces `SetParam` per id and never blocks. Structural and discrete commands are queued and retried in order, never dropped, so no resync protocol is needed.
-7. **TUI key-release limits.** Plan on the kitty protocol, the fixed-gate fallback and step entry. Some terminals and multiplexers differ, and there is no Windows legacy-console support.
+7. **TUI key-release limits.** kitty is the target, so live playing relies on the kitty protocol. The fixed-gate fallback stays for other terminals and for tmux/screen, which can swallow the protocol.
 8. **Clipping and gain staging.** The synth does not clamp, so rely on the master limiter and the final safety clamp (both present from M1), with sane default levels.
 9. **PolyBLEP assumptions**: `dt < 0.5` and a pulse width clamp. Aliasing at very high notes with heavy drive remains audible (v2: oversampling).
 10. **Stream rebuild** (device unplugged or sample-rate change) builds a fresh `Engine` from `Project`, recompiling patches and re-preparing effects. The old engine is never recovered. Test it (M9).
-11. **Linux audio hosts**: ALSA by default, with PipeWire or JACK choices. Expose `--host`. Small buffers may xrun on a loaded desktop, so keep 256 as the default.
+11. **Linux audio hosts**: PipeWire owns the ALSA `default` device, so use the native PipeWire host or the `pipewire` ALSA device (section 2.6). Expose `--host`. Small buffers may xrun on a loaded desktop, so keep 256 as the default, and use rtkit priority where possible.
 12. **Scope creep.** Mod matrix, unison, automation, MIDI and GUI each add large surface. The milestone order keeps the first song-making slice (M7, then M11) well before them.
 13. **Drift between model and engine mirror.** Every `Edit` needs a correct inverse and a row in the Edit-to-Command table, so the property tests are mandatory.
 14. **Terminal output hygiene.** The panic hook, no stray prints, and logging to a file. Mouse capture (M15) disables text selection, so document the toggle.
@@ -553,12 +787,12 @@ Sizes: S is up to about 1 day, M is 2-4 days, L is about 1-2 weeks. All are esti
 
 ---
 
-## 12. Open questions for you
+## 12. Decisions (answered 2026-12-15)
 
-Only these block design. Everything else uses the defaults in this document (vim-like keymap, -3 dB pan law, stereo everywhere, sample-peak limiter, RON presets, single tempo, no overlapping clips, mouse after the first song, `DrumKit` at M13) and can be changed later.
+1. **Platform**: Linux only. Audio goes through PipeWire (section 2.6). No macOS or Windows code paths.
+2. **Terminal**: kitty, so live keyboard playing uses the kitty protocol. SSH is not a requirement, so the TUI targets ~60 fps.
+3. **Plugins**: never. Everything is built in. **Sidechain compression** is in scope (M12, section 5.8), and the `Effect` trait carries the sidechain input from M8.
+4. **Sampler**: wanted later (M19, section 3.9). The project format and `Instrument` model are prepared for it now.
+5. **Export formats**: WAV only in v1. Other formats are converted outside the app for now, and the `AudioSink` trait keeps adding them later local (section 7.3).
 
-1. **Platform**: Linux only, or also macOS and Windows? Windows affects key-release handling (no kitty on legacy console) and the audio backend choice.
-2. **Terminal and SSH**: do you use a kitty-protocol terminal (kitty, WezTerm, Ghostty, foot, recent Alacritty), and does remote use matter? This sets the frame-rate default and how much to rely on live key release.
-3. **Sidechain or plugin hosting (CLAP/VST3)**: needed soon or ever? Either one changes the frozen `Effect` trait and the routing, so it is cheaper to decide before M8.
-4. **Samples and audio clips** (importing WAVs, a sampler instrument): in scope soon, or after the synth-only workflow is solid? This affects the project format and the `Instrument` set.
-5. **Group/sub-buses**: cut from v1 here (tracks, returns and master only). Is that acceptable, or do you need them for submixes early?
+Everything else uses the defaults in this document (vim-like keymap, -3 dB pan law, stereo everywhere, sample-peak limiter, RON files, single tempo, no overlapping clips, mouse after the first song, `DrumKit` at M13) and can be changed later.

@@ -10,7 +10,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-Planning. Nothing is implemented yet. See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M18).
+Planning. Nothing is implemented yet. See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
 ## Planned layout
 
