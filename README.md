@@ -77,5 +77,5 @@ cargo build -p tui && scripts/smoke-tui.py   # starts the TUI in a pseudo-termin
 scripts/smoke-tui.py --with-audio            # same, but opening the real audio device (not in CI)
 cargo build -p audio-io --example keyboard && scripts/smoke-keyboard.py   # keyboard example: kitty and fallback modes, terminal restored
 osv-scanner scan --no-resolve -r ./   # known vulnerabilities in Cargo.lock (separate workflow; ignores with reasons in osv-scanner.toml)
-cargo llvm-cov --workspace --lcov --output-path lcov.info   # coverage, as the CI SonarQube job runs it (needs cargo-llvm-cov)
+cargo llvm-cov --workspace --lcov --output-path lcov.info   # coverage, as the CI SonarQube job runs it (needs cargo-llvm-cov and `rustup component add llvm-tools-preview`)
 ```
