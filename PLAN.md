@@ -12,8 +12,8 @@ Context7 was queried during the subsystem designs and was not re-queried for thi
 | `rtrb` 0.4.1 | Used since M1: `RingBuffer::new(cap) -> (Producer, Consumer)`, `push` returns `Err(Full(v))`, `pop` returns `Err(Empty)`. |
 | `ratatui` | Verified: `init()`/`restore()`, `run()` (0.30), `Canvas` with `Marker::Braille`/`HalfBlock`. |
 | `crossterm` | Verified: kitty keyboard flags (`PushKeyboardEnhancementFlags`), `KeyEventKind::{Press, Repeat, Release}`, `supports_keyboard_enhancement()`, mouse capture. |
-| `serde` | Verified: derive attributes `default`, `rename_all`, `alias`, and so on. |
-| `ron` | Verified (docs show 0.12): `from_str`, `ser::to_string_pretty`. |
+| `serde` 1.0.230 | Used in `project` since M4 (derive). Verified: derive attributes `default`, `rename_all`, `alias`, `transparent`, and so on. |
+| `ron` 0.12.3 | Used in `project` since M4: `from_str`, `ser::to_string_pretty` with `PrettyConfig::new().depth_limit(3)`. |
 | `hound` | API verified (`WavSpec`, `WavWriter`, `finalize`). Version not confirmed. |
 | `arc-swap` | Verified, but deliberately not used on the audio path. |
 | `midir`, `symphonia`, `egui`/`eframe`, `assert_no_alloc`, `arrayvec`, `proptest`, `criterion`, `rustfft`, `directories`, `tracing`, `toml`, `libm` | **Unverified.** Context7 had no match or was not queried. Check docs.rs and crates.io before depending on them. |
@@ -147,7 +147,7 @@ pub enum Command {                             // size_of <= 32 B (asserted in a
     SetScore(Arc<Score>), Transport(TransportCmd),
     NoteOn{track:u8,pitch:u8,vel:u8}, NoteOff{track:u8,pitch:u8}, Panic,
     SetParam{id: ParamId, value: f32},         // synth, strips, insert params, master
-    SetPatch(Box<PatchSwap>),                  // {track, CompiledPatch}
+    SetPatch(Box<PatchSwap>),                  // {track, SynthPatch}; Command is Clone, not Copy (since M4)
     SetInstrument(Box<InstrumentSwap>),        // {track, Box<dyn Instrument>}; used by DrumKit (M13)
     AddStrip(Box<StripSwap>), RemoveStrip(StripRef),
     InsertEffect(Box<InsertSwap>),             // {strip, slot, Box<dyn Effect>}
@@ -158,13 +158,15 @@ pub enum Command {                             // size_of <= 32 B (asserted in a
 }
 pub enum TransportCmd { Play, Stop, Pause, Seek(i64), SetLoop(Option<(i64,i64)>) }
 pub enum Event { RecordedNote{..}, ScoreAck(u64), TransportStopped, LoopWrapped, EventOverflow, XRun }  // Copy, no heap
-pub enum Garbage { Score(Arc<Score>), Patch(Box<CompiledPatch>), Strip(Box<Strip>),
+pub enum Garbage { Score(Arc<Score>), Patch(Retire<Box<PatchSwap>>) /*M4*/, Strip(Box<Strip>),
                    Effect(Box<dyn Effect>), Instrument(Box<dyn Instrument>), Routing(Box<RoutingTable>) }
 
 pub struct EngineHandle { cmd_tx, live_tx, evt_rx, garbage_rx, pub shared: Arc<EngineShared> }
 // Engine::process(&mut self, out: &mut [f32] /*interleaved stereo*/) is the same call used by cpal AND offline export.
 ```
 - **Garbage policy.** The audio thread never drops a heap value. Retiring a value means pushing it onto the garbage queue (1024 entries, drained every UI tick). Retiring `Arc<Score>` means the UI side frees any inner `Arc<TrackScore>` as last owner. If the queue is full, the value parks in a fixed `[Option<Garbage>; 16]` pending ring that is retried each block. If that is also full, the value is `mem::forget`-ed (leaked) and `leaked_garbage` is incremented. Every type that crosses the queue is wrapped in `Retire<T>`, whose `Drop` `debug_assert!`s it is not running on the audio thread (thread-local flag, see section 10). Hand-rolling this is preferred to adding a dependency.
+  - **As built (M4, `engine::garbage`).** The queue is an `rtrb` `RingBuffer<Garbage>` of `GARBAGE_QUEUE_CAPACITY` = 1024, the `Engine` owns the producer and `EngineHandle` the consumer. `GARBAGE_PENDING` = 16 parked values live in a fixed ring (`[Option<Garbage>; 16]`), retried oldest first at the start of every block before commands are drained; while any value is parked, new ones queue behind it so the order is kept. A value that fits nowhere is `mem::forget`-ed and counted (`EngineShared::leaked_garbage()`). `EngineHandle::collect_garbage() -> usize` pops and drops everything on the UI thread; the UI must call it regularly (`App::tick`, the keyboard example's loop). Only `Garbage::Patch` exists so far; later milestones add variants. Dropping the `Engine` itself (never on the audio thread) drops parked values normally.
+- **`SetPatch` ordering.** Live note events of a block are collected at frame 0 (2.2). When `SetPatch` for `INSTRUMENT_TRACK` is drained, the engine first hands every event collected so far to `Instrument::handle` in order and clears the list, then calls `Instrument::set_patch`, then retires the box. So "note-on, `SetPatch`, note-on" runs in that order, which is the same as the frame-0 semantics because nothing renders in between. `SetPatch` for another track is ignored (until M8) but its box is still retired. Applying a patch uses the live-change path: a changed voice count releases held notes, sounding notes keep playing with the new settings, smoothed values glide, so a level-only swap does not click.
 - **`ParamId(u32)` layout** (owned by `project::ids`): `kind:4 | slot:8 | insert:4 | param:16`.
   - `kind` is Synth, TrackStrip, ReturnStrip or Master.
   - `slot` is the track or strip slot. It is 0 for Master.
@@ -199,6 +201,8 @@ pub trait Instrument: Send {
     fn set_param(&mut self, id: ParamId, v: f32);
     fn render(&mut self, events: &[TimedEvent], out: &mut StereoBuf); // one 64-frame block, adds into a mixer-owned buffer
     fn all_notes_off(&mut self);
+    fn handle(&mut self, event: NoteEvent);               // M4: apply one event now, as a frame-0 event of the next render
+    fn set_patch(&mut self, patch: &SynthPatch) {}        // M4: live patch swap; default no-op (drum kits)
 }
 pub struct TimedEvent { pub frame: u16 /*0..64*/, pub event: NoteEvent }
 pub enum NoteEvent { On { pitch: u8, vel: u8 }, Off { pitch: u8 }, AllOff, Param { id: ParamId, value: f32 } }
@@ -257,15 +261,17 @@ pub struct PatchSpec { pub id: PatchId /*project-local; 0 in preset files, reass
     pub oscs: Vec<OscSpec> /*1..=3, padded to 3 by compile_patch*/, pub noise: NoiseSpec, pub filter: FilterSpec,
     pub amp_env: AdsrSpec, pub filter_env: AdsrSpec, pub lfo: LfoSpec, pub routing: FixedRouting,
     pub pan: f32, pub vel_sens: f32, pub trim_db: f32 }
-// engine crate: pub fn compile_patch(&PatchSpec, sr: f32) -> CompiledPatch  (clamps all values, precomputes coefficients)
-// M2 has the runtime half already: engine::synth::SynthPatch (sanitized() clamps everything). M4 renames or wraps it as CompiledPatch.
+// engine crate: pub fn compile_patch(&PatchSpec) -> SynthPatch   (engine::synth; maps the enums, pads to 3 oscillators, glide ms -> s, then sanitized())
+// There is no sample-rate argument: SynthPatch is rate-independent (the instrument derives coefficients from the device rate),
+// so engine::synth::SynthPatch is the CompiledPatch of 2.5. The name SynthPatch is kept.
 pub enum Wave { Sine, Triangle, Saw, Square }        pub enum NoiseKind { White, Pink /*M17*/ }
 pub enum FilterMode { LowPass, HighPass, BandPass, Notch }
 ```
 - Lists use `Vec`, never fixed arrays: RON writes a fixed-size array as a tuple `( )`, which is awkward to hand-edit, and a `Vec` lets a file give fewer than 3 oscillators. There is no per-patch format version, because the file-level `version` covers it.
 - Do not use `deny_unknown_fields`, so presets from newer versions still load partially. Units are in field names (seconds, Hz, dB, cents).
 - Live knob tweaks go through `SetParam` with no recompile. Synth parameter indexes live in `project::ids::synth` (from M2: voices, legato, glide, velocity sensitivity, pan, trim, noise, amp envelope, and per-oscillator wave, level, semis, cents and pulse width; from M3: the filter, filter envelope, LFO and fixed routings, where a filter mode or LFO shape is its index). Discrete values are whole numbers (a waveform is its index in `Sine, Triangle, Saw, Square`). Indexes are only ever appended. Structural changes recompile and send `SetPatch(Box<PatchSwap>)`, and the old box returns through the garbage queue.
-- Factory presets (`presets/*.ron`, via `include_str!`): Sub Pluck Bass, Saw Lead, Warm Pad. Kick, Snare and Closed/Open Hat arrive with M13.
+- **Preset file** (M4): `(format: "synth-patch", version: 1, patch: (...))`, written by `project::patch::preset_to_ron` (id forced to 0, `depth_limit(3)` so each oscillator is one line, ends with a newline) and read by `preset_from_ron`. Load rules: `format` must equal `"synth-patch"` (a missing one is rejected, so a project file is never taken for a preset); a missing `version` (0) counts as 1; a version above `PATCH_VERSION` is `TooNew`; unknown fields and RON comments are accepted; nothing is clamped on load (`compile_patch` clamps) and nothing panics on bad input.
+- Factory presets (`presets/*.ron`, via `include_str!`): Sub Pluck Bass, Saw Lead, Warm Pad. The files are canonical, byte-identical to `preset_to_ron` of the loaded patch (a test pins it). Kick, Snare and Closed/Open Hat arrive with M13.
 
 ### 3.8 Parameter smoothing
 A one-pole `Smoothed` (5-20 ms) for synth parameters. The mixer uses per-block linear ramps (section 5.2). Smooth in the perceptual domain (octaves for cutoff, linear amplitude for gain). Discrete parameters (waveform, mode) switch immediately.
@@ -531,7 +537,7 @@ Recommendation: TUI first. It validates the engine quickly, and the shared `app-
 - **Versioning**: first deserialize a small `Header { format, version }` struct. serde ignores unknown fields by default, so the rest of the file is skipped. Then run `migrate_vN_to_vN+1` over old typed structs kept in `project::legacy::vN` (never delete them). An M5 test pins this behaviour against the real `ron` crate.
 - **Atomic write**: write `*.tmp`, `fsync`, then `rename`. Autosave every 60 s while dirty to `<name>.song.ron.autosave`, with recovery on start (M15). Save runs on the worker for large projects.
 - **Not saved**: transport position, undo history, note and clip ids. UI view state (screen, zoom, scroll) is an optional `ui` block.
-- **Presets**: `PatchSpec` and `InsertModel`/`StripModel` as RON, the same syntax as inside a project. Factory presets are embedded. User presets live in `~/.config/synth/presets/` (via the `directories` crate, unverified).
+- **Presets**: `PatchSpec` and `InsertModel`/`StripModel` as RON, the same syntax as inside a project. A single patch is a preset file `(format: "synth-patch", version: 1, patch: (...))` (3.7); `format` is probed so a project file is never taken for a preset. Factory presets are embedded (`presets/*.ron`, M4). User presets live in `~/.config/synth/presets/` (via the `directories` crate, unverified).
 - **Keymap and app config** (device, host, buffer size, theme, fps): TOML in `~/.config/synth/`.
 
 ### 7.2 Project file format (`*.song.ron`)
@@ -588,7 +594,7 @@ RON (Rusty Object Notation) is a text format that looks like Rust struct literal
                 filter: (mode: LowPass, cutoff_hz: 1800.0, resonance: 0.35, keytrack: 0.5, drive: 0.0),
                 amp_env: (attack_s: 0.005, decay_s: 0.2, sustain: 0.7, release_s: 0.25),
                 filter_env: (attack_s: 0.0, decay_s: 0.35, sustain: 0.2, release_s: 0.3),
-                lfo: (wave: Sine, rate_hz: 5.0, retrigger: false, fade_in_s: 0.3),
+                lfo: (wave: Sine, rate_hz: 5.0, retrigger: false, fade_s: 0.3),
                 routing: (filter_env_oct: 2.5, lfo_to_pitch_semis: 0.1, lfo_to_cutoff_oct: 0.0,
                           lfo_to_amp: 0.0, lfo_to_pw: 0.0, vel_to_cutoff_oct: 1.0),
                 pan: 0.0,
@@ -703,8 +709,8 @@ Field names in this example are the ones the model types should use. Section 3.7
 | `cpal` | audio device I/O (`audio-io` only), with the `pipewire` feature. `jack` and `realtime-dbus` features exist in 0.18.2 and are not enabled yet (2.6) | verified, in use |
 | `symphonia` | FLAC/OGG/MP3 sample import on the worker (after M19) | unverified |
 | `rtrb` | wait-free SPSC queues (commands, live notes, events, garbage) | verified, in use |
-| `serde` (derive) | model serialization | verified |
-| `ron` | project/preset files | verified |
+| `serde` (derive) 1.0.230 | model serialization | used (M4) |
+| `ron` 0.12.3 | project/preset files | used (M4) |
 | `hound` | WAV export | API verified |
 | `ratatui`, `crossterm` | TUI, input, kitty keyboard flags, mouse | verified |
 | `toml` | keymap and config files | unverified |
@@ -733,7 +739,7 @@ Sizes: S is up to about 1 day, M is 2-4 days, L is about 1-2 weeks. All are esti
 | **M2** | Voice and oscillators: `Osc` (sine, saw/square PolyBLEP, tri, white noise), ADSR (per-stage targets), poly `SynthInstrument` with stealing, mono/legato/glide. `audio-io/examples/keyboard.rs`: a minimal crossterm raw-mode example with the gate fallback (and kitty release when available). | M | You can play poly chords from the keyboard with no clicks. Zero-crossing frequency tests pass. Stealing and legato tests pass. |
 | **M3** | Filter and fixed modulation: TPT SVF with modes, keytrack, filter env, velocity routing, 1 LFO with fixed destinations | M | The SVF magnitude test passes (about -3 dB at cutoff). A resonant sweep sounds stable and has no NaN. |
 | **M4** | Patch model: `PatchSpec` in `project`, `engine::compile_patch`, RON load/save, factory bass/lead/pad, `SetPatch` with the garbage queue and its full-queue policy | M | Presets load, and swapping a patch live causes no allocation or free on the audio thread (verified by the allocator guard). A forced full garbage queue leaks and counts instead of dropping. |
-| **M5** | Project model and timing, no audio: `project` crate types, `frame_of`, `Edit` plus `History`, RON save/load with header probe, `compile` to `Score` | M | Undo round-trip and RON round-trip property tests pass. The header-probe test passes. The 7.2 example parses, and a golden test pins the `depth_limit(5)` output. Swing, clip looping and truncation golden tests pass. |
+| **M5** | Project model and timing, no audio: `project` crate types, `frame_of`, `Edit` plus `History`, RON save/load with header probe, `compile` to `Score` | M | Undo round-trip and RON round-trip property tests pass. The header-probe test passes. The 7.2 example parses (the test also asserts `lfo.fade_s == 0.3`, because unknown fields are ignored silently), and a golden test pins the `depth_limit(5)` output. Swing, clip looping and truncation golden tests pass. |
 | **M6** | Sequencer core: transport, frame-based scheduling, active notes, `SetScore` and retire queue, loop wrap. WAV render (hound, fixed seed) with a `render` example. A hard-coded song plays and renders. | M | **Event frame positions are identical across block sizes 1/17/64/512/1021.** No stuck notes after a score swap, seek or wrap. The song renders to a WAV. |
 | **M7** | **Thin vertical slice**: `tui` + `app-core` skeleton (`Action`, `Keymap`, `Outbox`), transport bar, one-pattern step grid, track patch picker (factory presets), play/stop/loop | M | You can toggle steps in the terminal and hear the loop, with CPU and xrun display live. The sequencer is exercised by ear. |
 | **M8** | **Mixer core**: strips (trim, fader, pan law, mute/solo), returns with sends, master chain, `MeterBank` (`fetch_max` peaks), `Effect` trait (with `ProcessCtx` and sidechain slot) and EQ/Filter insert, `RoutingTable` with processing order, the mixer rows of the Edit-to-Command table | L | The solo/mute truth table passes (incl. solo-safe returns). The flat-EQ null test passes. A single-callback peak is observed by a UI-rate reader. |

@@ -1,5 +1,6 @@
 //! The polyphonic subtractive synth instrument (PLAN.md 3).
 
+mod compile;
 mod note_stack;
 mod patch;
 mod voice;
@@ -9,6 +10,7 @@ use dsp::{BLOCK, StereoBuf};
 use project::ids::{NO_INSERT, ParamId, ParamKind};
 
 use crate::instrument::{Instrument, NoteEvent, TimedEvent};
+pub use compile::compile_patch;
 use note_stack::NoteStack;
 pub use patch::{
     FilterSettings, FixedRouting, LfoSettings, MAX_VOICES, OSCS, OscSettings, SynthPatch,
@@ -154,19 +156,6 @@ impl SynthInstrument {
         self.next_age
     }
 
-    fn handle(&mut self, event: NoteEvent) {
-        match event {
-            // Out-of-range pitches are clamped the same way for on and off, so
-            // the note-off finds the voice the note-on started.
-            NoteEvent::On { pitch, vel: 0 } | NoteEvent::Off { pitch } => {
-                self.note_off(pitch.min(127));
-            }
-            NoteEvent::On { pitch, vel } => self.note_on(pitch.min(127), vel),
-            NoteEvent::AllOff => self.all_notes_off(),
-            NoteEvent::Param { id, value } => self.set_param(id, value),
-        }
-    }
-
     fn note_on(&mut self, pitch: u8, vel: u8) {
         let gain = self.vel_gain(vel);
         let vel_norm = Self::vel_norm(vel);
@@ -297,6 +286,19 @@ impl SynthInstrument {
 }
 
 impl Instrument for SynthInstrument {
+    fn handle(&mut self, event: NoteEvent) {
+        match event {
+            // Out-of-range pitches are clamped the same way for on and off, so
+            // the note-off finds the voice the note-on started.
+            NoteEvent::On { pitch, vel: 0 } | NoteEvent::Off { pitch } => {
+                self.note_off(pitch.min(127));
+            }
+            NoteEvent::On { pitch, vel } => self.note_on(pitch.min(127), vel),
+            NoteEvent::AllOff => self.all_notes_off(),
+            NoteEvent::Param { id, value } => self.set_param(id, value),
+        }
+    }
+
     fn set_param(&mut self, id: ParamId, value: f32) {
         if id.kind() != Some(ParamKind::Synth) || id.insert() != NO_INSERT {
             return;
@@ -305,6 +307,10 @@ impl Instrument for SynthInstrument {
         if next.set(id.param(), value) {
             self.apply_patch(next.sanitized());
         }
+    }
+
+    fn set_patch(&mut self, patch: &SynthPatch) {
+        self.apply_patch(patch.sanitized());
     }
 
     fn render(&mut self, events: &[TimedEvent], out: &mut StereoBuf) {

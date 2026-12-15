@@ -299,3 +299,11 @@ mod tests {
         assert_eq!(ParamId(0xF000_0000).kind(), None);
     }
 }
+
+/// Identifies a patch within a project. Project-local: it is 0 in preset
+/// files and reassigned on import.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(transparent)]
+pub struct PatchId(pub u32);

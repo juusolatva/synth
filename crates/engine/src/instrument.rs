@@ -3,6 +3,8 @@
 use dsp::StereoBuf;
 use project::ids::ParamId;
 
+use crate::synth::SynthPatch;
+
 /// Something that turns timed note events into audio. Boxed once at setup and
 /// driven from the audio thread, so every method must be real-time safe.
 pub trait Instrument: Send + std::fmt::Debug {
@@ -11,6 +13,15 @@ pub trait Instrument: Send + std::fmt::Debug {
     /// Renders one block, *adding* into `out`. `events` are sorted by frame,
     /// and each takes effect exactly at its frame.
     fn render(&mut self, events: &[TimedEvent], out: &mut StereoBuf);
+    /// Applies one event immediately, exactly as if it were a frame-0 event of
+    /// the next [`render`](Self::render). The engine uses it to flush the
+    /// events collected so far before a patch swap, which keeps "note-on, new
+    /// patch, note-on" in order.
+    fn handle(&mut self, event: NoteEvent);
+    /// Replaces the whole patch live (already compiled). Sounding notes keep
+    /// playing with the new settings. Default: ignored, for instruments that
+    /// have no patch (drum kits).
+    fn set_patch(&mut self, _patch: &SynthPatch) {}
     /// Releases every note quickly (no click) and forgets held keys.
     fn all_notes_off(&mut self);
 }

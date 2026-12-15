@@ -42,6 +42,7 @@ pub struct EngineShared {
     non_finite_samples: AtomicU32,
     limiter_overshoots: AtomicU32,
     dropped_commands: AtomicU32,
+    leaked_garbage: AtomicU32,
 }
 
 impl EngineShared {
@@ -81,6 +82,12 @@ impl EngineShared {
         if n > 0 {
             self.limiter_overshoots.fetch_add(n, Relaxed);
         }
+    }
+
+    /// A retired value that was leaked because both the garbage queue and the
+    /// pending ring were full.
+    pub(crate) fn note_leaked_garbage(&self) {
+        self.leaked_garbage.fetch_add(1, Relaxed);
     }
 
     // ----- UI side -----
@@ -126,6 +133,13 @@ impl EngineShared {
     #[must_use]
     pub fn dropped_commands(&self) -> u32 {
         self.dropped_commands.load(Relaxed)
+    }
+
+    /// Values the audio thread had to leak because the UI did not call
+    /// `collect_garbage` often enough. Should stay 0.
+    #[must_use]
+    pub fn leaked_garbage(&self) -> u32 {
+        self.leaked_garbage.load(Relaxed)
     }
 
     pub(crate) fn note_dropped_command(&self) {

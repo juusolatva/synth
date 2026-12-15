@@ -1,0 +1,380 @@
+//! `PatchSpec` (the serde model in `project`) to `SynthPatch` (PLAN.md 3.7).
+
+use dsp::adsr::AdsrParams;
+use dsp::lfo::LfoWave;
+use dsp::osc::Waveform;
+use dsp::svf::FilterMode;
+use project::patch as spec;
+
+use super::patch::{FilterSettings, FixedRouting, LfoSettings, OSCS, OscSettings, SynthPatch};
+
+fn wave(w: spec::Wave) -> Waveform {
+    match w {
+        spec::Wave::Sine => Waveform::Sine,
+        spec::Wave::Triangle => Waveform::Triangle,
+        spec::Wave::Saw => Waveform::Saw,
+        spec::Wave::Square => Waveform::Square,
+    }
+}
+
+fn filter_mode(m: spec::FilterMode) -> FilterMode {
+    match m {
+        spec::FilterMode::LowPass => FilterMode::LowPass,
+        spec::FilterMode::HighPass => FilterMode::HighPass,
+        spec::FilterMode::BandPass => FilterMode::BandPass,
+        spec::FilterMode::Notch => FilterMode::Notch,
+    }
+}
+
+fn lfo_wave(w: spec::LfoWave) -> LfoWave {
+    match w {
+        spec::LfoWave::Sine => LfoWave::Sine,
+        spec::LfoWave::Triangle => LfoWave::Triangle,
+        spec::LfoWave::Saw => LfoWave::Saw,
+        spec::LfoWave::Square => LfoWave::Square,
+        spec::LfoWave::SampleAndHold => LfoWave::SampleAndHold,
+    }
+}
+
+fn osc(o: &spec::OscSpec) -> OscSettings {
+    OscSettings {
+        wave: wave(o.wave),
+        level: o.level,
+        semis: o.semis,
+        cents: o.cents,
+        pulse_width: o.pulse_width,
+    }
+}
+
+fn adsr(a: &spec::AdsrSpec) -> AdsrParams {
+    AdsrParams {
+        attack_s: a.attack_s,
+        decay_s: a.decay_s,
+        sustain: a.sustain,
+        release_s: a.release_s,
+    }
+}
+
+/// Turns a patch from the project model into the synth's runtime patch. Only
+/// the first [`OSCS`] oscillators are used and missing ones are silent (level
+/// 0). Every value is clamped and NaN takes its default, so the result is
+/// always safe to hand to the engine. The result does not depend on the sample
+/// rate: the instrument derives its coefficients from the device rate.
+///
+/// `SynthPatch` plays the role of the `CompiledPatch` in PLAN.md 2.5.
+#[must_use]
+pub fn compile_patch(spec: &spec::PatchSpec) -> SynthPatch {
+    let mut oscs = [OscSettings::default(); OSCS];
+    for (slot, o) in oscs.iter_mut().zip(&spec.oscs) {
+        *slot = osc(o);
+    }
+    let f = &spec.filter;
+    let l = &spec.lfo;
+    let r = &spec.routing;
+    SynthPatch {
+        voices: spec.voices,
+        legato: spec.legato,
+        glide_s: spec.glide_ms / 1000.0,
+        oscs,
+        noise_level: spec.noise.level,
+        filter: FilterSettings {
+            mode: filter_mode(f.mode),
+            cutoff_hz: f.cutoff_hz,
+            resonance: f.resonance,
+            keytrack: f.keytrack,
+            drive: f.drive,
+        },
+        amp_env: adsr(&spec.amp_env),
+        filter_env: adsr(&spec.filter_env),
+        lfo: LfoSettings {
+            wave: lfo_wave(l.wave),
+            rate_hz: l.rate_hz,
+            retrigger: l.retrigger,
+            fade_s: l.fade_s,
+        },
+        routing: FixedRouting {
+            filter_env_oct: r.filter_env_oct,
+            lfo_to_pitch_semis: r.lfo_to_pitch_semis,
+            lfo_to_cutoff_oct: r.lfo_to_cutoff_oct,
+            lfo_to_amp: r.lfo_to_amp,
+            lfo_to_pw: r.lfo_to_pw,
+            vel_to_cutoff_oct: r.vel_to_cutoff_oct,
+        },
+        vel_sens: spec.vel_sens,
+        pan: spec.pan,
+        trim_db: spec.trim_db,
+    }
+    .sanitized()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Command, Engine, EngineConfig, PatchSwap};
+    use project::patch::{PatchSpec, presets};
+
+    #[test]
+    fn default_spec_is_the_default_patch() {
+        assert_eq!(compile_patch(&PatchSpec::default()), SynthPatch::default());
+    }
+
+    #[test]
+    fn every_enum_value_maps() {
+        use spec::{FilterMode as F, LfoWave as L, Wave as W};
+        let waves = [
+            (W::Sine, Waveform::Sine),
+            (W::Triangle, Waveform::Triangle),
+            (W::Saw, Waveform::Saw),
+            (W::Square, Waveform::Square),
+        ];
+        for (w, expect) in waves {
+            let mut p = PatchSpec::default();
+            p.oscs[0].wave = w;
+            assert_eq!(compile_patch(&p).oscs[0].wave, expect);
+        }
+        let modes = [
+            (F::LowPass, FilterMode::LowPass),
+            (F::HighPass, FilterMode::HighPass),
+            (F::BandPass, FilterMode::BandPass),
+            (F::Notch, FilterMode::Notch),
+        ];
+        for (m, expect) in modes {
+            let mut p = PatchSpec::default();
+            p.filter.mode = m;
+            assert_eq!(compile_patch(&p).filter.mode, expect);
+        }
+        let lfos = [
+            (L::Sine, LfoWave::Sine),
+            (L::Triangle, LfoWave::Triangle),
+            (L::Saw, LfoWave::Saw),
+            (L::Square, LfoWave::Square),
+            (L::SampleAndHold, LfoWave::SampleAndHold),
+        ];
+        for (w, expect) in lfos {
+            let mut p = PatchSpec::default();
+            p.lfo.wave = w;
+            assert_eq!(compile_patch(&p).lfo.wave, expect);
+        }
+    }
+
+    #[test]
+    fn oscillators_are_padded_with_silence_and_truncated() {
+        for n in [0usize, 1, 5] {
+            let p = PatchSpec {
+                oscs: (0..n)
+                    .map(|k| spec::OscSpec {
+                        level: 0.1 * (k + 1) as f32,
+                        semis: k as f32,
+                        ..spec::OscSpec::default()
+                    })
+                    .collect(),
+                ..PatchSpec::default()
+            };
+            let c = compile_patch(&p);
+            for (k, o) in c.oscs.iter().enumerate() {
+                if k < n {
+                    assert_eq!(o.semis, k as f32, "{n} oscs, slot {k}");
+                    assert!((o.level - 0.1 * (k + 1) as f32).abs() < 1e-6);
+                } else {
+                    assert_eq!(*o, OscSettings::default(), "{n} oscs, slot {k}");
+                    assert_eq!(o.level, 0.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn values_are_clamped_and_nan_takes_the_default() {
+        let mut p = PatchSpec {
+            voices: 0,
+            trim_db: 100.0,
+            glide_ms: 1.0e9,
+            ..PatchSpec::default()
+        };
+        p.filter.cutoff_hz = 1.0e9;
+        p.filter.resonance = f32::NAN;
+        p.oscs[0].level = 7.0;
+        p.oscs[1].cents = f32::NEG_INFINITY;
+        p.amp_env.attack_s = -1.0;
+        p.routing.filter_env_oct = f32::NAN;
+        let c = compile_patch(&p);
+        assert_eq!(c, c.sanitized());
+        assert_eq!(c.voices, 1);
+        assert_eq!(c.filter.cutoff_hz, super::super::patch::MAX_CUTOFF_HZ);
+        assert_eq!(c.filter.resonance, SynthPatch::default().filter.resonance);
+        assert_eq!(c.oscs[0].level, 1.0);
+        assert_eq!(c.oscs[1].cents, -super::super::patch::MAX_CENTS);
+        assert_eq!(c.trim_db, super::super::patch::MAX_TRIM_DB);
+        assert_eq!(
+            c.routing.filter_env_oct,
+            SynthPatch::default().routing.filter_env_oct
+        );
+        assert_eq!(c.glide_s, super::super::patch::MAX_GLIDE_S);
+    }
+
+    #[test]
+    fn every_field_maps_to_its_counterpart() {
+        let o = |wave, k: f32| spec::OscSpec {
+            wave,
+            level: 0.1 + k,
+            semis: 7.0 + k,
+            cents: -3.3 - k,
+            pulse_width: 0.15 + k / 10.0,
+        };
+        let p = PatchSpec {
+            voices: 5,
+            legato: true,
+            glide_ms: 123.0,
+            oscs: vec![
+                o(spec::Wave::Sine, 0.0),
+                o(spec::Wave::Triangle, 0.1),
+                o(spec::Wave::Square, 0.2),
+            ],
+            noise: spec::NoiseSpec {
+                level: 0.13,
+                ..spec::NoiseSpec::default()
+            },
+            filter: spec::FilterSpec {
+                mode: spec::FilterMode::Notch,
+                cutoff_hz: 1234.5,
+                resonance: 0.71,
+                keytrack: 0.91,
+                drive: 0.33,
+            },
+            amp_env: spec::AdsrSpec {
+                attack_s: 0.11,
+                decay_s: 0.72,
+                sustain: 0.23,
+                release_s: 1.3,
+            },
+            filter_env: spec::AdsrSpec {
+                attack_s: 0.31,
+                decay_s: 0.92,
+                sustain: 0.14,
+                release_s: 2.1,
+            },
+            lfo: spec::LfoSpec {
+                wave: spec::LfoWave::Saw,
+                rate_hz: 7.7,
+                retrigger: true,
+                fade_s: 0.6,
+            },
+            routing: spec::FixedRouting {
+                filter_env_oct: -1.1,
+                lfo_to_pitch_semis: 0.3,
+                lfo_to_cutoff_oct: 0.7,
+                lfo_to_amp: 0.2,
+                lfo_to_pw: 0.1,
+                vel_to_cutoff_oct: -0.4,
+            },
+            pan: -0.3,
+            vel_sens: 0.15,
+            trim_db: -7.7,
+            ..PatchSpec::default()
+        };
+        let osc = |wave, k: f32| OscSettings {
+            wave,
+            level: 0.1 + k,
+            semis: 7.0 + k,
+            cents: -3.3 - k,
+            pulse_width: 0.15 + k / 10.0,
+        };
+        let adsr = |attack_s, decay_s, sustain, release_s| AdsrParams {
+            attack_s,
+            decay_s,
+            sustain,
+            release_s,
+        };
+        let expect = SynthPatch {
+            voices: 5,
+            legato: true,
+            glide_s: 0.123,
+            oscs: [
+                osc(Waveform::Sine, 0.0),
+                osc(Waveform::Triangle, 0.1),
+                osc(Waveform::Square, 0.2),
+            ],
+            noise_level: 0.13,
+            filter: FilterSettings {
+                mode: FilterMode::Notch,
+                cutoff_hz: 1234.5,
+                resonance: 0.71,
+                keytrack: 0.91,
+                drive: 0.33,
+            },
+            amp_env: adsr(0.11, 0.72, 0.23, 1.3),
+            filter_env: adsr(0.31, 0.92, 0.14, 2.1),
+            lfo: LfoSettings {
+                wave: LfoWave::Saw,
+                rate_hz: 7.7,
+                retrigger: true,
+                fade_s: 0.6,
+            },
+            routing: FixedRouting {
+                filter_env_oct: -1.1,
+                lfo_to_pitch_semis: 0.3,
+                lfo_to_cutoff_oct: 0.7,
+                lfo_to_amp: 0.2,
+                lfo_to_pw: 0.1,
+                vel_to_cutoff_oct: -0.4,
+            },
+            vel_sens: 0.15,
+            pan: -0.3,
+            trim_db: -7.7,
+        };
+        let got = compile_patch(&p);
+        // glide_ms / 1000 is not exact in f32.
+        assert!((got.glide_s - expect.glide_s).abs() < 1e-6);
+        assert_eq!(
+            SynthPatch {
+                glide_s: expect.glide_s,
+                ..got
+            },
+            expect
+        );
+    }
+
+    #[test]
+    fn glide_converts_milliseconds_to_seconds() {
+        let p = PatchSpec {
+            glide_ms: 40.0,
+            ..PatchSpec::default()
+        };
+        assert!((compile_patch(&p).glide_s - 0.04).abs() < 1e-7);
+    }
+
+    #[test]
+    fn factory_presets_compile_to_sane_audible_patches() {
+        for spec in presets::factory() {
+            let name = spec.name.clone();
+            let patch = compile_patch(&spec);
+            assert_eq!(patch, patch.sanitized(), "{name} is already sanitized");
+            let (mut e, mut h) = Engine::with_patch(
+                EngineConfig {
+                    sample_rate: 48_000,
+                },
+                SynthPatch::default(),
+            );
+            h.send(Command::SetPatch(Box::new(PatchSwap { track: 0, patch })))
+                .unwrap();
+            // A 4-note chord (C minor 7, two octaves up for the bass).
+            for pitch in [48u8, 51, 55, 58] {
+                h.send(Command::NoteOn {
+                    track: 0,
+                    pitch,
+                    vel: 127,
+                })
+                .unwrap();
+            }
+            let mut out = vec![0.0f32; 2 * 48_000 * 3];
+            e.process(&mut out);
+            let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!(out.iter().all(|x| x.is_finite()), "{name}: finite");
+            assert!(peak > 0.01, "{name}: audible, peak {peak}");
+            // Well under the limiter ceiling (-1 dB), so the limiter is not what
+            // keeps it below 0 dBFS.
+            assert!(peak < 0.5, "{name}: below -6 dBFS, peak {peak}");
+            assert_eq!(h.shared.non_finite_samples(), 0);
+        }
+    }
+}

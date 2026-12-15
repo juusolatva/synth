@@ -207,6 +207,7 @@ impl App {
     /// engine's published state and applies meter ballistics.
     pub fn tick(&mut self, dt_s: f32) {
         if let AudioState::Running(a) = &mut self.audio {
+            a.handle.collect_garbage(); // frees what the audio thread retired
             let shared = &a.handle.shared;
             let new_peak = dsp::db::gain_to_db(shared.take_master_peak()).max(METER_FLOOR_DB);
             let fallen = (a.peak_db - METER_FALL_DB_PER_S * dt_s.max(0.0)).max(METER_FLOOR_DB);
@@ -294,6 +295,33 @@ mod tests {
 
     fn render(engine: &mut Engine, frames: usize) -> Vec<f32> {
         engine::offline::render(engine, frames, 256)
+    }
+
+    #[test]
+    fn tick_frees_what_the_audio_thread_retires() {
+        let (mut app, mut engine) = running();
+        // 1200 swaps are more than the garbage queue and pending ring hold
+        // (1024 + 16), so any that tick fails to collect would be leaked.
+        for _ in 0..12 {
+            let AudioState::Running(a) = &mut app.audio else {
+                panic!("audio is running");
+            };
+            for _ in 0..100 {
+                let swap = engine::PatchSwap {
+                    track: 0,
+                    patch: engine::synth::SynthPatch::default(),
+                };
+                a.handle
+                    .send(Command::SetPatch(Box::new(swap)))
+                    .expect("command queue has room");
+            }
+            render(&mut engine, 64);
+            app.tick(0.016);
+        }
+        let AudioState::Running(a) = &app.audio else {
+            panic!("audio is running");
+        };
+        assert_eq!(a.handle.shared.leaked_garbage(), 0);
     }
 
     #[test]

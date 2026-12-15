@@ -4,4 +4,5 @@
 //! No audio and no threads live here. See PLAN.md section 4.
 
 pub mod ids;
+pub mod patch;
 pub mod timing;

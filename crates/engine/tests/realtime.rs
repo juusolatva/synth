@@ -7,8 +7,13 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use engine::rt::AudioScope;
-use engine::{Command, Engine, EngineConfig, EngineHandle, offline};
+use engine::synth::compile_patch;
+use engine::{
+    Command, Engine, EngineConfig, EngineHandle, GARBAGE_PENDING, GARBAGE_QUEUE_CAPACITY,
+    PatchSwap, offline,
+};
 use project::ids::{ParamId, strip, synth};
+use project::patch::presets;
 
 thread_local! {
     static VIOLATIONS: Cell<usize> = const { Cell::new(0) };
@@ -264,4 +269,75 @@ fn offline_render_allocates_only_outside_the_audio_scope() {
     let out = offline::render(&mut engine, 48_000, 333);
     assert_eq!(violations() - before, 0);
     assert_eq!(out.len(), 96_000);
+}
+
+fn factory_swap(index: usize) -> Command {
+    let specs = presets::factory();
+    Command::SetPatch(Box::new(PatchSwap {
+        track: 0,
+        patch: compile_patch(&specs[index % specs.len()]),
+    }))
+}
+
+#[test]
+fn live_patch_swaps_never_allocate_or_free() {
+    let (mut engine, mut handle) = Engine::new(EngineConfig {
+        sample_rate: 44_100,
+    });
+    // Compile everything off the guard, outside the audio scope.
+    let swaps: Vec<Command> = (0..3).map(factory_swap).collect();
+    let mut buf = vec![0.0f32; 2 * 1021];
+    let before = violations();
+    let mut freed = 0;
+    for i in 0..300 {
+        if i % 10 == 0 {
+            for k in 0..4 {
+                handle
+                    .send(Command::NoteOn {
+                        track: 0,
+                        pitch: 48 + 4 * k,
+                        vel: 100,
+                    })
+                    .unwrap();
+            }
+        }
+        if i % 3 == 1 {
+            handle.send(swaps[(i / 3) % 3].clone()).unwrap(); // mid-note
+        }
+        if i % 10 == 7 {
+            handle.send(Command::Panic).unwrap();
+        }
+        engine.process(&mut buf[..2 * [64, 17, 1021, 333][i % 4]]);
+        freed += handle.collect_garbage();
+    }
+    assert_eq!(violations() - before, 0, "a patch swap allocated or freed");
+    assert_eq!(freed, 100, "every replaced patch came back");
+    assert_eq!(handle.shared.leaked_garbage(), 0);
+}
+
+#[test]
+fn a_full_garbage_queue_parks_then_leaks_and_never_frees_on_the_audio_thread() {
+    let (mut engine, mut handle) = Engine::new(EngineConfig {
+        sample_rate: 48_000,
+    });
+    let swap = factory_swap(2);
+    let capacity = GARBAGE_QUEUE_CAPACITY + GARBAGE_PENDING;
+    let sent = capacity + 60;
+    for _ in 0..sent {
+        handle.send(swap.clone()).unwrap();
+    }
+    let mut buf = vec![0.0f32; 2 * 64];
+    let before = violations();
+    for _ in 0..sent.div_ceil(engine::MAX_COMMANDS_PER_BLOCK) {
+        engine.process(&mut buf); // never collected: the queue fills
+    }
+    assert_eq!(handle.queued(), 0, "every swap was applied");
+    assert_eq!(violations() - before, 0, "allocated or freed in process");
+    assert_eq!(handle.shared.leaked_garbage() as usize, sent - capacity);
+    assert_eq!(handle.collect_garbage(), GARBAGE_QUEUE_CAPACITY);
+    engine.process(&mut buf); // retries the parked values
+    assert_eq!(violations() - before, 0);
+    assert_eq!(handle.collect_garbage(), GARBAGE_PENDING);
+    assert_eq!(handle.shared.leaked_garbage() as usize, sent - capacity);
+    assert_eq!(handle.collect_garbage(), 0);
 }

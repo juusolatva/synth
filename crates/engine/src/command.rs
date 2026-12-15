@@ -1,9 +1,20 @@
 use project::ids::ParamId;
 
-/// UI-to-engine messages (PLAN.md 2.5). So far: live notes, panic, and
-/// parameters (synth and master fader); later milestones add score, patch,
-/// strip and transport commands. Anything larger than a few words is boxed so this stays <= 32 bytes.
-#[derive(Debug, Clone, Copy, PartialEq)]
+use crate::synth::SynthPatch;
+
+/// A whole compiled patch for one track, boxed so [`Command`] stays small.
+/// The engine returns the box through the garbage queue after applying it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PatchSwap {
+    pub track: u8,
+    pub patch: SynthPatch,
+}
+
+/// UI-to-engine messages (PLAN.md 2.5). So far: live notes, panic,
+/// parameters (synth and master fader) and patch swaps; later milestones add
+/// score, strip and transport commands. Anything larger than a few words is
+/// boxed so this stays <= 32 bytes.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     NoteOn {
         track: u8,
@@ -20,6 +31,10 @@ pub enum Command {
         id: ParamId,
         value: f32,
     },
+    /// Replaces a track's whole patch (structural change or preset load). In
+    /// order with the notes around it. Only `INSTRUMENT_TRACK` has an
+    /// instrument until M8; the box is retired either way.
+    SetPatch(Box<PatchSwap>),
 }
 
 #[cfg(test)]

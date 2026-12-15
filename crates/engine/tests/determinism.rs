@@ -5,8 +5,10 @@
 //! callback at that boundary, pushes the command, then continues. This mirrors
 //! a live command arriving between two blocks.
 
-use engine::{BLOCK_FRAMES, Command, Engine, EngineConfig, EngineHandle};
+use engine::synth::compile_patch;
+use engine::{BLOCK_FRAMES, Command, Engine, EngineConfig, EngineHandle, PatchSwap};
 use project::ids::{ParamId, strip, synth};
+use project::patch::presets;
 
 const SR: u32 = 48_000;
 const TOTAL_FRAMES: usize = 800 * BLOCK_FRAMES + 777;
@@ -46,6 +48,14 @@ fn modulation_setup() -> Vec<Command> {
     .into_iter()
     .map(|(id, v)| synth_param(id, v))
     .collect()
+}
+
+/// A live swap to factory preset `index` (compiled when the script is built).
+fn set_factory_patch(index: usize) -> Command {
+    Command::SetPatch(Box::new(PatchSwap {
+        track: 0,
+        patch: compile_patch(&presets::factory()[index]),
+    }))
 }
 
 fn note_on(pitch: u8, vel: u8) -> Command {
@@ -150,6 +160,21 @@ fn script() -> Vec<(usize, Command)> {
     v.sort_by_key(|(block, _)| *block); // stable: same-block order is kept
     v.extend(chord);
     v.push((700, Command::Panic));
+    // Preset switches and back, mid-note and next to notes in the same block.
+    v.extend([
+        (710, set_factory_patch(2)),
+        (710, note_on(57, 100)),
+        (715, note_on(64, 100)),
+        (730, set_factory_patch(0)),
+        (730, note_on(52, 90)),
+        (740, set_factory_patch(1)),
+        (741, note_on(67, 100)),
+        (760, set_factory_patch(2)),
+        (761, set_factory_patch(1)),
+        (770, Command::Panic),
+        (775, set_factory_patch(0)),
+        (776, note_on(60, 100)),
+    ]);
     v
 }
 
@@ -195,10 +220,10 @@ fn render(sizes: &[usize], inject_at_blocks: bool) -> Vec<f32> {
     let mut size_iter = sizes.iter().cycle();
     while frame < TOTAL_FRAMES {
         // Inject every command due at this exact block boundary.
-        while let Some(&(block, cmd)) = pending.peek() {
+        while let Some((block, _)) = pending.peek() {
             if block * BLOCK_FRAMES == frame {
+                let (_, cmd) = pending.next().unwrap();
                 handle.send(cmd).unwrap();
-                pending.next();
             } else {
                 break;
             }
@@ -211,6 +236,7 @@ fn render(sizes: &[usize], inject_at_blocks: bool) -> Vec<f32> {
         frame += n;
     }
     assert!(pending.next().is_none(), "every command was injected");
+    handle.collect_garbage();
     out
 }
 

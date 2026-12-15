@@ -10,6 +10,7 @@
 
 mod command;
 mod engine;
+mod garbage;
 mod instrument;
 mod master;
 pub mod offline;
@@ -17,8 +18,9 @@ pub mod rt;
 mod shared;
 pub mod synth;
 
-pub use command::Command;
+pub use command::{Command, PatchSwap};
 pub use engine::{Engine, EngineHandle, INSTRUMENT_TRACK};
+pub use garbage::{GARBAGE_PENDING, GARBAGE_QUEUE_CAPACITY};
 pub use instrument::{Instrument, NoteEvent, TimedEvent};
 pub use shared::{EngineShared, StreamErrorCode};
 

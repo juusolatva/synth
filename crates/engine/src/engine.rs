@@ -5,6 +5,7 @@ use dsp::{BLOCK, StereoBuf};
 use project::ids::{NO_INSERT, ParamKind, strip};
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::garbage::{GARBAGE_QUEUE_CAPACITY, Garbage, GarbageSink, Retire};
 use crate::instrument::{Instrument, NoteEvent, TimedEvent};
 use crate::master::MasterChain;
 use crate::rt::AudioScope;
@@ -20,6 +21,7 @@ pub const INSTRUMENT_TRACK: u8 = 0;
 #[derive(Debug)]
 pub struct Engine {
     commands: Consumer<Command>,
+    garbage: GarbageSink,
     shared: Arc<EngineShared>,
     instrument: Box<dyn Instrument>,
     /// This block's live events, all at frame 0 (PLAN.md 2.2). One slot per
@@ -36,6 +38,7 @@ pub struct Engine {
 #[derive(Debug)]
 pub struct EngineHandle {
     commands: Producer<Command>,
+    garbage: Consumer<Garbage>,
     pub shared: Arc<EngineShared>,
     sample_rate: u32,
 }
@@ -48,15 +51,17 @@ impl Engine {
         Self::with_patch(config, SynthPatch::default())
     }
 
-    /// Like [`Engine::new`], with a chosen starting patch. (M4 adds live patch
-    /// swaps with `SetPatch`.)
+    /// Like [`Engine::new`], with a chosen starting patch. Later patches arrive
+    /// live with [`Command::SetPatch`].
     #[must_use]
     pub fn with_patch(config: EngineConfig, patch: SynthPatch) -> (Self, EngineHandle) {
         let sr = config.sample_rate as f32;
         let (tx, rx) = RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+        let (garbage_tx, garbage_rx) = RingBuffer::new(GARBAGE_QUEUE_CAPACITY);
         let shared = Arc::new(EngineShared::default());
         let engine = Self {
             commands: rx,
+            garbage: GarbageSink::new(garbage_tx),
             shared: Arc::clone(&shared),
             instrument: Box::new(SynthInstrument::new(sr, patch)),
             events: [TimedEvent {
@@ -72,6 +77,7 @@ impl Engine {
             engine,
             EngineHandle {
                 commands: tx,
+                garbage: garbage_rx,
                 shared,
                 sample_rate: config.sample_rate,
             },
@@ -125,6 +131,7 @@ impl Engine {
             "render_block must run inside the FtzGuard entered by process()"
         );
         self.event_count = 0;
+        self.garbage.retry_pending();
         for _ in 0..MAX_COMMANDS_PER_BLOCK {
             match self.commands.pop() {
                 Ok(cmd) => self.apply(cmd),
@@ -158,6 +165,19 @@ impl Engine {
                 self.push_event(NoteEvent::Off { pitch });
             }
             Command::NoteOn { .. } | Command::NoteOff { .. } => {}
+            Command::SetPatch(swap) => {
+                if swap.track == INSTRUMENT_TRACK {
+                    // Events queued before the swap apply first, in order, so
+                    // "note-on, patch, note-on" behaves as sent.
+                    for e in &self.events[..self.event_count] {
+                        self.instrument.handle(e.event);
+                    }
+                    self.event_count = 0;
+                    self.instrument.set_patch(&swap.patch);
+                }
+                self.garbage
+                    .retire(Garbage::Patch(Retire::new(swap)), &self.shared);
+            }
             Command::Panic => self.push_event(NoteEvent::AllOff),
             Command::SetParam { id, value } => match id.kind() {
                 Some(ParamKind::Synth) if id.slot() == INSTRUMENT_TRACK => {
@@ -185,6 +205,19 @@ impl EngineHandle {
             })
     }
 
+    /// Frees what the audio thread retired (replaced patches and so on) and
+    /// returns how many values it freed. Call it regularly from the UI thread
+    /// (every tick): if the queue fills up the audio thread leaks values
+    /// instead of freeing them (see `EngineShared::leaked_garbage`).
+    pub fn collect_garbage(&mut self) -> usize {
+        let mut freed = 0;
+        while let Ok(item) = self.garbage.pop() {
+            drop(item);
+            freed += 1;
+        }
+        freed
+    }
+
     #[must_use]
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
@@ -200,6 +233,7 @@ impl EngineHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PatchSwap;
     use project::ids::ParamId;
 
     const SR: u32 = 48_000;
@@ -494,5 +528,182 @@ mod tests {
         assert_eq!(h.shared.frames_rendered(), 4800);
         let p = h.shared.take_master_peak();
         assert!(p > 0.2 && p <= 0.26, "{p}");
+    }
+
+    fn swap(track: u8, patch: SynthPatch) -> Command {
+        Command::SetPatch(Box::new(PatchSwap { track, patch }))
+    }
+
+    #[test]
+    fn notes_queued_before_a_patch_swap_apply_before_it() {
+        // Note 60 sounds on 16 voices, then the patch goes to 1 voice, which
+        // releases held keys, then note 64 starts. If the swap were applied
+        // first, 60 and 64 would form a mono note stack and 60 would sound on
+        // after 64 is released.
+        let mono = SynthPatch {
+            voices: 1,
+            ..SynthPatch::sine()
+        };
+        let (mut e, mut h) = engine();
+        h.send(Command::NoteOn {
+            track: 0,
+            pitch: 60,
+            vel: 127,
+        })
+        .unwrap();
+        h.send(swap(0, mono)).unwrap();
+        h.send(Command::NoteOn {
+            track: 0,
+            pitch: 64,
+            vel: 127,
+        })
+        .unwrap();
+        let mut out = vec![0.0; 2 * 4800];
+        e.process(&mut out);
+        assert!(out.iter().any(|&x| x != 0.0));
+        h.send(Command::NoteOff {
+            track: 0,
+            pitch: 64,
+        })
+        .unwrap();
+        e.process(&mut out);
+        e.process(&mut out);
+        assert!(
+            out.iter().all(|&x| x == 0.0),
+            "note 60 was released by the swap, so nothing sounds after 64 ends"
+        );
+    }
+
+    #[test]
+    fn a_level_only_patch_swap_keeps_the_note_playing_without_a_click() {
+        let pitch = 81;
+        let (mut e, mut h) = engine();
+        h.send(Command::NoteOn {
+            track: 0,
+            pitch,
+            vel: 127,
+        })
+        .unwrap();
+        let mut out = vec![0.0; 2 * 4800];
+        e.process(&mut out);
+        let mut all = left(&out);
+        let mut quieter = SynthPatch::sine();
+        quieter.oscs[0].level = 0.5;
+        h.send(swap(0, quieter)).unwrap();
+        for _ in 0..3 {
+            e.process(&mut out);
+            all.extend(left(&out));
+        }
+        let bound = sine_slope(pitch, 0.25);
+        assert!(
+            max_step(&all) < bound * 1.05,
+            "max step {} vs {bound}",
+            max_step(&all)
+        );
+        let tail = &all[all.len() - 2000..];
+        let peak = tail.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!((peak - 0.125).abs() < 0.01, "half the level, got {peak}");
+    }
+
+    /// Renders `blocks` blocks of 4800 frames and returns the peak of the
+    /// last 2000 left-channel frames.
+    fn tail_peak(e: &mut Engine, blocks: usize) -> f32 {
+        let mut out = vec![0.0; 2 * 4800];
+        for _ in 0..blocks {
+            e.process(&mut out);
+        }
+        let l = left(&out);
+        l[l.len() - 2000..]
+            .iter()
+            .fold(0.0f32, |m, x| m.max(x.abs()))
+    }
+
+    fn note_on(pitch: u8) -> Command {
+        Command::NoteOn {
+            track: 0,
+            pitch,
+            vel: 127,
+        }
+    }
+
+    #[test]
+    fn a_patch_swap_for_another_track_is_ignored_but_still_retired() {
+        let (mut e, mut h) = engine();
+        let mut quiet = SynthPatch::sine();
+        quiet.oscs[0].level = 0.5;
+        h.send(swap(3, quiet)).unwrap();
+        h.send(note_on(69)).unwrap();
+        // The sine at full level peaks at 0.25 after the master chain (half
+        // the level gives 0.125, see the level-only swap test).
+        let peak = tail_peak(&mut e, 3);
+        assert!((peak - 0.25).abs() < 0.01, "patch was applied: {peak}");
+        assert_eq!(h.collect_garbage(), 1);
+        assert_eq!(h.collect_garbage(), 0);
+    }
+
+    #[test]
+    fn a_note_queued_before_a_patch_swap_is_not_dropped() {
+        let (mut e, mut h) = engine();
+        h.send(note_on(69)).unwrap();
+        h.send(swap(0, SynthPatch::sine())).unwrap();
+        let peak = tail_peak(&mut e, 2);
+        assert!((peak - 0.25).abs() < 0.01, "note 69 sounds: {peak}");
+    }
+
+    #[test]
+    fn a_swap_keeps_earlier_notes_sounding_on_a_polyphonic_patch() {
+        let (mut e, mut h) = engine();
+        h.send(note_on(60)).unwrap();
+        h.send(swap(0, SynthPatch::sine())).unwrap();
+        h.send(note_on(64)).unwrap();
+        tail_peak(&mut e, 1);
+        h.send(Command::NoteOff {
+            track: 0,
+            pitch: 64,
+        })
+        .unwrap();
+        let peak = tail_peak(&mut e, 3);
+        assert!((peak - 0.25).abs() < 0.01, "note 60 still sounds: {peak}");
+    }
+
+    #[test]
+    fn a_hand_built_unsanitized_patch_cannot_reach_the_voices() {
+        let mut bad = SynthPatch::sine();
+        bad.voices = 0;
+        bad.filter.cutoff_hz = f32::NAN;
+        bad.filter.resonance = 50.0;
+        bad.noise_level = f32::NAN;
+        bad.routing.filter_env_oct = f32::NAN;
+        bad.amp_env.attack_s = f32::NAN;
+        bad.oscs[0].level = 4.0;
+        let (mut e, mut h) = engine();
+        h.send(swap(0, bad)).unwrap();
+        for pitch in [48u8, 52, 55, 59] {
+            h.send(note_on(pitch)).unwrap();
+        }
+        let mut out = vec![0.0; 2 * 48_000];
+        e.process(&mut out);
+        assert!(out.iter().all(|x| x.is_finite()));
+        assert_eq!(h.shared.non_finite_samples(), 0);
+        // Clamped to one voice, the chord leaves only its last note, and the
+        // oscillator level is clamped to 1 (a sine peaks at 0.25 after the
+        // master chain). Unclamped, it would be about four times louder.
+        let l = left(&out);
+        let peak = l[l.len() - 2000..]
+            .iter()
+            .fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!((peak - 0.25).abs() < 0.02, "sanitized level: {peak}");
+    }
+
+    #[test]
+    fn retired_patches_come_back_once_each() {
+        let (mut e, mut h) = engine();
+        for _ in 0..5 {
+            h.send(swap(0, SynthPatch::sine())).unwrap();
+        }
+        let mut out = vec![0.0; 2 * 64];
+        e.process(&mut out);
+        assert_eq!(h.collect_garbage(), 5);
+        assert_eq!(h.shared.leaked_garbage(), 0);
     }
 }
