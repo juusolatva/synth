@@ -10,9 +10,11 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-Planning. Nothing is implemented yet. See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
+M0 (workspace skeleton) is done: the crates exist, CI is set up, and `synth` opens an empty terminal UI that you can quit. There's no sound yet; that comes in M1. See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
-## Planned layout
+## Layout
+
+`gui/` does not exist yet, and `presets/` is still empty.
 
 ```
 crates/
@@ -26,12 +28,26 @@ crates/
 presets/     factory patches (*.ron)
 ```
 
-## Building (once M0 lands)
+## Building and running
+
+Linux only. You need a stable Rust toolchain (edition 2024, so Rust 1.85 or newer); `rust-toolchain.toml` selects stable with rustfmt and clippy. From M1 you also need the ALSA development headers for `cpal`, plus PipeWire headers if the native PipeWire backend is used:
 
 ```sh
-cargo build --release
-cargo run --release -p tui
-cargo test
+sudo dnf install alsa-lib-devel pipewire-devel     # Fedora
+sudo apt install libasound2-dev libpipewire-0.3-dev # Debian/Ubuntu
 ```
 
-On Linux you need the ALSA development headers (`alsa-lib-devel` on Fedora, `libasound2-dev` on Debian/Ubuntu) for `cpal`.
+```sh
+cargo run -p tui                  # starts the `synth` binary; q or Ctrl-C quits, 1-4 / Tab switch screens
+cargo run --release -p tui
+```
+
+## Checks (same as CI)
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+scripts/check-deps.sh             # enforces the crate boundaries from PLAN.md 2.1
+cargo build -p tui && scripts/smoke-tui.py   # starts the TUI in a pseudo-terminal, quits, checks the terminal is restored
+```

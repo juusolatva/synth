@@ -29,7 +29,8 @@ Guidance for coding agents working in this repository.
 
 ## Testing
 
-- Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` before committing.
+- Before committing, run the same checks as CI: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `scripts/check-deps.sh` (crate boundaries), and `cargo build -p tui && scripts/smoke-tui.py` (TUI starts, quits and restores the terminal, including on panic).
+- When adding a crate dependency that a boundary rule covers, keep `scripts/check-deps.sh` in sync with the rules above.
 - Every DSP component gets unit tests (see PLAN.md section 10).
 - The allocation-guard test and the callback-size invariance test (sizes 1, 17, 64, 512, 1021) must stay green.
 - Every new `Edit` needs a correct inverse and a row in the Edit-to-Command table (PLAN.md section 4.4), covered by the property tests.
@@ -40,6 +41,8 @@ Guidance for coding agents working in this repository.
 - Avoid on the audio path: `tokio`, `rand`, `arc-swap`, `triple_buffer`, general audio-graph crates.
 
 ## Style
+
+- `unsafe` is denied workspace-wide. Allowed only with a scoped `#[allow(unsafe_code)]` and a `// SAFETY:` comment, in `audio-io` (FtzGuard) and the test allocation guard. Keep `[lints] workspace = true` in every crate.
 
 - Units go in field names (`attack_s`, `cutoff_hz`, `gain_db`).
 - All serialized structs use `#[serde(default)]`, and never `deny_unknown_fields`.

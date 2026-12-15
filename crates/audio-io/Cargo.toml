@@ -1,0 +1,13 @@
+[package]
+name = "audio-io"
+description = "Audio device I/O. The only crate that talks to cpal."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+engine.workspace = true

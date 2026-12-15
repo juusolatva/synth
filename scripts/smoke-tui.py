@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Smoke test: start the TUI in a pseudo-terminal, quit it, and check that it
+exits cleanly and restores the terminal (PLAN.md M0 "done when").
+
+usage: scripts/smoke-tui.py [path/to/synth]   (default: target/debug/synth)
+Needs a debug build: the panic check uses SYNTH_SMOKE_PANIC, which release builds ignore.
+"""
+import fcntl
+import os
+import pty
+import select
+import struct
+import sys
+import termios
+import time
+
+BIN = sys.argv[1] if len(sys.argv) > 1 else "target/debug/synth"
+ENTER_ALT, LEAVE_ALT = b"\x1b[?1049h", b"\x1b[?1049l"
+
+
+def read_until(fd, needle, timeout):
+    buf, deadline = b"", time.monotonic() + timeout
+    while needle not in buf and time.monotonic() < deadline:
+        ready, _, _ = select.select([fd], [], [], 0.05)
+        if ready:
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:  # EIO: child closed the pty
+                break
+            if not chunk:
+                break
+            buf += chunk
+    return buf
+
+
+def wait_or_kill(pid, label, timeout=5):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        done, status = os.waitpid(pid, os.WNOHANG)
+        if done:
+            return status
+        time.sleep(0.02)
+    os.kill(pid, 9)
+    os.waitpid(pid, 0)
+    sys.exit(f"[{label}] app did not exit within {timeout}s")
+
+
+def run(keys, label, env=None):
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.environ.update(env or {})
+        # A fresh pty is 0x0 cells; give it a real size (rows, cols).
+        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
+        os.environ["TERM"] = "xterm-256color"
+        os.execv(BIN, [BIN])
+    out = read_until(fd, b"q:quit", 10)
+    if env:  # panic mode: the app aborts on its own after the first frame
+        out += read_until(fd, LEAVE_ALT, 5)
+        status = wait_or_kill(pid, label)
+        os.close(fd)
+        if not os.WIFSIGNALED(status) or os.WTERMSIG(status) != 6:
+            sys.exit(f"[{label}] expected SIGABRT (panic = abort), got status {status}")
+        msg = b"intentional panic"
+        if LEAVE_ALT not in out or msg not in out or out.index(LEAVE_ALT) > out.index(msg):
+            sys.exit(f"[{label}] terminal not restored before the panic message")
+        print(f"[{label}] panic aborted the process and the terminal was restored first")
+        return
+    if ENTER_ALT not in out or b"q:quit" not in out:
+        os.kill(pid, 9)
+        sys.exit(f"[{label}] UI did not start; got {out[-300:]!r}")
+    os.write(fd, keys)
+    out += read_until(fd, LEAVE_ALT, 5)
+    status = wait_or_kill(pid, label)
+    os.close(fd)
+    code = os.waitstatus_to_exitcode(status)
+    if code != 0:
+        sys.exit(f"[{label}] exit code {code}")
+    if LEAVE_ALT not in out:
+        sys.exit(f"[{label}] terminal not restored (no leave-alternate-screen)")
+    print(f"[{label}] started, quit with exit 0, terminal restored")
+
+
+run(b"2\t4q", "q")
+run(b"\x03", "ctrl-c")
+run(b"", "panic", {"SYNTH_SMOKE_PANIC": "1"})
