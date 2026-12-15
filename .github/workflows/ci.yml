@@ -15,9 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # cpal (from M1) needs the ALSA headers. Fedora equivalent: alsa-lib-devel.
+      # cpal needs the ALSA headers, and its pipewire feature needs the PipeWire
+      # headers plus libclang for bindgen. Fedora: alsa-lib-devel pipewire-devel clang-libs.
       - name: System packages
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libpipewire-0.3-dev libclang-dev
 
       - uses: dtolnay/rust-toolchain@stable
         with:

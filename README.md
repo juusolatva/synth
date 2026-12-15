@@ -10,7 +10,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 (workspace skeleton) is done: the crates exist, CI is set up, and `synth` opens an empty terminal UI that you can quit. There's no sound yet; that comes in M1. See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
+M1 is done: the engine plays a test tone through PipeWire (or ALSA), with a click-free master fader, a brickwall limiter at -1 dBFS, and output that is bit-identical whatever buffer size the device uses (for the same sequence of commands; commands take effect at the next 64-frame block). The real synth arrives in M2. See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
 ## Layout
 
@@ -30,17 +30,23 @@ presets/     factory patches (*.ron)
 
 ## Building and running
 
-Linux only. You need a stable Rust toolchain (edition 2024, so Rust 1.85 or newer); `rust-toolchain.toml` selects stable with rustfmt and clippy. From M1 you also need the ALSA development headers for `cpal`, plus PipeWire headers if the native PipeWire backend is used:
+Linux only. You need a stable Rust toolchain (edition 2024, so Rust 1.85 or newer); `rust-toolchain.toml` selects stable with rustfmt and clippy. cpal needs the ALSA headers, and its native PipeWire backend needs the PipeWire headers and libclang:
 
 ```sh
-sudo dnf install alsa-lib-devel pipewire-devel     # Fedora
-sudo apt install libasound2-dev libpipewire-0.3-dev # Debian/Ubuntu
+sudo dnf install alsa-lib-devel pipewire-devel clang-libs                 # Fedora
+sudo apt install libasound2-dev libpipewire-0.3-dev libclang-dev          # Debian/Ubuntu
 ```
 
 ```sh
-cargo run -p tui                  # starts the `synth` binary; q or Ctrl-C quits, 1-4 / Tab switch screens
-cargo run --release -p tui
+cargo run --release -p tui                    # the `synth` binary
+cargo run --release -p tui -- --list-devices  # hosts and output devices
+cargo run --release -p tui -- --host alsa --device alsa:pipewire --buffer 512
+cargo run --release -p tui -- --no-audio      # UI only
 ```
+
+Keys (temporary until the M7 keymap): Space starts and stops the test tone, `[` `]` move it a semitone, `{` `}` an octave, `-` `+` move the master fader, `1`-`4` or Tab switch screens, `q` or Ctrl-C quits.
+
+Without the TUI, `cargo run -p audio-io --example beep -- --gain-db -12 --seconds 2` plays a short arpeggio and prints stream statistics.
 
 ## Checks (same as CI)
 
@@ -50,4 +56,5 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 scripts/check-deps.sh             # enforces the crate boundaries from PLAN.md 2.1
 cargo build -p tui && scripts/smoke-tui.py   # starts the TUI in a pseudo-terminal, quits, checks the terminal is restored
+scripts/smoke-tui.py --with-audio            # same, but opening the real audio device (not in CI)
 ```

@@ -1,0 +1,160 @@
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+
+/// Why the device stream stopped or misbehaved. Stored as a `u32` so the cpal
+/// error callback can report it without allocating.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum StreamErrorCode {
+    None = 0,
+    DeviceChanged = 1,
+    DeviceNotAvailable = 2,
+    StreamInvalidated = 3,
+    RealtimeDenied = 4,
+    Other = 5,
+}
+
+impl StreamErrorCode {
+    #[must_use]
+    pub fn from_u32(v: u32) -> Self {
+        match v {
+            0 => Self::None,
+            1 => Self::DeviceChanged,
+            2 => Self::DeviceNotAvailable,
+            3 => Self::StreamInvalidated,
+            4 => Self::RealtimeDenied,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Engine-to-UI state published through atomics only (PLAN.md 2.2, 5.5).
+///
+/// Peaks and CPU load use `fetch_max` on the audio side and `swap(0)` on the UI
+/// side, so the UI sees the true maximum since its last read even at 60 fps.
+/// Peaks are non-negative floats, whose bit patterns order like integers.
+#[derive(Debug, Default)]
+pub struct EngineShared {
+    master_peak_bits: AtomicU32,
+    cpu_load_x1000: AtomicU32,
+    frames_rendered: AtomicU64,
+    xruns: AtomicU32,
+    stream_error: AtomicU32,
+    non_finite_samples: AtomicU32,
+    limiter_overshoots: AtomicU32,
+    dropped_commands: AtomicU32,
+}
+
+impl EngineShared {
+    // ----- audio side -----
+
+    pub fn publish_master_peak(&self, peak: f32) {
+        if peak > 0.0 {
+            self.master_peak_bits.fetch_max(peak.to_bits(), Relaxed);
+        }
+    }
+
+    /// `load` is callback wall time divided by the buffer's duration.
+    pub fn publish_cpu_load(&self, load: f32) {
+        self.cpu_load_x1000
+            .fetch_max((load.max(0.0) * 1000.0) as u32, Relaxed);
+    }
+
+    pub fn add_frames(&self, frames: u64) {
+        self.frames_rendered.fetch_add(frames, Relaxed);
+    }
+
+    pub fn note_xrun(&self) {
+        self.xruns.fetch_add(1, Relaxed);
+    }
+
+    pub fn set_stream_error(&self, code: StreamErrorCode) {
+        self.stream_error.store(code as u32, Relaxed);
+    }
+
+    pub(crate) fn add_non_finite(&self, n: u32) {
+        if n > 0 {
+            self.non_finite_samples.fetch_add(n, Relaxed);
+        }
+    }
+
+    pub(crate) fn add_limiter_overshoots(&self, n: u32) {
+        if n > 0 {
+            self.limiter_overshoots.fetch_add(n, Relaxed);
+        }
+    }
+
+    // ----- UI side -----
+
+    /// Highest master sample peak since the last call (linear, 0..=1).
+    pub fn take_master_peak(&self) -> f32 {
+        f32::from_bits(self.master_peak_bits.swap(0, Relaxed))
+    }
+
+    /// Highest callback load since the last call (1.0 = the whole buffer duration).
+    pub fn take_cpu_load(&self) -> f32 {
+        self.cpu_load_x1000.swap(0, Relaxed) as f32 / 1000.0
+    }
+
+    #[must_use]
+    pub fn frames_rendered(&self) -> u64 {
+        self.frames_rendered.load(Relaxed)
+    }
+
+    #[must_use]
+    pub fn xruns(&self) -> u32 {
+        self.xruns.load(Relaxed)
+    }
+
+    #[must_use]
+    pub fn stream_error(&self) -> StreamErrorCode {
+        StreamErrorCode::from_u32(self.stream_error.load(Relaxed))
+    }
+
+    /// NaN or infinite samples replaced by silence before the master limiter.
+    #[must_use]
+    pub fn non_finite_samples(&self) -> u32 {
+        self.non_finite_samples.load(Relaxed)
+    }
+
+    /// Samples where the limiter's final clamp caught more than rounding error.
+    #[must_use]
+    pub fn limiter_overshoots(&self) -> u32 {
+        self.limiter_overshoots.load(Relaxed)
+    }
+
+    /// Commands the UI could not enqueue because the queue was full.
+    #[must_use]
+    pub fn dropped_commands(&self) -> u32 {
+        self.dropped_commands.load(Relaxed)
+    }
+
+    pub(crate) fn note_dropped_command(&self) {
+        self.dropped_commands.fetch_add(1, Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peak_is_max_since_last_take() {
+        let s = EngineShared::default();
+        for p in [0.2, 0.9, 0.1, 0.5] {
+            s.publish_master_peak(p);
+        }
+        assert_eq!(s.take_master_peak(), 0.9);
+        assert_eq!(s.take_master_peak(), 0.0);
+        s.publish_master_peak(f32::NAN); // NaN > 0.0 is false: ignored
+        s.publish_master_peak(-1.0);
+        assert_eq!(s.take_master_peak(), 0.0);
+    }
+
+    #[test]
+    fn cpu_load_round_trip() {
+        let s = EngineShared::default();
+        s.publish_cpu_load(0.25);
+        s.publish_cpu_load(0.125);
+        assert!((s.take_cpu_load() - 0.25).abs() < 1e-3);
+    }
+}

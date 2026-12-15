@@ -2,7 +2,10 @@
 """Smoke test: start the TUI in a pseudo-terminal, quit it, and check that it
 exits cleanly and restores the terminal (PLAN.md M0 "done when").
 
-usage: scripts/smoke-tui.py [path/to/synth]   (default: target/debug/synth)
+usage: scripts/smoke-tui.py [--with-audio] [path/to/synth]   (default: target/debug/synth)
+
+By default the app runs with --no-audio so the test works without a sound
+device (CI). --with-audio opens the real default device (nothing is played).
 Needs a debug build: the panic check uses SYNTH_SMOKE_PANIC, which release builds ignore.
 """
 import fcntl
@@ -14,7 +17,11 @@ import sys
 import termios
 import time
 
-BIN = sys.argv[1] if len(sys.argv) > 1 else "target/debug/synth"
+ARGS = sys.argv[1:]
+WITH_AUDIO = "--with-audio" in ARGS
+ARGS = [a for a in ARGS if a != "--with-audio"]
+BIN = ARGS[0] if ARGS else "target/debug/synth"
+APP_ARGS = [] if WITH_AUDIO else ["--no-audio"]
 ENTER_ALT, LEAVE_ALT = b"\x1b[?1049h", b"\x1b[?1049l"
 
 
@@ -52,7 +59,7 @@ def run(keys, label, env=None):
         # A fresh pty is 0x0 cells; give it a real size (rows, cols).
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
         os.environ["TERM"] = "xterm-256color"
-        os.execv(BIN, [BIN])
+        os.execv(BIN, [BIN, *APP_ARGS])
     out = read_until(fd, b"q:quit", 10)
     if env:  # panic mode: the app aborts on its own after the first frame
         out += read_until(fd, LEAVE_ALT, 5)
@@ -77,7 +84,9 @@ def run(keys, label, env=None):
         sys.exit(f"[{label}] exit code {code}")
     if LEAVE_ALT not in out:
         sys.exit(f"[{label}] terminal not restored (no leave-alternate-screen)")
-    print(f"[{label}] started, quit with exit 0, terminal restored")
+    if WITH_AUDIO and b"Output:" not in out:
+        sys.exit(f"[{label}] audio did not open (no 'Output:' line on screen)")
+    print(f"[{label}] started{' with audio' if WITH_AUDIO else ''}, quit with exit 0, terminal restored")
 
 
 run(b"2\t4q", "q")

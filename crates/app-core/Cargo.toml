@@ -12,3 +12,4 @@ workspace = true
 [dependencies]
 project.workspace = true
 engine.workspace = true
+dsp.workspace = true

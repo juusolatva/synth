@@ -10,4 +10,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+cpal = { version = "0.18", features = ["pipewire"] }
 engine.workspace = true
+
+[dev-dependencies]
+dsp.workspace = true
+project.workspace = true

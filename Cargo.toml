@@ -16,7 +16,7 @@ audio-io = { path = "crates/audio-io" }
 app-core = { path = "crates/app-core" }
 
 [workspace.lints.rust]
-# deny, not forbid: the few places that need unsafe (FtzGuard in audio-io, the
+# deny, not forbid: the few places that need unsafe (FtzGuard in dsp, the
 # test allocation guard) opt in with a scoped #[allow(unsafe_code)] and a
 # SAFETY comment. See AGENTS.md.
 unsafe_code = "deny"

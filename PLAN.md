@@ -8,8 +8,8 @@ Context7 was queried during the subsystem designs and was not re-queried for thi
 
 | Crate | Status |
 |---|---|
-| `cpal` (docs 0.17) | Verified: `build_output_stream(&cfg, data_cb, err_cb, None)`. `BufferSize::Fixed` is only a request. `SupportedBufferSize::{Range, Unknown}` exists. |
-| `rtrb` | Verified: `RingBuffer::new(cap) -> (Producer, Consumer)`, `push` returns `Err(Full(v))`, `pop` returns `Err(Empty)`. |
+| `cpal` 0.18.2 | Used since M1. `build_output_stream(config, data_cb, err_cb, None)` takes `StreamConfig` by value; errors are one `cpal::Error` with `.kind()`; `Device::id()`/`description()` replace `name()`. The `pipewire` feature exists and `default_host()` prefers it. `BufferSize::Fixed` is only a request. |
+| `rtrb` 0.4.1 | Used since M1: `RingBuffer::new(cap) -> (Producer, Consumer)`, `push` returns `Err(Full(v))`, `pop` returns `Err(Empty)`. |
 | `ratatui` | Verified: `init()`/`restore()`, `run()` (0.30), `Canvas` with `Marker::Braille`/`HalfBlock`. |
 | `crossterm` | Verified: kitty keyboard flags (`PushKeyboardEnhancementFlags`), `KeyEventKind::{Press, Repeat, Release}`, `supports_keyboard_enhancement()`, mouse capture. |
 | `serde` | Verified: derive attributes `default`, `rename_all`, `alias`, and so on. |
@@ -58,13 +58,13 @@ Prototype a filter or effect in Faust or Python if you like, then port it. The p
 ```
 workspace/
   crates/
-    dsp/        # pure DSP: osc, SVF, biquad, ADSR, Smoothed, db, delay line, limiter. No deps (optional libm).
+    dsp/        # pure DSP: osc, SVF, biquad, ADSR, Smoothed, db, delay line, limiter, FtzGuard. No deps (optional libm).
     project/    # serde model of the song (Project, Pattern, Clip, PatchSpec, MixerModel),
                 # shared ids/enums (ParamId, EffectKind), Edit + History (undo),
                 # timing (frame_of), compile(&Project, sr) -> Score. No audio, no threads.
     engine/     # synth (voices, CompiledPatch, compile_patch), sequencer, mixer + effects, Engine::process,
                 # command/event types, offline render. Depends on dsp + project. No cpal, no UI.
-    audio-io/   # the ONLY crate that touches cpal: device enumeration, stream build, FtzGuard, EngineHandle creation.
+    audio-io/   # the ONLY crate that touches cpal: device enumeration, stream build, EngineHandle creation.
     app-core/   # App, Action, Mode, UiModel, Keymap, ViewSnapshot, Outbox, worker thread, file IO. No ratatui/crossterm/egui.
     tui/        # (bin) ratatui + crossterm frontend
     gui/        # (bin, later) egui frontend
@@ -176,7 +176,7 @@ No strings or hashing on the audio path.
 
 ### 2.6 Audio I/O (`audio-io`)
 - **Linux only.** Fedora runs PipeWire, which holds the ALSA `default` device. Order of preference:
-  1. cpal's native **`pipewire`** host feature, if the released cpal version has it (it is in the cpal README; check the version at M1). Needs `pipewire-devel`.
+  1. cpal's native **`pipewire`** host feature (confirmed in cpal 0.18.2, used since M1). With it, `cpal::default_host()` picks PipeWire when it is running and falls back to ALSA. Needs `pipewire-devel` and libclang for bindgen (`clang-libs` on Fedora).
   2. Otherwise the ALSA host with the **`pipewire`** bridge device, not `default` and not `hw:`.
   3. The **`jack`** feature (works with PipeWire's JACK layer) as an option for low-latency setups.
 - **Fedora build prerequisites**: `alsa-lib-devel` (always), `pipewire-devel` (`pipewire` feature), `dbus-devel` (`realtime-dbus`), `pipewire-jack-audio-connection-kit-devel` (`jack`).
@@ -187,7 +187,7 @@ No strings or hashing on the audio path.
 - Match on `SampleFormat` with a generic `build::<T: SizedSample + FromSample<f32>>`.
 - The error callback only sets `stream_error`, and never panics. The UI polls it and offers a rebuild.
 - **Rebuild** (device unplugged, rate change): drop the stream, then on the UI thread build a **fresh `Engine` and fresh queues from `Project`** at the new rate. That means recompiling patches, re-preparing effects, sending `SetScore` and seeking to the last published playhead before the stream starts. Sounding tails are lost, which is acceptable. The old engine is never recovered.
-- `FtzGuard` sets FTZ/DAZ at the top of every callback (MXCSR on x86_64, FPCR on aarch64, behind `cfg`). It **saves the previous value and restores it on drop**, since the host owns the thread. aarch64 has a single FZ bit covering both. The offline render thread uses the same guard, so exports match live playback. Also add explicit `flush(x)` on recursive state as a fallback.
+- `dsp::denormal::FtzGuard` sets FTZ/DAZ for the duration of every `Engine::process` call (MXCSR on x86_64, FPCR on aarch64, behind `cfg`), so live playback and offline export both get it without the caller doing anything. It **saves the previous value and restores it on drop**, since the host owns the thread. aarch64 has a single FZ bit covering both. Because the guard is inside `Engine::process`, exports match live playback. Also add explicit `flush(x)` on recursive state as a fallback.
 
 ---
 
@@ -675,7 +675,7 @@ RON (Rusty Object Notation) is a text format that looks like Rust struct literal
 Field names in this example are the ones the model types should use. Section 3.7 lists the patch fields. A typical 3-minute song is a few thousand lines (mostly notes), loads in milliseconds, and works fine in git.
 
 ### 7.3 Export
-- **Offline render** (harness from M1, WAV writer from M6): the worker builds a fresh `Engine` from `Score`, with the metronome and live input disabled, wraps the loop in an `FtzGuard` and calls the same `process()` as live playback. It renders blocks of 512 frames until the song end, then keeps going until the master is below -80 dBFS for 0.5 s (max tail 10 s, configurable). It discards the limiter's initial latency samples. Progress is reported through an `Arc<AtomicU32>`. Noise and dither are seeded, so repeated exports on one machine are **bit-identical**.
+- **Offline render** (harness from M1, WAV writer from M6): the worker builds a fresh `Engine` from `Score`, with the metronome and live input disabled, and calls the same `process()` as live playback (which enters the `FtzGuard` itself). It renders blocks of 512 frames until the song end, then keeps going until the master is below -80 dBFS for 0.5 s (max tail 10 s, configurable). It discards the limiter's initial latency samples. Progress is reported through an `Arc<AtomicU32>`. Noise and dither are seeded, so repeated exports on one machine are **bit-identical**.
 - **WAV output** (hound, v1): 32-bit float, or 16/24-bit int with TPDF dither. Always `finalize()`, via a drop-safe wrapper. Options: range (song, loop), sample rate, depth, tail length. Stem export is v2.
 - **Other formats (v2)**: for now, convert the WAV outside the app (`ffmpeg`, `flac`, `opusenc`). To make adding formats local later, the renderer writes into an `AudioSink` trait (`write(&[f32] interleaved)`, `finish()`) from the start, and WAV is its first implementation. Later options, all running on the worker thread so any library is fine:
   - **FLAC**: a pure-Rust encoder crate (unverified).
@@ -689,9 +689,9 @@ Field names in this example are the ones the model types should use. Section 3.7
 
 | Crate | Purpose | Status |
 |---|---|---|
-| `cpal` | audio device I/O (`audio-io` only). Features `pipewire`, `jack`, `realtime-dbus` are in the README but unconfirmed for the released version (2.6) | verified |
+| `cpal` | audio device I/O (`audio-io` only), with the `pipewire` feature. `jack` and `realtime-dbus` features exist in 0.18.2 and are not enabled yet (2.6) | verified, in use |
 | `symphonia` | FLAC/OGG/MP3 sample import on the worker (after M19) | unverified |
-| `rtrb` | wait-free SPSC queues (commands, live notes, events, garbage) | verified |
+| `rtrb` | wait-free SPSC queues (commands, live notes, events, garbage) | verified, in use |
 | `serde` (derive) | model serialization | verified |
 | `ron` | project/preset files | verified |
 | `hound` | WAV export | API verified |

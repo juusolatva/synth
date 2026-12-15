@@ -1,15 +1,34 @@
 //! The real-time audio engine: synth voices, sequencer, mixer, effects and
 //! offline rendering.
 //!
-//! This crate never talks to an audio device or a UI. `Engine::process` (M1)
-//! is the same call for live playback and WAV export. See PLAN.md sections 2-5.
+//! This crate never talks to an audio device or a UI. [`Engine::process`] is
+//! the same call for live playback and WAV export. See PLAN.md sections 2-5.
 //!
-//! Real-time rule: nothing reachable from `Engine::process` may allocate,
-//! free, lock or block (see AGENTS.md).
+//! Real-time rule: nothing reachable from [`Engine::process`] may allocate,
+//! free, lock or block (see AGENTS.md). The `tests/realtime.rs` allocation
+//! guard enforces this using [`rt::in_audio_scope`].
+
+mod command;
+mod engine;
+mod master;
+pub mod offline;
+pub mod rt;
+mod shared;
+mod tone;
+
+pub use command::Command;
+pub use engine::{Engine, EngineHandle};
+pub use shared::{EngineShared, StreamErrorCode};
 
 /// Frames per internal control block. Commands are drained only at these
 /// boundaries so output is identical for any device callback size (PLAN.md 2.2).
-pub const BLOCK_FRAMES: usize = 64;
+pub const BLOCK_FRAMES: usize = dsp::BLOCK;
+
+/// Capacity of the UI-to-engine command queue (PLAN.md 2.2).
+pub const COMMAND_QUEUE_CAPACITY: usize = 4096;
+
+/// Most commands applied per block, so a flood cannot stall one callback.
+pub const MAX_COMMANDS_PER_BLOCK: usize = 512;
 
 /// Engine construction parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

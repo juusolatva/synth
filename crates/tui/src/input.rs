@@ -23,6 +23,14 @@ fn map_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('4') => Action::ShowScreen(Screen::Mixer),
         KeyCode::Tab => Action::NextScreen,
         KeyCode::BackTab => Action::PrevScreen,
+        // M1 test-tone bindings; the data-driven keymap replaces these in M7.
+        KeyCode::Char(' ') => Action::ToggleTone,
+        KeyCode::Char('[') => Action::TransposeTone(-1),
+        KeyCode::Char(']') => Action::TransposeTone(1),
+        KeyCode::Char('{') => Action::TransposeTone(-12),
+        KeyCode::Char('}') => Action::TransposeTone(12),
+        KeyCode::Char('-') => Action::NudgeMasterFader(-1.0),
+        KeyCode::Char('+' | '=') => Action::NudgeMasterFader(1.0),
         _ => return None,
     })
 }
@@ -73,6 +81,16 @@ mod tests {
             map_event(&key(KeyCode::BackTab, KeyModifiers::SHIFT)),
             Some(Action::PrevScreen)
         );
+    }
+
+    #[test]
+    fn tone_keys() {
+        let plain = |c| map_event(&key(KeyCode::Char(c), KeyModifiers::NONE));
+        assert_eq!(plain(' '), Some(Action::ToggleTone));
+        assert_eq!(plain(']'), Some(Action::TransposeTone(1)));
+        assert_eq!(plain('{'), Some(Action::TransposeTone(-12)));
+        assert_eq!(plain('='), Some(Action::NudgeMasterFader(1.0)));
+        assert_eq!(plain('-'), Some(Action::NudgeMasterFader(-1.0)));
     }
 
     #[test]

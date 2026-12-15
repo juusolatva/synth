@@ -1,5 +1,6 @@
 //! `synth` terminal frontend.
 
+mod args;
 mod input;
 mod terminal;
 mod ui;
@@ -13,10 +14,39 @@ use ratatui::crossterm::event;
 const FRAME: Duration = Duration::from_millis(16);
 
 fn main() -> std::io::Result<()> {
+    let args = match args::parse(std::env::args().skip(1)) {
+        Ok(args::Command::Run(args)) => args,
+        Ok(args::Command::ListDevices) => {
+            audio_io::list_devices()
+                .iter()
+                .for_each(|l| println!("{l}"));
+            return Ok(());
+        }
+        Ok(args::Command::Help) => {
+            print!("{}", args::USAGE);
+            return Ok(());
+        }
+        Err(msg) => {
+            eprintln!("synth: {msg}\n\n{}", args::USAGE);
+            std::process::exit(2);
+        }
+    };
+
+    // The stream is created before the terminal and declared first, so it is
+    // dropped last: the terminal is restored before audio shuts down (PLAN.md 2.3).
+    let (_audio, mut app) = if args.no_audio {
+        (None, App::new())
+    } else {
+        match audio_io::open(&args.output) {
+            Ok((output, handle)) => {
+                let device = output.info().to_string();
+                (Some(output), App::with_audio(handle, device))
+            }
+            Err(e) => (None, App::with_audio_error(e.to_string())),
+        }
+    };
     let mut term = terminal::TerminalGuard::new();
-    let mut app = App::new();
     run(&mut app, &mut term)
-    // `term` drops here and restores the terminal, also on the `?` error paths.
 }
 
 fn run(app: &mut App, term: &mut terminal::TerminalGuard) -> std::io::Result<()> {
@@ -24,12 +54,13 @@ fn run(app: &mut App, term: &mut terminal::TerminalGuard) -> std::io::Result<()>
     // restores the terminal. Release builds ignore the variable.
     let smoke_panic = cfg!(debug_assertions) && std::env::var_os("SYNTH_SMOKE_PANIC").is_some();
     let mut next_frame = Instant::now();
+    let mut last_tick = Instant::now();
     while !app.should_quit() {
         term.terminal().draw(|frame| ui::draw(frame, &app.view()))?;
         assert!(!smoke_panic, "SYNTH_SMOKE_PANIC: intentional panic");
         next_frame += FRAME;
-        // Drain input until the frame deadline. Live notes (later) are
-        // dispatched here, at input time, so latency does not depend on fps.
+        // Drain input until the frame deadline. Live notes are dispatched here,
+        // at input time, so key-to-sound latency does not depend on fps.
         loop {
             let timeout = next_frame.saturating_duration_since(Instant::now());
             if !event::poll(timeout)? {
@@ -48,7 +79,9 @@ fn run(app: &mut App, term: &mut terminal::TerminalGuard) -> std::io::Result<()>
         }
         // After a stall, don't try to catch up on missed frames.
         next_frame = next_frame.max(Instant::now());
-        app.tick();
+        let now = Instant::now();
+        app.tick(now.duration_since(last_tick).as_secs_f32());
+        last_tick = now;
     }
     Ok(())
 }

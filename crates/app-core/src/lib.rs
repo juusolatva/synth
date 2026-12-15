@@ -6,4 +6,6 @@
 
 mod app;
 
-pub use app::{Action, App, Screen, ViewSnapshot};
+pub use app::{
+    Action, App, AudioView, FADER_MAX_DB, FADER_MIN_DB, Screen, ViewSnapshot, note_name,
+};
