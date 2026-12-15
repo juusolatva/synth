@@ -23,6 +23,7 @@ ARGS = [a for a in ARGS if a != "--with-audio"]
 BIN = ARGS[0] if ARGS else "target/debug/synth"
 APP_ARGS = [] if WITH_AUDIO else ["--no-audio"]
 ENTER_ALT, LEAVE_ALT = b"\x1b[?1049h", b"\x1b[?1049l"
+READY = b"q:quit"  # the key hints, drawn once the first frame is on screen
 
 
 def read_until(fd, needle, timeout):
@@ -52,34 +53,41 @@ def wait_or_kill(pid, label, timeout=5):
     sys.exit(f"[{label}] app did not exit within {timeout}s")
 
 
-def run(keys, label, env=None):
+def spawn(env=None):
+    """Starts the app in a fresh pty and returns (pid, fd)."""
     pid, fd = pty.fork()
     if pid == 0:
-        os.environ.update(env or {})
-        # A fresh pty is 0x0 cells; give it a real size (rows, cols).
-        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
-        os.environ["TERM"] = "xterm-256color"
-        os.execv(BIN, [BIN, *APP_ARGS])
-    out = read_until(fd, b"q:quit", 10)
-    if env:  # panic mode: the app aborts on its own after the first frame
-        msg = b"intentional panic"
-        # The message is printed after the terminal is restored, so keep reading
-        # until it arrives or the child closes the pty; stopping at LEAVE_ALT
-        # raced with the message (seen in CI).
-        while msg not in out:
-            chunk = read_until(fd, msg, 5)
-            if not chunk:
-                break
-            out += chunk
-        status = wait_or_kill(pid, label)
-        os.close(fd)
-        if not os.WIFSIGNALED(status) or os.WTERMSIG(status) != 6:
-            sys.exit(f"[{label}] expected SIGABRT (panic = abort), got status {status}")
-        if LEAVE_ALT not in out or msg not in out or out.index(LEAVE_ALT) > out.index(msg):
-            sys.exit(f"[{label}] terminal not restored before the panic message")
-        print(f"[{label}] panic aborted the process and the terminal was restored first")
-        return
-    if ENTER_ALT not in out or b"q:quit" not in out:
+        try:
+            os.environ.update(env or {})
+            # A fresh pty is 0x0 cells; give it a real size (rows, cols).
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
+            os.environ["TERM"] = "xterm-256color"
+            os.execv(BIN, [BIN, *APP_ARGS])
+        finally:
+            os._exit(127)  # only reached if execv failed: never run the parent's code
+    return pid, fd
+
+
+def read_through(fd, out, needle, timeout=5):
+    """Keeps reading until `needle` is in `out`, the child closes the pty, or
+    `timeout` seconds pass in total."""
+    deadline = time.monotonic() + timeout
+    while needle not in out:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        chunk = read_until(fd, needle, remaining)
+        if not chunk:
+            break
+        out += chunk
+    return out
+
+
+def run_quit(keys, label):
+    """Starts the app, sends `keys`, and checks it exits 0 with the terminal restored."""
+    pid, fd = spawn()
+    out = read_until(fd, READY, 10)
+    if ENTER_ALT not in out or READY not in out:
         os.kill(pid, 9)
         sys.exit(f"[{label}] UI did not start; got {out[-300:]!r}")
     os.write(fd, keys)
@@ -96,6 +104,22 @@ def run(keys, label, env=None):
     print(f"[{label}] started{' with audio' if WITH_AUDIO else ''}, quit with exit 0, terminal restored")
 
 
-run(b"2\t4q", "q")
-run(b"\x03", "ctrl-c")
-run(b"", "panic", {"SYNTH_SMOKE_PANIC": "1"})
+def run_panic(label):
+    """Checks that a panic aborts the app and restores the terminal before the message."""
+    pid, fd = spawn({"SYNTH_SMOKE_PANIC": "1"})  # aborts on its own after the first frame
+    msg = b"intentional panic"
+    # The message is printed after the terminal is restored, so read until it
+    # arrives; stopping at LEAVE_ALT raced with the message (seen in CI).
+    out = read_through(fd, read_until(fd, READY, 10), msg)
+    status = wait_or_kill(pid, label)
+    os.close(fd)
+    if not os.WIFSIGNALED(status) or os.WTERMSIG(status) != 6:
+        sys.exit(f"[{label}] expected SIGABRT (panic = abort), got status {status}")
+    if LEAVE_ALT not in out or msg not in out or out.index(LEAVE_ALT) > out.index(msg):
+        sys.exit(f"[{label}] terminal not restored before the panic message")
+    print(f"[{label}] panic aborted the process and the terminal was restored first")
+
+
+run_quit(b"2\t4q", "q")
+run_quit(b"\x03", "ctrl-c")
+run_panic("panic")

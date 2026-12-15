@@ -23,6 +23,7 @@ KITTY_REPLY = b"\x1b[?0u\x1b[?62c"
 PLAIN_REPLY = b"\x1b[?62c"
 PUSH = b"\x1b[>15u"  # DISAMBIGUATE | REPORT_EVENT_TYPES | REPORT_ALTERNATE_KEYS | REPORT_ALL_KEYS_AS_ESCAPE_CODES
 POP = b"\x1b[<1u"
+READY = b"octave C4"  # the status line, printed once the example is ready for keys
 
 
 def read_until(fd, needle, timeout):
@@ -55,10 +56,13 @@ def wait_or_kill(pid, label, timeout=5):
 def start(label, kitty, env=None):
     pid, fd = pty.fork()
     if pid == 0:
-        os.environ.update(env or {})
-        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
-        os.environ["TERM"] = "xterm-256color"
-        os.execv(BIN, [BIN, "--no-audio"])
+        try:
+            os.environ.update(env or {})
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
+            os.environ["TERM"] = "xterm-256color"
+            os.execv(BIN, [BIN, "--no-audio"])
+        finally:
+            os._exit(127)  # only reached if execv failed: never run the parent's code
     out = read_until(fd, QUERY, 10)
     if QUERY not in out:
         os.kill(pid, 9)
@@ -88,8 +92,8 @@ def finish(pid, fd, out, label):
 def gate_mode():
     label = "gate"
     pid, fd, out = start(label, kitty=False)
-    out += read_until(fd, b"octave C4", 5)
-    if b"no key-release events" not in out or b"octave C4" not in out:
+    out += read_until(fd, READY, 5)
+    if b"no key-release events" not in out or READY not in out:
         os.kill(pid, 9)
         sys.exit(f"[{label}] fallback mode did not start; got {out[-300:]!r}")
     os.write(fd, b"a")  # a note with a fixed gate
@@ -108,7 +112,7 @@ def gate_mode():
 def kitty_mode():
     label = "kitty"
     pid, fd, out = start(label, kitty=True)
-    out += read_until(fd, b"octave C4", 5)
+    out += read_until(fd, READY, 5)
     if b"notes sustain while held" not in out or PUSH not in out:
         os.kill(pid, 9)
         sys.exit(f"[{label}] kitty mode did not start; got {out[-300:]!r}")

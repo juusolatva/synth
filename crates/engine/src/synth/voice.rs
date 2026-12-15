@@ -50,20 +50,6 @@ impl Ramp {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ramp_ends_exactly_on_the_next_block_start() {
-        let r = Ramp::new(0.25, 1.0);
-        assert_eq!(r.at(0), 0.25);
-        assert!((r.at(BLOCK / 2) - 0.625).abs() < 1e-6);
-        assert!((r.at(BLOCK) - 1.0).abs() < 1e-6);
-        assert!(Ramp::new(0.0, 0.0).is_silent() && !Ramp::new(0.0, 0.1).is_silent());
-    }
-}
-
 /// Everything a voice needs from the instrument for one block (or the part of
 /// it after a parameter event).
 #[derive(Debug, Clone, Copy, Default)]
@@ -407,5 +393,19 @@ impl Voice {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ramp_ends_exactly_on_the_next_block_start() {
+        let r = Ramp::new(0.25, 1.0);
+        assert_eq!(r.at(0), 0.25);
+        assert!((r.at(BLOCK / 2) - 0.625).abs() < 1e-6);
+        assert!((r.at(BLOCK) - 1.0).abs() < 1e-6);
+        assert!(Ramp::new(0.0, 0.0).is_silent() && !Ramp::new(0.0, 0.1).is_silent());
     }
 }
