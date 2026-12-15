@@ -63,3 +63,74 @@ jobs:
 
       - name: Keyboard example smoke test
         run: cargo build --locked -p audio-io --example keyboard && scripts/smoke-keyboard.py
+
+  # SonarQube CI analysis with coverage. Also runs the tests: cargo llvm-cov
+  # builds and runs them instrumented.
+  sonarqube:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Fork and Dependabot PRs get no repository secrets, so without SONAR_TOKEN
+      # the scan would fail the job; they skip the SonarQube steps but still run
+      # the coverage tests.
+      SONAR_ANALYSIS: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history for blame and new-code detection
+          persist-credentials: false
+
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libpipewire-0.3-dev libclang-dev
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install
+          rustup component add llvm-tools-preview
+          rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-llvm-cov@0.9.4
+          fallback: none
+
+      - name: Generate coverage report
+        run: cargo llvm-cov --workspace --locked --lcov --output-path lcov.info
+
+      - name: Get the week for the SonarQube cache key
+        id: week
+        if: env.SONAR_ANALYSIS == 'true'
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      # A new key each week (no restore-keys) picks up the plugins and JRE that
+      # SonarCloud currently serves. Only main saves it.
+      - name: Restore SonarQube packages
+        id: sonar-cache
+        if: env.SONAR_ANALYSIS == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar-${{ steps.week.outputs.week }}
+
+      - name: SonarQube Scan
+        if: env.SONAR_ANALYSIS == 'true'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        with:
+          # Each workspace crate is analyzed as a module, so the report path
+          # must be absolute (the LCOV file names sources by absolute path).
+          args: >-
+            -Dsonar.rust.lcov.reportPaths=${{ github.workspace }}/lcov.info
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+      - name: Save SonarQube packages
+        if: env.SONAR_ANALYSIS == 'true' && github.ref == 'refs/heads/main' && steps.sonar-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar-${{ steps.week.outputs.week }}
