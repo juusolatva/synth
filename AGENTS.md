@@ -1,0 +1,46 @@
+# AGENTS.md
+
+Guidance for coding agents working in this repository.
+
+## Source of truth
+
+- [PLAN.md](PLAN.md) holds the architecture, unified decisions (section 2.2) and milestones (section 9). Follow it. If a change needs to depart from it, update PLAN.md in the same commit and say why.
+- Work milestone by milestone. A milestone is done only when its "Done when" checks pass.
+
+## Crate boundaries (check with `cargo tree`)
+
+- `dsp`: no dependencies (optional `libm`).
+- `project`: serde model, undo, timing, `compile`. No audio, no threads.
+- `engine`: depends on `dsp` and `project`. Never on `cpal` or any UI crate.
+- `audio-io`: the only crate that uses `cpal`.
+- `app-core`: never imports `ratatui`, `crossterm` or `egui`.
+- `tui` / `gui`: rendering and native-input translation only. Application logic belongs in `app-core`.
+
+## Real-time rules (audio thread: `Engine::process` and everything it calls)
+
+- No allocation, deallocation, locks, blocking calls, I/O, logging or `println!`.
+- Never drop a `Box`, `Arc` or `Vec` on the audio thread. Retire values through the garbage queue (PLAN.md section 2.5).
+- No strings or hashing on the audio path. Parameters are addressed by `ParamId(u32)`.
+- Commands are drained only at internal 64-frame block boundaries, so output is identical for any callback size.
+- Time is an integer frame counter (`i64`) and ticks at PPQ 960 (`Tick = i64`). Never accumulate floating-point time.
+- Keep `size_of::<Command>() <= 32`. Box larger payloads.
+- Sample rate comes from the device. Never hardcode 44100 or 48000.
+- Guard against NaN and denormals: clamp filter cutoff and Q, terminate envelopes, use `FtzGuard`.
+
+## Testing
+
+- Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` before committing.
+- Every DSP component gets unit tests (see PLAN.md section 10).
+- The allocation-guard test and the callback-size invariance test (sizes 1, 17, 64, 512, 1021) must stay green.
+- Every new `Edit` needs a correct inverse and a row in the Edit-to-Command table (PLAN.md section 4.4), covered by the property tests.
+
+## Dependencies
+
+- Before adding or using a crate API, check its current docs (Context7 or docs.rs). PLAN.md section 8 marks which crates are still unverified.
+- Avoid on the audio path: `tokio`, `rand`, `arc-swap`, `triple_buffer`, general audio-graph crates.
+
+## Style
+
+- Units go in field names (`attack_s`, `cutoff_hz`, `gain_db`).
+- All serialized structs use `#[serde(default)]`, and never `deny_unknown_fields`.
+- Release and dev profiles use `panic = "abort"`.
