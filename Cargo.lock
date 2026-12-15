@@ -111,6 +111,7 @@ name = "audio-io"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "crossterm",
  "dsp",
  "engine",
  "project",

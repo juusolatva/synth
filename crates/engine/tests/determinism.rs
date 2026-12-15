@@ -6,7 +6,7 @@
 //! a live command arriving between two blocks.
 
 use engine::{BLOCK_FRAMES, Command, Engine, EngineConfig, EngineHandle};
-use project::ids::{ParamId, strip};
+use project::ids::{ParamId, strip, synth};
 
 const SR: u32 = 48_000;
 const TOTAL_FRAMES: usize = 800 * BLOCK_FRAMES + 777;
@@ -18,9 +18,55 @@ fn fader(db: f32) -> Command {
     }
 }
 
-/// (block index, command), sorted by block.
+fn synth_param(param: u16, value: f32) -> Command {
+    Command::SetParam {
+        id: ParamId::synth(0, param),
+        value,
+    }
+}
+
+fn note_on(pitch: u8, vel: u8) -> Command {
+    Command::NoteOn {
+        track: 0,
+        pitch,
+        vel,
+    }
+}
+
+/// (block index, command), sorted by block. Covers the synth's stateful
+/// paths: chords, stealing, noise (seeded), mono legato with glide, live
+/// parameter ramps and panic.
 fn script() -> Vec<(usize, Command)> {
-    vec![
+    let mut chord: Vec<(usize, Command)> = (0..18)
+        .map(|k| (520, note_on(36 + 2 * k, 70 + k)))
+        .collect();
+    chord.extend([
+        (530, synth_param(synth::NOISE_LEVEL, 0.3)),
+        (540, synth_param(synth::osc(0, synth::OSC_WAVE), 3.0)),
+        (541, synth_param(synth::osc(0, synth::OSC_PULSE_WIDTH), 0.2)),
+        (560, synth_param(synth::PAN, -0.4)),
+        (580, synth_param(synth::VOICES, 1.0)),
+        (580, synth_param(synth::LEGATO, 1.0)),
+        (580, synth_param(synth::GLIDE_S, 0.03)),
+        (590, note_on(48, 100)),
+        (600, note_on(55, 100)),
+        (640, note_on(60, 100)),
+        (
+            660,
+            Command::NoteOff {
+                track: 0,
+                pitch: 60,
+            },
+        ),
+        (
+            680,
+            Command::NoteOff {
+                track: 0,
+                pitch: 55,
+            },
+        ),
+    ]);
+    let mut v = vec![
         (
             0,
             Command::NoteOn {
@@ -64,8 +110,10 @@ fn script() -> Vec<(usize, Command)> {
             },
         ),
         (450, fader(0.0)),
-        (700, Command::Panic),
-    ]
+    ];
+    v.extend(chord);
+    v.push((700, Command::Panic));
+    v
 }
 
 /// Commands that are all queued before frame 0. They all apply in block 0, so

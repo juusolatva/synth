@@ -81,7 +81,7 @@ Rules, checkable with `cargo tree`:
 | Sample rate | The device rate (44.1/48k). It is a constructor parameter everywhere. Never hardcode it. |
 | Sample format | f32 internally. Convert to i16/u16 only at the cpal edge. |
 | Audio buffers | Planar stereo `StereoBuf { l: [f32; 64], r: [f32; 64] }`. Interleave only at the output edge. |
-| Control block | A fixed **64 frames**. The cpal callback can be any length, so a carry buffer handles remainders. **Commands and live-note events are drained only at internal 64-frame block boundaries**, never per callback, so output does not depend on callback size. A command takes effect at the first internal block rendered after it is seen, which is at most one callback plus 64 frames (about 1.3 ms at 48 kHz) after arrival. Parameter ramps and envelope ticks run per block. Filter coefficients update every 16 samples. |
+| Control block | A fixed **64 frames**. The cpal callback can be any length, so a carry buffer handles remainders. **Commands and live-note events are drained only at internal 64-frame block boundaries**, never per callback, so output does not depend on callback size. A command takes effect at the first internal block rendered after it is seen, which is at most one callback plus 64 frames (about 1.3 ms at 48 kHz) after arrival. Parameter ramps run per block (stepped once, interpolated linearly inside it). Envelopes run per sample, because a 1 ms attack is shorter than a block (changed in M2). Oscillator pitch, glide and filter coefficients update every 16 samples. |
 | Master clock | An **integer song-position counter in frames (`i64`)**, advanced by the engine. It is negative during count-in. Ticks are derived from it and never accumulated. |
 | Musical time | **PPQ = 960**. `Tick = i64` everywhere (model, compiled data, `Seek`, published playhead). `project::timing::frame_of(tick, &[TempoSeg]) -> i64` converts from each tempo segment's origin, so there is no drift. |
 | Tempo | A tempo map in the types from day one. The v1 UI exposes one tempo. The time signature is a single value. |
@@ -197,22 +197,27 @@ No strings or hashing on the audio path.
 ```rust
 pub trait Instrument: Send {
     fn set_param(&mut self, id: ParamId, v: f32);
-    fn render(&mut self, events: &[TimedEvent], out: &mut StereoBuf, n: usize); // adds into a mixer-owned buffer
+    fn render(&mut self, events: &[TimedEvent], out: &mut StereoBuf); // one 64-frame block, adds into a mixer-owned buffer
     fn all_notes_off(&mut self);
 }
+pub struct TimedEvent { pub frame: u16 /*0..64*/, pub event: NoteEvent }
+pub enum NoteEvent { On { pitch: u8, vel: u8 }, Off { pitch: u8 }, AllOff, Param { id: ParamId, value: f32 } }
 ```
+Blocks are always 64 frames, so `render` has no length argument (changed in M2). Live parameter changes travel in the event list as `NoteEvent::Param`, so a parameter change and the notes around it are applied in the order they were sent (for example "voices = 1, then note-on"). Until the mixer (M8) adds a strip per track, the engine has one instrument and ignores notes and synth parameters for tracks other than `engine::INSTRUMENT_TRACK` (0).
 `SynthInstrument` is the main implementation. `DrumKit` (a note-to-patch map with choke groups) is a different instrument type, installed with `Command::SetInstrument` at M13. The instrument renders into its strip's `input` buffer, which the mixer owns, so the mixer has no synth dependency.
 
 ### 3.2 Voices
 - A fixed pool of 16 voices per instrument, allocated once as a `Box<[Voice]>`. Each voice has 3 oscillators (per-oscillator semitone and cents detune, no unison in v1), a white-noise source, an SVF, two ADSRs (amp, filter), 1 LFO and a pan.
 - **Allocation (poly)**: take an idle voice. Otherwise steal the quietest releasing voice, then the oldest active voice. Retriggering the same note reuses its voice.
 - **Click-free steal and retrigger**: the attack ramps from the current envelope level and never resets it to 0.
-- **Mono/legato** (`voices = 1`): last-note priority with a note stack. Legato changes pitch only, with glide through `Smoothed`.
+- **Mono/legato** (`voices = 1`): last-note priority with a 16-note stack. Releasing the top key returns to the newest key still held. Glide applies only between overlapping notes (a note after all keys are up starts at its own pitch). Legato changes pitch only; without legato an overlapping note retriggers the envelope from its current level. Changing the voice count live releases every held note.
+- **Pan** on the patch uses a balance law (centre is unity on both sides, panning turns one side down), so a centred patch keeps its level. The mixer's pan laws (5.2) are separate.
+- **Level**: one full-velocity voice playing one full-level sine peaks at `VOICE_GAIN` = 0.25 (-12 dBFS) before trim.
 - Sustain pedal is v2.
 
 ### 3.3 Oscillators (`dsp`)
 - Phase accumulator in `f64`, samples in `f32`. Clamp frequency to below 0.45*sr.
-- **Saw and square use PolyBLEP**. Pulse width is clamped to 0.02..0.98. Triangle is naive for v1 (its harmonics fall off as 1/n^2).
+- **Saw and square use PolyBLEP**. Pulse width is clamped to 0.02..0.98, and the pulse's DC offset is removed (like an AC-coupled analog output), so narrow pulses do not eat headroom. Triangle is naive for v1 (its harmonics fall off as 1/n^2). Every waveform starts at a rising zero crossing at phase 0 (except a pulse narrower or wider than 0.5, which starts at its DC offset `1 - 2*pw`), and a voice starting from silence resets its phases, so notes start without a step. Pulse width is a continuous parameter and is smoothed like the levels. Measured in M2: PolyBLEP alias energy is about -28 dB against -12 to -14 dB naive for a 2.3 kHz saw or square at 48 kHz.
 - **Sine** is a 2048-entry table with linear interpolation, built once.
 - **Noise**: white via xorshift32 with deterministic per-voice seeds and no `rand` on the audio path. Determinism makes renders bit-identical. Pink noise comes in M17.
 - Pitch: `440 * 2^((note-69 + semis + cents/100 + mod)/12)`. Compute `exp2` per block and glide through `Smoothed`.
@@ -224,7 +229,7 @@ Exponential-approach ADSR with explicit per-stage targets:
 - **Decay** aims at `sustain - 1e-3` (never at 0) and ends when the level is within 1e-4 of sustain. It then holds at exactly sustain.
 - **Release** aims at -1e-4 and goes `Idle` when the level is below 1e-4, which also kills denormals.
 
-Coefficients are computed on parameter change. Minimum attack is 1 ms and minimum release is 2 ms. Note-off from any stage releases from the current level. Velocity: `amp = env * lerp(1, vel, vel_sens)`.
+Coefficients are computed on parameter change. Stage times are full-range: attack is 0 to 1, decay is 1 to sustain, release is 1 to -80 dB (a release from a lower level is shorter). The level runs in `f64` per sample, because with 30 s stages the last steps of a decay are below `f32` resolution. With sustain 0, the voice goes idle at the end of the decay (plucks free their voice). Minimum attack is 1 ms and minimum release is 2 ms. Note-off from any stage releases from the current level. Panic uses a 30 ms full-range release. Velocity: `amp = env * lerp(1, vel, vel_sens)`, smoothed over 5 ms so a steal or retrigger at a new velocity does not jump.
 
 ### 3.5 Filter
 - Cytomic/Zavalishin TPT SVF, giving LP/BP/HP/Notch with `k = 2 - 2q` and `q <= 0.98`. Clamp cutoff to `0.49*sr` before `tan`.
@@ -248,12 +253,13 @@ pub struct PatchSpec { pub id: PatchId /*project-local; 0 in preset files, reass
     pub amp_env: AdsrSpec, pub filter_env: AdsrSpec, pub lfo: LfoSpec, pub routing: FixedRouting,
     pub pan: f32, pub vel_sens: f32, pub trim_db: f32 }
 // engine crate: pub fn compile_patch(&PatchSpec, sr: f32) -> CompiledPatch  (clamps all values, precomputes coefficients)
+// M2 has the runtime half already: engine::synth::SynthPatch (sanitized() clamps everything). M4 renames or wraps it as CompiledPatch.
 pub enum Wave { Sine, Triangle, Saw, Square }        pub enum NoiseKind { White, Pink /*M17*/ }
 pub enum FilterMode { LowPass, HighPass, BandPass, Notch }
 ```
 - Lists use `Vec`, never fixed arrays: RON writes a fixed-size array as a tuple `( )`, which is awkward to hand-edit, and a `Vec` lets a file give fewer than 3 oscillators. There is no per-patch format version, because the file-level `version` covers it.
 - Do not use `deny_unknown_fields`, so presets from newer versions still load partially. Units are in field names (seconds, Hz, dB, cents).
-- Live knob tweaks go through `SetParam` with no recompile. Structural changes recompile and send `SetPatch(Box<PatchSwap>)`, and the old box returns through the garbage queue.
+- Live knob tweaks go through `SetParam` with no recompile. Synth parameter indexes live in `project::ids::synth` (from M2: voices, legato, glide, velocity sensitivity, pan, trim, noise, amp envelope, and per-oscillator wave, level, semis, cents and pulse width). Discrete values are whole numbers (a waveform is its index in `Sine, Triangle, Saw, Square`). Indexes are only ever appended. Structural changes recompile and send `SetPatch(Box<PatchSwap>)`, and the old box returns through the garbage queue.
 - Factory presets (`presets/*.ron`, via `include_str!`): Sub Pluck Bass, Saw Lead, Warm Pad. Kick, Snare and Closed/Open Hat arrive with M13.
 
 ### 3.8 Parameter smoothing

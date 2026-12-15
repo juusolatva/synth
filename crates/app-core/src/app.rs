@@ -349,7 +349,7 @@ mod tests {
         app.dispatch(Action::ToggleTone);
         assert!(render(&mut engine, 4800).iter().any(|&x| x != 0.0));
         app.dispatch(Action::ToggleTone);
-        render(&mut engine, 4800);
+        render(&mut engine, 24_000); // the default patch releases over 250 ms
         assert!(render(&mut engine, 4800).iter().all(|&x| x == 0.0));
     }
 

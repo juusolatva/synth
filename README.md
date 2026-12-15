@@ -10,7 +10,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M1 is done: the engine plays a test tone through PipeWire (or ALSA), with a click-free master fader, a brickwall limiter at -1 dBFS, and output that is bit-identical whatever buffer size the device uses (for the same sequence of commands; commands take effect at the next 64-frame block). The real synth arrives in M2. See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
+M2 is done: a 16-voice synth (sine, triangle, PolyBLEP saw and pulse, white noise, ADSR, voice stealing, mono/legato with glide) plays through PipeWire (or ALSA). The master chain has a click-free fader and a brickwall limiter at -1 dBFS, and output is bit-identical whatever buffer size the device uses (for the same sequence of commands; commands take effect at the next 64-frame block). The filter and LFO arrive in M3. See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
 ## Layout
 
@@ -44,9 +44,17 @@ cargo run --release -p tui -- --host alsa --device alsa:pipewire --buffer 512
 cargo run --release -p tui -- --no-audio      # UI only
 ```
 
-Keys (temporary until the M7 keymap): Space starts and stops the test tone, `[` `]` move it a semitone, `{` `}` an octave, `-` `+` move the master fader, `1`-`4` or Tab switch screens, `q` or Ctrl-C quits.
+Keys (temporary until the M7 keymap): Space starts and stops a test note on the default synth patch, `[` `]` move it a semitone, `{` `}` an octave, `-` `+` move the master fader, `1`-`4` or Tab switch screens, `q` or Ctrl-C quits.
 
 Without the TUI, `cargo run -p audio-io --example beep -- --gain-db -12 --seconds 2` plays a short arpeggio and prints stream statistics.
+
+### Playing the synth from the keyboard
+
+```sh
+cargo run --release -p audio-io --example keyboard
+```
+
+`a w s e d f t g y h u j k o l p ; '` are a piano (`a` is C, the upper row holds the black keys), `z` `x` shift by an octave, `1`-`4` pick the waveform (sine, triangle, saw, square), `5` toggles mono, `6` legato, `7` cycles glide, `8` toggles noise, `-` `=` move the master fader, Space is panic and Esc or Ctrl-C quits. In kitty (or another terminal with the kitty keyboard protocol) notes sustain while held and chords work. Elsewhere, and with `--no-kitty`, each press plays for a fixed gate (`--gate-ms`, default 300) that key repeat extends; tapping a key again within its gate only extends the note, so use a shorter gate for fast repeats. If the example is killed by a signal, run `reset` to restore the terminal. It takes the same `--host`, `--device` and `--buffer` options as the TUI.
 
 ## Checks (same as CI)
 
@@ -57,4 +65,5 @@ cargo test --workspace
 scripts/check-deps.sh             # enforces the crate boundaries from PLAN.md 2.1
 cargo build -p tui && scripts/smoke-tui.py   # starts the TUI in a pseudo-terminal, quits, checks the terminal is restored
 scripts/smoke-tui.py --with-audio            # same, but opening the real audio device (not in CI)
+cargo build -p audio-io --example keyboard && scripts/smoke-keyboard.py   # keyboard example: kitty and fallback modes, terminal restored
 ```

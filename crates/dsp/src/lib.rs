@@ -4,10 +4,12 @@
 //! methods never allocate, lock or block, so they are safe on the audio thread.
 //! See PLAN.md section 3 (synth) and section 5 (mixer).
 
+pub mod adsr;
 pub mod buf;
 pub mod db;
 pub mod denormal;
 pub mod limiter;
+pub mod noise;
 pub mod osc;
 pub mod pitch;
 pub mod smoothed;

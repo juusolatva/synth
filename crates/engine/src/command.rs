@@ -1,8 +1,8 @@
 use project::ids::ParamId;
 
-/// UI-to-engine messages (PLAN.md 2.5). M1 has the subset the test tone and the
-/// master fader need; later milestones add score, patch, strip and transport
-/// commands. Anything larger than a few words is boxed so this stays <= 32 bytes.
+/// UI-to-engine messages (PLAN.md 2.5). So far: live notes, panic, and
+/// parameters (synth and master fader); later milestones add score, patch,
+/// strip and transport commands. Anything larger than a few words is boxed so this stays <= 32 bytes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Command {
     NoteOn {

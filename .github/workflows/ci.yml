@@ -40,3 +40,6 @@ jobs:
 
       - name: TUI smoke test
         run: cargo build --locked -p tui && scripts/smoke-tui.py
+
+      - name: Keyboard example smoke test
+        run: cargo build --locked -p audio-io --example keyboard && scripts/smoke-keyboard.py

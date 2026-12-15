@@ -2,13 +2,18 @@ use std::sync::Arc;
 
 use dsp::denormal::FtzGuard;
 use dsp::{BLOCK, StereoBuf};
-use project::ids::{ParamKind, strip};
+use project::ids::{NO_INSERT, ParamKind, strip};
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::instrument::{Instrument, NoteEvent, TimedEvent};
 use crate::master::MasterChain;
 use crate::rt::AudioScope;
-use crate::tone::TestTone;
+use crate::synth::{SynthInstrument, SynthPatch};
 use crate::{COMMAND_QUEUE_CAPACITY, Command, EngineConfig, EngineShared, MAX_COMMANDS_PER_BLOCK};
+
+/// The track whose notes and synth parameters reach the one instrument. M8
+/// adds a strip per track; until then commands for other tracks are ignored.
+pub const INSTRUMENT_TRACK: u8 = 0;
 
 /// The audio-thread half. Moved into the device callback (or the offline
 /// renderer) and never shared.
@@ -16,7 +21,11 @@ use crate::{COMMAND_QUEUE_CAPACITY, Command, EngineConfig, EngineShared, MAX_COM
 pub struct Engine {
     commands: Consumer<Command>,
     shared: Arc<EngineShared>,
-    tone: TestTone,
+    instrument: Box<dyn Instrument>,
+    /// This block's live events, all at frame 0 (PLAN.md 2.2). One slot per
+    /// command drained, so it never overflows.
+    events: [TimedEvent; MAX_COMMANDS_PER_BLOCK],
+    event_count: usize,
     master: MasterChain,
     /// The current internal block and how much of it was already handed out.
     block: StereoBuf,
@@ -32,16 +41,29 @@ pub struct EngineHandle {
 }
 
 impl Engine {
-    /// Builds an engine and its handle. Allocates; call off the audio thread.
+    /// Builds an engine with the default synth patch, and its handle.
+    /// Allocates; call off the audio thread.
     #[must_use]
     pub fn new(config: EngineConfig) -> (Self, EngineHandle) {
+        Self::with_patch(config, SynthPatch::default())
+    }
+
+    /// Like [`Engine::new`], with a chosen starting patch. (M4 adds live patch
+    /// swaps with `SetPatch`.)
+    #[must_use]
+    pub fn with_patch(config: EngineConfig, patch: SynthPatch) -> (Self, EngineHandle) {
         let sr = config.sample_rate as f32;
         let (tx, rx) = RingBuffer::new(COMMAND_QUEUE_CAPACITY);
         let shared = Arc::new(EngineShared::default());
         let engine = Self {
             commands: rx,
             shared: Arc::clone(&shared),
-            tone: TestTone::new(sr),
+            instrument: Box::new(SynthInstrument::new(sr, patch)),
+            events: [TimedEvent {
+                frame: 0,
+                event: NoteEvent::AllOff,
+            }; MAX_COMMANDS_PER_BLOCK],
+            event_count: 0,
             master: MasterChain::new(sr),
             block: StereoBuf::SILENT,
             block_pos: BLOCK, // empty: the first call renders block 0
@@ -102,6 +124,7 @@ impl Engine {
                 || !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")),
             "render_block must run inside the FtzGuard entered by process()"
         );
+        self.event_count = 0;
         for _ in 0..MAX_COMMANDS_PER_BLOCK {
             match self.commands.pop() {
                 Ok(cmd) => self.apply(cmd),
@@ -109,28 +132,44 @@ impl Engine {
             }
         }
         self.block.clear();
-        self.tone.render(&mut self.block);
+        self.instrument
+            .render(&self.events[..self.event_count], &mut self.block);
         let stats = self.master.process(&mut self.block);
         self.shared.add_non_finite(stats.non_finite);
         self.shared.add_limiter_overshoots(stats.limiter_overshoots);
         stats.peak
     }
 
+    /// Live events go to frame 0 of this block, in arrival order, so a
+    /// parameter change and the notes around it keep their order.
+    fn push_event(&mut self, event: NoteEvent) {
+        if let Some(slot) = self.events.get_mut(self.event_count) {
+            *slot = TimedEvent { frame: 0, event };
+            self.event_count += 1;
+        }
+    }
+
     fn apply(&mut self, cmd: Command) {
         match cmd {
-            Command::NoteOn { pitch, vel, .. } if vel > 0 => self.tone.note_on(pitch, vel),
-            Command::NoteOn { pitch, .. } | Command::NoteOff { pitch, .. } => {
-                self.tone.note_off(pitch)
+            Command::NoteOn { track, pitch, vel } if track == INSTRUMENT_TRACK => {
+                self.push_event(NoteEvent::On { pitch, vel });
             }
-            Command::Panic => self.tone.release(),
-            Command::SetParam { id, value } => {
-                if id.kind() == Some(ParamKind::Master)
-                    && id.insert() == project::ids::NO_INSERT
-                    && id.param() == strip::FADER_DB
+            Command::NoteOff { track, pitch } if track == INSTRUMENT_TRACK => {
+                self.push_event(NoteEvent::Off { pitch });
+            }
+            Command::NoteOn { .. } | Command::NoteOff { .. } => {}
+            Command::Panic => self.push_event(NoteEvent::AllOff),
+            Command::SetParam { id, value } => match id.kind() {
+                Some(ParamKind::Synth) if id.slot() == INSTRUMENT_TRACK => {
+                    self.push_event(NoteEvent::Param { id, value });
+                }
+                Some(ParamKind::Master)
+                    if id.insert() == NO_INSERT && id.param() == strip::FADER_DB =>
                 {
                     self.master.set_fader_db(value);
                 }
-            }
+                _ => {}
+            },
         }
     }
 }
@@ -165,8 +204,10 @@ mod tests {
 
     const SR: u32 = 48_000;
 
+    /// A pure sine patch (10 ms attack, 50 ms release), so pitch, level and
+    /// click checks are exact.
     fn engine() -> (Engine, EngineHandle) {
-        Engine::new(EngineConfig { sample_rate: SR })
+        Engine::with_patch(EngineConfig { sample_rate: SR }, SynthPatch::sine())
     }
 
     fn left(out: &[f32]) -> Vec<f32> {
@@ -200,7 +241,7 @@ mod tests {
             (879..=881).contains(&rising),
             "{rising} cycles in 2 s, expected 880"
         );
-        assert_eq!(out[0], out[1], "mono tone on both channels");
+        assert_eq!(out[0], out[1], "centred voice on both channels");
         let peak = l.iter().fold(0.0f32, |m, x| m.max(x.abs()));
         assert!((peak - 0.25).abs() < 0.01, "about -12 dBFS, got {peak}");
     }
@@ -403,6 +444,30 @@ mod tests {
         e.process(&mut out);
         e.process(&mut out);
         assert!(out.iter().all(|&x| x == 0.0));
+    }
+
+    #[test]
+    fn notes_for_other_tracks_are_ignored_until_the_mixer() {
+        let (mut e, mut h) = engine();
+        for track in [1u8, 7, 255] {
+            h.send(Command::NoteOn {
+                track,
+                pitch: 60,
+                vel: 127,
+            })
+            .unwrap();
+        }
+        let mut out = vec![0.0; 2 * 4800];
+        e.process(&mut out);
+        assert!(out.iter().all(|&x| x == 0.0));
+        h.send(Command::NoteOn {
+            track: INSTRUMENT_TRACK,
+            pitch: 60,
+            vel: 127,
+        })
+        .unwrap();
+        e.process(&mut out);
+        assert!(out.iter().any(|&x| x != 0.0));
     }
 
     #[test]

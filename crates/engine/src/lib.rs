@@ -10,14 +10,16 @@
 
 mod command;
 mod engine;
+mod instrument;
 mod master;
 pub mod offline;
 pub mod rt;
 mod shared;
-mod tone;
+pub mod synth;
 
 pub use command::Command;
-pub use engine::{Engine, EngineHandle};
+pub use engine::{Engine, EngineHandle, INSTRUMENT_TRACK};
+pub use instrument::{Instrument, NoteEvent, TimedEvent};
 pub use shared::{EngineShared, StreamErrorCode};
 
 /// Frames per internal control block. Commands are drained only at these

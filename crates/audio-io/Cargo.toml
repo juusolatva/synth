@@ -16,3 +16,9 @@ engine.workspace = true
 [dev-dependencies]
 dsp.workspace = true
 project.workspace = true
+# Same version ratatui re-exports, so the workspace builds one crossterm.
+crossterm = "0.29"
+
+[[example]]
+name = "keyboard"
+test = true # runs the piano-logic unit tests under `cargo test`

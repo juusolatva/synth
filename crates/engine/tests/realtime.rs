@@ -7,8 +7,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use engine::rt::AudioScope;
-use engine::{Command, Engine, EngineConfig, offline};
-use project::ids::{ParamId, strip};
+use engine::{Command, Engine, EngineConfig, EngineHandle, offline};
+use project::ids::{ParamId, strip, synth};
 
 thread_local! {
     static VIOLATIONS: Cell<usize> = const { Cell::new(0) };
@@ -74,6 +74,34 @@ fn guard_detects_allocations_in_the_audio_scope() {
     );
 }
 
+/// Every synth parameter, with ordinary and hostile values.
+fn synth_param_storm(handle: &mut EngineHandle, round: usize) {
+    let ids = [
+        synth::VOICES,
+        synth::LEGATO,
+        synth::GLIDE_S,
+        synth::VEL_SENS,
+        synth::PAN,
+        synth::TRIM_DB,
+        synth::NOISE_LEVEL,
+        synth::AMP_ATTACK_S,
+        synth::AMP_DECAY_S,
+        synth::AMP_SUSTAIN,
+        synth::AMP_RELEASE_S,
+    ]
+    .into_iter()
+    .chain((0..synth::OSCS).flat_map(|i| (0..5).map(move |f| synth::osc(i, f))));
+    for (k, id) in ids.enumerate() {
+        let value = [0.5, 1.0, 0.0, 3.0, f32::NAN, 0.02][(k + round) % 6];
+        handle
+            .send(Command::SetParam {
+                id: ParamId::synth(0, id),
+                value,
+            })
+            .unwrap();
+    }
+}
+
 #[test]
 fn process_never_allocates() {
     let (mut engine, mut handle) = Engine::new(EngineConfig {
@@ -84,33 +112,70 @@ fn process_never_allocates() {
     for (i, size) in [1usize, 17, 64, 1021, 4096, 3, 256]
         .iter()
         .cycle()
-        .take(400)
+        .take(600)
         .enumerate()
     {
-        match i % 50 {
-            0 => handle
-                .send(Command::NoteOn {
-                    track: 0,
-                    pitch: 40 + (i % 40) as u8,
-                    vel: 100,
-                })
-                .unwrap(),
+        let note = |k: usize| 30 + (k % 60) as u8;
+        match i % 60 {
+            // A 20-note chord: more than 16 voices, so stealing runs.
+            0 => (0..20).for_each(|k| {
+                handle
+                    .send(Command::NoteOn {
+                        track: 0,
+                        pitch: note(i + 3 * k),
+                        vel: 100,
+                    })
+                    .unwrap();
+            }),
             10 => handle
                 .send(Command::SetParam {
                     id: ParamId::master(strip::FADER_DB),
                     value: 6.0,
                 })
                 .unwrap(),
+            15 => synth_param_storm(&mut handle, i),
             20 => handle
                 .send(Command::SetParam {
                     id: ParamId::master(strip::FADER_DB),
                     value: -12.0,
                 })
                 .unwrap(),
-            30 => handle
-                .send(Command::NoteOff {
-                    track: 0,
-                    pitch: 40 + ((i - 30) % 40) as u8,
+            25 => {
+                // Mono with legato and glide, overlapping notes.
+                for (id, v) in [
+                    (synth::VOICES, 1.0),
+                    (synth::LEGATO, 1.0),
+                    (synth::GLIDE_S, 0.05),
+                ] {
+                    handle
+                        .send(Command::SetParam {
+                            id: ParamId::synth(0, id),
+                            value: v,
+                        })
+                        .unwrap();
+                }
+                for k in 0..4 {
+                    handle
+                        .send(Command::NoteOn {
+                            track: 0,
+                            pitch: note(i + k),
+                            vel: 90,
+                        })
+                        .unwrap();
+                }
+            }
+            30 => (0..20).for_each(|k| {
+                handle
+                    .send(Command::NoteOff {
+                        track: 0,
+                        pitch: note(i - 30 + 3 * k),
+                    })
+                    .unwrap();
+            }),
+            35 => handle
+                .send(Command::SetParam {
+                    id: ParamId::synth(0, synth::VOICES),
+                    value: 16.0,
                 })
                 .unwrap(),
             40 => handle.send(Command::Panic).unwrap(),
