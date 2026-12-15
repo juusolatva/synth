@@ -2,7 +2,9 @@
 //! `compile_patch`, which produces this (PLAN.md 3.7).
 
 use dsp::adsr::AdsrParams;
+use dsp::lfo::{LfoWave, MAX_LFO_HZ, MIN_LFO_HZ};
 use dsp::osc::{PW_MAX, PW_MIN, Waveform};
+use dsp::svf::{FilterMode, MAX_RESONANCE};
 use project::ids::synth as p;
 
 /// Voices per instrument (PLAN.md 2.2). Allocated once.
@@ -16,6 +18,14 @@ pub const MAX_SEMIS: f32 = 48.0;
 pub const MAX_CENTS: f32 = 100.0;
 pub const MIN_TRIM_DB: f32 = -60.0;
 pub const MAX_TRIM_DB: f32 = 12.0;
+/// Base cutoff range (the filter clamps further to 0.49 of the sample rate).
+pub const MIN_CUTOFF_HZ: f32 = 20.0;
+pub const MAX_CUTOFF_HZ: f32 = 20_000.0;
+pub const MAX_LFO_FADE_S: f32 = 10.0;
+/// Routing amounts, in the destination's own unit (see [`FixedRouting`]).
+pub const MAX_CUTOFF_OCT: f32 = 5.0;
+pub const MAX_PITCH_SEMIS: f32 = 12.0;
+pub const MAX_PW_MOD: f32 = 0.4;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OscSettings {
@@ -40,6 +50,85 @@ impl Default for OscSettings {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FilterSettings {
+    pub mode: FilterMode,
+    /// Base cutoff, 20..=20000 Hz.
+    pub cutoff_hz: f32,
+    /// 0..=0.98.
+    pub resonance: f32,
+    /// 0..=1: the cutoff follows the key by `keytrack` octaves per octave.
+    pub keytrack: f32,
+    /// 0..=1 soft-clip drive on the filter input.
+    pub drive: f32,
+}
+
+impl Default for FilterSettings {
+    /// A musical low-pass.
+    fn default() -> Self {
+        Self {
+            mode: FilterMode::LowPass,
+            cutoff_hz: 2000.0,
+            resonance: 0.2,
+            keytrack: 0.5,
+            drive: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LfoSettings {
+    pub wave: LfoWave,
+    pub rate_hz: f32,
+    /// Restart the phase on every note-on (otherwise it free-runs).
+    pub retrigger: bool,
+    /// The modulation fades in over this long after a note starts.
+    pub fade_s: f32,
+}
+
+impl Default for LfoSettings {
+    fn default() -> Self {
+        Self {
+            wave: LfoWave::Sine,
+            rate_hz: 5.0,
+            retrigger: false,
+            fade_s: 0.0,
+        }
+    }
+}
+
+/// The fixed modulation routings (PLAN.md 3.6). Amounts are in the
+/// destination's native unit, at full modulator (envelope level 1, LFO at
+/// +-1, velocity 1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FixedRouting {
+    /// Filter envelope to cutoff, octaves (-5..=5).
+    pub filter_env_oct: f32,
+    /// LFO to pitch, semitones (-12..=12).
+    pub lfo_to_pitch_semis: f32,
+    /// LFO to cutoff, octaves (-5..=5).
+    pub lfo_to_cutoff_oct: f32,
+    /// LFO to amplitude (tremolo) depth, 0..=1.
+    pub lfo_to_amp: f32,
+    /// LFO to pulse width, added to the width (-0.4..=0.4).
+    pub lfo_to_pw: f32,
+    /// Velocity to cutoff, octaves (-5..=5).
+    pub vel_to_cutoff_oct: f32,
+}
+
+impl Default for FixedRouting {
+    fn default() -> Self {
+        Self {
+            filter_env_oct: 2.0,
+            lfo_to_pitch_semis: 0.0,
+            lfo_to_cutoff_oct: 0.0,
+            lfo_to_amp: 0.0,
+            lfo_to_pw: 0.0,
+            vel_to_cutoff_oct: 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SynthPatch {
     /// 1..=16. 1 is mono: last-note priority with a note stack.
     pub voices: u8,
@@ -49,7 +138,11 @@ pub struct SynthPatch {
     pub glide_s: f32,
     pub oscs: [OscSettings; OSCS],
     pub noise_level: f32,
+    pub filter: FilterSettings,
     pub amp_env: AdsrParams,
+    pub filter_env: AdsrParams,
+    pub lfo: LfoSettings,
+    pub routing: FixedRouting,
     /// 0..1: `amp = lerp(1, velocity, vel_sens)`.
     pub vel_sens: f32,
     /// -1..1, balance law (centre is unity on both sides).
@@ -91,6 +184,15 @@ impl Default for SynthPatch {
                 sustain: 0.6,
                 release_s: 0.25,
             },
+            filter: FilterSettings::default(),
+            filter_env: AdsrParams {
+                attack_s: 0.005,
+                decay_s: 0.4,
+                sustain: 0.3,
+                release_s: 0.3,
+            },
+            lfo: LfoSettings::default(),
+            routing: FixedRouting::default(),
             vel_sens: 0.6,
             pan: 0.0,
             trim_db: -3.0,
@@ -103,8 +205,8 @@ fn clamp_or(v: f32, lo: f32, hi: f32, default: f32) -> f32 {
 }
 
 impl SynthPatch {
-    /// One sine oscillator at full level, no velocity sensitivity: a clean
-    /// signal for tests and tuning.
+    /// One sine oscillator at full level, no velocity sensitivity, filter
+    /// effectively open and no modulation: a clean signal for tests and tuning.
     #[must_use]
     pub fn sine() -> Self {
         Self {
@@ -122,6 +224,17 @@ impl SynthPatch {
                 decay_s: 0.05,
                 sustain: 1.0,
                 release_s: 0.05,
+            },
+            filter: FilterSettings {
+                cutoff_hz: MAX_CUTOFF_HZ,
+                resonance: 0.0,
+                keytrack: 0.0,
+                ..FilterSettings::default()
+            },
+            routing: FixedRouting {
+                filter_env_oct: 0.0,
+                vel_to_cutoff_oct: 0.0,
+                ..FixedRouting::default()
             },
             vel_sens: 0.0,
             trim_db: 0.0,
@@ -143,6 +256,39 @@ impl SynthPatch {
         }
         self.noise_level = clamp_or(self.noise_level, 0.0, 1.0, 0.0);
         self.amp_env = self.amp_env.sanitized();
+        self.filter_env = self.filter_env.sanitized();
+        let f = &mut self.filter;
+        f.cutoff_hz = clamp_or(
+            f.cutoff_hz,
+            MIN_CUTOFF_HZ,
+            MAX_CUTOFF_HZ,
+            d.filter.cutoff_hz,
+        );
+        f.resonance = clamp_or(f.resonance, 0.0, MAX_RESONANCE, d.filter.resonance);
+        f.keytrack = clamp_or(f.keytrack, 0.0, 1.0, d.filter.keytrack);
+        f.drive = clamp_or(f.drive, 0.0, 1.0, d.filter.drive);
+        let l = &mut self.lfo;
+        l.rate_hz = clamp_or(l.rate_hz, MIN_LFO_HZ, MAX_LFO_HZ, d.lfo.rate_hz);
+        l.fade_s = clamp_or(l.fade_s, 0.0, MAX_LFO_FADE_S, d.lfo.fade_s);
+        let r = &mut self.routing;
+        let dr = d.routing;
+        r.filter_env_oct = clamp_or(
+            r.filter_env_oct,
+            -MAX_CUTOFF_OCT,
+            MAX_CUTOFF_OCT,
+            dr.filter_env_oct,
+        );
+        r.lfo_to_pitch_semis =
+            clamp_or(r.lfo_to_pitch_semis, -MAX_PITCH_SEMIS, MAX_PITCH_SEMIS, 0.0);
+        r.lfo_to_cutoff_oct = clamp_or(r.lfo_to_cutoff_oct, -MAX_CUTOFF_OCT, MAX_CUTOFF_OCT, 0.0);
+        r.lfo_to_amp = clamp_or(r.lfo_to_amp, 0.0, 1.0, 0.0);
+        r.lfo_to_pw = clamp_or(r.lfo_to_pw, -MAX_PW_MOD, MAX_PW_MOD, 0.0);
+        r.vel_to_cutoff_oct = clamp_or(
+            r.vel_to_cutoff_oct,
+            -MAX_CUTOFF_OCT,
+            MAX_CUTOFF_OCT,
+            dr.vel_to_cutoff_oct,
+        );
         self.vel_sens = clamp_or(self.vel_sens, 0.0, 1.0, d.vel_sens);
         self.pan = clamp_or(self.pan, -1.0, 1.0, 0.0);
         self.trim_db = clamp_or(self.trim_db, MIN_TRIM_DB, MAX_TRIM_DB, 0.0);
@@ -154,6 +300,7 @@ impl SynthPatch {
     pub fn set(&mut self, param: u16, v: f32) -> bool {
         // Discrete values round to the nearest whole number; NaN changes nothing.
         let whole = |v: f32| (!v.is_nan()).then(|| v.round());
+        let index_of = |v: f32| whole(v).filter(|w| *w >= 0.0).map(|w| w as usize);
         match param {
             p::VOICES => {
                 if let Some(n) = whole(v) {
@@ -174,6 +321,37 @@ impl SynthPatch {
             p::AMP_DECAY_S => self.amp_env.decay_s = v,
             p::AMP_SUSTAIN => self.amp_env.sustain = v,
             p::AMP_RELEASE_S => self.amp_env.release_s = v,
+            p::FILTER_MODE => {
+                if let Some(m) = index_of(v).and_then(FilterMode::from_index) {
+                    self.filter.mode = m;
+                }
+            }
+            p::FILTER_CUTOFF_HZ => self.filter.cutoff_hz = v,
+            p::FILTER_RESONANCE => self.filter.resonance = v,
+            p::FILTER_KEYTRACK => self.filter.keytrack = v,
+            p::FILTER_DRIVE => self.filter.drive = v,
+            p::FILTER_ATTACK_S => self.filter_env.attack_s = v,
+            p::FILTER_DECAY_S => self.filter_env.decay_s = v,
+            p::FILTER_SUSTAIN => self.filter_env.sustain = v,
+            p::FILTER_RELEASE_S => self.filter_env.release_s = v,
+            p::LFO_WAVE => {
+                if let Some(w) = index_of(v).and_then(LfoWave::from_index) {
+                    self.lfo.wave = w;
+                }
+            }
+            p::LFO_RATE_HZ => self.lfo.rate_hz = v,
+            p::LFO_RETRIGGER => {
+                if let Some(b) = whole(v) {
+                    self.lfo.retrigger = b != 0.0;
+                }
+            }
+            p::LFO_FADE_S => self.lfo.fade_s = v,
+            p::FILTER_ENV_OCT => self.routing.filter_env_oct = v,
+            p::LFO_TO_PITCH_SEMIS => self.routing.lfo_to_pitch_semis = v,
+            p::LFO_TO_CUTOFF_OCT => self.routing.lfo_to_cutoff_oct = v,
+            p::LFO_TO_AMP => self.routing.lfo_to_amp = v,
+            p::LFO_TO_PW => self.routing.lfo_to_pw = v,
+            p::VEL_TO_CUTOFF_OCT => self.routing.vel_to_cutoff_oct = v,
             _ => {
                 let Some((i, field)) = p::split_osc(param) else {
                     return false;
@@ -181,10 +359,7 @@ impl SynthPatch {
                 let o = &mut self.oscs[usize::from(i)];
                 match field {
                     p::OSC_WAVE => {
-                        if let Some(w) = whole(v)
-                            .filter(|w| *w >= 0.0)
-                            .and_then(|w| Waveform::from_index(w as usize))
-                        {
+                        if let Some(w) = index_of(v).and_then(Waveform::from_index) {
                             o.wave = w;
                         }
                     }
@@ -302,5 +477,133 @@ mod tests {
         assert_eq!(s.oscs[0].wave, Waveform::Saw, "invalid waveform ignored");
         assert!(!s.set(0x0FFF, 1.0));
         assert!(!s.set(p::osc(0, 9), 1.0));
+    }
+
+    #[test]
+    fn filter_and_modulation_defaults() {
+        let d = SynthPatch::default();
+        assert_eq!(d.filter.mode, FilterMode::LowPass);
+        assert_eq!((d.filter.cutoff_hz, d.filter.resonance), (2000.0, 0.2));
+        assert_eq!(d.lfo.wave, LfoWave::Sine);
+        assert_eq!(d.routing.lfo_to_cutoff_oct, 0.0);
+        let c = SynthPatch::sine();
+        assert_eq!(c.filter.cutoff_hz, MAX_CUTOFF_HZ);
+        assert_eq!(
+            (
+                c.filter.resonance,
+                c.filter.keytrack,
+                c.routing.filter_env_oct
+            ),
+            (0.0, 0.0, 0.0)
+        );
+        assert_eq!(c.routing.vel_to_cutoff_oct, 0.0);
+    }
+
+    #[test]
+    fn sanitize_clamps_the_filter_and_modulation() {
+        let mut patch = SynthPatch::default();
+        patch.filter.cutoff_hz = 1.0;
+        patch.filter.resonance = 5.0;
+        patch.filter.keytrack = -1.0;
+        patch.filter.drive = f32::INFINITY;
+        patch.filter_env.sustain = 4.0;
+        patch.lfo.rate_hz = 1000.0;
+        patch.lfo.fade_s = -3.0;
+        patch.routing.filter_env_oct = 99.0;
+        patch.routing.lfo_to_pitch_semis = -99.0;
+        patch.routing.lfo_to_cutoff_oct = f32::NAN;
+        patch.routing.lfo_to_amp = 2.0;
+        patch.routing.lfo_to_pw = -2.0;
+        patch.routing.vel_to_cutoff_oct = f32::NAN;
+        let s = patch.sanitized();
+        assert_eq!(s.filter.cutoff_hz, MIN_CUTOFF_HZ);
+        assert_eq!(s.filter.resonance, MAX_RESONANCE);
+        assert_eq!((s.filter.keytrack, s.filter.drive), (0.0, 1.0));
+        assert_eq!(s.filter_env.sustain, 1.0);
+        assert_eq!((s.lfo.rate_hz, s.lfo.fade_s), (MAX_LFO_HZ, 0.0));
+        assert_eq!(s.routing.filter_env_oct, MAX_CUTOFF_OCT);
+        assert_eq!(s.routing.lfo_to_pitch_semis, -MAX_PITCH_SEMIS);
+        assert_eq!(s.routing.lfo_to_cutoff_oct, 0.0, "NaN takes the default");
+        assert_eq!(s.routing.lfo_to_amp, 1.0);
+        assert_eq!(s.routing.lfo_to_pw, -MAX_PW_MOD);
+        assert_eq!(s.routing.vel_to_cutoff_oct, 1.0);
+        let mut nan = SynthPatch::default();
+        nan.filter.cutoff_hz = f32::NAN;
+        nan.filter.resonance = f32::NAN;
+        nan.lfo.rate_hz = f32::NAN;
+        let n = nan.sanitized();
+        assert_eq!((n.filter.cutoff_hz, n.filter.resonance), (2000.0, 0.2));
+        assert_eq!(n.lfo.rate_hz, 5.0);
+    }
+
+    #[test]
+    fn set_reaches_every_filter_and_modulation_field() {
+        let mut s = SynthPatch::default();
+        assert!(s.set(p::FILTER_MODE, 2.4));
+        assert_eq!(s.filter.mode, FilterMode::BandPass);
+        assert!(s.set(p::FILTER_MODE, 9.0));
+        assert!(s.set(p::FILTER_MODE, f32::NAN));
+        assert!(s.set(p::FILTER_MODE, -1.0));
+        assert_eq!(s.filter.mode, FilterMode::BandPass, "invalid ignored");
+        assert!(s.set(p::FILTER_CUTOFF_HZ, 500.0));
+        assert!(s.set(p::FILTER_RESONANCE, 0.7));
+        assert!(s.set(p::FILTER_KEYTRACK, 0.9));
+        assert!(s.set(p::FILTER_DRIVE, 0.4));
+        assert_eq!(
+            s.filter,
+            FilterSettings {
+                mode: FilterMode::BandPass,
+                cutoff_hz: 500.0,
+                resonance: 0.7,
+                keytrack: 0.9,
+                drive: 0.4
+            }
+        );
+        assert!(s.set(p::FILTER_ATTACK_S, 0.1));
+        assert!(s.set(p::FILTER_DECAY_S, 0.2));
+        assert!(s.set(p::FILTER_SUSTAIN, 0.3));
+        assert!(s.set(p::FILTER_RELEASE_S, 0.4));
+        assert_eq!(
+            s.filter_env,
+            AdsrParams {
+                attack_s: 0.1,
+                decay_s: 0.2,
+                sustain: 0.3,
+                release_s: 0.4
+            }
+        );
+        assert!(s.set(p::LFO_WAVE, 4.0));
+        assert!(s.set(p::LFO_RATE_HZ, 7.0));
+        assert!(s.set(p::LFO_RETRIGGER, 1.0));
+        assert!(s.set(p::LFO_FADE_S, 2.0));
+        assert!(s.set(p::LFO_WAVE, 5.0));
+        assert_eq!(
+            s.lfo,
+            LfoSettings {
+                wave: LfoWave::SampleAndHold,
+                rate_hz: 7.0,
+                retrigger: true,
+                fade_s: 2.0
+            }
+        );
+        assert!(s.set(p::LFO_RETRIGGER, f32::NAN));
+        assert!(s.lfo.retrigger, "NaN leaves discrete values alone");
+        assert!(s.set(p::FILTER_ENV_OCT, 1.0));
+        assert!(s.set(p::LFO_TO_PITCH_SEMIS, 2.0));
+        assert!(s.set(p::LFO_TO_CUTOFF_OCT, 3.0));
+        assert!(s.set(p::LFO_TO_AMP, 0.5));
+        assert!(s.set(p::LFO_TO_PW, 0.25));
+        assert!(s.set(p::VEL_TO_CUTOFF_OCT, -1.0));
+        assert_eq!(
+            s.routing,
+            FixedRouting {
+                filter_env_oct: 1.0,
+                lfo_to_pitch_semis: 2.0,
+                lfo_to_cutoff_oct: 3.0,
+                lfo_to_amp: 0.5,
+                lfo_to_pw: 0.25,
+                vel_to_cutoff_oct: -1.0
+            }
+        );
     }
 }

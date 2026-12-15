@@ -21,7 +21,7 @@ BIN = sys.argv[1] if len(sys.argv) > 1 else "target/debug/examples/keyboard"
 QUERY = b"\x1b[?u\x1b[c"  # crossterm: kitty flags query + primary device attributes
 KITTY_REPLY = b"\x1b[?0u\x1b[?62c"
 PLAIN_REPLY = b"\x1b[?62c"
-PUSH = b"\x1b[>11u"  # DISAMBIGUATE | REPORT_EVENT_TYPES | REPORT_ALL_KEYS_AS_ESCAPE_CODES
+PUSH = b"\x1b[>15u"  # DISAMBIGUATE | REPORT_EVENT_TYPES | REPORT_ALTERNATE_KEYS | REPORT_ALL_KEYS_AS_ESCAPE_CODES
 POP = b"\x1b[<1u"
 
 

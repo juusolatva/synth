@@ -74,6 +74,32 @@ fn guard_detects_allocations_in_the_audio_scope() {
     );
 }
 
+/// Puts the filter envelope, an LFO on every destination, strong resonance
+/// and drive to work; `wave` is the LFO shape index.
+fn modulation_setup(handle: &mut EngineHandle, wave: f32) {
+    for (id, value) in [
+        (synth::LFO_WAVE, wave),
+        (synth::LFO_RATE_HZ, 12.0),
+        (synth::LFO_RETRIGGER, 1.0),
+        (synth::LFO_FADE_S, 0.1),
+        (synth::LFO_TO_PITCH_SEMIS, 1.0),
+        (synth::LFO_TO_CUTOFF_OCT, 3.0),
+        (synth::LFO_TO_AMP, 0.5),
+        (synth::LFO_TO_PW, 0.3),
+        (synth::FILTER_RESONANCE, 0.95),
+        (synth::FILTER_DRIVE, 0.6),
+        (synth::FILTER_ENV_OCT, 4.0),
+        (synth::osc(1, synth::OSC_WAVE), 3.0),
+    ] {
+        handle
+            .send(Command::SetParam {
+                id: ParamId::synth(0, id),
+                value,
+            })
+            .unwrap();
+    }
+}
+
 /// Every synth parameter, with ordinary and hostile values.
 fn synth_param_storm(handle: &mut EngineHandle, round: usize) {
     let ids = [
@@ -88,6 +114,25 @@ fn synth_param_storm(handle: &mut EngineHandle, round: usize) {
         synth::AMP_DECAY_S,
         synth::AMP_SUSTAIN,
         synth::AMP_RELEASE_S,
+        synth::FILTER_MODE,
+        synth::FILTER_CUTOFF_HZ,
+        synth::FILTER_RESONANCE,
+        synth::FILTER_KEYTRACK,
+        synth::FILTER_DRIVE,
+        synth::FILTER_ATTACK_S,
+        synth::FILTER_DECAY_S,
+        synth::FILTER_SUSTAIN,
+        synth::FILTER_RELEASE_S,
+        synth::LFO_WAVE,
+        synth::LFO_RATE_HZ,
+        synth::LFO_RETRIGGER,
+        synth::LFO_FADE_S,
+        synth::FILTER_ENV_OCT,
+        synth::LFO_TO_PITCH_SEMIS,
+        synth::LFO_TO_CUTOFF_OCT,
+        synth::LFO_TO_AMP,
+        synth::LFO_TO_PW,
+        synth::VEL_TO_CUTOFF_OCT,
     ]
     .into_iter()
     .chain((0..synth::OSCS).flat_map(|i| (0..5).map(move |f| synth::osc(i, f))));
@@ -127,6 +172,8 @@ fn process_never_allocates() {
                     })
                     .unwrap();
             }),
+            2 => modulation_setup(&mut handle, 4.0),
+            5 => modulation_setup(&mut handle, 0.0),
             10 => handle
                 .send(Command::SetParam {
                     id: ParamId::master(strip::FADER_DB),

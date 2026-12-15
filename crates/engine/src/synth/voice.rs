@@ -1,23 +1,28 @@
-//! One synth voice: three oscillators, white noise, an amp envelope, glide and
-//! velocity (PLAN.md 3.2). The filter and LFO arrive in M3.
+//! One synth voice: three oscillators, white noise, a filter with its
+//! envelope, an LFO, an amp envelope, glide and velocity (PLAN.md 3.2, 3.5, 3.6).
 
 use std::ops::Range;
 
 use dsp::adsr::{Adsr, AdsrParams};
+use dsp::lfo::Lfo;
 use dsp::noise::WhiteNoise;
 use dsp::osc::{Osc, Waveform};
 use dsp::pitch::midi_to_hz;
 use dsp::smoothed::Smoothed;
+use dsp::svf::{FilterMode, Svf};
 use dsp::{BLOCK, StereoBuf};
 
-use super::patch::OSCS;
+use super::patch::{FixedRouting, LfoSettings, OSCS};
 
-/// Oscillator frequencies (and the glide) update every this many frames.
+/// Oscillator frequencies, the glide, the LFO, the filter coefficients and the
+/// tremolo ramp update every this many frames.
 pub(crate) const CONTROL_FRAMES: usize = 16;
 /// Velocity changes on a sounding voice (steal, retrigger) glide over this.
 const VEL_SMOOTH_S: f32 = 0.005;
 /// Full-range release time of panic and all-notes-off.
 pub(crate) const PANIC_RELEASE_S: f32 = 0.03;
+/// The LFO's noise seeds differ from the voice noise seeds (the voice index).
+const LFO_SEED_OFFSET: u32 = 0x100;
 
 /// A per-block linear ramp: the value at frame `i` is `start + step * i`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -73,6 +78,14 @@ pub(crate) struct BlockParams {
     pub(crate) levels: [Ramp; OSCS + 1],
     pub(crate) out_l: Ramp,
     pub(crate) out_r: Ramp,
+    /// Base cutoff as `log2(cutoff_hz)` (smoothed in octaves), and resonance.
+    pub(crate) cutoff_oct: Ramp,
+    pub(crate) resonance: Ramp,
+    pub(crate) filter_mode: FilterMode,
+    pub(crate) keytrack: f32,
+    pub(crate) drive: f32,
+    pub(crate) lfo: LfoSettings,
+    pub(crate) routing: FixedRouting,
 }
 
 #[derive(Debug)]
@@ -80,6 +93,22 @@ pub(crate) struct Voice {
     oscs: [Osc; OSCS],
     noise: WhiteNoise,
     env: Adsr,
+    filter: Svf,
+    filter_env: Adsr,
+    lfo: Lfo,
+    /// The LFO output (after the fade) at the last control tick.
+    lfo_value: f32,
+    /// The voice started from idle and has not had its first control tick.
+    fresh: bool,
+    /// Seconds since the note started, for the LFO fade-in.
+    fade_elapsed_s: f32,
+    /// Note velocity 0..1, kept by legato note changes.
+    vel_norm: f32,
+    /// Tremolo gain now, its target at the last tick (reached at the next) and
+    /// its change per frame.
+    trem: f32,
+    trem_target: f32,
+    trem_step: f32,
     /// The MIDI note this voice plays (or last played).
     note: u8,
     /// The key is held (note-on seen, note-off not yet).
@@ -89,19 +118,31 @@ pub(crate) struct Voice {
     /// Current pitch as a fractional MIDI note, stepped once per control tick.
     pitch: Smoothed,
     vel_gain: Smoothed,
+    sample_rate: f32,
 }
 
 impl Voice {
-    pub(crate) fn new(index: u32, env: AdsrParams, glide_s: f32, sample_rate: f32) -> Self {
+    pub(crate) fn new(index: u32, envs: [AdsrParams; 2], glide_s: f32, sample_rate: f32) -> Self {
         Self {
             oscs: std::array::from_fn(|_| Osc::new(sample_rate)),
             noise: WhiteNoise::new(index),
-            env: Adsr::new(env, sample_rate),
+            env: Adsr::new(envs[0], sample_rate),
+            filter: Svf::new(sample_rate),
+            filter_env: Adsr::new(envs[1], sample_rate),
+            lfo: Lfo::new(index.wrapping_add(LFO_SEED_OFFSET)),
+            lfo_value: 0.0,
+            fresh: false,
+            fade_elapsed_s: 0.0,
+            vel_norm: 0.0,
+            trem: 1.0,
+            trem_target: 1.0,
+            trem_step: 0.0,
             note: 0,
             gate: false,
             age: 0,
             pitch: Smoothed::new(60.0, glide_s, sample_rate / CONTROL_FRAMES as f32),
             vel_gain: Smoothed::new(0.0, VEL_SMOOTH_S, sample_rate),
+            sample_rate,
         }
     }
 
@@ -145,12 +186,42 @@ impl Voice {
     }
 
     #[cfg(test)]
+    pub(crate) fn filter_env_params(&self) -> AdsrParams {
+        self.filter_env.params()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn filter_env_level(&self) -> f32 {
+        self.filter_env.level()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn filter_env_stage(&self) -> dsp::adsr::Stage {
+        self.filter_env.stage()
+    }
+
+    /// The tremolo gain applied to the last rendered frame.
+    #[cfg(test)]
+    pub(crate) fn trem(&self) -> f32 {
+        self.trem
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fade_elapsed_s(&self) -> f32 {
+        self.fade_elapsed_s
+    }
+
+    #[cfg(test)]
     pub(crate) fn osc_freq(&self, k: usize) -> f32 {
         self.oscs[k].freq()
     }
 
     pub(crate) fn set_env(&mut self, params: AdsrParams) {
         self.env.set_params(params);
+    }
+
+    pub(crate) fn set_filter_env(&mut self, params: AdsrParams) {
+        self.filter_env.set_params(params);
     }
 
     pub(crate) fn set_glide(&mut self, glide_s: f32, sample_rate: f32) {
@@ -165,6 +236,7 @@ impl Voice {
         &mut self,
         note: u8,
         vel_gain: f32,
+        vel_norm: f32,
         age: u64,
         glide: bool,
         bp: &BlockParams,
@@ -173,6 +245,14 @@ impl Voice {
             for o in &mut self.oscs {
                 o.reset_phase();
             }
+            // Everything that carries state from the last note starts clean.
+            self.filter.reset();
+            self.filter_env.reset();
+            self.lfo_value = 0.0;
+            self.trem = 1.0;
+            self.trem_target = 1.0;
+            self.trem_step = 0.0;
+            self.fresh = true;
             self.vel_gain.snap(vel_gain);
             self.pitch.snap(f32::from(note));
         } else {
@@ -182,8 +262,19 @@ impl Voice {
         self.note = note;
         self.gate = true;
         self.age = age;
-        self.env.note_on();
+        self.vel_norm = vel_norm;
+        self.retrigger(bp);
         self.update_freqs(bp);
+    }
+
+    /// A new attack: both envelopes, the LFO fade and (if set) the LFO phase.
+    fn retrigger(&mut self, bp: &BlockParams) {
+        self.env.note_on();
+        self.filter_env.note_on();
+        self.fade_elapsed_s = 0.0;
+        if bp.lfo.retrigger {
+            self.lfo.reset();
+        }
     }
 
     /// Mono: moves to another note while the key gate stays on. With `retrigger`
@@ -193,7 +284,7 @@ impl Voice {
         self.gate = true;
         self.set_pitch(note, glide);
         if retrigger {
-            self.env.note_on();
+            self.retrigger(bp);
         }
         self.update_freqs(bp);
     }
@@ -209,20 +300,66 @@ impl Voice {
     pub(crate) fn release(&mut self) {
         self.gate = false;
         self.env.note_off();
+        self.filter_env.note_off();
     }
 
     /// Quick release for panic and all-notes-off.
     pub(crate) fn kill(&mut self) {
         self.gate = false;
         self.env.fast_release(PANIC_RELEASE_S);
+        self.filter_env.fast_release(PANIC_RELEASE_S);
     }
 
-    /// Recomputes oscillator frequencies from the current pitch.
+    /// Recomputes oscillator frequencies from the current pitch and the LFO.
     pub(crate) fn update_freqs(&mut self, bp: &BlockParams) {
-        let pitch = self.pitch.value();
+        let pitch = self.pitch.value() + self.lfo_value * bp.routing.lfo_to_pitch_semis;
         for (o, d) in self.oscs.iter_mut().zip(bp.detune) {
             o.set_freq(midi_to_hz(pitch + d));
         }
+    }
+
+    /// Pulse width of oscillator `k` at frame `i`, with the LFO. The
+    /// oscillator clamps it.
+    fn pulse_width(&self, bp: &BlockParams, k: usize, i: usize) -> f32 {
+        bp.pulse_widths[k].at(i) + self.lfo_value * bp.routing.lfo_to_pw
+    }
+
+    /// The control tick at frame `i`: glide, LFO, pitch, pulse width, filter
+    /// coefficients and the tremolo ramp. The ramp spans `span` frames, up to
+    /// the next tick on the 16-frame grid, and the LFO and fade clock advance
+    /// by the same span (a voice started mid-grid gets a short first tick).
+    fn tick(&mut self, bp: &BlockParams, i: usize, span: usize) {
+        let dt_s = span as f32 / self.sample_rate;
+        if !self.pitch.is_settled() {
+            self.pitch.next_value();
+        }
+        let fade = if bp.lfo.fade_s > 0.0 {
+            (self.fade_elapsed_s / bp.lfo.fade_s).min(1.0)
+        } else {
+            1.0
+        };
+        self.fade_elapsed_s += dt_s;
+        let lfo_raw = self.lfo.next(bp.lfo.rate_hz, dt_s);
+        self.lfo_value = lfo_raw * fade;
+        self.update_freqs(bp);
+        for k in 0..OSCS {
+            let pw = self.pulse_width(bp, k, i);
+            self.oscs[k].set_pulse_width(pw);
+        }
+        let r = &bp.routing;
+        let cutoff_oct = bp.cutoff_oct.at(i)
+            + self.filter_env.level() * r.filter_env_oct
+            + self.lfo_value * r.lfo_to_cutoff_oct
+            + bp.keytrack * (self.pitch.value() - 60.0) / 12.0
+            + self.vel_norm * r.vel_to_cutoff_oct;
+        self.filter
+            .set(cutoff_oct.exp2(), bp.resonance.at(i).clamp(0.0, 1.0));
+        // Tremolo gain: linear from the last tick's value to this one's.
+        self.trem = self.trem_target;
+        // The fade scales the depth (not the LFO), so a fading-in tremolo
+        // starts at full level.
+        self.trem_target = 1.0 - r.lfo_to_amp * fade * (0.5 + 0.5 * lfo_raw);
+        self.trem_step = (self.trem_target - self.trem) / span as f32;
     }
 
     /// Adds frames `range` of this voice into `out`.
@@ -230,20 +367,26 @@ impl Voice {
         if self.env.is_idle() {
             return;
         }
+        self.filter.set_mode(bp.filter_mode);
+        self.filter.set_drive(bp.drive);
+        self.lfo.set_wave(bp.lfo.wave);
         for (k, o) in self.oscs.iter_mut().enumerate() {
             o.set_wave(bp.waves[k]);
-            o.set_pulse_width(bp.pulse_widths[k].at(range.start));
+        }
+        for k in 0..OSCS {
+            let pw = self.pulse_width(bp, k, range.start);
+            self.oscs[k].set_pulse_width(pw);
         }
         let active: [bool; OSCS + 1] = std::array::from_fn(|k| !bp.levels[k].is_silent());
         for i in range {
-            if i % CONTROL_FRAMES == 0 {
-                if !self.pitch.is_settled() {
-                    self.pitch.next_value();
-                }
-                self.update_freqs(bp);
-                for (o, pw) in self.oscs.iter_mut().zip(bp.pulse_widths) {
-                    o.set_pulse_width(pw.at(i));
-                }
+            let phase = i % CONTROL_FRAMES;
+            if phase == 0 || self.fresh {
+                // A voice that started mid-grid gets its first tick right
+                // away, so no frame uses coefficients from an earlier note.
+                self.fresh = false;
+                self.tick(bp, i, CONTROL_FRAMES - phase);
+            } else {
+                self.trem += self.trem_step;
             }
             let mut s = 0.0;
             for ((o, level), on) in self.oscs.iter_mut().zip(bp.levels).zip(active) {
@@ -254,7 +397,9 @@ impl Voice {
             if active[OSCS] {
                 s += self.noise.next_sample() * bp.levels[OSCS].at(i);
             }
-            let v = s * self.env.next_value() * self.vel_gain.next_value();
+            self.filter_env.next_value();
+            let s = self.filter.process(s);
+            let v = s * self.env.next_value() * self.vel_gain.next_value() * self.trem;
             out.l[i] += v * bp.out_l.at(i);
             out.r[i] += v * bp.out_r.at(i);
             if self.env.is_idle() {

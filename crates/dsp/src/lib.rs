@@ -8,10 +8,12 @@ pub mod adsr;
 pub mod buf;
 pub mod db;
 pub mod denormal;
+pub mod lfo;
 pub mod limiter;
 pub mod noise;
 pub mod osc;
 pub mod pitch;
 pub mod smoothed;
+pub mod svf;
 
 pub use buf::{BLOCK, StereoBuf};

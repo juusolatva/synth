@@ -105,7 +105,44 @@ pub mod synth {
     pub const AMP_DECAY_S: u16 = 0x0011;
     pub const AMP_SUSTAIN: u16 = 0x0012;
     pub const AMP_RELEASE_S: u16 = 0x0013;
-    // 0x0020.. filter, 0x0030.. filter envelope, 0x0040.. LFO and routings (M3).
+
+    /// Filter mode, an index in `LowPass, HighPass, BandPass, Notch`.
+    pub const FILTER_MODE: u16 = 0x0020;
+    /// Base cutoff in Hz, 20..=20000 (the filter clamps further to 0.49 of the sample rate).
+    pub const FILTER_CUTOFF_HZ: u16 = 0x0021;
+    /// Resonance 0..=0.98.
+    pub const FILTER_RESONANCE: u16 = 0x0022;
+    /// Key tracking 0..=1: 1 moves the cutoff one octave per octave of pitch (around note 60).
+    pub const FILTER_KEYTRACK: u16 = 0x0023;
+    /// Soft-clip drive on the filter input, 0..=1 (0 = off).
+    pub const FILTER_DRIVE: u16 = 0x0024;
+
+    pub const FILTER_ATTACK_S: u16 = 0x0030;
+    pub const FILTER_DECAY_S: u16 = 0x0031;
+    pub const FILTER_SUSTAIN: u16 = 0x0032;
+    pub const FILTER_RELEASE_S: u16 = 0x0033;
+
+    /// LFO shape, an index in `Sine, Triangle, Saw, Square, SampleAndHold`.
+    pub const LFO_WAVE: u16 = 0x0040;
+    /// LFO rate in Hz, 0.01..=50.
+    pub const LFO_RATE_HZ: u16 = 0x0041;
+    /// 0 = free-running, 1 = restart the phase on every note-on.
+    pub const LFO_RETRIGGER: u16 = 0x0042;
+    /// LFO fade-in time in seconds, 0..=10 (0 = none).
+    pub const LFO_FADE_S: u16 = 0x0043;
+
+    /// Filter envelope to cutoff, in octaves at full envelope, -5..=5.
+    pub const FILTER_ENV_OCT: u16 = 0x0048;
+    /// LFO to pitch, in semitones at full LFO, -12..=12.
+    pub const LFO_TO_PITCH_SEMIS: u16 = 0x0049;
+    /// LFO to cutoff, in octaves at full LFO, -5..=5.
+    pub const LFO_TO_CUTOFF_OCT: u16 = 0x004A;
+    /// LFO to amplitude (tremolo) depth, 0..=1.
+    pub const LFO_TO_AMP: u16 = 0x004B;
+    /// LFO to pulse width, added to the width at full LFO, -0.4..=0.4.
+    pub const LFO_TO_PW: u16 = 0x004C;
+    /// Velocity (0..1) to cutoff, in octaves at full velocity, -5..=5.
+    pub const VEL_TO_CUTOFF_OCT: u16 = 0x004D;
 
     /// Number of oscillators per voice.
     pub const OSCS: u8 = 3;
@@ -171,10 +208,90 @@ mod tests {
         }
         assert_eq!(synth::osc(1, synth::OSC_LEVEL), 0x0111);
         assert_eq!(synth::split_osc(synth::AMP_RELEASE_S), None);
+        for id in [
+            synth::FILTER_MODE,
+            synth::FILTER_CUTOFF_HZ,
+            synth::FILTER_RESONANCE,
+            synth::FILTER_KEYTRACK,
+            synth::FILTER_DRIVE,
+            synth::FILTER_ATTACK_S,
+            synth::FILTER_DECAY_S,
+            synth::FILTER_SUSTAIN,
+            synth::FILTER_RELEASE_S,
+            synth::LFO_WAVE,
+            synth::LFO_RATE_HZ,
+            synth::LFO_RETRIGGER,
+            synth::LFO_FADE_S,
+            synth::FILTER_ENV_OCT,
+            synth::LFO_TO_PITCH_SEMIS,
+            synth::LFO_TO_CUTOFF_OCT,
+            synth::LFO_TO_AMP,
+            synth::LFO_TO_PW,
+            synth::VEL_TO_CUTOFF_OCT,
+        ] {
+            assert_eq!(synth::split_osc(id), None, "{id:#06x}");
+        }
         assert_eq!(synth::split_osc(0x0130), None, "past the last oscillator");
         let id = ParamId::synth(5, synth::osc(2, synth::OSC_CENTS));
         assert_eq!(id.kind(), Some(ParamKind::Synth));
         assert_eq!((id.slot(), id.insert()), (5, NO_INSERT));
+    }
+
+    /// Saved projects and automation refer to these numbers.
+    #[test]
+    fn synth_param_ids_are_pinned_and_unique() {
+        let table: [(u16, u16); 29] = [
+            (synth::VOICES, 0x0000),
+            (synth::LEGATO, 0x0001),
+            (synth::GLIDE_S, 0x0002),
+            (synth::VEL_SENS, 0x0003),
+            (synth::PAN, 0x0004),
+            (synth::TRIM_DB, 0x0005),
+            (synth::NOISE_LEVEL, 0x0006),
+            (synth::AMP_ATTACK_S, 0x0010),
+            (synth::AMP_DECAY_S, 0x0011),
+            (synth::AMP_SUSTAIN, 0x0012),
+            (synth::AMP_RELEASE_S, 0x0013),
+            (synth::FILTER_MODE, 0x0020),
+            (synth::FILTER_CUTOFF_HZ, 0x0021),
+            (synth::FILTER_RESONANCE, 0x0022),
+            (synth::FILTER_KEYTRACK, 0x0023),
+            (synth::FILTER_DRIVE, 0x0024),
+            (synth::FILTER_ATTACK_S, 0x0030),
+            (synth::FILTER_DECAY_S, 0x0031),
+            (synth::FILTER_SUSTAIN, 0x0032),
+            (synth::FILTER_RELEASE_S, 0x0033),
+            (synth::LFO_WAVE, 0x0040),
+            (synth::LFO_RATE_HZ, 0x0041),
+            (synth::LFO_RETRIGGER, 0x0042),
+            (synth::LFO_FADE_S, 0x0043),
+            (synth::FILTER_ENV_OCT, 0x0048),
+            (synth::LFO_TO_PITCH_SEMIS, 0x0049),
+            (synth::LFO_TO_CUTOFF_OCT, 0x004A),
+            (synth::LFO_TO_AMP, 0x004B),
+            (synth::LFO_TO_PW, 0x004C),
+        ];
+        for (got, want) in table {
+            assert_eq!(got, want, "{want:#06x}");
+        }
+        assert_eq!(synth::VEL_TO_CUTOFF_OCT, 0x004D);
+        let mut ids: Vec<u16> = table.iter().map(|t| t.0).collect();
+        ids.push(synth::VEL_TO_CUTOFF_OCT);
+        for k in 0..synth::OSCS {
+            for f in [
+                synth::OSC_WAVE,
+                synth::OSC_LEVEL,
+                synth::OSC_SEMIS,
+                synth::OSC_CENTS,
+                synth::OSC_PULSE_WIDTH,
+            ] {
+                ids.push(synth::osc(k, f));
+            }
+        }
+        let n = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "duplicate synth param id");
     }
 
     #[test]

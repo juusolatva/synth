@@ -10,7 +10,9 @@ use project::ids::{NO_INSERT, ParamId, ParamKind};
 
 use crate::instrument::{Instrument, NoteEvent, TimedEvent};
 use note_stack::NoteStack;
-pub use patch::{MAX_VOICES, OSCS, OscSettings, SynthPatch};
+pub use patch::{
+    FilterSettings, FixedRouting, LfoSettings, MAX_VOICES, OSCS, OscSettings, SynthPatch,
+};
 use voice::{BlockParams, Ramp, Voice};
 
 /// Peak of one full-velocity voice playing a single full-level sine: about
@@ -20,10 +22,12 @@ pub const VOICE_GAIN: f32 = 0.25;
 const GAIN_SMOOTH_S: f32 = 0.010;
 
 /// Values that change smoothly: oscillator levels, noise, left and right
-/// output (pan, trim and [`VOICE_GAIN`] folded in), then pulse widths.
-/// Stepped once per block and ramped linearly within it.
-const GAINS: usize = OSCS + 3 + OSCS;
+/// output (pan, trim and [`VOICE_GAIN`] folded in), pulse widths, then the base
+/// cutoff (in octaves) and resonance. Stepped once per block and ramped
+/// linearly within it.
+const GAINS: usize = OSCS + 3 + OSCS + 2;
 const PW_INDEX: usize = OSCS + 3;
+const CUTOFF_INDEX: usize = PW_INDEX + OSCS;
 
 #[derive(Debug)]
 pub struct SynthInstrument {
@@ -43,7 +47,14 @@ impl SynthInstrument {
         let patch = patch.sanitized();
         let block_rate = sample_rate / BLOCK as f32;
         let voices = (0..MAX_VOICES as u32)
-            .map(|i| Voice::new(i, patch.amp_env, patch.glide_s, sample_rate))
+            .map(|i| {
+                Voice::new(
+                    i,
+                    [patch.amp_env, patch.filter_env],
+                    patch.glide_s,
+                    sample_rate,
+                )
+            })
             .collect();
         let mut synth = Self {
             sample_rate,
@@ -88,6 +99,8 @@ impl SynthInstrument {
         for (k, o) in p.oscs.iter().enumerate() {
             t[PW_INDEX + k] = o.pulse_width;
         }
+        t[CUTOFF_INDEX] = p.filter.cutoff_hz.log2();
+        t[CUTOFF_INDEX + 1] = p.filter.resonance;
         t
     }
 
@@ -97,6 +110,11 @@ impl SynthInstrument {
             self.bp.waves[k] = o.wave;
             self.bp.detune[k] = o.semis + o.cents / 100.0;
         }
+        self.bp.filter_mode = self.patch.filter.mode;
+        self.bp.keytrack = self.patch.filter.keytrack;
+        self.bp.drive = self.patch.filter.drive;
+        self.bp.lfo = self.patch.lfo;
+        self.bp.routing = self.patch.routing;
     }
 
     /// Steps the gain smoothers once and sets this block's ramps.
@@ -111,16 +129,24 @@ impl SynthInstrument {
         self.bp.levels.copy_from_slice(&ramps[..=OSCS]);
         self.bp.out_l = ramps[OSCS + 1];
         self.bp.out_r = ramps[OSCS + 2];
-        self.bp.pulse_widths.copy_from_slice(&ramps[PW_INDEX..]);
+        self.bp
+            .pulse_widths
+            .copy_from_slice(&ramps[PW_INDEX..CUTOFF_INDEX]);
+        self.bp.cutoff_oct = ramps[CUTOFF_INDEX];
+        self.bp.resonance = ramps[CUTOFF_INDEX + 1];
     }
 
     fn is_mono(&self) -> bool {
         self.patch.voices == 1
     }
 
+    /// Velocity as 0..1.
+    fn vel_norm(vel: u8) -> f32 {
+        f32::from(vel.min(127)) / 127.0
+    }
+
     fn vel_gain(&self, vel: u8) -> f32 {
-        let v = f32::from(vel.min(127)) / 127.0;
-        1.0 + (v - 1.0) * self.patch.vel_sens
+        1.0 + (Self::vel_norm(vel) - 1.0) * self.patch.vel_sens
     }
 
     fn take_age(&mut self) -> u64 {
@@ -143,9 +169,10 @@ impl SynthInstrument {
 
     fn note_on(&mut self, pitch: u8, vel: u8) {
         let gain = self.vel_gain(vel);
+        let vel_norm = Self::vel_norm(vel);
         let age = self.take_age();
         if self.is_mono() {
-            self.mono_note_on(pitch, gain, age);
+            self.mono_note_on(pitch, gain, vel_norm, age);
             return;
         }
         let limit = usize::from(self.patch.voices);
@@ -169,7 +196,7 @@ impl SynthInstrument {
                     .min_by_key(|(_, v)| v.age())
                     .map_or(0, |(i, _)| i)
             });
-        self.voices[index].start(pitch, gain, age, false, &self.bp);
+        self.voices[index].start(pitch, gain, vel_norm, age, false, &self.bp);
     }
 
     fn note_off(&mut self, pitch: u8) {
@@ -184,7 +211,7 @@ impl SynthInstrument {
         }
     }
 
-    fn mono_note_on(&mut self, pitch: u8, gain: f32, age: u64) {
+    fn mono_note_on(&mut self, pitch: u8, gain: f32, vel_norm: f32, age: u64) {
         self.held.push(pitch);
         let glide = self.patch.glide_s > 0.0;
         let legato = self.patch.legato;
@@ -194,10 +221,10 @@ impl SynthInstrument {
             if legato {
                 v.change_note(pitch, glide, false, &self.bp);
             } else {
-                v.start(pitch, gain, age, glide, &self.bp);
+                v.start(pitch, gain, vel_norm, age, glide, &self.bp);
             }
         } else {
-            v.start(pitch, gain, age, false, &self.bp);
+            v.start(pitch, gain, vel_norm, age, false, &self.bp);
         }
     }
 
@@ -238,12 +265,21 @@ impl SynthInstrument {
                 v.set_env(new.amp_env);
             }
         }
+        if new.filter_env != old.filter_env {
+            for v in self.voices.iter_mut() {
+                v.set_filter_env(new.filter_env);
+            }
+        }
         if new.glide_s != old.glide_s {
             for v in self.voices.iter_mut() {
                 v.set_glide(new.glide_s, self.sample_rate);
             }
         }
-        if new.oscs != old.oscs {
+        if new.oscs != old.oscs
+            || new.filter != old.filter
+            || new.lfo != old.lfo
+            || new.routing != old.routing
+        {
             self.refresh_discrete();
             for v in self.voices.iter_mut().filter(|v| !v.is_idle()) {
                 v.update_freqs(&self.bp);

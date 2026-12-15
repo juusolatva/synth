@@ -11,6 +11,11 @@
 //! (a terminal cannot tell a re-press from auto-repeat); a shorter `--gate-ms`
 //! helps for fast repeated notes.
 //!
+//! Besides the piano: `1`-`4` wave, `5` mono, `6` legato, `7` glide, `8` noise,
+//! `[` `]` filter cutoff (a quarter octave), `,` `.` resonance (0.05), `9` filter
+//! mode, `0` LFO-to-cutoff depth (0, 1, 2, 4 octaves), `c` filter-envelope depth
+//! (0, 2, 4 octaves), `-` and `=` or `+` fader, space panic. The status line shows them.
+//!
 //! The terminal is restored on quit, on errors and on panic. A kill signal
 //! (SIGTERM, SIGHUP) skips that; run `reset` if the terminal is left raw.
 
@@ -26,8 +31,9 @@ use crossterm::terminal::{self, supports_keyboard_enhancement};
 use engine::{Command, EngineHandle};
 use project::ids::{ParamId, strip, synth};
 
-/// Two-row piano layout: `a` is C, the row above holds the black keys.
-const LAYOUT: [(char, u8); 18] = [
+/// Two-row piano layout: `a` is C, the row above holds the black keys. `ö`
+/// and `ä` are the same physical keys as `;` and `'` on Nordic layouts.
+const LAYOUT: [(char, u8); 20] = [
     ('a', 0),
     ('w', 1),
     ('s', 2),
@@ -46,10 +52,28 @@ const LAYOUT: [(char, u8); 18] = [
     ('p', 15),
     (';', 16),
     ('\'', 17),
+    ('ö', 16),
+    ('ä', 17),
 ];
+
+/// Lowercases letters, including non-ASCII ones like `Ö`, so Shift and Caps
+/// Lock do not change what a key does.
+fn fold_case(c: char) -> char {
+    let mut lower = c.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some(l), None) => l,
+        _ => c,
+    }
+}
 
 const WAVES: [&str; 4] = ["sine", "triangle", "saw", "square"];
 const GLIDES_S: [f32; 4] = [0.0, 0.03, 0.1, 0.3];
+const MODE_NAMES: [&str; 4] = ["LP", "HP", "BP", "notch"];
+/// Octaves of LFO-to-cutoff and of filter-envelope depth that the keys cycle through.
+const LFO_CUTOFF_OCTS: [f32; 4] = [0.0, 1.0, 2.0, 4.0];
+const ENV_OCTS: [f32; 3] = [0.0, 2.0, 4.0];
+const CUTOFF_RANGE_HZ: (f32, f32) = (20.0, 20_000.0);
+const RESONANCE_STEP: f32 = 0.05;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoteAction {
@@ -85,7 +109,7 @@ impl Piano {
     }
 
     fn note_for(&self, key: char) -> Option<u8> {
-        let key = key.to_ascii_lowercase();
+        let key = fold_case(key);
         LAYOUT
             .iter()
             .find(|(c, _)| *c == key)
@@ -101,7 +125,7 @@ impl Piano {
 
     fn press(&mut self, key: char, repeat: bool, now: Instant) -> Option<NoteAction> {
         let note = self.note_for(key)?;
-        let key = key.to_ascii_lowercase();
+        let key = fold_case(key);
         match self.mode {
             KeyMode::PressRelease => {
                 if repeat || self.down.contains_key(&key) {
@@ -122,7 +146,7 @@ impl Piano {
     }
 
     fn release(&mut self, key: char) -> Option<NoteAction> {
-        let key = key.to_ascii_lowercase();
+        let key = fold_case(key);
         if self.mode != KeyMode::PressRelease {
             return None;
         }
@@ -166,17 +190,47 @@ struct Settings {
     glide: usize,
     noise: bool,
     fader_db: f32,
+    cutoff_hz: f32,
+    resonance: f32,
+    /// Index into `MODE_NAMES` (the `FilterMode` index).
+    filter_mode: usize,
+    lfo_cutoff: usize,
+    env_depth: usize,
+}
+
+impl Default for Settings {
+    /// What the default synth patch starts with.
+    fn default() -> Self {
+        Self {
+            wave: 2,
+            mono: false,
+            legato: false,
+            glide: 0,
+            noise: false,
+            fader_db: 0.0,
+            cutoff_hz: 2000.0,
+            resonance: 0.2,
+            filter_mode: 0,
+            lfo_cutoff: 0,
+            env_depth: 1,
+        }
+    }
 }
 
 impl Settings {
     fn summary(&self) -> String {
         format!(
-            "{} | {} | legato {} | glide {} ms | noise {} | fader {:+.0} dB",
+            "{} | {} | legato {} | glide {} ms | noise {} | filter {} {:.0} Hz q {:.2} | lfo>cutoff {} oct | env {} oct | fader {:+.0} dB",
             WAVES[self.wave],
             if self.mono { "mono" } else { "poly" },
             if self.legato { "on" } else { "off" },
             (GLIDES_S[self.glide] * 1000.0) as u32,
             if self.noise { "on" } else { "off" },
+            MODE_NAMES[self.filter_mode],
+            self.cutoff_hz,
+            self.resonance,
+            LFO_CUTOFF_OCTS[self.lfo_cutoff],
+            ENV_OCTS[self.env_depth],
             self.fader_db,
         )
     }
@@ -206,6 +260,10 @@ impl TerminalGuard {
                 PushKeyboardEnhancementFlags(
                     KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                         | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+                        // Shifted keys arrive as the character they type on
+                        // the user's layout (Shift+0 is `=` on a Nordic one),
+                        // not as the unshifted key with Shift held.
+                        | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
                         | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
                 )
             )?;
@@ -317,7 +375,7 @@ fn route_key(piano: &mut Piano, key: KeyEvent, now: Instant) -> KeyOutcome {
         (None, KeyEventKind::Press) => {
             let mut key = key;
             if let KeyCode::Char(c) = key.code {
-                key.code = KeyCode::Char(c.to_ascii_lowercase());
+                key.code = KeyCode::Char(fold_case(c));
             }
             return KeyOutcome::Control(key);
         }
@@ -357,7 +415,35 @@ fn control_key(key: KeyEvent, piano: &mut Piano, s: &mut Settings, h: &mut Engin
             s.noise = !s.noise;
             set_synth(h, synth::NOISE_LEVEL, if s.noise { 0.15 } else { 0.0 });
         }
-        KeyCode::Char('-') | KeyCode::Char('=') => {
+        KeyCode::Char(c @ ('[' | ']')) => {
+            let quarter_octave = if c == '[' { -0.25f32 } else { 0.25 };
+            s.cutoff_hz =
+                (s.cutoff_hz * quarter_octave.exp2()).clamp(CUTOFF_RANGE_HZ.0, CUTOFF_RANGE_HZ.1);
+            set_synth(h, synth::FILTER_CUTOFF_HZ, s.cutoff_hz);
+        }
+        KeyCode::Char(c @ (',' | '.')) => {
+            let step = if c == ',' {
+                -RESONANCE_STEP
+            } else {
+                RESONANCE_STEP
+            };
+            s.resonance = ((s.resonance + step) / RESONANCE_STEP).round() * RESONANCE_STEP;
+            s.resonance = s.resonance.clamp(0.0, dsp::svf::MAX_RESONANCE);
+            set_synth(h, synth::FILTER_RESONANCE, s.resonance);
+        }
+        KeyCode::Char('9') => {
+            s.filter_mode = (s.filter_mode + 1) % MODE_NAMES.len();
+            set_synth(h, synth::FILTER_MODE, s.filter_mode as f32);
+        }
+        KeyCode::Char('0') => {
+            s.lfo_cutoff = (s.lfo_cutoff + 1) % LFO_CUTOFF_OCTS.len();
+            set_synth(h, synth::LFO_TO_CUTOFF_OCT, LFO_CUTOFF_OCTS[s.lfo_cutoff]);
+        }
+        KeyCode::Char('c') => {
+            s.env_depth = (s.env_depth + 1) % ENV_OCTS.len();
+            set_synth(h, synth::FILTER_ENV_OCT, ENV_OCTS[s.env_depth]);
+        }
+        KeyCode::Char('-') | KeyCode::Char('=') | KeyCode::Char('+') => {
             let step = if key.code == KeyCode::Char('-') {
                 -3.0
             } else {
@@ -415,7 +501,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         KeyMode::Gate(opts.gate)
     };
     println!(
-        "keys: a w s e d f t g y h u j k o l p ; ' play | z x octave | 1-4 wave | 5 mono | 6 legato | 7 glide | 8 noise | - = fader | space panic | Esc quit"
+        "keys: a w s e d f t g y h u j k o l p ; ' play | z x octave | 1-4 wave | 5 mono | 6 legato | 7 glide | 8 noise | [ ] cutoff | , . resonance | 9 filter mode | 0 lfo>cutoff | c env depth | - = + fader | space panic | Esc quit"
     );
     match mode {
         KeyMode::PressRelease => println!("kitty keyboard protocol: notes sustain while held"),
@@ -430,14 +516,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         panic!("smoke-test panic");
     }
     let mut piano = Piano::new(mode);
-    let mut settings = Settings {
-        wave: 2,
-        mono: false,
-        legato: false,
-        glide: 0,
-        noise: false,
-        fader_db: 0.0,
-    };
+    let mut settings = Settings::default();
     let mut out = stdout();
     let mut last_status = Instant::now()
         .checked_sub(Duration::from_secs(1))
@@ -494,6 +573,10 @@ mod tests {
             .collect();
         assert_eq!(notes, (60..75).collect::<Vec<_>>());
         assert_eq!(p.note_for('A'), Some(60), "caps lock or shift still plays");
+        assert_eq!(p.note_for(';'), Some(76));
+        assert_eq!(p.note_for('\''), Some(77));
+        assert_eq!(p.note_for('ö'), Some(76), "Nordic layouts: same key as ;");
+        assert_eq!(p.note_for('Ä'), Some(77));
         assert_eq!(p.note_for('q'), None);
         assert_eq!(p.note_for('z'), None, "z and x are octave keys");
     }
@@ -610,14 +693,7 @@ mod tests {
             sample_rate: 48_000,
         });
         let mut p = Piano::new(KeyMode::PressRelease);
-        let mut s = Settings {
-            wave: 2,
-            mono: false,
-            legato: false,
-            glide: 0,
-            noise: false,
-            fader_db: 0.0,
-        };
+        let mut s = Settings::default();
         let press = |c| key(KeyCode::Char(c), KeyModifiers::NONE, KeyEventKind::Press);
         assert!(control_key(press('1'), &mut p, &mut s, &mut h));
         assert_eq!((s.wave, h.queued()), (0, 3), "all three oscillators");
@@ -627,6 +703,32 @@ mod tests {
         assert_eq!(p.base, 72);
         assert!(control_key(press('='), &mut p, &mut s, &mut h));
         assert_eq!(s.fader_db, 3.0);
+        assert!(control_key(press('+'), &mut p, &mut s, &mut h));
+        assert_eq!(
+            s.fader_db, 6.0,
+            "`+` raises the fader too (its own key on Nordic layouts)"
+        );
+        assert!(control_key(press('-'), &mut p, &mut s, &mut h));
+        assert_eq!(s.fader_db, 3.0);
+        let before = h.queued();
+        for c in [']', ']', '[', ',', '.', '.', '9', '0', 'c'] {
+            assert!(control_key(press(c), &mut p, &mut s, &mut h));
+        }
+        assert_eq!(h.queued(), before + 9, "one command per key");
+        assert!((s.cutoff_hz - 2000.0 * 0.25f32.exp2()).abs() < 0.1);
+        assert!((s.resonance - 0.25).abs() < 1e-5);
+        assert_eq!((s.filter_mode, s.lfo_cutoff, s.env_depth), (1, 1, 2));
+        for _ in 0..80 {
+            control_key(press('['), &mut p, &mut s, &mut h);
+            control_key(press(','), &mut p, &mut s, &mut h);
+        }
+        assert_eq!((s.cutoff_hz, s.resonance), (20.0, 0.0), "clamped");
+        for _ in 0..100 {
+            control_key(press(']'), &mut p, &mut s, &mut h);
+            control_key(press('.'), &mut p, &mut s, &mut h);
+        }
+        assert_eq!(s.cutoff_hz, 20_000.0);
+        assert_eq!(s.resonance, dsp::svf::MAX_RESONANCE);
         assert!(!control_key(
             key(
                 KeyCode::Char('c'),

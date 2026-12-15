@@ -25,6 +25,29 @@ fn synth_param(param: u16, value: f32) -> Command {
     }
 }
 
+/// A patch that uses the filter, filter envelope, LFO (S&H) on pitch, cutoff,
+/// amp and pulse width, strong resonance and drive.
+fn modulation_setup() -> Vec<Command> {
+    [
+        (synth::LFO_WAVE, 4.0),
+        (synth::LFO_RATE_HZ, 9.0),
+        (synth::LFO_RETRIGGER, 1.0),
+        (synth::LFO_FADE_S, 0.15),
+        (synth::LFO_TO_PITCH_SEMIS, 0.7),
+        (synth::LFO_TO_CUTOFF_OCT, 2.5),
+        (synth::LFO_TO_AMP, 0.4),
+        (synth::LFO_TO_PW, 0.3),
+        (synth::FILTER_RESONANCE, 0.9),
+        (synth::FILTER_DRIVE, 0.5),
+        (synth::FILTER_CUTOFF_HZ, 900.0),
+        (synth::FILTER_ENV_OCT, 4.0),
+        (synth::FILTER_DECAY_S, 0.6),
+    ]
+    .into_iter()
+    .map(|(id, v)| synth_param(id, v))
+    .collect()
+}
+
 fn note_on(pitch: u8, vel: u8) -> Command {
     Command::NoteOn {
         track: 0,
@@ -66,7 +89,8 @@ fn script() -> Vec<(usize, Command)> {
             },
         ),
     ]);
-    let mut v = vec![
+    let mut v: Vec<(usize, Command)> = modulation_setup().into_iter().map(|c| (0, c)).collect();
+    v.extend([
         (
             0,
             Command::NoteOn {
@@ -110,7 +134,20 @@ fn script() -> Vec<(usize, Command)> {
             },
         ),
         (450, fader(0.0)),
-    ];
+        // Live changes of the filter and LFO settings.
+        (120, synth_param(synth::FILTER_CUTOFF_HZ, 300.0)),
+        (180, synth_param(synth::LFO_WAVE, 0.0)),
+        (210, synth_param(synth::FILTER_MODE, 2.0)),
+        (240, synth_param(synth::FILTER_RESONANCE, 0.98)),
+        (270, synth_param(synth::LFO_RETRIGGER, 0.0)),
+        (320, synth_param(synth::FILTER_MODE, 0.0)),
+        (350, synth_param(synth::LFO_WAVE, 4.0)),
+        (360, synth_param(synth::FILTER_KEYTRACK, 1.0)),
+        (420, synth_param(synth::FILTER_DRIVE, 1.0)),
+        (440, synth_param(synth::FILTER_MODE, 3.0)),
+        (460, synth_param(synth::FILTER_MODE, 0.0)),
+    ]);
+    v.sort_by_key(|(block, _)| *block); // stable: same-block order is kept
     v.extend(chord);
     v.push((700, Command::Panic));
     v
@@ -120,7 +157,8 @@ fn script() -> Vec<(usize, Command)> {
 /// the end state must still make sound (a trailing `Panic` would make the
 /// whole render silent and the comparison meaningless).
 fn upfront_script() -> Vec<Command> {
-    vec![
+    let mut v = modulation_setup();
+    v.extend([
         Command::NoteOn {
             track: 0,
             pitch: 69,
@@ -132,7 +170,8 @@ fn upfront_script() -> Vec<Command> {
             pitch: 71,
             vel: 127,
         },
-    ]
+    ]);
+    v
 }
 
 /// Renders with a repeating pattern of callback sizes.
