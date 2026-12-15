@@ -2,15 +2,29 @@ use std::sync::Arc;
 
 use dsp::denormal::FtzGuard;
 use dsp::{BLOCK, StereoBuf};
+use project::compile::Score;
 use project::ids::{NO_INSERT, ParamKind, strip};
+use project::timing::{TempoSeg, frame_of, tick_of};
+use project::validate::MAX_TICK;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::garbage::{GARBAGE_QUEUE_CAPACITY, Garbage, GarbageSink, Retire};
 use crate::instrument::{Instrument, NoteEvent, TimedEvent};
 use crate::master::MasterChain;
 use crate::rt::AudioScope;
+use crate::sequencer::Sequencer;
 use crate::synth::{SynthInstrument, SynthPatch};
-use crate::{COMMAND_QUEUE_CAPACITY, Command, EngineConfig, EngineShared, MAX_COMMANDS_PER_BLOCK};
+use crate::{
+    COMMAND_QUEUE_CAPACITY, Command, EVENT_QUEUE_CAPACITY, EngineConfig, EngineShared, Event,
+    MAX_COMMANDS_PER_BLOCK, TransportCmd,
+};
+
+/// Tempo used for seeks while no score is installed.
+const FALLBACK_BPM: f32 = 120.0;
+
+/// Room in the per-block event list: live events (one per command at most)
+/// plus one track's sequencer events.
+const EVENT_LIST_LEN: usize = MAX_COMMANDS_PER_BLOCK + crate::sequencer::EVENTS_PER_TRACK;
 
 /// The track whose notes and synth parameters reach the one instrument. M8
 /// adds a strip per track; until then commands for other tracks are ignored.
@@ -24,10 +38,23 @@ pub struct Engine {
     garbage: GarbageSink,
     shared: Arc<EngineShared>,
     instrument: Box<dyn Instrument>,
-    /// This block's live events, all at frame 0 (PLAN.md 2.2). One slot per
-    /// command drained, so it never overflows.
-    events: [TimedEvent; MAX_COMMANDS_PER_BLOCK],
+    /// This block's events for the instrument: live events first, all at
+    /// frame 0 (PLAN.md 2.2), one per command drained at most, then the
+    /// sequencer events of `INSTRUMENT_TRACK` in frame order.
+    events: Box<[TimedEvent]>,
     event_count: usize,
+    event_tx: Producer<Event>,
+    sample_rate: u32,
+    /// The installed score and its sequencer. Only the events of slot
+    /// `INSTRUMENT_TRACK` reach the instrument until M8 gives every track a
+    /// strip; the other slots are tracked (active notes) but discarded.
+    score: Option<Arc<Score>>,
+    /// 120 bpm at the engine rate, for seeks while there is no score.
+    fallback_tempo: [TempoSeg; 1],
+    sequencer: Sequencer,
+    playing: bool,
+    /// Position where the last `Play` started (where `Stop` returns to).
+    play_start: i64,
     master: MasterChain,
     /// The current internal block and how much of it was already handed out.
     block: StereoBuf,
@@ -39,6 +66,7 @@ pub struct Engine {
 pub struct EngineHandle {
     commands: Producer<Command>,
     garbage: Consumer<Garbage>,
+    events: Consumer<Event>,
     pub shared: Arc<EngineShared>,
     sample_rate: u32,
 }
@@ -58,17 +86,34 @@ impl Engine {
         let sr = config.sample_rate as f32;
         let (tx, rx) = RingBuffer::new(COMMAND_QUEUE_CAPACITY);
         let (garbage_tx, garbage_rx) = RingBuffer::new(GARBAGE_QUEUE_CAPACITY);
+        let (event_tx, event_rx) = RingBuffer::new(EVENT_QUEUE_CAPACITY);
         let shared = Arc::new(EngineShared::default());
         let engine = Self {
             commands: rx,
             garbage: GarbageSink::new(garbage_tx),
             shared: Arc::clone(&shared),
             instrument: Box::new(SynthInstrument::new(sr, patch)),
-            events: [TimedEvent {
-                frame: 0,
-                event: NoteEvent::AllOff,
-            }; MAX_COMMANDS_PER_BLOCK],
+            events: vec![
+                TimedEvent {
+                    frame: 0,
+                    event: NoteEvent::AllOff,
+                };
+                EVENT_LIST_LEN
+            ]
+            .into_boxed_slice(),
             event_count: 0,
+            event_tx,
+            sample_rate: config.sample_rate,
+            score: None,
+            fallback_tempo: [TempoSeg {
+                tick: 0,
+                start_frame: 0,
+                bpm: FALLBACK_BPM,
+                sample_rate: config.sample_rate,
+            }],
+            sequencer: Sequencer::new(),
+            playing: false,
+            play_start: 0,
             master: MasterChain::new(sr),
             block: StereoBuf::SILENT,
             block_pos: BLOCK, // empty: the first call renders block 0
@@ -78,6 +123,7 @@ impl Engine {
             EngineHandle {
                 commands: tx,
                 garbage: garbage_rx,
+                events: event_rx,
                 shared,
                 sample_rate: config.sample_rate,
             },
@@ -138,6 +184,10 @@ impl Engine {
                 Err(_) => break,
             }
         }
+        if self.playing {
+            self.advance_sequencer();
+        }
+        self.publish_transport();
         self.block.clear();
         self.instrument
             .render(&self.events[..self.event_count], &mut self.block);
@@ -150,10 +200,129 @@ impl Engine {
     /// Live events go to frame 0 of this block, in arrival order, so a
     /// parameter change and the notes around it keep their order.
     fn push_event(&mut self, event: NoteEvent) {
+        if self.event_count >= MAX_COMMANDS_PER_BLOCK {
+            return;
+        }
         if let Some(slot) = self.events.get_mut(self.event_count) {
             *slot = TimedEvent { frame: 0, event };
             self.event_count += 1;
         }
+    }
+
+    /// Tempo map for position conversions: the score's, else the fallback.
+    fn tempo(&self) -> &[TempoSeg] {
+        self.score
+            .as_ref()
+            .map_or(&self.fallback_tempo[..], |s| &s.tempo[..])
+    }
+
+    fn emit(&mut self, event: Event) {
+        if self.event_tx.push(event).is_err() {
+            self.shared.note_dropped_event();
+        }
+    }
+
+    /// Advances the sequencer by one block and appends slot 0's events after
+    /// the live ones.
+    fn advance_sequencer(&mut self) {
+        let wraps = match &self.score {
+            Some(score) => self.sequencer.advance(score, BLOCK),
+            None => {
+                self.sequencer.advance_idle(BLOCK);
+                0
+            }
+        };
+        for _ in 0..wraps {
+            self.emit(Event::LoopWrapped);
+        }
+        self.shared
+            .add_dropped_notes(self.sequencer.take_dropped_notes());
+        let room = self.events.len() - self.event_count;
+        let from_score = self.sequencer.events(usize::from(INSTRUMENT_TRACK));
+        let n = from_score.len().min(room);
+        self.events[self.event_count..self.event_count + n].copy_from_slice(&from_score[..n]);
+        self.event_count += n;
+    }
+
+    fn publish_transport(&self) {
+        let ticks = tick_of(self.sequencer.position(), self.tempo());
+        self.shared.publish_transport(ticks, self.playing);
+    }
+
+    /// Puts the sequencer at `frame`, with its cursors re-derived.
+    fn set_position(&mut self, frame: i64) {
+        self.sequencer.set_position(frame);
+        if let Some(score) = &self.score {
+            self.sequencer.rederive(score);
+        }
+    }
+
+    /// Stops advancing: releases the instrument (at frame 0, in order with
+    /// the live events) and forgets the active notes.
+    fn halt(&mut self) {
+        self.playing = false;
+        self.push_event(NoteEvent::AllOff);
+        self.sequencer.release_all();
+        self.emit(Event::TransportStopped);
+    }
+
+    fn transport(&mut self, cmd: TransportCmd) {
+        match cmd {
+            TransportCmd::Play => {
+                if !self.playing {
+                    self.playing = true;
+                    self.play_start = self.sequencer.position();
+                }
+            }
+            TransportCmd::Pause => {
+                if self.playing {
+                    self.halt();
+                }
+            }
+            TransportCmd::Stop => {
+                if self.playing {
+                    self.halt();
+                    self.set_position(self.play_start);
+                } else {
+                    self.set_position(0);
+                    self.play_start = 0;
+                }
+            }
+            TransportCmd::Seek(tick) => {
+                // Bounded like every tick in a project, so the frame math
+                // cannot overflow whatever a caller sends.
+                let tick = tick.clamp(-MAX_TICK, MAX_TICK);
+                let frame = frame_of(tick, self.tempo());
+                self.play_start = frame;
+                if self.playing {
+                    self.push_event(NoteEvent::AllOff);
+                }
+                self.set_position(frame);
+            }
+        }
+    }
+
+    fn set_score(&mut self, score: Arc<Score>) {
+        let valid = score
+            .tempo
+            .first()
+            .is_some_and(|t| t.sample_rate == self.sample_rate);
+        if !valid {
+            self.shared.note_rejected_score();
+            self.garbage
+                .retire(Garbage::Score(Retire::new(score)), &self.shared);
+            return;
+        }
+        let version = score.version;
+        let old = self.score.replace(score);
+        if let Some(score) = &self.score {
+            self.sequencer.rederive(score);
+        }
+        if let Some(old) = old {
+            self.garbage
+                .retire(Garbage::Score(Retire::new(old)), &self.shared);
+        }
+        self.emit(Event::ScoreAck(version));
     }
 
     fn apply(&mut self, cmd: Command) {
@@ -179,6 +348,8 @@ impl Engine {
                     .retire(Garbage::Patch(Retire::new(swap)), &self.shared);
             }
             Command::Panic => self.push_event(NoteEvent::AllOff),
+            Command::SetScore(score) => self.set_score(score),
+            Command::Transport(cmd) => self.transport(cmd),
             Command::SetParam { id, value } => match id.kind() {
                 Some(ParamKind::Synth) if id.slot() == INSTRUMENT_TRACK => {
                     self.push_event(NoteEvent::Param { id, value });
@@ -216,6 +387,12 @@ impl EngineHandle {
             freed += 1;
         }
         freed
+    }
+
+    /// The next engine-to-UI event, if any. Call it until it returns `None`
+    /// every UI tick: events are dropped (and counted) if the queue fills up.
+    pub fn poll_event(&mut self) -> Option<Event> {
+        self.events.pop().ok()
     }
 
     #[must_use]

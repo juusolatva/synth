@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 /// Why the device stream stopped or misbehaved. Stored as a `u32` so the cpal
 /// error callback can report it without allocating.
@@ -43,6 +43,11 @@ pub struct EngineShared {
     limiter_overshoots: AtomicU32,
     dropped_commands: AtomicU32,
     leaked_garbage: AtomicU32,
+    playhead_ticks: AtomicI64,
+    playing: AtomicBool,
+    dropped_notes: AtomicU32,
+    dropped_events: AtomicU32,
+    rejected_scores: AtomicU32,
 }
 
 impl EngineShared {
@@ -88,6 +93,27 @@ impl EngineShared {
     /// pending ring were full.
     pub(crate) fn note_leaked_garbage(&self) {
         self.leaked_garbage.fetch_add(1, Relaxed);
+    }
+
+    /// Publishes the playhead (ticks, negative during a count-in) and whether
+    /// the transport is playing. Once per block.
+    pub fn publish_transport(&self, playhead_ticks: i64, playing: bool) {
+        self.playhead_ticks.store(playhead_ticks, Relaxed);
+        self.playing.store(playing, Relaxed);
+    }
+
+    pub(crate) fn add_dropped_notes(&self, n: u32) {
+        if n > 0 {
+            self.dropped_notes.fetch_add(n, Relaxed);
+        }
+    }
+
+    pub(crate) fn note_dropped_event(&self) {
+        self.dropped_events.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn note_rejected_score(&self) {
+        self.rejected_scores.fetch_add(1, Relaxed);
     }
 
     // ----- UI side -----
@@ -140,6 +166,37 @@ impl EngineShared {
     #[must_use]
     pub fn leaked_garbage(&self) -> u32 {
         self.leaked_garbage.load(Relaxed)
+    }
+
+    /// The playhead in ticks, derived from the engine's frame counter. Negative
+    /// during a count-in.
+    #[must_use]
+    pub fn playhead_ticks(&self) -> i64 {
+        self.playhead_ticks.load(Relaxed)
+    }
+
+    #[must_use]
+    pub fn is_playing(&self) -> bool {
+        self.playing.load(Relaxed)
+    }
+
+    /// Notes the sequencer dropped because a track's event list (1024 per
+    /// block) or active-note table (160) was full.
+    #[must_use]
+    pub fn dropped_notes(&self) -> u32 {
+        self.dropped_notes.load(Relaxed)
+    }
+
+    /// Events dropped because the engine-to-UI event queue was full.
+    #[must_use]
+    pub fn dropped_events(&self) -> u32 {
+        self.dropped_events.load(Relaxed)
+    }
+
+    /// Scores refused because they had no tempo or another sample rate.
+    #[must_use]
+    pub fn rejected_scores(&self) -> u32 {
+        self.rejected_scores.load(Relaxed)
     }
 
     pub(crate) fn note_dropped_command(&self) {

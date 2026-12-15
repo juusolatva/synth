@@ -4,6 +4,7 @@
 //! No audio and no threads live here. See PLAN.md section 4.
 
 pub mod compile;
+pub mod demo;
 pub mod dirty;
 pub mod edit;
 pub mod file;

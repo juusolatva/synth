@@ -10,11 +10,11 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M3 is done: a 16-voice synth (sine, triangle, PolyBLEP saw and pulse, white noise, ADSR, voice stealing, mono/legato with glide, a resonant multimode filter with its own envelope, keytrack and velocity, and an LFO on pitch, cutoff, level and pulse width) plays through PipeWire (or ALSA). The master chain has a click-free fader and a brickwall limiter at -1 dBFS, and output is bit-identical whatever buffer size the device uses (for the same sequence of commands; commands take effect at the next 64-frame block). M4 adds patches as data: a serde patch model and RON preset files in `project`, three factory presets (Sub Pluck Bass, Saw Lead, Warm Pad), `engine::synth::compile_patch`, and live patch swaps (`Command::SetPatch`) that never allocate or free on the audio thread; replaced patches go back to the UI thread through a garbage queue. M5 adds the song model in `project`, still with no audio: tracks, clips, patterns and notes, the mixer data, a tempo map with exact tick-to-frame conversion, `*.song.ron` save and load (header probe, validation, atomic write), a compiler from the song to a per-track `Score`, and `Edit` plus `History` for undo and redo (checked by property tests). See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
+M3 is done: a 16-voice synth (sine, triangle, PolyBLEP saw and pulse, white noise, ADSR, voice stealing, mono/legato with glide, a resonant multimode filter with its own envelope, keytrack and velocity, and an LFO on pitch, cutoff, level and pulse width) plays through PipeWire (or ALSA). The master chain has a click-free fader and a brickwall limiter at -1 dBFS, and output is bit-identical whatever buffer size the device uses (for the same sequence of commands; commands take effect at the next 64-frame block). M4 adds patches as data: a serde patch model and RON preset files in `project`, three factory presets (Sub Pluck Bass, Saw Lead, Warm Pad), `engine::synth::compile_patch`, and live patch swaps (`Command::SetPatch`) that never allocate or free on the audio thread; replaced patches go back to the UI thread through a garbage queue. M5 adds the song model in `project`, still with no audio: tracks, clips, patterns and notes, the mixer data, a tempo map with exact tick-to-frame conversion, `*.song.ron` save and load (header probe, validation, atomic write), a compiler from the song to a per-track `Score`, and `Edit` plus `History` for undo and redo (checked by property tests). M6 adds the sequencer to the engine: a sample-accurate transport (play, pause, stop, seek, loop) that plays a compiled `Score` with the same events at any buffer size, live score swaps (`Command::SetScore`) with no stuck notes, and an offline renderer that writes WAV files (32-bit float, or 16/24-bit with seeded dither) that are bit-identical from run to run, plus an embedded demo song. Until the mixer arrives in M8, only the track in slot 0 sounds. See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
 ## Layout
 
-`gui/` does not exist yet. `presets/` holds the factory presets (RON, embedded into the build).
+`gui/` does not exist yet. `presets/` holds the factory presets and `songs/` the demo song (RON, both embedded into the build).
 
 ```
 crates/
@@ -26,6 +26,7 @@ crates/
   tui/       terminal frontend (binary)
   gui/       egui frontend (binary, later)
 presets/     factory patches (*.ron)
+songs/       the demo song (*.song.ron)
 ```
 
 ## Building and running
@@ -55,6 +56,15 @@ cargo run --release -p audio-io --example keyboard
 ```
 
 `a w s e d f t g y h u j k o l p ; '` are a piano (`a` is C, the upper row holds the black keys; on a Nordic layout `ö` `ä` work as `;` `'`), `z` `x` shift by an octave, `1`-`4` pick the waveform (sine, triangle, saw, square), `5` toggles mono, `6` legato, `7` cycles glide, `8` toggles noise, `[` `]` move the filter cutoff a quarter octave down and up, `,` `.` the resonance by 0.05, `9` cycles the filter mode (LP, HP, BP, notch), `0` cycles the LFO-to-cutoff depth (0, 1, 2, 4 octaves) and `c` the filter-envelope depth (0, 2, 4 octaves), `v` loads the next preset (Init, Sub Pluck Bass, Saw Lead, Warm Pad; the other keys then continue from the preset's values), `-` and `=` (or `+`) move the master fader down and up by 3 dB, Space is panic and Esc or Ctrl-C quits. In kitty (or another terminal with the kitty keyboard protocol) notes sustain while held and chords work. Elsewhere, and with `--no-kitty`, each press plays for a fixed gate (`--gate-ms`, default 300) that key repeat extends; tapping a key again within its gate only extends the note, so use a shorter gate for fast repeats. If the example is killed by a signal, run `reset` to restore the terminal. It takes the same `--host`, `--device` and `--buffer` options as the TUI.
+
+### Rendering and playing a song
+
+```sh
+cargo run --release -p engine --example render -- [SONG.song.ron] [-o OUT.wav] [--rate N] [--depth f32|16|24] [--range song|loop] [--tail-s S]
+cargo run --release -p audio-io --example play -- [SONG.song.ron] [--loop] [--host NAME] [--device ID] [--buffer FRAMES]
+```
+
+`render` writes a WAV file (default `demo.wav` for the embedded demo song, 48 kHz, 32-bit float) and prints the duration, peak, render speed and counters. `--range loop` renders the loop region once, and the tail continues until the output stays below -80 dBFS for half a second (at most `--tail-s`, default 10). Repeated renders on one machine are byte-identical. `play` plays the song through the audio device and shows the position, CPU load and xruns; it stops 2 s after the song end, or with `--loop` repeats the loop region until Ctrl-C.
 
 ## Checks (same as CI)
 

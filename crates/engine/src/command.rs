@@ -1,4 +1,8 @@
+use std::sync::Arc;
+
+use project::compile::Score;
 use project::ids::ParamId;
+use project::timing::Tick;
 
 use crate::synth::SynthPatch;
 
@@ -10,9 +14,41 @@ pub struct PatchSwap {
     pub patch: SynthPatch,
 }
 
+/// Transport commands (PLAN.md 2.5, 4.3). Applied at the 64-frame block
+/// boundary where they are drained. The loop is not a transport command: it
+/// always comes from [`Score::loop_region`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportCmd {
+    /// Starts advancing from the current position. No-op if already playing.
+    Play,
+    /// Stops, releases all notes and returns to where the last `Play` started.
+    /// If already stopped, returns to tick 0 instead.
+    Stop,
+    /// Stops and releases all notes but keeps the position.
+    Pause,
+    /// Moves the position to this tick (negative is a count-in). Notes that
+    /// start before it do not sound.
+    Seek(Tick),
+}
+
+/// Engine-to-UI events (PLAN.md 2.5), polled with
+/// [`EngineHandle::poll_event`](crate::EngineHandle::poll_event). `Copy`, no
+/// heap. If the queue is full the event is dropped and counted in
+/// `EngineShared::dropped_events`. `RecordedNote`, `XRun` and `EventOverflow`
+/// arrive with later milestones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    /// A score with this `version` is installed.
+    ScoreAck(u64),
+    /// Playback stopped (`Stop` or `Pause` while playing).
+    TransportStopped,
+    /// The playhead wrapped at the loop end (one event per wrap).
+    LoopWrapped,
+}
+
 /// UI-to-engine messages (PLAN.md 2.5). So far: live notes, panic,
-/// parameters (synth and master fader) and patch swaps; later milestones add
-/// score, strip and transport commands. Anything larger than a few words is
+/// parameters (synth and master fader), patch swaps, scores and transport;
+/// later milestones add strip commands. Anything larger than a few words is
 /// boxed so this stays <= 32 bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -35,6 +71,11 @@ pub enum Command {
     /// order with the notes around it. Only `INSTRUMENT_TRACK` has an
     /// instrument until M8; the box is retired either way.
     SetPatch(Box<PatchSwap>),
+    /// Installs a compiled score. The previous one is retired through the
+    /// garbage queue. A score with no tempo or another sample rate than the
+    /// engine's is retired and counted in `EngineShared::rejected_scores`.
+    SetScore(Arc<Score>),
+    Transport(TransportCmd),
 }
 
 #[cfg(test)]

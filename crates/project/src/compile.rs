@@ -53,7 +53,7 @@ pub struct TrackScore {
 }
 
 /// Everything the engine needs to play a song.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Score {
     /// Per slot (length [`MAX_TRACKS`]); `None` for an unused slot.
     pub tracks: Vec<Option<Arc<TrackScore>>>,

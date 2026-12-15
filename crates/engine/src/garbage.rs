@@ -7,6 +7,9 @@
 //! the start of every block; if that is full too the value is leaked on
 //! purpose and counted in `EngineShared::leaked_garbage`.
 
+use std::sync::Arc;
+
+use project::compile::Score;
 use rtrb::Producer;
 
 use crate::command::PatchSwap;
@@ -24,6 +27,9 @@ pub enum Garbage {
     /// Never read: the value only has to live until the UI thread frees it.
     #[allow(dead_code)]
     Patch(Retire<Box<PatchSwap>>),
+    /// A replaced or rejected score. The last owner of its tracks frees them.
+    #[allow(dead_code)]
+    Score(Retire<Arc<Score>>),
 }
 
 /// Marks a value that must be freed off the audio thread. Its `Drop` asserts

@@ -5,6 +5,8 @@
 //! callback at that boundary, pushes the command, then continues. This mirrors
 //! a live command arriving between two blocks.
 
+mod common;
+
 use engine::synth::compile_patch;
 use engine::{BLOCK_FRAMES, Command, Engine, EngineConfig, EngineHandle, PatchSwap};
 use project::ids::{ParamId, strip, synth};
@@ -199,21 +201,18 @@ fn upfront_script() -> Vec<Command> {
     v
 }
 
-/// Renders with a repeating pattern of callback sizes.
-fn render(sizes: &[usize], inject_at_blocks: bool) -> Vec<f32> {
+/// Renders with a repeating pattern of callback sizes: `upfront` commands are
+/// queued before frame 0, `injected` ones at their block boundary.
+fn render_script(
+    sizes: &[usize],
+    upfront: Vec<Command>,
+    injected: Vec<(usize, Command)>,
+) -> Vec<f32> {
     let (mut engine, mut handle): (Engine, EngineHandle) =
         Engine::new(EngineConfig { sample_rate: SR });
-    let mut pending = if inject_at_blocks {
-        script()
-    } else {
-        Vec::new()
-    }
-    .into_iter()
-    .peekable();
-    if !inject_at_blocks {
-        for cmd in upfront_script() {
-            handle.send(cmd).unwrap();
-        }
+    let mut pending = injected.into_iter().peekable();
+    for cmd in upfront {
+        handle.send(cmd).unwrap();
     }
     let mut out = vec![0.0f32; TOTAL_FRAMES * 2];
     let mut frame = 0;
@@ -234,10 +233,38 @@ fn render(sizes: &[usize], inject_at_blocks: bool) -> Vec<f32> {
         }
         engine.process(&mut out[frame * 2..(frame + n) * 2]);
         frame += n;
+        handle.collect_garbage();
     }
     assert!(pending.next().is_none(), "every command was injected");
-    handle.collect_garbage();
     out
+}
+
+fn render(sizes: &[usize], inject_at_blocks: bool) -> Vec<f32> {
+    if inject_at_blocks {
+        render_script(sizes, Vec::new(), script())
+    } else {
+        render_script(sizes, upfront_script(), Vec::new())
+    }
+}
+
+/// A song playing: `SetScore` and `Play` up front, then seeks, score swaps
+/// (a different song, then back) and a stop at block boundaries.
+fn render_song(sizes: &[usize]) -> Vec<f32> {
+    use common::{BEAT, song_a, song_b};
+    use engine::TransportCmd::{Play, Seek, Stop};
+    render_script(
+        sizes,
+        vec![Command::SetScore(song_a()), Command::Transport(Play)],
+        vec![
+            (150, Command::Transport(Seek(2 * BEAT))),
+            (250, Command::SetScore(song_b())),
+            (330, Command::Transport(Seek(BEAT / 2))),
+            (400, Command::SetScore(song_a())),
+            (480, Command::Transport(Seek(8 * BEAT - 100))), // just before the end of A's loop
+            (700, Command::Transport(Stop)),
+            (710, Command::Transport(Play)),
+        ],
+    )
 }
 
 const SIZES: [&[usize]; 6] = [
@@ -290,4 +317,22 @@ fn output_never_exceeds_the_ceiling() {
     let out = render(SIZES[0], true);
     let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
     assert!(peak <= ceiling, "peak {peak}");
+}
+
+#[test]
+fn identical_output_for_any_callback_size_with_a_score_playing() {
+    let reference = render_song(SIZES[0]);
+    let peak = reference.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    assert!(peak > 0.1, "the song makes sound, peak {peak}");
+    for sizes in &SIZES[1..] {
+        let out = render_song(sizes);
+        let first_diff = reference
+            .iter()
+            .zip(&out)
+            .position(|(a, b)| a.to_bits() != b.to_bits());
+        assert_eq!(
+            first_diff, None,
+            "callback sizes {sizes:?} differ at sample {first_diff:?}"
+        );
+    }
 }

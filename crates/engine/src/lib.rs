@@ -15,10 +15,11 @@ mod instrument;
 mod master;
 pub mod offline;
 pub mod rt;
+pub mod sequencer;
 mod shared;
 pub mod synth;
 
-pub use command::{Command, PatchSwap};
+pub use command::{Command, Event, PatchSwap, TransportCmd};
 pub use engine::{Engine, EngineHandle, INSTRUMENT_TRACK};
 pub use garbage::{GARBAGE_PENDING, GARBAGE_QUEUE_CAPACITY};
 pub use instrument::{Instrument, NoteEvent, TimedEvent};
@@ -30,6 +31,9 @@ pub const BLOCK_FRAMES: usize = dsp::BLOCK;
 
 /// Capacity of the UI-to-engine command queue (PLAN.md 2.2).
 pub const COMMAND_QUEUE_CAPACITY: usize = 4096;
+
+/// Capacity of the engine-to-UI event queue.
+pub const EVENT_QUEUE_CAPACITY: usize = 256;
 
 /// Most commands applied per block, so a flood cannot stall one callback.
 pub const MAX_COMMANDS_PER_BLOCK: usize = 512;

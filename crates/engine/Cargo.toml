@@ -13,3 +13,4 @@ workspace = true
 dsp.workspace = true
 project.workspace = true
 rtrb = "0.4"
+hound = "3.5"
