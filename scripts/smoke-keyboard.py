@@ -56,10 +56,13 @@ def wait_or_kill(pid, label, timeout=5):
 def start(label, kitty, env=None):
     pid, fd = pty.fork()
     if pid == 0:
-        os.environ.update(env or {})
-        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
-        os.environ["TERM"] = "xterm-256color"
-        os.execv(BIN, [BIN, "--no-audio"])
+        try:
+            os.environ.update(env or {})
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
+            os.environ["TERM"] = "xterm-256color"
+            os.execv(BIN, [BIN, "--no-audio"])
+        finally:
+            os._exit(127)  # only reached if execv failed: never run the parent's code
     out = read_until(fd, QUERY, 10)
     if QUERY not in out:
         os.kill(pid, 9)
