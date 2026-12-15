@@ -62,12 +62,19 @@ def run(keys, label, env=None):
         os.execv(BIN, [BIN, *APP_ARGS])
     out = read_until(fd, b"q:quit", 10)
     if env:  # panic mode: the app aborts on its own after the first frame
-        out += read_until(fd, LEAVE_ALT, 5)
+        msg = b"intentional panic"
+        # The message is printed after the terminal is restored, so keep reading
+        # until it arrives or the child closes the pty; stopping at LEAVE_ALT
+        # raced with the message (seen in CI).
+        while msg not in out:
+            chunk = read_until(fd, msg, 5)
+            if not chunk:
+                break
+            out += chunk
         status = wait_or_kill(pid, label)
         os.close(fd)
         if not os.WIFSIGNALED(status) or os.WTERMSIG(status) != 6:
             sys.exit(f"[{label}] expected SIGABRT (panic = abort), got status {status}")
-        msg = b"intentional panic"
         if LEAVE_ALT not in out or msg not in out or out.index(LEAVE_ALT) > out.index(msg):
             sys.exit(f"[{label}] terminal not restored before the panic message")
         print(f"[{label}] panic aborted the process and the terminal was restored first")
