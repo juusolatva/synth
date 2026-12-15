@@ -1,0 +1,335 @@
+//! Clamping and checking shared by loading a file and (later) applying edits.
+//!
+//! Two kinds of problem are handled differently. Out-of-range *numbers* are
+//! clamped (NaN becomes the default), since they are easy to repair and a
+//! hand-edited file should still open. *Structural* problems (duplicate ids,
+//! dangling references, overlapping clips, ...) are reported by name and
+//! never silently fixed.
+
+use std::collections::BTreeSet;
+
+use crate::ids::{MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, TrackId};
+use crate::model::{
+    Clip, InsertModel, LimiterModel, LoopRegion, MasterModel, Note, Pattern, Project, StripModel,
+    TempoPoint,
+};
+use crate::timing::{PPQ, Tick};
+
+/// Largest tick value accepted anywhere (about 2^40, hours at any tempo).
+/// Keeps tick arithmetic far away from `i64` overflow.
+pub const MAX_TICK: Tick = 1 << 40;
+
+/// Tempo limits in beats per minute.
+pub const BPM_RANGE: (f32, f32) = (20.0, 999.0);
+
+fn clamp_f32(v: f32, lo: f32, hi: f32, default: f32) -> f32 {
+    if v.is_nan() { default } else { v.clamp(lo, hi) }
+}
+
+/// Clamps a tempo (NaN becomes 120).
+#[must_use]
+pub fn clamp_bpm(bpm: f32) -> f32 {
+    clamp_f32(bpm, BPM_RANGE.0, BPM_RANGE.1, 120.0)
+}
+
+/// Clamps a pattern's length (`1..=MAX_TICK`) and swing (`0..=1`).
+pub fn clamp_pattern_props(length: &mut Tick, swing: &mut f32) {
+    *length = (*length).clamp(1, MAX_TICK);
+    *swing = clamp_f32(*swing, 0.0, 1.0, 0.0);
+}
+
+/// Clamps a note: start `0..=MAX_TICK`, length `1..=MAX_TICK`, pitch `0..=127`, velocity `1..=127`.
+pub fn clamp_note(n: &mut Note) {
+    n.start = n.start.clamp(0, MAX_TICK);
+    n.length = n.length.clamp(1, MAX_TICK);
+    n.pitch = n.pitch.min(127);
+    n.velocity = n.velocity.clamp(1, 127);
+}
+
+/// Clamps a clip: start and offset `0..=MAX_TICK`, length `1..=MAX_TICK`.
+pub fn clamp_clip(c: &mut Clip) {
+    c.start = c.start.clamp(0, MAX_TICK);
+    c.length = c.length.clamp(1, MAX_TICK);
+    c.offset = c.offset.clamp(0, MAX_TICK);
+}
+
+fn clamp_insert(ins: &mut InsertModel) {
+    ins.params.retain(|_, v| v.is_finite());
+}
+
+/// Clamps a strip: trim -60..=24 dB, fader -120..=24 dB, pan -1..=1, send
+/// level -120..=24 dB; non-finite insert parameters are dropped.
+pub fn clamp_strip(s: &mut StripModel) {
+    s.trim_db = clamp_f32(s.trim_db, -60.0, 24.0, 0.0);
+    s.fader_db = clamp_f32(s.fader_db, -120.0, 24.0, 0.0);
+    s.pan = clamp_f32(s.pan, -1.0, 1.0, 0.0);
+    for send in &mut s.sends {
+        send.level_db = clamp_f32(send.level_db, -120.0, 24.0, -120.0);
+    }
+    s.inserts.iter_mut().for_each(clamp_insert);
+}
+
+/// Clamps the master bus: fader -120..=24 dB, limiter ceiling -24..=0 dB,
+/// release 1..=2000 ms.
+pub fn clamp_master(m: &mut MasterModel) {
+    m.fader_db = clamp_f32(m.fader_db, -120.0, 24.0, 0.0);
+    let d = LimiterModel::default();
+    m.limiter.ceiling_db = clamp_f32(m.limiter.ceiling_db, -24.0, 0.0, d.ceiling_db);
+    m.limiter.release_ms = clamp_f32(m.limiter.release_ms, 1.0, 2000.0, d.release_ms);
+    m.inserts.iter_mut().for_each(clamp_insert);
+}
+
+/// Checks a time signature: numerator 1..=32, denominator a power of two 1..=32.
+#[must_use]
+pub fn time_signature_ok(sig: (u8, u8)) -> bool {
+    (1..=32).contains(&sig.0) && (1..=32).contains(&sig.1) && sig.1.is_power_of_two()
+}
+
+/// Checks a tempo list: non-empty, starting at tick 0, strictly increasing,
+/// no tick above [`MAX_TICK`].
+pub fn check_tempo(tempo: &[TempoPoint], problems: &mut Vec<String>) {
+    match tempo.first() {
+        None => problems.push("the tempo list is empty".to_string()),
+        Some(first) if first.tick != 0 => problems.push(format!(
+            "the tempo list must start at tick 0, not {}",
+            first.tick
+        )),
+        Some(_) => {}
+    }
+    if let Some(p) = tempo.iter().find(|p| p.tick > MAX_TICK) {
+        problems.push(format!(
+            "tempo point at tick {} is beyond the largest supported tick {MAX_TICK}",
+            p.tick
+        ));
+    }
+    for w in tempo.windows(2) {
+        if w[1].tick <= w[0].tick {
+            problems.push(format!(
+                "tempo points must be strictly increasing in tick ({} then {})",
+                w[0].tick, w[1].tick
+            ));
+        }
+    }
+}
+
+/// Checks a loop region: `end > start`.
+pub fn check_loop(region: Option<&LoopRegion>, problems: &mut Vec<String>) {
+    if let Some(r) = region
+        && r.end <= r.start
+    {
+        problems.push(format!(
+            "the loop region must end after it starts (start {}, end {})",
+            r.start, r.end
+        ));
+    }
+}
+
+/// Reports clips on one track that overlap (touching is fine). `clips` need not be sorted.
+pub fn check_overlaps(track_name: &str, clips: &[Clip], problems: &mut Vec<String>) {
+    let mut spans: Vec<(Tick, Tick)> = clips
+        .iter()
+        .map(|c| (c.start, c.start.saturating_add(c.length)))
+        .collect();
+    spans.sort_unstable();
+    for w in spans.windows(2) {
+        if w[1].0 < w[0].1 {
+            problems.push(format!(
+                "track \"{track_name}\": clips at tick {} and {} overlap",
+                w[0].0, w[1].0
+            ));
+        }
+    }
+}
+
+fn check_duplicates<I: Ord + Copy + std::fmt::Display>(
+    kind: &str,
+    items: impl Iterator<Item = (I, String)>,
+    problems: &mut Vec<String>,
+) {
+    let mut seen = BTreeSet::new();
+    for (id, name) in items {
+        if !seen.insert(id) {
+            problems.push(format!("duplicate {kind} id {id} (\"{name}\")"));
+        }
+    }
+}
+
+pub fn check_strip_refs(
+    owner: &str,
+    strip: &StripModel,
+    returns: &BTreeSet<ReturnId>,
+    tracks: &BTreeSet<TrackId>,
+    problems: &mut Vec<String>,
+) {
+    for s in &strip.sends {
+        if !returns.contains(&s.to) {
+            problems.push(format!("{owner}: send to missing return {}", s.to.0));
+        }
+    }
+    check_inserts_refs(owner, &strip.inserts, tracks, problems);
+}
+
+pub fn check_inserts_refs(
+    owner: &str,
+    inserts: &[InsertModel],
+    tracks: &BTreeSet<TrackId>,
+    problems: &mut Vec<String>,
+) {
+    for sc in inserts.iter().filter_map(|i| i.sidechain.as_ref()) {
+        if !tracks.contains(&sc.track) {
+            problems.push(format!(
+                "{owner}: sidechain names missing track {}",
+                sc.track.0
+            ));
+        }
+    }
+}
+
+/// Clamps every number, sorts notes, assigns session ids and slots,
+/// recomputes `next_id`, and collects structural problems. Returns
+/// `Err(problems)` (non-empty) if any were found; the project is then
+/// still normalised but must not be used.
+///
+/// Used on load. Session ids are assigned sequentially from 1.
+pub fn validate_and_normalize(p: &mut Project) -> Result<(), Vec<String>> {
+    let mut problems = Vec::new();
+    normalize_numbers(p);
+    check_structure(p, &mut problems);
+    assign_session_state(p);
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
+fn normalize_numbers(p: &mut Project) {
+    // Edits keep patches and patterns sorted by id and clips sorted by start,
+    // so an edit and its inverse restore the same order.
+    p.patches.sort_by_key(|x| x.id);
+    p.patterns.sort_by_key(|x| x.id);
+    for pt in &mut p.timing.tempo {
+        pt.bpm = clamp_bpm(pt.bpm);
+        // Keeps tick arithmetic in `tempo_segments` clear of i64 overflow. Points that
+        // collide after clamping are then reported as not strictly increasing.
+        pt.tick = pt.tick.min(MAX_TICK);
+    }
+    if let Some(r) = &mut p.loop_region {
+        r.start = r.start.clamp(0, MAX_TICK);
+        r.end = r.end.clamp(0, MAX_TICK);
+    }
+    for pat in &mut p.patterns {
+        clamp_pattern_props(&mut pat.length, &mut pat.swing);
+        pat.notes.iter_mut().for_each(clamp_note);
+        pat.sort_notes();
+    }
+    for t in &mut p.tracks {
+        t.clips.iter_mut().for_each(clamp_clip);
+        t.clips.sort_by_key(|c| c.start);
+        clamp_strip(&mut t.strip);
+    }
+    for r in &mut p.mixer.returns {
+        clamp_strip(&mut r.strip);
+    }
+    clamp_master(&mut p.mixer.master);
+}
+
+fn check_structure(p: &Project, problems: &mut Vec<String>) {
+    if p.timing.ppq != PPQ {
+        problems.push(format!(
+            "ppq is {} but this app only supports {PPQ}",
+            p.timing.ppq
+        ));
+    }
+    if !time_signature_ok(p.timing.time_signature) {
+        let (n, d) = p.timing.time_signature;
+        problems.push(format!(
+            "time signature {n}/{d} is not valid (numerator 1..=32, denominator a power of two 1..=32)"
+        ));
+    }
+    check_tempo(&p.timing.tempo, problems);
+    check_loop(p.loop_region.as_ref(), problems);
+    if p.tracks.len() > MAX_TRACKS {
+        problems.push(format!(
+            "{} tracks, but at most {MAX_TRACKS} are supported",
+            p.tracks.len()
+        ));
+    }
+
+    check_duplicates(
+        "track",
+        p.tracks.iter().map(|t| (t.id.0, t.name.clone())),
+        problems,
+    );
+    check_duplicates(
+        "pattern",
+        p.patterns.iter().map(|t| (t.id.0, t.name.clone())),
+        problems,
+    );
+    check_duplicates(
+        "patch",
+        p.patches.iter().map(|t| (t.id.0, t.name.clone())),
+        problems,
+    );
+    check_duplicates(
+        "return",
+        p.mixer.returns.iter().map(|t| (t.id.0, t.name.clone())),
+        problems,
+    );
+
+    let patterns: BTreeSet<PatternId> = p.patterns.iter().map(|x| x.id).collect();
+    let patches: BTreeSet<PatchId> = p.patches.iter().map(|x| x.id).collect();
+    let returns: BTreeSet<ReturnId> = p.mixer.returns.iter().map(|x| x.id).collect();
+    let tracks: BTreeSet<TrackId> = p.tracks.iter().map(|x| x.id).collect();
+
+    for t in &p.tracks {
+        let owner = format!("track \"{}\"", t.name);
+        let crate::model::InstrumentRef::Synth(patch) = t.instrument;
+        if !patches.contains(&patch) {
+            problems.push(format!(
+                "{owner}: instrument names missing patch {}",
+                patch.0
+            ));
+        }
+        for c in &t.clips {
+            if !patterns.contains(&c.pattern) {
+                problems.push(format!(
+                    "{owner}: clip at tick {} names missing pattern {}",
+                    c.start, c.pattern.0
+                ));
+            }
+        }
+        check_overlaps(&t.name, &t.clips, problems);
+        check_strip_refs(&owner, &t.strip, &returns, &tracks, problems);
+    }
+    for r in &p.mixer.returns {
+        let owner = format!("return \"{}\"", r.name);
+        check_strip_refs(&owner, &r.strip, &returns, &tracks, problems);
+    }
+    check_inserts_refs("master", &p.mixer.master.inserts, &tracks, problems);
+}
+
+fn assign_session_state(p: &mut Project) {
+    let mut next = 1u64;
+    for pat in &mut p.patterns {
+        for n in &mut pat.notes {
+            n.id = NoteId(next);
+            next += 1;
+        }
+    }
+    for (i, t) in p.tracks.iter_mut().enumerate() {
+        t.slot = Slot(u8::try_from(i).unwrap_or(u8::MAX));
+        for c in &mut t.clips {
+            c.id = crate::ids::ClipId(next);
+            next += 1;
+        }
+    }
+    p.next_session_id = next;
+    p.recompute_next_id();
+}
+
+/// Returns the pattern with `id`, if any.
+#[must_use]
+pub fn find_pattern(p: &Project, id: PatternId) -> Option<&Pattern> {
+    p.patterns.iter().find(|x| x.id == id)
+}

@@ -293,33 +293,47 @@ Wanted, but not immediately. Prepared for now so it drops in without format or e
 ## 4. Sequencer and project model
 
 ### 4.1 Model (`project` crate, UI-owned)
+As built in M5 (`project::model`; every struct is `#[serde(default)]`, none uses `deny_unknown_fields`, and fields are declared in the order the file writes them):
 ```rust
 pub const PPQ: i64 = 960;  pub type Tick = i64;
-pub struct Project { meta, timing: Timing /*tempo map + one time signature*/, tracks: Vec<Track>, patterns: Vec<Pattern>,
-    patches: Vec<PatchSpec>, samples: Vec<SampleRef> /*M19*/, mixer: MixerModel, loop_region: Option<LoopRegion>, next_id: u64 }
-pub struct Track { id: TrackId, name, color: u8 /*palette index*/, instrument: InstrumentRef, strip: StripModel,
-    clips: Vec<Clip>, automation: Vec<AutomationLane> /*M16*/, armed: bool,
+pub struct Project { meta, timing: Timing /*ppq, tempo map, one time signature*/, loop_region: Option<LoopRegion>,
+    patches: Vec<PatchSpec>, patterns: Vec<Pattern>, tracks: Vec<Track>, mixer: MixerModel,
+    /* samples: Vec<SampleRef> (M19) is added later; adding fields is backward compatible */
+    #[serde(skip)] next_id: u32 /*next free saved id*/, #[serde(skip)] next_session_id: u64 /*notes, clips*/ }
+pub struct Track { id: TrackId, name, color: u8 /*palette index*/, instrument: InstrumentRef, clips: Vec<Clip>,
+    strip: StripModel, armed: bool,  /* automation: Vec<AutomationLane> (M16) later */
     #[serde(skip)] slot: Slot /*mixer+engine slot, assigned on load*/ }
-pub enum InstrumentRef { Synth(PatchId), DrumKit(KitId) /*M13*/, Sampler(SamplerId) /*M19*/ }
-pub struct Clip { #[serde(skip)] id, pattern: PatternId, start: Tick, length: Tick, offset: Tick, muted }
-pub struct Pattern { id, name, length: Tick, notes: Vec<Note> /*sorted (start,pitch)*/, swing: f32 }
+pub enum InstrumentRef { Synth(PatchId) /* DrumKit(KitId) M13, Sampler(SamplerId) M19 are added with those milestones */ }
+pub struct Clip { #[serde(skip)] id: ClipId, pattern: PatternId, start: Tick, length: Tick, offset: Tick, muted }
+pub struct Pattern { id, name, length: Tick, swing: f32, notes: Vec<Note> /*sorted (start,pitch,length,velocity)*/ }
 pub struct Note { #[serde(skip)] id: NoteId, start: Tick, length: Tick, pitch: u8 /*C4=60*/, velocity: u8 }
 ```
 - **Pattern pool plus clips** (FL/Ableton style). Edits to a pattern appear in every clip using it. Duplicating a clip shares its pattern, and cloning a pattern is a plain "new pattern" copy.
-- Clips on one track cannot overlap, which an edit validator enforces. For layering, use two tracks, which also means two mixer channels.
-- Notes and clips carry `NoteId`/`ClipId`s for undo and selection. These are session-only (not saved) and reassigned on load. Notes stay in a sorted `Vec` with `partition_point` range queries.
-- **Swing is applied at compile time** on a fixed 1/16 grid (`g = PPQ/4`), never stored in notes. For a note-on whose grid index `i` is odd, `s' = s + swing * g * 2/3`. Note-offs preserve length.
-- A track references its `Slot` (a stable mixer index). Display order is the `Vec` order, so reordering never touches the audio thread.
+- Clips on one track cannot overlap (touching is fine), which both the edit validator and the loader enforce. For layering, use two tracks, which also means two mixer channels.
+- **Session ids and equality.** `NoteId(u64)` and `ClipId(u64)` are session-only (not saved) and assigned sequentially from 1 on load. `Slot`, `next_id` and `next_session_id` are not saved either, and loading never trusts them: `next_id` is recomputed as the largest saved id (tracks, patterns, patches, returns) plus 1. `==` on `Note`, `Clip`, `Track` and `Project` is **content equality** that ignores all of these, so `load(save(p)) == p` and undo round trips compare content. Slots are real state in memory; tests check them separately. New things get ids from `Project::alloc_id()` (saved ids, one counter shared by all kinds) and `alloc_session_id()`; an edit carries the ids, so it can be replayed.
+- **Orders kept** (by load and by every edit, so an edit and its inverse restore the same order): patches and patterns sorted by id, clips sorted by start, notes sorted by `(start, pitch, length, velocity)` (`Pattern::sort_notes`, `Note::sort_key`, `partition_point` range queries). Tracks are in display order.
+- Insert parameters are `BTreeMap<String, f32>`, so saved output is deterministic.
+- **Swing is applied at compile time** on a fixed 1/16 grid (`g = PPQ/4`), never stored in notes (rule in 4.2).
+- A track references its `Slot` (a stable mixer index, `0..MAX_TRACKS = 64`). Display order is the `Vec` order, so reordering never touches the audio thread. Removing a track frees its slot, and the inverse (`AddTrack`) puts the track back in the same slot. `Project::free_slot()` returns the lowest free one.
+- The timing types are in `project::timing`: `frame_of(tick, &[TempoSeg])` and `tick_of(frame, &[TempoSeg])` (the largest tick whose frame is at or before `frame`). A `TempoSeg { tick, start_frame, bpm, sample_rate }` is built by `tempo_segments(points, sr)`, each segment from the previous one's origin, so nothing drifts.
 
 ### 4.2 Compiled form
 ```rust
-pub struct Score { tracks: Vec<Arc<TrackScore>> /*by slot*/, tempo: Vec<TempoSeg>, loop_region: Option<(Tick,Tick)>,
-                   song_end: Tick, version: u64 }
-pub struct TempoSeg { tick: Tick, start_frame: i64 /*for this sr*/, bpm: f32 }
-pub struct TrackScore { events: Box<[ScoreEvent]> /*sorted by tick*/, automation: Box<[AutoLaneScore]> }
-pub struct ScoreEvent { tick: Tick, pitch: u8, velocity: u8, len_ticks: u32 }   // note-on with a length
+pub struct Score { tracks: Vec<Option<Arc<TrackScore>>> /*indexed by Slot, len MAX_TRACKS*/, tempo: Vec<TempoSeg>,
+                   loop_region: Option<(Tick,Tick)>, song_end: Tick, version: u64 }
+pub struct TempoSeg { tick: Tick, start_frame: i64, bpm: f32, sample_rate: u32 }   // start_frame is for this sr
+pub struct TrackScore { events: Box<[ScoreEvent]> /*sorted by (tick, pitch)*/ /* automation: M16 */ }
+pub struct ScoreEvent { tick: Tick, pitch: u8, velocity: u8, len_ticks: u32 }   // note-on with a length, saturating
 ```
-`project::compile(&Project, sr)` walks non-muted clips, repeats the pattern across the clip length, truncates at the clip end, then applies offset and swing. It is **incremental per track** (dirty bits, `Arc<TrackScore>` shared across scores). Compile on the UI thread, and move it to the worker only if profiling demands it. Drag edits rebuild at most every ~16 ms. A sample-rate change (stream rebuild) recompiles `TempoSeg::start_frame`.
+API (`project::compile`): `compile_track(&Project, &Track) -> TrackScore` (pure), `compile_all(&Project, sr) -> Score`, and `Compiler::compile(&mut self, &Project, &Dirty, sr) -> Score`. The `Compiler` caches one `Arc<TrackScore>` per `TrackId`. It rebuilds a track when it is in `dirty.tracks`, when `dirty.all_tracks` is set, or when it is not cached yet; otherwise the cached `Arc` is reused (so `Arc::ptr_eq` holds for untouched tracks). Cache entries of removed tracks are dropped, and the tempo segments are rebuilt on every call. The compiler **trusts `Dirty`**: `apply` puts every track that uses an edited pattern into `dirty.tracks`, and a property test checks that the incremental result equals `compile_all` after random edit sequences.
+
+Rules, exactly as implemented. For each non-muted clip of a track, with pattern `P` of length `L`:
+- `offset' = clip.offset mod L`. The clip plays pattern positions from `offset'`, wrapping every `L`, for `clip.length` ticks. A note at pattern position `s` appears at clip-relative `r = s' - offset' + k*L` for every integer `k >= 0` with `0 <= r < clip.length` (so a swung note that lands past the pattern end is not also played in the first pass; there is no previous pass to overflow from), at absolute tick `clip.start + r`. Notes with `s < 0` or `s >= L` are not played.
+- **Swing** is pattern-local and applied before placement: with `g = PPQ/4 = 240` and `i = s.div_euclid(g)`, an odd `i` moves the start by `round(swing * g * 2/3)` ticks (swing 0.5 gives +80, swing 0.15 gives +24). The length is kept, and the swung start is not wrapped back into the pattern.
+- A note whose (swung) start lands at or after the clip end is dropped. A note crossing the clip end is truncated to end there (length stays at least 1).
+- Events are sorted by `(tick, pitch, velocity, len_ticks)`. A track emits at most `MAX_EVENTS_PER_TRACK` (4M) events, so a hostile file (a 1-tick pattern over a 2^40-tick clip) cannot exhaust memory. `song_end` is the latest clip end over all tracks, muted clips included (0 if none). A pattern edit never needs more than the tracks that use it. A track compiled into slot `>= 64` is ignored.
+
+The compiled score is incremental per track (`Arc<TrackScore>` shared across scores). Compile on the UI thread, and move it to the worker only if profiling demands it. Drag edits rebuild at most every ~16 ms. A sample-rate change (stream rebuild) recompiles with the new rate, which rebuilds `TempoSeg::start_frame`.
 
 ### 4.3 Runtime sequencer (in the engine)
 - State per track: a read cursor, an `ActiveNotes` fixed array (160 entries) and a pre-sized `Vec<TimedEvent>` (capacity 1024, cleared per block). Overflow drops the event and counts it. Preallocate for 64 tracks.
@@ -331,7 +345,22 @@ pub struct ScoreEvent { tick: Tick, pitch: u8, velocity: u8, len_ticks: u32 }   
 - **Automation** (M16): lanes are per track on the arrangement and use `ParamId` targets. Evaluate once per block and ramp over one block. While the user holds a knob, the engine ignores that lane's value.
 
 ### 4.4 Edits and undo
-`Project::apply(Edit) -> Result<(inverse Edit, Dirty)>`. `Edit` covers notes, clips, patterns, tracks, timing, loop, automation, patch and mixer edits, and `Group(Vec<Edit>)`. `History` keeps labelled entries with coalescing (same key within 500 ms), a limit of 500, and a drag as one undo step. A property test applies a random edit and then its inverse, and asserts the project equals the original.
+`Project::apply(Edit) -> Result<(inverse Edit, Dirty), EditError>` (`project::edit`). The variants:
+- notes: `AddNote { pattern, note }`, `RemoveNote { pattern, id }`, `SetNote { pattern, note }` (replaces the note with that id);
+- clips: `AddClip { track, clip }`, `RemoveClip { track, id }`, `SetClip { track, clip }`;
+- patterns: `AddPattern { pattern }`, `RemovePattern { id }`, `SetPatternProps { id, name, length, swing }`;
+- tracks: `AddTrack { index, track }`, `RemoveTrack { id }`, `MoveTrack { from, to }`, `SetTrackProps { id, name, color, instrument, armed }`, `SetStrip { track, strip }` (the whole strip; finer mixer edits arrive in M8);
+- patches: `AddPatch { patch }`, `RemovePatch { id }`, `SetPatch { patch }` (replaces by id);
+- `SetTempo { tempo }`, `SetTimeSignature { sig }`, `SetLoop { region }`, `SetMeta { meta }`, `SetMixer { mixer }` (placeholder until M8 splits it);
+- `Group(Vec<Edit>)`. Automation edits arrive with M16.
+
+**Semantics.**
+- Ids of new things (notes, clips, patterns, tracks, patches, slots) are chosen by the caller (`alloc_id`, `alloc_session_id`, `free_slot`) and stored in the edit, so an edit is replayable and its inverse restores the same ids and slot. An id already in use is an error, and the counters move past any id an edit introduces.
+- `apply` validates with the load rules: numbers are clamped the same way (so replaying an edit gives the same result), and structure is checked. Errors are `EditError::{Missing, Duplicate, InUse, Invalid}`. Refused: a clip over a missing pattern or overlapping another clip, `RemovePattern` while a clip uses it, `RemovePatch` while a track uses it, `RemoveTrack` while another strip uses it as a sidechain source, `AddTrack` with a taken or out-of-range slot or past 64 tracks, an instrument naming a missing patch, sends and sidechains naming missing returns or tracks, a bad tempo list, time signature or loop. **An edit that fails leaves the project unchanged.** The inverse restores the exact previous value.
+- `Group` applies in order. On the first error it applies the inverses of the parts already applied, in reverse, and returns that error. The inverse of a group is the group of the inverses in reverse order, so a recorded take is one undo step.
+- **Dirty per variant:** note and pattern-property edits mark the tracks whose clips use that pattern; `AddPattern` and `RemovePattern` mark nothing (no clip can use them); clip edits mark that track; `AddTrack`, `RemoveTrack` mark that track and `track_list`; `MoveTrack` marks `track_list`; `SetTrackProps` marks that track, plus the new patch when the instrument changed; patch edits mark `patches`; `SetTempo` and `SetTimeSignature` mark `all_tracks`; `SetLoop` marks `loop_region`; `SetStrip` and `SetMixer` mark `mixer`; `SetMeta` marks nothing.
+
+**History** (`project::history`). `History::push(label, forward, inverse, coalesce: Option<u64>, now_ms)`, `undo(&mut Project) -> Option<Result<Dirty, EditError>>`, `redo(..)`, `can_undo`, `can_redo`, `undo_label`, `redo_label`, `clear`. `Project::edit(&mut history, label, edit, coalesce, now_ms)` applies and pushes in one call. Time is passed in (the model has no clock). A push whose key equals the newest step's key and comes at most 500 ms after it is merged into that step (a flat `Group` of the forwards, and of the inverses in reverse), so a drag is one undo step. The limit is 500 steps (the oldest is dropped), and a new push clears redo. Undo applies the inverse and derives the redo edit from the result of `apply`; if the undo fails, the history is left as it was. Property tests cover: apply then inverse restores the project (also for groups), failed edits change nothing, `load(save(p)) == p` with exact floats, the incremental compile equals `compile_all` after random edits (so `Dirty` is complete), and random apply/undo/redo sequences against snapshots.
 
 Every `Edit` has an explicit engine translation. Undo applies the inverse `Edit` and runs the same translation, so there is no diff mechanism.
 
@@ -339,11 +368,17 @@ All commands for one edit go inside `BatchBegin`/`BatchEnd`, in the order listed
 
 | Edit | Command(s) |
 |---|---|
-| note, clip, pattern, timing, loop edits | `SetScore` (incremental compile) |
-| add track | `AddStrip` + `SetPatch` or `SetInstrument` + `SetScore` (+ `SetRouting` after `AddStrip`) |
-| remove track | `SetRouting` (clears key routes from or to it) + `RemoveStrip` + `SetScore` |
-| patch knob | `SetParam` |
-| patch structural change | `SetPatch` |
+| `AddNote`, `RemoveNote`, `SetNote`, `AddClip`, `RemoveClip`, `SetClip`, `SetPatternProps`, `SetTempo`, `SetTimeSignature`, `SetLoop` | `SetScore` (incremental compile) |
+| `AddPattern`, `RemovePattern`, `AddPatch`, `RemovePatch` | none (nothing plays from them until a clip or track uses them) |
+| `SetMeta` | none |
+| `AddTrack` | `AddStrip` + `SetPatch` or `SetInstrument` + `SetScore` (+ `SetRouting` after `AddStrip`) |
+| `RemoveTrack` | `SetRouting` (clears key routes from or to it) + `RemoveStrip` + `SetScore` |
+| `MoveTrack` | none (display order only; slots are stable) |
+| `SetTrackProps` (name, color, armed) | none |
+| `SetTrackProps` (instrument change) | `SetPatch` (or `SetInstrument` in M13) for that track |
+| `SetPatch` (patch knob) | `SetParam` |
+| `SetPatch` (structural change) | `SetPatch` |
+| `SetStrip`, `SetMixer` (M8, later) | the strip commands below, one per changed field |
 | strip gain, trim, pan, send level | `SetParam` |
 | mute, solo, pan law | `SetMute`, `SetSolo`, `SetPanLaw` |
 | output route, sidechain source | `SetRouting` (whole table, recomputed on the UI thread) |
@@ -534,8 +569,8 @@ Recommendation: TUI first. It validates the engine quickly, and the shared `app-
 
 ### 7.1 Files and versioning
 - **Project file**: `*.song.ron`, one self-contained text file (section 7.2). It embeds patches and the whole mixer. Samples (M19) are the only external files, and they use paths relative to the project.
-- **Versioning**: first deserialize a small `Header { format, version }` struct. serde ignores unknown fields by default, so the rest of the file is skipped. Then run `migrate_vN_to_vN+1` over old typed structs kept in `project::legacy::vN` (never delete them). An M5 test pins this behaviour against the real `ron` crate.
-- **Atomic write**: write `*.tmp`, `fsync`, then `rename`. Autosave every 60 s while dirty to `<name>.song.ron.autosave`, with recovery on start (M15). Save runs on the worker for large projects.
+- **Versioning**: first deserialize a small `Header { format, version }` struct. serde ignores unknown fields by default, so the rest of the file is skipped. A missing `format` is `WrongFormat`, version 0 counts as 1, and a version newer than the app is `TooNew` (even when `project` has a shape this build cannot read). Then `migrate` maps old versions to the current model through old typed structs kept in `project::legacy::vN` (never delete them; version 1 is current, so `legacy` is empty and `migrate` just reads the file). An M5 test pins the header probe against the real `ron` crate. Loading then clamps numbers, sorts notes, assigns note/clip ids and track slots, recomputes `next_id`, and reports structural problems (below) as `ProjectError::Invalid`.
+- **Atomic write**: write `<path>.tmp` in the same directory, `fsync` it, `rename` it over the target, then `fsync` the directory (best effort); a failed save removes the `.tmp`. Autosave every 60 s while dirty to `<name>.song.ron.autosave`, with recovery on start (M15). Save runs on the worker for large projects.
 - **Not saved**: transport position, undo history, note and clip ids. UI view state (screen, zoom, scroll) is an optional `ui` block.
 - **Presets**: `PatchSpec` and `InsertModel`/`StripModel` as RON, the same syntax as inside a project. A single patch is a preset file `(format: "synth-patch", version: 1, patch: (...))` (3.7); `format` is probed so a project file is never taken for a preset. Factory presets are embedded (`presets/*.ron`, M4). User presets live in `~/.config/synth/presets/` (via the `directories` crate, unverified).
 - **Keymap and app config** (device, host, buffer size, theme, fps): TOML in `~/.config/synth/`.
@@ -560,9 +595,9 @@ RON (Rusty Object Notation) is a text format that looks like Rust struct literal
 - **Ids** (`TrackId`, `PatternId`, `PatchId`, return ids) are small integers used for references: a clip names its pattern, a track's `instrument: Synth(id)` names its patch, a send names its return, a sidechain names its source track.
 - **Effect parameters are saved by stable name** (`"threshold_db"`), not by index.
 - **Everything has defaults** (`#[serde(default)]`). Saved files contain every field, but a hand-written file can leave fields out. Unknown fields are ignored, so an older app can open a newer file (losing the new features).
-- **Layout**: mostly one item per line, so the file diffs well in git. Tested with ron 0.12: `to_string_pretty(&v, PrettyConfig::new().depth_limit(5))` puts each note, clip, oscillator and master insert on one line. Tempo points spread over a few lines, and a track's inserts and sends collapse onto one long line. v1 accepts that, and a small custom writer for those lists can fix it later. `compact_structs` is not used (it collapses the whole file). Saved files write every field in struct declaration order, so they are longer than the hand-written example below. A golden-file test pins the output at M5.
-- **Enum spellings**: `Wave = Sine | Triangle | Saw | Square`, `FilterMode = LowPass | HighPass | BandPass | Notch`, `PanLaw = Zero | Minus3dB | Minus4_5dB | Minus6dB`, `Output = Master | None`, `Tap = PreFader | PostFader`, `InstrumentRef = Synth(id) | DrumKit(id) | Sampler(id)`.
-- **Validation on load**: notes are sorted, values are clamped to their ranges, and dangling references (a clip naming a missing pattern) or overlapping clips are reported with the track name instead of silently fixed.
+- **Layout**: mostly one item per line, so the file diffs well in git. Tested with ron 0.12: `to_string_pretty(&v, PrettyConfig::new().depth_limit(5))` puts each note, clip, oscillator and master insert on one line. Tempo points spread over a few lines, a track's inserts and sends collapse onto one long line, and so does a return's whole strip. `None` fields (`loop_region`, an insert's `sidechain`) are not written. `BTreeMap` parameters are written in key order. v1 accepts that, and a small custom writer for those lists can fix it later. `compact_structs` is not used (it collapses the whole file). Saved files write every field in struct declaration order, so they are longer than the hand-written example below. A golden-file test (`crates/project/tests/fixtures/example.saved.song.ron`, rewritten with `SYNTH_UPDATE_GOLDEN=1`) pins the output, and another test parses the example below straight out of this file, so the two cannot drift.
+- **Enum spellings**: `Wave = Sine | Triangle | Saw | Square`, `FilterMode = LowPass | HighPass | BandPass | Notch`, `PanLaw = Zero | Minus3dB | Minus4_5dB | Minus6dB`, `Output = Master | None`, `Tap = PreFader | PostFader`, `InstrumentRef = Synth(id)` (`DrumKit(id)` arrives with M13 and `Sampler(id)` with M19; adding variants keeps old files readable), `EffectKind = Eq | Filter | Compressor | Delay | Reverb | Drive`.
+- **Validation on load**: notes are sorted and values are clamped to their ranges (loop region ticks 0..=2^40, velocity 1-127, pitch 0-127, lengths at least 1, swing 0-1, bpm 20-999, strip levels and pan to sane ranges; NaN takes the default). These are reported by name (`ProjectError::Invalid`) instead of silently fixed: duplicate track/pattern/patch/return ids, a clip naming a missing pattern, a track naming a missing patch, a send or sidechain naming a missing return or track, overlapping clips on a track, more than 64 tracks, a tempo list that is empty, does not start at tick 0 or is not strictly increasing (tempo ticks above 2^40 are clamped on load and refused by `SetTempo`), a loop with end <= start, `ppq` other than 960, and a time signature that is not n/d with n in 1..=32 and d a power of two in 1..=32. Note, clip and track-slot ids are assigned on load (sequentially from 1, and in track order). Patches and patterns are sorted by id and clips by start, the orders edits keep (4.1).
 
 **Example**: a 4-bar loop with a kick, a bass ducked by the kick through a sidechain compressor, a lead with a reverb send, and a master chain.
 ```ron
@@ -630,7 +665,7 @@ RON (Rusty Object Notation) is a text format that looks like Rust struct literal
             ]),
             (id: 2, name: "Bass A", length: 3840, swing: 0.15, notes: [
                 (start: 480,  length: 240, pitch: 33, velocity: 100),   // A1 on the off-beats
-                (start: 1440, length: 240, pitch: 33, velocity: 90),
+                (start: 1680, length: 240, pitch: 33, velocity: 90),   // odd 1/16 cell (index 7): swung by round(0.15*240*2/3) = 24 ticks, so it plays at 1704
                 (start: 2400, length: 240, pitch: 36, velocity: 100),
                 (start: 3360, length: 240, pitch: 31, velocity: 90),
             ]),

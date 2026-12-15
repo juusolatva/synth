@@ -2,6 +2,9 @@
 //!
 //! Positions are integer ticks, never accumulated floating-point time.
 
+use crate::model::TempoPoint;
+use crate::validate::clamp_bpm;
+
 /// Ticks per quarter note.
 pub const PPQ: i64 = 960;
 
@@ -21,9 +24,221 @@ pub const fn bar_ticks(numerator: u8, denominator: u8) -> Tick {
     numerator as Tick * PPQ * 4 / denominator as Tick
 }
 
+/// One constant-tempo stretch of the song, converted to frames for one sample rate.
+///
+/// The sample rate is stored in the segment (rather than passed to every call) so
+/// that `frame_of` and `tick_of` need only the segment list. A device rate change
+/// rebuilds the list with [`tempo_segments`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TempoSeg {
+    /// First tick of the segment.
+    pub tick: Tick,
+    /// Frame at `tick` (song frame 0 is tick 0; negative ticks give negative frames).
+    pub start_frame: i64,
+    /// Tempo in quarter notes per minute, clamped to `20..=999`.
+    pub bpm: f32,
+    /// Sample rate the frames are expressed in.
+    pub sample_rate: u32,
+}
+
+/// Frames per tick for a tempo (f64, exact enough that one rounding per call is all the error).
+fn frames_per_tick(bpm: f32, sample_rate: u32) -> f64 {
+    60.0 * f64::from(sample_rate) / (f64::from(bpm) * PPQ as f64)
+}
+
+/// Frames from the segment origin to `tick`, rounded to the nearest frame.
+fn frames_from(seg: &TempoSeg, tick: Tick) -> i64 {
+    // Whole-song f64 math: |tick| <= 2^40 keeps the product well inside 2^53 precision
+    // for the sample rates in use, so this never drifts.
+    let d = (tick - seg.tick) as f64 * 60.0 * f64::from(seg.sample_rate)
+        / (f64::from(seg.bpm) * PPQ as f64);
+    d.round() as i64
+}
+
+/// Builds the segment list for `points` (sorted by tick, as validation guarantees).
+///
+/// Each segment's `start_frame` is computed from the previous segment's origin
+/// with the same formula as [`frame_of`], so segments never accumulate drift.
+/// Tempos are clamped to `20..=999` bpm. An empty `points` gives an empty list.
+#[must_use]
+pub fn tempo_segments(points: &[TempoPoint], sample_rate: u32) -> Vec<TempoSeg> {
+    let mut segs: Vec<TempoSeg> = Vec::with_capacity(points.len());
+    for p in points {
+        let bpm = clamp_bpm(p.bpm);
+        let start_frame = segs.last().map_or_else(
+            || {
+                frames_from(
+                    &TempoSeg {
+                        tick: 0,
+                        start_frame: 0,
+                        bpm,
+                        sample_rate,
+                    },
+                    p.tick,
+                )
+            },
+            |prev| prev.start_frame.saturating_add(frames_from(prev, p.tick)),
+        );
+        segs.push(TempoSeg {
+            tick: p.tick,
+            start_frame,
+            bpm,
+            sample_rate,
+        });
+    }
+    segs
+}
+
+/// The segment governing `tick`: the last with `seg.tick <= tick`, else the first.
+fn seg_for_tick(tick: Tick, segs: &[TempoSeg]) -> Option<&TempoSeg> {
+    let i = segs.partition_point(|s| s.tick <= tick);
+    segs.get(i.saturating_sub(1))
+}
+
+/// Frame of a tick. Ticks before the first segment extrapolate from it, and
+/// negative ticks are allowed (count-in). Returns 0 for an empty list.
+#[must_use]
+pub fn frame_of(tick: Tick, segs: &[TempoSeg]) -> i64 {
+    seg_for_tick(tick, segs).map_or(0, |s| s.start_frame.saturating_add(frames_from(s, tick)))
+}
+
+/// The largest tick whose [`frame_of`] is `<= frame` (the exact inverse on the
+/// tick grid). Returns 0 for an empty list.
+///
+/// Uses the closed-form estimate for the governing segment, then corrects it by
+/// stepping, so rounding at segment boundaries cannot make it off by one.
+#[must_use]
+pub fn tick_of(frame: i64, segs: &[TempoSeg]) -> Tick {
+    let i = segs.partition_point(|s| s.start_frame <= frame);
+    let Some(seg) = segs.get(i.saturating_sub(1)) else {
+        return 0;
+    };
+    let fpt = frames_per_tick(seg.bpm, seg.sample_rate);
+    let est = ((frame - seg.start_frame) as f64 / fpt).floor() as i64;
+    let mut t = seg.tick.saturating_add(est);
+    while frame_of(t.saturating_add(1), segs) <= frame && t < Tick::MAX {
+        t += 1;
+    }
+    while frame_of(t, segs) > frame && t > Tick::MIN {
+        t -= 1;
+    }
+    t
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pts(v: &[(Tick, f32)]) -> Vec<TempoPoint> {
+        v.iter()
+            .map(|&(tick, bpm)| TempoPoint { tick, bpm })
+            .collect()
+    }
+
+    #[test]
+    fn one_beat_at_120_is_half_a_second() {
+        let segs = tempo_segments(&pts(&[(0, 120.0)]), 48_000);
+        assert_eq!(frame_of(PPQ, &segs), 24_000);
+        assert_eq!(frame_of(0, &segs), 0);
+        assert_eq!(frame_of(-PPQ, &segs), -24_000, "count-in extrapolates");
+    }
+
+    #[test]
+    fn tempo_change_is_exact_at_the_boundary() {
+        // 4 beats at 120 = 2 s; then 60 bpm: 1 beat = 1 s.
+        let segs = tempo_segments(&pts(&[(0, 120.0), (4 * PPQ, 60.0)]), 48_000);
+        assert_eq!(segs[1].start_frame, 96_000);
+        assert_eq!(frame_of(4 * PPQ, &segs), 96_000);
+        assert_eq!(frame_of(5 * PPQ, &segs), 96_000 + 48_000);
+        assert_eq!(frame_of(4 * PPQ - 1, &segs), 96_000 - 25);
+    }
+
+    #[test]
+    fn first_segment_not_at_zero_extrapolates_backwards() {
+        let segs = tempo_segments(&pts(&[(PPQ, 120.0)]), 48_000);
+        assert_eq!(segs[0].start_frame, 24_000);
+        assert_eq!(frame_of(0, &segs), 0);
+    }
+
+    #[test]
+    fn empty_list_is_harmless() {
+        assert_eq!(frame_of(100, &[]), 0);
+        assert_eq!(tick_of(100, &[]), 0);
+    }
+
+    #[test]
+    fn bpm_is_clamped_and_nan_safe() {
+        let segs = tempo_segments(&pts(&[(0, f32::NAN), (PPQ, 1.0e9)]), 48_000);
+        assert!(segs.iter().all(|s| (20.0..=999.0).contains(&s.bpm)));
+    }
+
+    const RATES: [u32; 4] = [22_050, 44_100, 48_000, 96_000];
+
+    #[test]
+    fn frame_of_is_monotonic_and_strict_when_a_tick_is_a_frame() {
+        let p = pts(&[(0, 999.0), (1000, 20.0), (5000, 333.3), (9000, 999.0)]);
+        let segs = tempo_segments(&p, 22_050);
+        assert!(frames_per_tick(999.0, 22_050) >= 1.0);
+        let mut prev = frame_of(-3000, &segs);
+        for t in -2999..20_000 {
+            let f = frame_of(t, &segs);
+            assert!(f > prev, "tick {t}: {f} <= {prev}");
+            prev = f;
+        }
+    }
+
+    #[test]
+    fn tick_of_inverts_frame_of() {
+        let p = pts(&[
+            (0, 120.0),
+            (3840, 97.3),
+            (10_000, 999.0),
+            (50_000, 20.0),
+            (90_000, 187.5),
+        ]);
+        for sr in RATES {
+            let segs = tempo_segments(&p, sr);
+            let mut t = -5000;
+            while t < 200_000 {
+                assert_eq!(tick_of(frame_of(t, &segs), &segs), t, "sr {sr} tick {t}");
+                t += 7;
+            }
+            for b in &segs {
+                assert_eq!(tick_of(b.start_frame, &segs), b.tick);
+                assert_eq!(tick_of(b.start_frame - 1, &segs), b.tick - 1);
+            }
+        }
+    }
+
+    #[test]
+    fn tick_of_with_sub_frame_ticks_takes_the_largest() {
+        // 999 bpm at 22050: 1.38 frames per tick is fine, but 20 bpm at 96k is 288;
+        // to get < 1 frame per tick, use a tiny rate.
+        let segs = tempo_segments(&pts(&[(0, 999.0)]), 1000);
+        for f in 0..200 {
+            let t = tick_of(f, &segs);
+            assert!(frame_of(t, &segs) <= f);
+            assert!(frame_of(t + 1, &segs) > f);
+        }
+    }
+
+    #[test]
+    fn long_songs_do_not_drift() {
+        let t_end: Tick = 1_000_000_000;
+        for sr in RATES {
+            // One tempo for the whole song, split into many segments of the same bpm.
+            let one = tempo_segments(&pts(&[(0, 137.0)]), sr);
+            let many: Vec<_> = (0..1000).map(|i| (i * 1_000_000, 137.0)).collect();
+            let many = tempo_segments(&pts(&many), sr);
+            let direct =
+                (t_end as f64 * 60.0 * f64::from(sr) / (137.0 * PPQ as f64)).round() as i64;
+            assert_eq!(frame_of(t_end, &one), direct);
+            // Each split point rounds once, so the error stays under half a frame per segment boundary
+            // and does not grow with song length beyond that.
+            let diff = (frame_of(t_end, &many) - direct).abs();
+            assert!(diff <= 1000, "sr {sr}: drift {diff}");
+        }
+    }
 
     #[test]
     fn note_lengths() {

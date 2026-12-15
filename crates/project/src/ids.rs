@@ -303,7 +303,84 @@ mod tests {
 /// Identifies a patch within a project. Project-local: it is 0 in preset
 /// files and reassigned on import.
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
 )]
 #[serde(transparent)]
 pub struct PatchId(pub u32);
+
+/// Identifies a track within a project (saved; used by sidechain references).
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(transparent)]
+pub struct TrackId(pub u32);
+
+/// Identifies a pattern within a project (saved; clips name their pattern).
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(transparent)]
+pub struct PatternId(pub u32);
+
+/// Identifies a return (send bus) within a project (saved; sends name it).
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(transparent)]
+pub struct ReturnId(pub u32);
+
+/// Identifies a note within a session. Not saved: reassigned on load.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NoteId(pub u64);
+
+/// Identifies a clip within a session. Not saved: reassigned on load.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ClipId(pub u64);
+
+/// The most tracks a project can have (the engine preallocates this many strips).
+pub const MAX_TRACKS: usize = 64;
+
+/// A track's stable mixer and engine slot, `0..MAX_TRACKS`. Not saved:
+/// assigned on load in track order. Display order is the `Vec` order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Slot(pub u8);

@@ -3,6 +3,22 @@
 //!
 //! No audio and no threads live here. See PLAN.md section 4.
 
+pub mod compile;
+pub mod dirty;
+pub mod edit;
+pub mod file;
+pub mod history;
 pub mod ids;
+pub mod model;
 pub mod patch;
 pub mod timing;
+pub mod validate;
+
+pub use dirty::Dirty;
+pub use edit::{Edit, EditError};
+pub use file::{
+    PROJECT_FORMAT, PROJECT_VERSION, ProjectError, load_project, project_from_ron, project_to_ron,
+    save_project,
+};
+pub use history::History;
+pub use model::Project;
