@@ -1,0 +1,5 @@
+# OSV-Scanner configuration, read by .github/workflows/osv-scanner.yml and local `osv-scanner scan -r ./`.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2023-0049"
+reason = "False positive: the advisory says the crates.io `tui` crate is unmaintained. OSV matches it to this workspace's own `tui` crate (crates/tui, never published) by name. The TUI uses ratatui."

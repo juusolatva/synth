@@ -66,4 +66,5 @@ scripts/check-deps.sh             # enforces the crate boundaries from PLAN.md 2
 cargo build -p tui && scripts/smoke-tui.py   # starts the TUI in a pseudo-terminal, quits, checks the terminal is restored
 scripts/smoke-tui.py --with-audio            # same, but opening the real audio device (not in CI)
 cargo build -p audio-io --example keyboard && scripts/smoke-keyboard.py   # keyboard example: kitty and fallback modes, terminal restored
+osv-scanner scan --no-resolve -r ./   # known vulnerabilities in Cargo.lock (separate workflow; ignores with reasons in osv-scanner.toml)
 ```
