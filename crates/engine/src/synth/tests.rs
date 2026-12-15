@@ -1514,8 +1514,8 @@ fn each_discrete_param_reaches_the_block_params_on_its_own() {
         assert_eq!(bp.drive, s.patch().filter.drive, "{id:#06x}");
         assert_eq!(bp.lfo, s.patch().lfo, "{id:#06x}");
         assert_eq!(bp.routing, s.patch().routing, "{id:#06x}");
-        for k in 0..OSCS {
-            assert_eq!(bp.waves[k], s.patch().oscs[k].wave, "{id:#06x}");
+        for (wave, osc) in bp.waves.iter().zip(&s.patch().oscs) {
+            assert_eq!(*wave, osc.wave, "{id:#06x}");
         }
     }
 }
