@@ -692,3 +692,144 @@ fn strip_commands_never_allocate_or_free() {
     );
     assert_eq!(handle.shared.leaked_garbage(), 0);
 }
+
+/// Routing rounds: key tables (both taps, key-only sources, an order that
+/// changes), the default table, and keyed inserts being added.
+fn routing_round(handle: &mut EngineHandle, i: usize) {
+    use common::rig::{key_table, keyed_insert};
+    use project::model::{Output, Tap};
+    let mut table = match i % 4 {
+        0 => key_table(0, Tap::PreFader, 1, &[0, 1]),
+        1 => key_table(0, Tap::PostFader, 1, &[0, 1]),
+        2 => key_table(1, Tap::PostFader, 0, &[1, 0]),
+        _ => Box::default(),
+    };
+    if i % 8 < 4 {
+        table.outputs[0] = Output::None;
+    }
+    handle.send(keyed_insert(StripRef::Track(1), 0)).unwrap();
+    handle.send(keyed_insert(StripRef::Return(0), 0)).unwrap();
+    handle.send(Command::SetRouting(table)).unwrap();
+}
+
+#[test]
+fn mixer_commands_never_allocate_or_free() {
+    let (mut engine, mut handle) = Engine::bare(EngineConfig {
+        sample_rate: 44_100,
+    });
+    for c in [
+        add_strip(StripRef::Track(0), StripKind::Track),
+        add_strip(StripRef::Track(1), StripKind::Track),
+        add_strip(StripRef::Return(0), StripKind::Return),
+        synth_swap(0),
+        synth_swap(1),
+        eq_insert(StripRef::Track(0), 0),
+        filter_insert(StripRef::Track(1), 0),
+    ] {
+        handle.send(c).unwrap();
+    }
+    let mut buf = vec![0.0f32; 2 * 1021];
+    let before = violations();
+    for i in 0..600usize {
+        if i.is_multiple_of(5) {
+            for t in 0..2 {
+                handle
+                    .send(Command::NoteOn {
+                        track: t,
+                        pitch: 48 + 7 * t + (i % 5) as u8,
+                        vel: 110,
+                    })
+                    .unwrap();
+            }
+        }
+        structural_round(&mut handle, i);
+        routing_round(&mut handle, i);
+        mixer_param_storm(&mut handle, i);
+        engine.process(&mut buf[..2 * [64, 17, 1021, 333, 1][i % 5]]);
+        handle.collect_garbage();
+    }
+    assert_eq!(
+        violations() - before,
+        0,
+        "a mixer command allocated or freed"
+    );
+    assert_eq!(handle.shared.leaked_garbage(), 0);
+}
+
+/// Replaces every track strip and instrument, which retires four values per
+/// slot (old strip, strip shell, old instrument, instrument shell).
+fn replace_all_tracks(handle: &mut EngineHandle) {
+    for t in 0..64u8 {
+        handle
+            .send(add_strip(StripRef::Track(t), StripKind::Track))
+            .unwrap();
+        handle.send(synth_swap(t)).unwrap();
+    }
+}
+
+fn drain_commands(engine: &mut Engine, handle: &EngineHandle, buf: &mut [f32]) {
+    while handle.queued() > 0 {
+        engine.process(buf);
+    }
+}
+
+#[test]
+fn a_full_garbage_queue_with_new_variants_parks_then_leaks() {
+    let (mut engine, mut handle) = Engine::bare(EngineConfig {
+        sample_rate: 44_100,
+    });
+    let mut buf = vec![0.0f32; 2 * 64];
+    replace_all_tracks(&mut handle);
+    drain_commands(&mut engine, &handle, &mut buf);
+    handle.collect_garbage();
+    let before = violations();
+    for _ in 0..6 {
+        replace_all_tracks(&mut handle);
+        drain_commands(&mut engine, &handle, &mut buf); // never collected
+    }
+    assert_eq!(violations() - before, 0, "allocated or freed in process");
+    let leaked = handle.shared.leaked_garbage();
+    assert!(leaked > 0, "six rounds of 256 values overflow the queue");
+    assert_eq!(handle.collect_garbage(), GARBAGE_QUEUE_CAPACITY);
+    engine.process(&mut buf); // retries the parked values
+    assert_eq!(violations() - before, 0);
+    assert!(handle.collect_garbage() <= GARBAGE_PENDING);
+    assert_eq!(handle.shared.leaked_garbage(), leaked);
+}
+
+#[test]
+fn meters_publish_without_allocating() {
+    let (mut engine, mut handle) = Engine::bare(EngineConfig {
+        sample_rate: 44_100,
+    });
+    for c in [
+        add_strip(StripRef::Track(0), StripKind::Track),
+        add_strip(StripRef::Track(5), StripKind::Track),
+        add_strip(StripRef::Return(0), StripKind::Return),
+        synth_swap(0),
+        synth_swap(5),
+        Command::NoteOn {
+            track: 0,
+            pitch: 60,
+            vel: 100,
+        },
+    ] {
+        handle.send(c).unwrap();
+    }
+    let mut buf = vec![0.0f32; 2 * 1021];
+    let before = violations();
+    for i in 0..200usize {
+        if i == 100 {
+            handle
+                .send(Command::RemoveStrip(StripRef::Track(5)))
+                .unwrap();
+        }
+        engine.process(&mut buf[..2 * [1, 17, 64, 1021][i % 4]]);
+        let r = handle.shared.meters.track(0).take();
+        assert!(r.peak_l.is_finite() && r.rms_l.is_finite());
+        handle.shared.meters.return_(0).take();
+        handle.shared.meters.master().take();
+        handle.collect_garbage();
+    }
+    assert_eq!(violations() - before, 0, "publishing allocated or freed");
+}

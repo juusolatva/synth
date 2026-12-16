@@ -9,7 +9,7 @@ use dsp::StereoBuf;
 use dsp::pan::PanLaw as DspPanLaw;
 use project::ids::{MAX_RETURNS, MAX_TRACKS};
 use project::model::{Output, PanLaw};
-use project::routing::RoutingTable;
+use project::routing::{MASTER_INDEX, RETURN_BASE, RoutingTable};
 
 use crate::effects::ProcessCtx;
 use crate::meter::MeterBank;
@@ -17,11 +17,13 @@ use crate::meter::MeterBank;
 pub mod level;
 mod strip;
 mod swap;
+mod taps;
 
 pub use strip::{InsertSlot, Strip, StripInit, StripKind};
 pub use swap::{EffectBox, InsertSwap, InstrumentBox, InstrumentSwap, StripRef, StripSwap};
 
 pub(crate) use strip::{ReturnBank, sanitize};
+use taps::{Bus, Taps};
 
 /// Whether a strip passes audio given the solo state (PLAN.md 5.2). Returns
 /// and tracks use the same rule; the master is always audible.
@@ -55,6 +57,9 @@ pub struct Mixer {
     silent_tracks: u64,
     silent_returns: u8,
     scratch_dry: StereoBuf,
+    taps: Taps,
+    /// A new table arrived since the last block (debug check).
+    routing_changed: bool,
 }
 
 impl Mixer {
@@ -72,6 +77,8 @@ impl Mixer {
             silent_tracks: 0,
             silent_returns: 0,
             scratch_dry: StereoBuf::SILENT,
+            taps: Taps::new(),
+            routing_changed: false,
         }
     }
 
@@ -90,6 +97,7 @@ impl Mixer {
     /// Installs a routing table and returns the old one for retirement.
     pub(crate) fn replace_routing(&mut self, table: Box<RoutingTable>) -> Box<RoutingTable> {
         self.solo_dirty = true;
+        self.routing_changed = true;
         std::mem::replace(&mut self.routing, table)
     }
 
@@ -171,6 +179,11 @@ impl Mixer {
     /// Starts a block: every live strip gets its mute target, pan targets and
     /// ramp spans; the buses are cleared.
     pub(crate) fn begin_block(&mut self) {
+        if std::mem::take(&mut self.routing_changed) {
+            debug_assert!(self.routing.order_is_valid(), "invalid processing order");
+        }
+        self.taps.begin_block();
+        self.silence_missing_sources();
         if self.solo_dirty {
             self.refresh_any_solo();
         }
@@ -186,6 +199,16 @@ impl Mixer {
         self.master.input.clear();
     }
 
+    /// A tapped track without a strip gives a silent key.
+    fn silence_missing_sources(&mut self) {
+        let tapped = self.routing.tapped_pre | self.routing.tapped_post;
+        for slot in (0..MAX_TRACKS).filter(|&s| tapped >> s & 1 == 1) {
+            if self.tracks[slot].is_none() {
+                self.taps.silence(slot);
+            }
+        }
+    }
+
     /// Runs track `slot` (its `input` already holds the instrument output)
     /// and adds it to the sends and the master bus. Returns the count of
     /// non-finite samples replaced.
@@ -193,7 +216,13 @@ impl Mixer {
         let Some(mut strip) = self.tracks[slot].take() else {
             return 0;
         };
-        let bad = strip.process(ctx, &mut self.scratch_dry, Some(&mut self.returns));
+        let mut bus = Bus {
+            dry: &mut self.scratch_dry,
+            taps: &mut self.taps,
+            routing: &self.routing,
+            index: slot,
+        };
+        let bad = strip.process(ctx, &mut bus, Some(&mut self.returns));
         if self.routing.outputs[slot] == Output::Master {
             strip.add_into(&mut self.master.input);
         }
@@ -209,14 +238,39 @@ impl Mixer {
             let Some(mut strip) = self.returns[slot].take() else {
                 continue;
             };
-            bad += strip.process(ctx, &mut self.scratch_dry, None);
+            let mut bus = Bus {
+                dry: &mut self.scratch_dry,
+                taps: &mut self.taps,
+                routing: &self.routing,
+                index: RETURN_BASE + slot,
+            };
+            bad += strip.process(ctx, &mut bus, None);
             strip.add_into(&mut self.master.input);
             self.returns[slot] = Some(strip);
         }
         bad += sanitize(&mut self.master.input);
-        bad += self.master.run_inserts(ctx, &mut self.scratch_dry);
+        let mut bus = Bus {
+            dry: &mut self.scratch_dry,
+            taps: &mut self.taps,
+            routing: &self.routing,
+            index: MASTER_INDEX,
+        };
+        bad += self.master.run_inserts(ctx, &mut bus);
         *out = self.master.input;
         bad
+    }
+
+    /// The next live track slot in processing order after `done` (a mask of
+    /// processed slots): the table's order first, then ascending slots.
+    pub(crate) fn next_track(&self, done: u64) -> Option<usize> {
+        let ordered = self
+            .routing
+            .order()
+            .iter()
+            .map(|&s| usize::from(s))
+            .find(|&s| s < MAX_TRACKS && done >> s & 1 == 0 && self.tracks[s].is_some());
+        ordered
+            .or_else(|| (0..MAX_TRACKS).find(|&s| done >> s & 1 == 0 && self.tracks[s].is_some()))
     }
 
     /// Mutable access to a live track strip's input (the instrument renders

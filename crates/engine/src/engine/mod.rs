@@ -239,8 +239,10 @@ impl Engine {
         };
         self.mixer.begin_block();
         let mut bad = 0;
-        for slot in 0..MAX_TRACKS {
+        let mut done = 0u64;
+        while let Some(slot) = self.mixer.next_track(done) {
             bad += self.render_track(slot, &ctx);
+            done |= 1 << slot;
         }
         bad += self.mixer.finish_block(&ctx, &mut self.block);
         let stats = self.master.process(&mut self.block);

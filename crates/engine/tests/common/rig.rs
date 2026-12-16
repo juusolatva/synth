@@ -15,8 +15,9 @@ use engine::{
     Command, Effect, Engine, EngineConfig, EngineHandle, Instrument, MeterReading, NoteEvent,
     ProcessCtx, TimedEvent,
 };
-use project::model::{EffectKind, Output};
-use project::routing::RoutingTable;
+use project::ids::MAX_INSERTS;
+use project::model::{EffectKind, Output, Tap};
+use project::routing::{KeyRoute, RoutingTable, TRACK_BASE};
 
 pub const SR: u32 = 48_000;
 pub const SRF: f32 = SR as f32;
@@ -77,6 +78,52 @@ impl Effect for DcEffect {
             buf.r[i] += self.level;
         }
     }
+}
+
+/// Adds the key signal (`ctx.sidechain`) to the buffer; silent key when none.
+#[derive(Debug)]
+pub struct KeyedAdd;
+
+impl Effect for KeyedAdd {
+    fn prepare(&mut self, _sr: f32, _max_block: usize) {}
+    fn reset(&mut self) {}
+    fn set_param(&mut self, _id: u16, _v: f32) {}
+    fn process(&mut self, buf: &mut StereoBuf, ctx: &ProcessCtx, n: usize) {
+        if let Some(key) = ctx.sidechain {
+            for i in 0..n {
+                buf.l[i] += key.l[i];
+                buf.r[i] += key.r[i];
+            }
+        }
+    }
+    fn accepts_sidechain(&self) -> bool {
+        true
+    }
+}
+
+pub fn keyed_insert(strip: StripRef, slot: u8) -> Command {
+    Command::InsertEffect(Box::new(InsertSwap {
+        strip,
+        slot,
+        kind: EffectKind::Compressor,
+        bypass: false,
+        params: [f32::NAN; 16],
+        effect: Some(EffectBox(Box::new(KeyedAdd))),
+    }))
+}
+
+/// A table where insert 0 of track `dst` keys from track `src` at `tap`,
+/// processing `order` (empty = ascending slots), `src` key-only when asked.
+pub fn key_table(src: u8, tap: Tap, dst: usize, order: &[u8]) -> Box<RoutingTable> {
+    let mut t = Box::<RoutingTable>::default();
+    t.keys[(TRACK_BASE + dst) * MAX_INSERTS] = Some(KeyRoute { src, tap });
+    match tap {
+        Tap::PreFader => t.tapped_pre |= 1 << src,
+        Tap::PostFader => t.tapped_post |= 1 << src,
+    }
+    t.order[..order.len()].copy_from_slice(order);
+    t.order_len = order.len() as u8;
+    t
 }
 
 /// An engine with no strips and no instruments.

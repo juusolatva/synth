@@ -208,8 +208,16 @@ fn render_script(
     upfront: Vec<Command>,
     injected: Vec<(usize, Command)>,
 ) -> Vec<f32> {
-    let (mut engine, mut handle): (Engine, EngineHandle) =
-        Engine::new(EngineConfig { sample_rate: SR });
+    let pair = Engine::new(EngineConfig { sample_rate: SR });
+    render_on(pair, sizes, upfront, injected)
+}
+
+fn render_on(
+    (mut engine, mut handle): (Engine, EngineHandle),
+    sizes: &[usize],
+    upfront: Vec<Command>,
+    injected: Vec<(usize, Command)>,
+) -> Vec<f32> {
     let mut pending = injected.into_iter().peekable();
     for cmd in upfront {
         handle.send(cmd).unwrap();
@@ -333,6 +341,180 @@ fn identical_output_for_any_callback_size_with_a_score_playing() {
         assert_eq!(
             first_diff, None,
             "callback sizes {sizes:?} differ at sample {first_diff:?}"
+        );
+    }
+}
+
+/// Four synth tracks (distinct presets), a return with an EQ and both send
+/// kinds, a master EQ, a key-only track 3 that keys a `KeyedAdd` on track 0.
+fn mixer_upfront() -> Vec<Command> {
+    use common::rig::*;
+    use engine::mixer::{
+        StripInit,
+        StripRef::{Master, Return, Track},
+    };
+    let presets = presets::factory();
+    let eq = |strip, slot| {
+        let model = project::model::InsertModel::default();
+        Command::InsertEffect(engine::build::insert_swap(SR, strip, slot, &model))
+    };
+    let mut v = vec![
+        Command::BatchBegin,
+        strip_cmd(Return(0), &StripInit::default()),
+        eq(Return(0), 0),
+        eq(Master, 0),
+    ];
+    for t in 0..4u8 {
+        let init = StripInit {
+            fader_db: -3.0 * f32::from(t),
+            pan: -0.6 + 0.4 * f32::from(t),
+            sends: vec![(0, -9.0, t % 2 == 0)],
+            ..StripInit::default()
+        };
+        let patch = compile_patch(&presets[usize::from(t) % presets.len()]);
+        v.push(strip_cmd(Track(t), &init));
+        v.push(instrument_cmd(
+            t,
+            engine::synth::SynthInstrument::new(SR as f32, patch),
+        ));
+    }
+    v.push(keyed_insert(Track(0), 0));
+    v.push(Command::SetRouting(mixer_table(true)));
+    v.push(Command::SetPanLaw(project::model::PanLaw::Minus3dB));
+    for (t, pitch) in [(0u8, 48u8), (1, 55), (2, 62), (3, 69)] {
+        v.push(Command::NoteOn {
+            track: t,
+            pitch,
+            vel: 100,
+        });
+    }
+    v.push(Command::SetScore(common::song_a()));
+    v.push(Command::Transport(engine::TransportCmd::Play));
+    v.push(Command::BatchEnd);
+    v
+}
+
+/// Track 3 keys track 0 (post fader); `key_only` hides track 3 from the mix.
+fn mixer_table(key_only: bool) -> Box<project::routing::RoutingTable> {
+    let mut t = common::rig::key_table(3, project::model::Tap::PostFader, 0, &[3, 0, 1, 2]);
+    if key_only {
+        t.outputs[3] = project::model::Output::None;
+    }
+    t
+}
+
+/// Mixer commands injected at block boundaries.
+fn mixer_script() -> Vec<(usize, Command)> {
+    use common::rig::*;
+    use engine::mixer::StripRef::{Master, Return, Track};
+    let solo = |t, on| Command::SetSolo {
+        strip: Track(t),
+        on,
+    };
+    let mute = |t, on| Command::SetMute {
+        strip: Track(t),
+        on,
+    };
+    let eq = |strip, slot| {
+        let model = project::model::InsertModel::default();
+        Command::InsertEffect(engine::build::insert_swap(SR, strip, slot, &model))
+    };
+    let bypass = |on: f32| Command::SetParam {
+        id: ParamId::track_insert(1, 0, project::ids::insert::BYPASS),
+        value: on,
+    };
+    vec![
+        (50, solo(1, true)),
+        (90, solo(1, false)),
+        (100, mute(2, true)),
+        (140, mute(2, false)),
+        (150, eq(Track(1), 0)),
+        (170, bypass(1.0)),
+        (200, bypass(0.0)),
+        (
+            230,
+            Command::MoveInsert {
+                strip: Track(1),
+                from: 0,
+                to: 0,
+            },
+        ),
+        (250, eq(Track(2), 0)),
+        (260, eq(Track(2), 1)),
+        (
+            300,
+            Command::MoveInsert {
+                strip: Track(2),
+                from: 0,
+                to: 1,
+            },
+        ),
+        (
+            330,
+            Command::RemoveInsert {
+                strip: Track(2),
+                slot: 0,
+            },
+        ),
+        (360, Command::SetRouting(mixer_table(false))),
+        (400, Command::SetPanLaw(project::model::PanLaw::Minus6dB)),
+        (
+            430,
+            strip_cmd(
+                Track(1),
+                &engine::mixer::StripInit {
+                    fader_db: -8.0,
+                    ..Default::default()
+                },
+            ),
+        ),
+        (450, Command::SetRouting(mixer_table(true))),
+        (480, mute(3, true)),
+        (
+            520,
+            Command::SetParam {
+                id: ParamId::return_strip(0, strip::FADER_DB),
+                value: -4.0,
+            },
+        ),
+        (540, Command::RemoveStrip(Track(2))),
+        (
+            560,
+            Command::SetSoloSafe {
+                strip: Return(0),
+                on: false,
+            },
+        ),
+        (600, solo(0, true)),
+        (
+            650,
+            Command::SetParam {
+                id: ParamId::master_insert(0, 0),
+                value: 90.0,
+            },
+        ),
+        (700, eq(Master, 1)),
+    ]
+}
+
+#[test]
+fn multi_track_mixer_is_callback_size_invariant() {
+    let render = |sizes: &[usize]| {
+        let pair = Engine::bare(EngineConfig { sample_rate: SR });
+        render_on(pair, sizes, mixer_upfront(), mixer_script())
+    };
+    let reference = render(SIZES[0]);
+    let peak = reference.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    assert!(peak > 0.05, "the mix makes sound, peak {peak}");
+    for sizes in &SIZES[1..] {
+        let out = render(sizes);
+        let first_diff = reference
+            .iter()
+            .zip(&out)
+            .position(|(a, b)| a.to_bits() != b.to_bits());
+        assert_eq!(
+            first_diff, None,
+            "callback sizes {sizes:?} differ at {first_diff:?}"
         );
     }
 }

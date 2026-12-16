@@ -6,10 +6,11 @@ use dsp::pan::{PanLaw, pan_gains};
 use dsp::ramp::{BlockRamp, BlockSpan, LinearRamp};
 use dsp::{BLOCK, StereoBuf};
 use project::ids::{MAX_INSERTS, MAX_RETURNS, strip};
-use project::model::EffectKind;
+use project::model::{EffectKind, Tap};
 
 use super::level::{clamp_level_db, clamp_pan, clamp_trim_db, fader_gain, send_gain, trim_gain};
 use super::swap::EffectBox;
+use super::taps::{Bus, key_for};
 use crate::effects::{MAX_EFFECT_PARAMS, ProcessCtx, param_descs};
 use crate::meter::MeterAcc;
 
@@ -133,6 +134,10 @@ impl InsertSlot {
         let v = desc.clamp(value);
         *stored = v;
         self.effect.0.set_param(id, v);
+    }
+
+    fn accepts_sidechain(&self) -> bool {
+        self.effect.0.accepts_sidechain()
     }
 
     fn is_parked(&self) -> bool {
@@ -448,17 +453,19 @@ impl Strip {
     pub(crate) fn process(
         &mut self,
         ctx: &ProcessCtx,
-        dry: &mut StereoBuf,
+        bus: &mut Bus,
         mut returns: Option<&mut ReturnBank>,
     ) -> u32 {
         let mute = self.mute_gains();
         let mut bad = sanitize(&mut self.input);
         scale(&mut self.input, self.spans.trim, self.spans.trim);
-        bad += self.run_inserts(ctx, dry);
+        bad += self.run_inserts(ctx, bus);
+        bus.write_tap(Tap::PreFader, &self.input);
         if let Some(r) = returns.as_deref_mut() {
             self.add_sends(r, true, Some(&mute));
         }
         scale(&mut self.input, self.spans.fader, self.spans.fader);
+        bus.write_tap(Tap::PostFader, &self.input);
         self.apply_mute_and_pan(&mute);
         if let Some(r) = returns {
             self.add_sends(r, false, None);
@@ -468,13 +475,28 @@ impl Strip {
     }
 
     /// Runs the inserts in order on `input` (also the master strip's job).
-    pub(crate) fn run_inserts(&mut self, ctx: &ProcessCtx, dry: &mut StereoBuf) -> u32 {
+    pub(crate) fn run_inserts(&mut self, ctx: &ProcessCtx, bus: &mut Bus) -> u32 {
+        let Bus {
+            dry,
+            taps,
+            routing,
+            index,
+        } = bus;
         let mut bad = 0;
-        for slot in self.inserts[..usize::from(self.insert_count)]
+        for (pos, slot) in self.inserts[..usize::from(self.insert_count)]
             .iter_mut()
             .flatten()
+            .enumerate()
         {
-            bad += slot.process(&mut self.input, ctx, dry);
+            let key = slot
+                .accepts_sidechain()
+                .then(|| key_for(taps, routing, *index, pos))
+                .flatten();
+            let ctx = ProcessCtx {
+                sidechain: key,
+                ..*ctx
+            };
+            bad += slot.process(&mut self.input, &ctx, dry);
             if let Some(gr) = slot.effect.0.meter() {
                 self.meter.note_gr_db(gr);
             }
