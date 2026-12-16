@@ -47,7 +47,8 @@ pub enum Event {
 }
 
 /// UI-to-engine messages (PLAN.md 2.5). So far: live notes, panic,
-/// parameters (synth and master fader), patch swaps, scores and transport;
+/// parameters (synth and master fader), patch swaps, scores, transport and
+/// batch brackets;
 /// later milestones add strip commands. Anything larger than a few words is
 /// boxed so this stays <= 32 bytes.
 #[derive(Debug, Clone, PartialEq)]
@@ -76,6 +77,12 @@ pub enum Command {
     /// engine's is retired and counted in `EngineShared::rejected_scores`.
     SetScore(Arc<Score>),
     Transport(TransportCmd),
+    /// Opens a batch: the engine applies everything up to the matching
+    /// `BatchEnd` in one block, even past `MAX_COMMANDS_PER_BLOCK` (PLAN.md
+    /// 2.5). A `BatchBegin` inside a batch does nothing.
+    BatchBegin,
+    /// Closes the batch opened by `BatchBegin`. Does nothing outside a batch.
+    BatchEnd,
 }
 
 #[cfg(test)]

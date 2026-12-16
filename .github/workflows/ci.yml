@@ -64,8 +64,9 @@ jobs:
       - name: Keyboard example smoke test
         run: cargo build --locked -p audio-io --example keyboard && scripts/smoke-keyboard.py
 
-  # SonarQube CI analysis with coverage. Also runs the tests: cargo llvm-cov
-  # builds and runs them instrumented.
+  # SonarQube CI analysis with coverage. Also runs the tests, and the two smoke
+  # tests, against instrumented builds, so the terminal code that only the smoke
+  # tests reach (main loop, terminal setup) is covered.
   sonarqube:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -99,8 +100,23 @@ jobs:
           tool: cargo-llvm-cov@0.9.4
           fallback: none
 
+      # `show-env` sets RUSTC_WRAPPER (which instruments what cargo builds) and
+      # LLVM_PROFILE_FILE, and keeps RUSTFLAGS: -D warnings; `clean` must come
+      # after it and before any build. It does not set CARGO_TARGET_DIR: the
+      # binaries are in CARGO_LLVM_COV_TARGET_DIR. The smoke scripts take the
+      # instrumented binary as an argument and the child processes inherit
+      # LLVM_PROFILE_FILE. The panic case aborts and writes
+      # no profile, which is fine. `report` reads the profiles of all of them.
       - name: Generate coverage report
-        run: cargo llvm-cov --workspace --locked --lcov --output-path lcov.info
+        run: |
+          eval "$(cargo llvm-cov show-env --sh)"
+          cargo llvm-cov clean --workspace
+          cargo test --workspace --locked
+          cargo build --locked -p tui
+          cargo build --locked -p audio-io --example keyboard
+          scripts/smoke-tui.py "$CARGO_LLVM_COV_TARGET_DIR/debug/synth"
+          scripts/smoke-keyboard.py "$CARGO_LLVM_COV_TARGET_DIR/debug/examples/keyboard"
+          cargo llvm-cov report --lcov --output-path lcov.info
 
       - name: Get the week for the SonarQube cache key
         id: week

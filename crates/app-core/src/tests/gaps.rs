@@ -1,0 +1,432 @@
+//! Tests for the corners of the M7 behaviour: overlays, limits, boundaries.
+
+use engine::{Command, Engine, EngineConfig};
+use project::dirty::Dirty;
+use project::ids::PatternId;
+use project::model::{Clip, TempoPoint};
+
+use super::{one_bar_song, press, sent, type_command};
+use crate::view::AudioView;
+use crate::{Action, App, Mode, Screen, default_song};
+
+fn note_vels(app: &App) -> Vec<(i64, u8, u8)> {
+    app.edited_pattern()
+        .unwrap()
+        .notes
+        .iter()
+        .map(|n| (n.start, n.pitch, n.velocity))
+        .collect()
+}
+
+fn running(project: project::Project) -> (App, Engine) {
+    let (engine, handle) = Engine::new(EngineConfig {
+        sample_rate: 48_000,
+    });
+    (
+        App::with_audio(project, None, handle, "test device".into()),
+        engine,
+    )
+}
+
+fn temp_path(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("synth-gaps-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("song.song.ron")
+}
+
+// ---- quit ---------------------------------------------------------------
+
+#[test]
+fn q_refuses_to_quit_with_unsaved_changes_but_ctrl_c_does_not() {
+    let mut app = App::recording(default_song());
+    press(&mut app, "enter");
+    assert!(app.is_dirty());
+    press(&mut app, "q");
+    assert!(!app.should_quit());
+    assert_eq!(
+        app.view().status_message.as_deref(),
+        Some("Unsaved changes: :w to save, :q! to quit without saving")
+    );
+    assert!(
+        !sent(&app).contains(&Command::Panic),
+        "nothing is faded out when quitting is refused"
+    );
+    press(&mut app, "ctrl-c");
+    assert!(app.should_quit(), "ctrl-c quits at once");
+    assert_eq!(sent(&app).last(), Some(&Command::Panic));
+}
+
+#[test]
+fn q_quits_once_the_song_is_saved() {
+    let mut app = App::recording(default_song());
+    press(&mut app, "enter");
+    let path = temp_path("quit-saved");
+    type_command(&mut app, &format!("w {}", path.display()));
+    press(&mut app, "q");
+    assert!(app.should_quit());
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn the_two_quit_actions_differ_only_when_dirty() {
+    let mut app = App::new();
+    app.dispatch(Action::Quit);
+    assert!(app.should_quit(), "a clean song quits");
+    let mut app = App::new();
+    press(&mut app, "enter");
+    app.dispatch(Action::Quit);
+    assert!(!app.should_quit());
+    app.dispatch(Action::QuitForce);
+    assert!(app.should_quit());
+}
+
+// ---- overlays and scopes ------------------------------------------------
+
+#[test]
+fn an_open_overlay_swallows_global_and_screen_keys() {
+    for overlay in ["p", "?"] {
+        let mut app = App::recording(default_song());
+        press(&mut app, "enter"); // something to undo
+        let notes = note_vels(&app);
+        press(&mut app, overlay);
+        let before = sent(&app).len();
+        for key in [
+            "space", "1", "3", ":", "u", "ctrl-r", "ctrl-l", "home", "tab", "-", "=", "enter", "x",
+            "]",
+        ] {
+            // "enter" confirms the picker (a picker binding): skip it there.
+            if overlay == "p" && key == "enter" {
+                continue;
+            }
+            press(&mut app, key);
+        }
+        assert!(!app.is_playing(), "{overlay}");
+        assert_eq!(app.view().screen, Screen::Pattern, "{overlay}");
+        assert_eq!(app.view().mode, Mode::Normal, "{overlay}");
+        assert_eq!(note_vels(&app), notes, "{overlay}: undo did not run");
+        assert_eq!(sent(&app).len(), before, "{overlay}: nothing was sent");
+        assert!(app.project.loop_region.is_some(), "{overlay}");
+        let open = if overlay == "p" {
+            app.view().picker.is_some()
+        } else {
+            app.view().help.is_some()
+        };
+        assert!(open, "{overlay} stays open");
+    }
+}
+
+#[test]
+fn help_wins_over_nothing_and_the_picker_over_help() {
+    // Both flags set: the picker is the one that takes the keys.
+    let mut app = App::recording(default_song());
+    press(&mut app, "?");
+    app.ui.picker = Some(crate::ui_model::Picker {
+        items: vec![project::patch::PatchSpec::default()],
+        selected: 0,
+    });
+    press(&mut app, "esc"); // picker.cancel, not help.toggle
+    assert!(app.view().picker.is_none());
+    assert!(app.view().help.is_some());
+}
+
+#[test]
+fn a_screen_binding_wins_over_a_global_one() {
+    let mut app = App::recording(default_song());
+    app.keymap = crate::Keymap::from_toml(
+        "[normal.global]\n\"x\" = \"quit.force\"\n[normal.pattern]\n\"x\" = \"step.toggle\"",
+    )
+    .unwrap();
+    press(&mut app, "x");
+    assert!(!app.should_quit());
+    assert_eq!(note_vels(&app).len(), 1);
+}
+
+// ---- velocity -----------------------------------------------------------
+
+#[test]
+fn velocity_stops_at_127_and_at_1_without_new_undo_steps() {
+    let mut app = App::recording(default_song());
+    press(&mut app, "enter");
+    let path = temp_path("velocity-limits");
+    type_command(&mut app, &format!("w {}", path.display()));
+    let mut t = 10_000;
+    for _ in 0..3 {
+        t += 100;
+        app.tick(t);
+        press(&mut app, "]");
+    }
+    assert_eq!(note_vels(&app), [(0, 60, 124)]);
+    t += 100;
+    app.tick(t);
+    press(&mut app, "]");
+    assert_eq!(note_vels(&app), [(0, 60, 127)]);
+    // Save, wait out the coalescing window, press at the ceiling: no new step.
+    type_command(&mut app, &format!("w {}", path.display()));
+    let steps = app.history.undo_len();
+    t += 1000;
+    app.tick(t);
+    press(&mut app, "]");
+    assert_eq!(app.history.undo_len(), steps, "no new step at the ceiling");
+    assert!(!app.is_dirty(), "a press at the ceiling changes nothing");
+    assert_eq!(note_vels(&app), [(0, 60, 127)]);
+
+    // Down to the floor: 127 - 8 * 15 = 7, then 1.
+    t += 1000;
+    for _ in 0..15 {
+        t += 100;
+        app.tick(t);
+        press(&mut app, "[");
+    }
+    assert_eq!(note_vels(&app), [(0, 60, 7)]);
+    t += 100;
+    app.tick(t);
+    press(&mut app, "[");
+    assert_eq!(
+        note_vels(&app),
+        [(0, 60, 1)],
+        "velocity 0 would be a note-off"
+    );
+    // Save, then press at the floor: the song stays clean.
+    type_command(&mut app, &format!("w {}", path.display()));
+    let steps = app.history.undo_len();
+    t += 1000;
+    app.tick(t);
+    press(&mut app, "[");
+    assert_eq!(note_vels(&app), [(0, 60, 1)]);
+    assert_eq!(app.history.undo_len(), steps);
+    assert!(!app.is_dirty(), "a press at the limit changes nothing");
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn velocity_edits_of_different_notes_are_separate_undo_steps() {
+    let mut app = App::recording(default_song());
+    press(&mut app, "enter"); // A: pitch 60
+    press(&mut app, "k");
+    press(&mut app, "k");
+    press(&mut app, "enter"); // B: pitch 62
+    press(&mut app, "j");
+    press(&mut app, "j");
+    app.tick(1000);
+    press(&mut app, "]"); // A
+    press(&mut app, "k");
+    press(&mut app, "k");
+    app.tick(1100);
+    press(&mut app, "]"); // B, within 500 ms of A
+    assert_eq!(note_vels(&app), [(0, 60, 108), (0, 62, 108)]);
+    press(&mut app, "u");
+    assert_eq!(note_vels(&app), [(0, 60, 108), (0, 62, 100)]);
+    press(&mut app, "u");
+    assert_eq!(note_vels(&app), [(0, 60, 100), (0, 62, 100)]);
+}
+
+// ---- grid ---------------------------------------------------------------
+
+#[test]
+fn toggling_next_to_a_neighbour_adds_a_note_instead_of_removing_it() {
+    let mut app = App::recording(default_song());
+    press(&mut app, "l");
+    press(&mut app, "enter");
+    press(&mut app, "h");
+    press(&mut app, "enter");
+    assert_eq!(note_vels(&app), [(0, 60, 100), (240, 60, 100)]);
+    press(&mut app, "x");
+    assert_eq!(
+        note_vels(&app),
+        [(240, 60, 100)],
+        "delete takes the note of this step only"
+    );
+}
+
+#[test]
+fn pattern_cycling_goes_both_ways_through_three_patterns() {
+    let mut p = default_song();
+    for id in [8, 9] {
+        let mut extra = p.patterns[0].clone();
+        extra.id = PatternId(id);
+        extra.name = format!("P{id}");
+        p.patterns.push(extra);
+    }
+    let mut app = App::recording(p);
+    let name = |app: &App| app.view().grid.pattern_name.unwrap();
+    assert_eq!(name(&app), "Pattern 1");
+    press(&mut app, "{");
+    assert_eq!(name(&app), "P9");
+    press(&mut app, "{");
+    assert_eq!(name(&app), "P8");
+    press(&mut app, "}");
+    press(&mut app, "}");
+    assert_eq!(name(&app), "Pattern 1");
+    press(&mut app, "}");
+    assert_eq!(name(&app), "P8");
+}
+
+// ---- picker, command line ----------------------------------------------
+
+#[test]
+fn the_picker_labels_the_undo_step_and_falls_back_to_the_first_item() {
+    let mut app = App::recording(default_song());
+    press(&mut app, "p");
+    press(&mut app, "j");
+    press(&mut app, "enter");
+    assert_eq!(app.history.undo_label(), Some("Patch: Sub Pluck Bass"));
+
+    let mut p = default_song();
+    p.patches[0].name = "My own patch".into();
+    let mut app = App::recording(p);
+    press(&mut app, "p");
+    assert_eq!(app.view().picker.unwrap().selected, 0);
+}
+
+#[test]
+fn bpm_labels_the_undo_step_with_the_clamped_value() {
+    let mut app = App::recording(default_song());
+    type_command(&mut app, "bpm 5000");
+    assert_eq!(app.history.undo_label(), Some("Tempo 999 bpm"));
+}
+
+// ---- audition -----------------------------------------------------------
+
+#[test]
+fn retriggering_an_audition_moves_its_note_off_later() {
+    let mut app = App::recording(default_song());
+    let note_offs = |app: &App| {
+        sent(app)
+            .iter()
+            .filter(|c| matches!(c, Command::NoteOff { pitch: 60, .. }))
+            .count()
+    };
+    app.tick(0);
+    press(&mut app, "enter"); // on at 0, off due at 200
+    app.tick(50);
+    press(&mut app, "enter"); // removed
+    app.tick(100);
+    press(&mut app, "enter"); // on again, off now due at 300
+    app.tick(250);
+    assert_eq!(note_offs(&app), 0, "the first audition's note-off moved");
+    app.tick(300);
+    assert_eq!(note_offs(&app), 1);
+    app.tick(400);
+    assert_eq!(note_offs(&app), 1);
+}
+
+// ---- translation --------------------------------------------------------
+
+#[test]
+fn a_structural_track_change_alone_sends_a_score() {
+    let mut app = App::recording(default_song());
+    let scores = |app: &App| {
+        sent(app)
+            .iter()
+            .filter(|c| matches!(c, Command::SetScore(_)))
+            .count()
+    };
+    let before = scores(&app);
+    app.translate(&Dirty {
+        track_list: true,
+        ..Dirty::default()
+    });
+    app.flush();
+    assert_eq!(scores(&app), before + 1);
+}
+
+// ---- snapshot -----------------------------------------------------------
+
+#[test]
+fn steps_per_bar_follows_the_time_signature() {
+    for ((num, den), beat, bar) in [((4, 4), 4, 16), ((3, 4), 4, 12), ((6, 8), 2, 12)] {
+        let mut p = default_song();
+        p.timing.time_signature = (num, den);
+        let g = App::with_project(p, None).view().grid;
+        assert_eq!(
+            (g.steps_per_beat, g.steps_per_bar),
+            (beat, bar),
+            "{num}/{den}"
+        );
+    }
+}
+
+/// 93.75 bpm is exactly two ticks per 64-frame block at 48 kHz.
+fn two_ticks_per_block(mut p: project::Project) -> project::Project {
+    p.timing.tempo = vec![TempoPoint {
+        tick: 0,
+        bpm: 93.75,
+    }];
+    p.loop_region = None;
+    p
+}
+
+fn render_block(engine: &mut Engine, app: &mut App) {
+    engine::offline::render(engine, 64, 64);
+    app.tick(0);
+}
+
+#[test]
+fn the_playhead_maps_through_the_clip_start_and_offset() {
+    let mut p = two_ticks_per_block(default_song());
+    p.tracks[0].clips = vec![Clip {
+        pattern: PatternId(1),
+        start: 4800,
+        length: 1920,
+        offset: 480,
+        ..Clip::default()
+    }];
+    let (mut app, mut engine) = running(p);
+    // The cursor is on step 2 (tick 480 of the pattern) = the clip's first tick.
+    press(&mut app, "l");
+    press(&mut app, "l");
+    press(&mut app, "P");
+    let end = 4800 + 1920;
+    let mut seen_end = false;
+    let mut seen_inside = 0;
+    for _ in 0..1000 {
+        render_block(&mut engine, &mut app);
+        let v = app.view();
+        let tick = v.transport.playhead_tick;
+        if (4800..end).contains(&tick) {
+            assert_eq!(v.grid.playhead, Some(tick - 4800 + 480), "tick {tick}");
+            seen_inside += 1;
+        } else {
+            assert_eq!(v.grid.playhead, None, "tick {tick} is outside the clip");
+            seen_end |= tick == end;
+        }
+        if tick > end {
+            break;
+        }
+    }
+    assert!(seen_inside > 900, "{seen_inside}");
+    assert!(seen_end, "the playhead was exactly on the clip's end");
+    // Before the clip.
+    press(&mut app, "home");
+    render_block(&mut engine, &mut app);
+    assert_eq!(app.view().grid.playhead, None);
+}
+
+#[test]
+fn the_tempo_change_applies_from_its_own_tick() {
+    let mut p = two_ticks_per_block(default_song());
+    p.timing.tempo.push(TempoPoint {
+        tick: 3842,
+        bpm: 90.0,
+    });
+    p.tracks[0].clips[0].start = 3840;
+    let (mut app, mut engine) = running(p);
+    press(&mut app, "P"); // seek to 3840 and play
+    render_block(&mut engine, &mut app);
+    let v = app.view();
+    assert_eq!(v.transport.playhead_tick, 3842);
+    assert_eq!(v.transport.bpm, 90.0, "the point at tick 3842 is in effect");
+}
+
+#[test]
+fn the_loop_counter_restarts_with_each_play() {
+    let (mut app, mut engine) = running(one_bar_song());
+    assert!(matches!(app.view().audio, AudioView::Running { .. }));
+    press(&mut app, "space");
+    engine::offline::render(&mut engine, 3 * 96_000, 256);
+    app.tick(16);
+    assert!(app.view().transport.loops_wrapped >= 2);
+    press(&mut app, "space");
+    press(&mut app, "space");
+    assert_eq!(app.view().transport.loops_wrapped, 0);
+}

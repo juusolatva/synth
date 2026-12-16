@@ -77,6 +77,9 @@ dependencies = [
  "dsp",
  "engine",
  "project",
+ "proptest",
+ "serde",
+ "toml",
 ]
 
 [[package]]

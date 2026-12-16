@@ -3,7 +3,9 @@
 use audio_io::OutputOptions;
 
 pub const USAGE: &str = "\
-usage: synth [options]
+usage: synth [SONG.song.ron] [options]
+
+  SONG.song.ron      the song to open (default: a new empty song)
 
   --host NAME        audio host: pipewire (default when available), alsa, jack
   --device ID        output device id (see --list-devices)
@@ -17,6 +19,8 @@ usage: synth [options]
 pub struct RunArgs {
     pub output: OutputOptions,
     pub no_audio: bool,
+    /// The song to open; `None` starts a new one.
+    pub song: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -47,7 +51,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             "--no-audio" => run.no_audio = true,
             "--list-devices" => return Ok(Command::ListDevices),
             "-h" | "--help" => return Ok(Command::Help),
-            other => return Err(format!("unknown argument: {other}")),
+            other if other.starts_with('-') => return Err(format!("unknown argument: {other}")),
+            path if run.song.is_none() => run.song = Some(path.into()),
+            _ => return Err(format!("only one song can be opened: {arg}")),
         }
     }
     Ok(Command::Run(run))
@@ -96,5 +102,15 @@ mod tests {
         assert!(parse_strs(&["--buffer", "abc"]).is_err());
         assert!(parse_strs(&["--buffer", "0"]).is_err());
         assert!(parse_strs(&["--bogus"]).unwrap_err().contains("unknown"));
+        assert!(parse_strs(&["a.song.ron", "b.song.ron"]).is_err());
+    }
+
+    #[test]
+    fn song_path() {
+        let Ok(Command::Run(r)) = parse_strs(&["--no-audio", "a.song.ron"]) else {
+            panic!()
+        };
+        assert_eq!(r.song.as_deref(), Some(std::path::Path::new("a.song.ron")));
+        assert!(r.no_audio);
     }
 }

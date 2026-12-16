@@ -53,7 +53,7 @@ def wait_or_kill(pid, label, timeout=5):
     sys.exit(f"[{label}] app did not exit within {timeout}s")
 
 
-def spawn(env=None):
+def spawn(env=None, extra_args=()):
     """Starts the app in a fresh pty and returns (pid, fd)."""
     pid, fd = pty.fork()
     if pid == 0:
@@ -62,7 +62,7 @@ def spawn(env=None):
             # A fresh pty is 0x0 cells; give it a real size (rows, cols).
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
             os.environ["TERM"] = "xterm-256color"
-            os.execv(BIN, [BIN, *APP_ARGS])
+            os.execv(BIN, [BIN, *APP_ARGS, *extra_args])
         finally:
             os._exit(127)  # only reached if execv failed: never run the parent's code
     return pid, fd
@@ -83,14 +83,24 @@ def read_through(fd, out, needle, timeout=5):
     return out
 
 
-def run_quit(keys, label):
-    """Starts the app, sends `keys`, and checks it exits 0 with the terminal restored."""
-    pid, fd = spawn()
+def run_quit(keys, label, extra_args=(), refusal=None):
+    """Starts the app, sends `keys`, and checks it exits 0 with the terminal restored.
+
+    With `refusal=(text, more_keys)` the first `keys` must not quit: `text` has to
+    appear on screen, and `more_keys` are sent afterwards to quit."""
+    pid, fd = spawn(extra_args=extra_args)
     out = read_until(fd, READY, 10)
     if ENTER_ALT not in out or READY not in out:
         os.kill(pid, 9)
         sys.exit(f"[{label}] UI did not start; got {out[-300:]!r}")
     os.write(fd, keys)
+    if refusal is not None:
+        text, more_keys = refusal
+        out += read_until(fd, text, 5)
+        if text not in out:
+            os.kill(pid, 9)
+            sys.exit(f"[{label}] expected {text!r} on screen; got {out[-300:]!r}")
+        os.write(fd, more_keys)
     out += read_until(fd, LEAVE_ALT, 5)
     status = wait_or_kill(pid, label)
     os.close(fd)
@@ -120,6 +130,26 @@ def run_panic(label):
     print(f"[{label}] panic aborted the process and the terminal was restored first")
 
 
+def run_refuses_bad_song(label):
+    """A song that cannot be loaded is reported on stderr before the terminal is set up."""
+    pid, fd = spawn(extra_args=["/nonexistent/none.song.ron"])
+    out = read_through(fd, b"", b"cannot read", 5)
+    status = wait_or_kill(pid, label)
+    os.close(fd)
+    if os.waitstatus_to_exitcode(status) != 1 or b"cannot read" not in out or ENTER_ALT in out:
+        sys.exit(f"[{label}] expected exit 1 with a message and no UI; got {status}, {out[-200:]!r}")
+    print(f"[{label}] a missing song exits 1 before the UI starts")
+
+
 run_quit(b"2\t4q", "q")
 run_quit(b"\x03", "ctrl-c")
+# Toggle a step, open and close the help, the picker and the command line, then
+# force-quit with :q! (a plain :q would refuse: the song has unsaved changes).
+run_quit(b"2\r??pj\x03", "edit-ctrl-c")
+run_quit(b"\r:q!\r", "edit-:q!")
+run_quit(b":q\r", "clean-:q")
+# `q` refuses with unsaved changes (and says so); Ctrl-c then quits at once.
+run_quit(b"\rq", "edit-q-refuses", refusal=(b"Unsaved changes", b"\x03"))
+run_quit(b"q", "demo-song", ["songs/demo.song.ron"])
+run_refuses_bad_song("bad-song")
 run_panic("panic")

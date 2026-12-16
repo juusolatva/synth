@@ -1,11 +1,62 @@
 //! Frontend-independent application logic shared by the TUI and the later GUI.
 //!
-//! Frontends translate native input into [`Action`]s, call [`App::dispatch`],
-//! call [`App::tick`] once per frame, and draw from [`App::view`]. This crate
-//! never imports ratatui, crossterm or egui (PLAN.md 6.1).
+//! A frontend translates native input into a [`KeyChord`] and calls
+//! [`App::dispatch_key`], calls [`App::tick`] once per frame, and draws from
+//! [`App::view`]. This crate never imports ratatui, crossterm or egui
+//! (PLAN.md 6.1).
 
+mod action;
 mod app;
+mod command_line;
+mod edits;
+mod grid;
+mod key;
+mod keymap;
+mod outbox;
+mod snapshot;
+mod song;
+mod ui_model;
+mod view;
 
-pub use app::{
-    Action, App, AudioView, FADER_MAX_DB, FADER_MIN_DB, Screen, ViewSnapshot, note_name,
+#[cfg(test)]
+mod tests;
+
+pub use action::{Action, UnknownAction};
+pub use app::{App, FADER_MAX_DB, FADER_MIN_DB};
+pub use engine::StreamErrorCode;
+pub use grid::{DEFAULT_PITCH, STEP_TICKS};
+pub use key::{ChordError, Key, KeyChord, Modifiers};
+pub use keymap::{DEFAULT_KEYMAP_TOML, Keymap, KeymapError, Mode, Scope};
+pub use outbox::{CommandSink, Outbox};
+pub use song::{INIT_PATCH_NAME, default_song, load_song};
+pub use view::{
+    AudioView, GridNote, GridView, HelpEntry, HelpGroup, PickerView, Screen, TransportView,
+    ViewSnapshot, bar_beat_tick,
 };
+
+/// Scientific pitch name, e.g. 69 -> "A4", 61 -> "C#4".
+#[must_use]
+pub fn note_name(pitch: u8) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    format!(
+        "{}{}",
+        NAMES[usize::from(pitch % 12)],
+        i32::from(pitch / 12) - 1
+    )
+}
+
+#[cfg(test)]
+mod note_name_tests {
+    use super::note_name;
+
+    #[test]
+    fn note_names() {
+        assert_eq!(note_name(69), "A4");
+        assert_eq!(note_name(60), "C4");
+        assert_eq!(note_name(61), "C#4");
+        assert_eq!(note_name(21), "A0");
+        assert_eq!(note_name(0), "C-1");
+    }
+}

@@ -10,7 +10,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M3 is done: a 16-voice synth (sine, triangle, PolyBLEP saw and pulse, white noise, ADSR, voice stealing, mono/legato with glide, a resonant multimode filter with its own envelope, keytrack and velocity, and an LFO on pitch, cutoff, level and pulse width) plays through PipeWire (or ALSA). The master chain has a click-free fader and a brickwall limiter at -1 dBFS, and output is bit-identical whatever buffer size the device uses (for the same sequence of commands; commands take effect at the next 64-frame block). M4 adds patches as data: a serde patch model and RON preset files in `project`, three factory presets (Sub Pluck Bass, Saw Lead, Warm Pad), `engine::synth::compile_patch`, and live patch swaps (`Command::SetPatch`) that never allocate or free on the audio thread; replaced patches go back to the UI thread through a garbage queue. M5 adds the song model in `project`, still with no audio: tracks, clips, patterns and notes, the mixer data, a tempo map with exact tick-to-frame conversion, `*.song.ron` save and load (header probe, validation, atomic write), a compiler from the song to a per-track `Score`, and `Edit` plus `History` for undo and redo (checked by property tests). M6 adds the sequencer to the engine: a sample-accurate transport (play, pause, stop, seek, loop) that plays a compiled `Score` with the same events at any buffer size, live score swaps (`Command::SetScore`) with no stuck notes, and an offline renderer that writes WAV files (32-bit float, or 16/24-bit with seeded dither) that are bit-identical from run to run, plus an embedded demo song. Until the mixer arrives in M8, only the track in slot 0 sounds. See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
+M3 is done: a 16-voice synth (sine, triangle, PolyBLEP saw and pulse, white noise, ADSR, voice stealing, mono/legato with glide, a resonant multimode filter with its own envelope, keytrack and velocity, and an LFO on pitch, cutoff, level and pulse width) plays through PipeWire (or ALSA). The master chain has a click-free fader and a brickwall limiter at -1 dBFS, and output is bit-identical whatever buffer size the device uses (for the same sequence of commands; commands take effect at the next 64-frame block). M4 adds patches as data: a serde patch model and RON preset files in `project`, three factory presets (Sub Pluck Bass, Saw Lead, Warm Pad), `engine::synth::compile_patch`, and live patch swaps (`Command::SetPatch`) that never allocate or free on the audio thread; replaced patches go back to the UI thread through a garbage queue. M5 adds the song model in `project`, still with no audio: tracks, clips, patterns and notes, the mixer data, a tempo map with exact tick-to-frame conversion, `*.song.ron` save and load (header probe, validation, atomic write), a compiler from the song to a per-track `Score`, and `Edit` plus `History` for undo and redo (checked by property tests). M6 adds the sequencer to the engine: a sample-accurate transport (play, pause, stop, seek, loop) that plays a compiled `Score` with the same events at any buffer size, live score swaps (`Command::SetScore`) with no stuck notes, and an offline renderer that writes WAV files (32-bit float, or 16/24-bit with seeded dither) that are bit-identical from run to run, plus an embedded demo song. M7 is the first thin slice of the terminal app: a transport bar (position, tempo, loop, patch, CPU, xruns, master meter), a one-pattern step grid you toggle with the keyboard, a patch picker with the factory presets, play/stop/loop, undo and redo, a `:` command line and a help overlay generated from the keymap, so you can build a loop and hear it. Until the mixer arrives in M8, only the track in slot 0 sounds. See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
 ## Layout
 
@@ -43,9 +43,25 @@ cargo run --release -p tui                    # the `synth` binary
 cargo run --release -p tui -- --list-devices  # hosts and output devices
 cargo run --release -p tui -- --host alsa --device alsa:pipewire --buffer 512
 cargo run --release -p tui -- --no-audio      # UI only
+cargo run --release -p tui -- songs/demo.song.ron   # open a song (default: a new empty song)
 ```
 
-Keys (temporary until the M7 keymap): Space starts and stops a test note on the default synth patch, `[` `]` move it a semitone, `{` `}` an octave, `-` `+` move the master fader, `1`-`4` or Tab switch screens, `q` or Ctrl-C quits.
+The TUI opens on the Pattern screen (a step grid of 1/16 steps, one row per semitone; a new song has a 4-bar pattern, 64 steps, and `:bars N` changes the length). It needs a terminal of at least 100x30. Keys (`?` shows the full list, generated from the keymap in `crates/app-core/src/default_keymap.toml`):
+
+| Keys | Action |
+|---|---|
+| `h j k l` or arrows | move the cursor (step, pitch); `H` `L` one bar; `K` `J` one octave |
+| `Enter` | toggle the step at the cursor (it sounds when stopped); `x` deletes it; `[` `]` velocity |
+| `Space` | play / stop (stop returns to the play start); `P` plays from the cursor; `Home` to the start (bar 1) |
+| `Ctrl-l` | loop on / off |
+| `p` | patch picker (Init and the factory presets); `{` `}` switch pattern |
+| `u` / `Ctrl-r` | undo / redo |
+| `1`-`4`, `Tab` | switch screen (Arrangement, Pattern, Instrument and Mixer are placeholders except Pattern) |
+| `-` `=` | master fader down / up 1 dB (temporary until the mixer) |
+| `:` | command line: `:w [PATH]` save, `:bpm N`, `:bars N` (pattern length, with its clip and loop), `:q` (refuses with unsaved changes), `:q!` |
+| `?` | help |
+| `q` | quit, like `:q`: with unsaved changes it refuses and says so (`:w` to save, `:q!` to quit without saving) |
+| `Ctrl-c` | quit at once, losing unsaved changes (like `:q!`) |
 
 Without the TUI, `cargo run -p audio-io --example beep -- --gain-db -12 --seconds 2` plays a short arpeggio and prints stream statistics.
 
@@ -77,5 +93,12 @@ cargo build -p tui && scripts/smoke-tui.py   # starts the TUI in a pseudo-termin
 scripts/smoke-tui.py --with-audio            # same, but opening the real audio device (not in CI)
 cargo build -p audio-io --example keyboard && scripts/smoke-keyboard.py   # keyboard example: kitty and fallback modes, terminal restored
 osv-scanner scan --no-resolve -r ./   # known vulnerabilities in Cargo.lock (separate workflow; ignores with reasons in osv-scanner.toml)
-cargo llvm-cov --workspace --lcov --output-path lcov.info   # coverage, as the CI SonarQube job runs it (needs cargo-llvm-cov and `rustup component add llvm-tools-preview`)
+# Coverage, as the CI SonarQube job runs it: the tests plus both smoke scripts against instrumented
+# binaries (needs cargo-llvm-cov and `rustup component add llvm-tools-preview`). The parentheses keep
+# the instrumented environment out of your shell.
+(eval "$(cargo llvm-cov show-env --sh)" && cargo llvm-cov clean --workspace \
+  && cargo test --workspace && cargo build -p tui && cargo build -p audio-io --example keyboard \
+  && scripts/smoke-tui.py "$CARGO_LLVM_COV_TARGET_DIR/debug/synth" \
+  && scripts/smoke-keyboard.py "$CARGO_LLVM_COV_TARGET_DIR/debug/examples/keyboard" \
+  && cargo llvm-cov report --lcov --output-path lcov.info)
 ```
