@@ -427,7 +427,10 @@ impl App {
                 },
             });
         }
+        // The fader goes in before a second settle, so the rebuilt engine
+        // starts at the carried level instead of ramping from 0 dB.
         self.outbox.push(master_fader_command(re.fader_db));
+        self.outbox.push(Command::SettleMixer);
         self.outbox
             .push(Command::Transport(TransportCmd::Seek(re.resume.tick)));
         self.loops_wrapped = 0;

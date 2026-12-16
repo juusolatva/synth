@@ -6,6 +6,7 @@ use common::mixer_util::*;
 use common::rig::*;
 use engine::mixer::{StripInit, StripRef, audible};
 use engine::{Command, EngineHandle};
+use project::ids::{ParamId, strip};
 
 /// T1 = 0.1 and T2 = 0.05 (both with a post-fader send to return 0), and a
 /// key-only K = 0.2. The return is solo-safe by default.
@@ -283,4 +284,33 @@ fn a_live_solo_press_still_ramps() {
     send(&mut h, vec![unsolo(Slot(1))]);
     let out = left(&render_blocks(&mut e, 8));
     assert!(max_step(&out) < 0.2, "no hard jump: {}", max_step(&out));
+}
+
+/// Distinct non-zero left samples: 1 when the output is a settled DC level.
+fn distinct_levels(settle: bool) -> usize {
+    let (mut e, mut h) = bare();
+    let mut cmds = vec![strip_cmd(StripRef::Track(0), &neutral()), dc_cmd(0, 0.5)];
+    cmds.push(Command::SetParam {
+        id: ParamId::master(strip::FADER_DB),
+        value: -6.0,
+    });
+    if settle {
+        cmds.push(Command::SettleMixer);
+    }
+    send_batch(&mut h, cmds);
+    let mut levels: Vec<f32> = left(&render_blocks(&mut e, 20))
+        .into_iter()
+        .filter(|x| *x != 0.0)
+        .collect();
+    levels.dedup();
+    levels.len()
+}
+
+#[test]
+fn settle_snaps_the_master_fader_set_before_it() {
+    assert_eq!(distinct_levels(true), 1, "no fader ramp after a settle");
+    assert!(
+        distinct_levels(false) > 1,
+        "the control ramps, so the test bites"
+    );
 }

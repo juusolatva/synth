@@ -156,7 +156,7 @@ pub enum Command {                             // size_of <= 32 B (asserted in a
     SetRouting(Box<RoutingTable>),             // outputs, sidechain map, track processing order (5.8)
     SetSolo{strip: StripRef, on: bool}, SetMute{strip: StripRef, on: bool}, SetSoloSafe{strip: StripRef, on: bool},
     SetPanLaw(PanLaw), SetMetronome(bool) /*not built*/,
-    SettleMixer,                               // PR #6: ends a mixer setup batch; snaps every strip's mute and pan ramps to the end state of solo, mute, routing and pan law (no opening-audio leak from strips installed before a soloed one). Live solo/mute presses never send it and still ramp
+    SettleMixer,                               // PR #6: ends a mixer setup batch; snaps every strip's mute and pan ramps and the master fader to the end state of solo, mute, routing and pan law (no opening-audio leak from strips installed before a soloed one). Live solo/mute presses never send it and still ramp
     BatchBegin, BatchEnd,                      // brackets the commands of one Edit::Group
 }
 pub enum TransportCmd { Play, Stop, Pause, Seek(Tick) }   // no SetLoop: the loop is Score::loop_region, so the SetLoop edit is a SetScore (4.4)
