@@ -24,10 +24,12 @@ use crate::model::{
     TempoPoint, Track,
 };
 use crate::patch::PatchSpec;
+use crate::routing::build_routing;
 use crate::timing::Tick;
 use crate::validate::{
-    MAX_TICK, check_loop, check_overlaps, check_strip_refs, check_tempo, clamp_bpm, clamp_clip,
-    clamp_master, clamp_note, clamp_pattern_props, clamp_strip, time_signature_ok,
+    MAX_TICK, assign_return_slots, check_loop, check_overlaps, check_return_rules,
+    check_strip_refs, check_tempo, clamp_bpm, clamp_clip, clamp_master, clamp_note,
+    clamp_pattern_props, clamp_return_strip, clamp_strip, time_signature_ok,
 };
 
 /// One small change to a project. See the module docs.
@@ -204,7 +206,7 @@ impl Project {
                 length,
                 swing,
             } => self.set_pattern_props(id, name, length, swing),
-            Edit::AddTrack { index, track } => self.add_track(index, track),
+            Edit::AddTrack { index, track } => self.routed(|p| p.add_track(index, track)),
             Edit::RemoveTrack { id } => self.remove_track(id),
             Edit::MoveTrack { from, to } => self.move_track(from, to),
             Edit::SetTrackProps {
@@ -214,7 +216,7 @@ impl Project {
                 instrument,
                 armed,
             } => self.set_track_props(id, name, color, instrument, armed),
-            Edit::SetStrip { track, strip } => self.set_strip(track, strip),
+            Edit::SetStrip { track, strip } => self.routed(|p| p.set_strip(track, strip)),
             Edit::AddPatch { patch } => self.add_patch(patch),
             Edit::RemovePatch { id } => self.remove_patch(id),
             Edit::SetPatch { patch } => self.set_patch(patch),
@@ -228,6 +230,18 @@ impl Project {
             Edit::SetMixer { mixer } => self.set_mixer(mixer),
             Edit::Group(edits) => self.apply_group(edits),
         }
+    }
+
+    /// Runs `edit`, then the routing check (PLAN.md 5.8); on a routing error
+    /// the edit is undone by applying its own inverse.
+    fn routed(&mut self, edit: impl FnOnce(&mut Self) -> Applied) -> Applied {
+        let (inverse, dirty) = edit(self)?;
+        if let Err(e) = build_routing(self) {
+            let undone = self.apply(inverse);
+            debug_assert!(undone.is_ok(), "rolling back a routing error failed");
+            return Err(EditError::Invalid(e.to_string()));
+        }
+        Ok((inverse, dirty))
     }
 
     fn apply_group(&mut self, edits: Vec<Edit>) -> Applied {
@@ -728,9 +742,10 @@ impl Project {
         mixer
             .returns
             .iter_mut()
-            .for_each(|r| clamp_strip(&mut r.strip));
+            .for_each(|r| clamp_return_strip(&mut r.strip));
         clamp_master(&mut mixer.master);
         let mut problems = Vec::new();
+        check_return_rules(&mixer.returns, &mut problems);
         let mut seen = BTreeSet::new();
         for r in &mixer.returns {
             if !seen.insert(r.id) {
@@ -763,8 +778,13 @@ impl Project {
             &mut problems,
         );
         problems_to_result(problems)?;
+        assign_return_slots(&mut mixer.returns, &self.mixer.returns);
         let max_return = mixer.returns.iter().map(|r| r.id.0).max();
         let old = std::mem::replace(&mut self.mixer, mixer);
+        if let Err(e) = build_routing(self) {
+            self.mixer = old;
+            return Err(EditError::Invalid(e.to_string()));
+        }
         if let Some(m) = max_return {
             self.bump_id(m);
         }

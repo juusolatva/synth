@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use project::ids::{ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, TrackId};
 use project::model::{
-    Clip, InsertModel, InstrumentRef, LoopRegion, Meta, MixerModel, Note, Pattern, Project,
-    ReturnModel, SendModel, SidechainModel, StripModel, TempoPoint, Track,
+    Clip, EffectKind, InsertModel, InstrumentRef, LoopRegion, Meta, MixerModel, Note, Pattern,
+    Project, ReturnModel, SendModel, SidechainModel, StripModel, TempoPoint, Track,
 };
 use project::patch::PatchSpec;
 use project::{Dirty, Edit, EditError, History};
@@ -517,6 +517,7 @@ fn strip_and_sidechain_rules() {
         track: TrackId(6),
         strip: StripModel {
             inserts: vec![InsertModel {
+                kind: EffectKind::Compressor,
                 sidechain: Some(SidechainModel {
                     track: TrackId(5),
                     ..SidechainModel::default()
@@ -1190,10 +1191,11 @@ fn set_clip_and_the_inverse_of_remove_patch_report_dirty() {
 }
 
 #[test]
-fn remove_track_protects_master_sidechain_sources_but_not_self_listeners() {
+fn remove_track_protects_master_sidechain_sources_and_self_keys_are_refused() {
     let mut p = base();
     let mut mixer = p.mixer.clone();
     mixer.master.inserts.push(InsertModel {
+        kind: EffectKind::Compressor,
         sidechain: Some(SidechainModel {
             track: TrackId(5),
             ..SidechainModel::default()
@@ -1208,23 +1210,27 @@ fn remove_track_protects_master_sidechain_sources_but_not_self_listeners() {
     ));
     assert_eq!(p, before);
 
-    // A track that listens to itself can still be removed.
+    // A track cannot key itself: the routing check refuses it and nothing changes.
     let mut p = base();
-    p.apply(Edit::SetStrip {
-        track: TrackId(5),
-        strip: StripModel {
-            inserts: vec![InsertModel {
-                sidechain: Some(SidechainModel {
-                    track: TrackId(5),
-                    ..SidechainModel::default()
-                }),
-                ..InsertModel::default()
-            }],
-            ..StripModel::default()
-        },
-    })
-    .unwrap();
-    p.apply(Edit::RemoveTrack { id: TrackId(5) }).unwrap();
+    let before = p.clone();
+    let err = p
+        .apply(Edit::SetStrip {
+            track: TrackId(5),
+            strip: StripModel {
+                inserts: vec![InsertModel {
+                    kind: EffectKind::Compressor,
+                    sidechain: Some(SidechainModel {
+                        track: TrackId(5),
+                        ..SidechainModel::default()
+                    }),
+                    ..InsertModel::default()
+                }],
+                ..StripModel::default()
+            },
+        })
+        .unwrap_err();
+    assert!(matches!(err, EditError::Invalid(m) if m.contains("sidechain cycle")));
+    assert_eq!(p, before);
 }
 
 #[test]
@@ -1413,4 +1419,71 @@ fn redo_that_cannot_apply_keeps_the_entry() {
     assert!(r.is_err());
     assert!(h.can_redo());
     assert_eq!(h.redo_label(), Some("rename"));
+}
+
+fn keyed_strip(source: u32) -> StripModel {
+    StripModel {
+        inserts: vec![InsertModel {
+            kind: EffectKind::Compressor,
+            sidechain: Some(SidechainModel {
+                track: TrackId(source),
+                ..SidechainModel::default()
+            }),
+            ..InsertModel::default()
+        }],
+        ..StripModel::default()
+    }
+}
+
+#[test]
+fn a_cycle_through_set_strip_is_rejected_and_the_project_unchanged() {
+    let mut p = base();
+    p.apply(Edit::SetStrip {
+        track: TrackId(5),
+        strip: keyed_strip(6),
+    })
+    .unwrap();
+    let before = p.clone();
+    let err = p
+        .apply(Edit::SetStrip {
+            track: TrackId(6),
+            strip: keyed_strip(5),
+        })
+        .unwrap_err();
+    assert!(matches!(err, EditError::Invalid(m) if m.contains("sidechain cycle")));
+    assert_eq!(p, before);
+}
+
+#[test]
+fn an_unkeyable_insert_through_set_mixer_is_rejected_and_the_project_unchanged() {
+    let mut p = base();
+    let mut mixer = p.mixer.clone();
+    mixer.master.inserts.push(InsertModel {
+        kind: EffectKind::Eq,
+        sidechain: Some(SidechainModel::default()),
+        ..InsertModel::default()
+    });
+    let before = p.clone();
+    assert!(matches!(
+        p.apply(Edit::SetMixer { mixer }),
+        Err(EditError::Invalid(_))
+    ));
+    assert_eq!(p, before);
+}
+
+#[test]
+fn set_mixer_keeps_slots_of_returns_that_stay() {
+    let mut p = base();
+    let mut mixer = p.mixer.clone();
+    mixer.returns.insert(
+        0,
+        ReturnModel {
+            id: ReturnId(42),
+            name: "New".into(),
+            ..ReturnModel::default()
+        },
+    );
+    p.apply(Edit::SetMixer { mixer }).unwrap();
+    let slots: Vec<(u32, u8)> = p.mixer.returns.iter().map(|r| (r.id.0, r.slot.0)).collect();
+    assert_eq!(slots, [(42, 1), (7, 0)]);
 }

@@ -147,6 +147,7 @@ fn mixer_from(p: &Project, op: &Op) -> MixerModel {
             id: ReturnId(100 + op.d % 3),
             name: "Fx".into(),
             strip: strip_from(p, op),
+            ..ReturnModel::default()
         });
     }
     m.master.fader_db = fval(op);

@@ -12,6 +12,7 @@ pub mod history;
 pub mod ids;
 pub mod model;
 pub mod patch;
+pub mod routing;
 pub mod timing;
 pub mod validate;
 
