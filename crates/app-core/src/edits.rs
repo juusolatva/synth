@@ -208,7 +208,7 @@ impl App {
                 patch: compile_patch(spec),
             })));
         }
-        if dirty.all_tracks || dirty.track_list || dirty.loop_region || !dirty.tracks.is_empty() {
+        if dirty.affects_score() {
             let score = self.compiler.compile(&self.project, dirty, sample_rate);
             cmds.push(Command::SetScore(Arc::new(score)));
         }
@@ -343,48 +343,54 @@ impl App {
             self.set_status(format!("The pattern is already {bars} bars"));
             return;
         }
-        let (id, name, swing) = (pattern.id, pattern.name.clone(), pattern.swing);
+        let id = pattern.id;
         let mut edits = vec![Edit::SetPatternProps {
             id,
-            name,
+            name: pattern.name.clone(),
             length,
-            swing,
+            swing: pattern.swing,
         }];
-        let mut loop_region = None;
-        for track in &self.project.tracks {
-            for clip in track
-                .clips
-                .iter()
-                .filter(|c| c.pattern == id && c.length == old)
-            {
-                let span = LoopRegion {
-                    start: clip.start,
-                    end: clip.start + old,
-                };
-                if self.project.loop_region == Some(span) && loop_region.is_none() {
-                    loop_region = Some(LoopRegion {
-                        start: clip.start,
-                        end: clip.start + length,
-                    });
-                }
-                edits.push(Edit::SetClip {
-                    track: track.id,
-                    clip: project::model::Clip {
-                        length,
-                        ..clip.clone()
-                    },
-                });
-            }
-        }
-        if let Some(region) = loop_region {
-            edits.push(Edit::SetLoop {
-                region: Some(region),
-            });
-        }
+        edits.extend(self.follow_pattern_length(id, old, length));
         let label = format!("Pattern length: {bars} bars");
         if self.edit(&label, Edit::Group(edits), None) {
             self.move_cursor(0, 0);
         }
+    }
+
+    /// The clip and loop edits that make clips of `pattern` spanning exactly
+    /// `old` ticks span `new` instead, and move a loop that spanned exactly
+    /// one of those clips (the first such clip).
+    fn follow_pattern_length(&self, pattern: PatternId, old: Tick, new: Tick) -> Vec<Edit> {
+        let followers = self.project.tracks.iter().flat_map(|track| {
+            track
+                .clips
+                .iter()
+                .filter(move |c| c.pattern == pattern && c.length == old)
+                .map(move |clip| (track.id, clip))
+        });
+        let mut edits = Vec::new();
+        let mut loop_region = None;
+        for (track, clip) in followers {
+            let span = Some(LoopRegion {
+                start: clip.start,
+                end: clip.start + old,
+            });
+            if loop_region.is_none() && self.project.loop_region == span {
+                loop_region = Some(LoopRegion {
+                    start: clip.start,
+                    end: clip.start + new,
+                });
+            }
+            let clip = project::model::Clip {
+                length: new,
+                ..clip.clone()
+            };
+            edits.push(Edit::SetClip { track, clip });
+        }
+        edits.extend(loop_region.map(|region| Edit::SetLoop {
+            region: Some(region),
+        }));
+        edits
     }
 
     // ---- patch picker ----------------------------------------------------

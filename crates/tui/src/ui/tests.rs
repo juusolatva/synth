@@ -57,6 +57,13 @@ fn c4_row(rows: &[String]) -> usize {
     rows.iter().position(|r| r.contains("C4 ")).expect("C4 row")
 }
 
+/// Asserts that every needle appears in the rendered text.
+#[track_caller]
+fn assert_shows(out: &str, needles: &[&str]) {
+    let missing: Vec<&&str> = needles.iter().filter(|n| !out.contains(**n)).collect();
+    assert!(missing.is_empty(), "missing {missing:?} in:\n{out}");
+}
+
 fn step_x(step: u16) -> u16 {
     1 + 5 + step * 2 + step / 4 + 1
 }
@@ -64,13 +71,18 @@ fn step_x(step: u16) -> u16 {
 #[test]
 fn transport_bar_shows_position_tempo_loop_and_patch() {
     let out = render_view(&App::new().view(), 120, 36);
-    assert!(out.contains("synth  Untitled"), "{out}");
-    assert!(out.contains("001.01.000"), "{out}");
-    assert!(out.contains("00:00.0"), "{out}");
-    assert!(out.contains("120.0 BPM 4/4"), "{out}");
-    assert!(out.contains("LOOP[1.1-5.1]"), "{out}");
-    assert!(out.contains("patch: Init"), "{out}");
-    assert!(out.contains("audio off"), "{out}");
+    assert_shows(
+        &out,
+        &[
+            "synth  Untitled",
+            "001.01.000",
+            "00:00.0",
+            "120.0 BPM 4/4",
+            "LOOP[1.1-5.1]",
+            "patch: Init",
+            "audio off",
+        ],
+    );
 }
 
 #[test]
@@ -81,20 +93,22 @@ fn transport_bar_with_loop_off_and_playing() {
     v.transport.playhead_tick = 3840 + 960 + 5;
     v.transport.position_ms = 65_432;
     let out = render_view(&v, 120, 36);
-    assert!(out.contains("LOOP off"), "{out}");
-    assert!(out.contains("002.02.005"), "{out}");
-    assert!(out.contains("01:05.4"), "{out}");
-    assert!(out.contains('\u{25b6}'), "{out}");
+    assert_shows(&out, &["LOOP off", "002.02.005", "01:05.4", "\u{25b6}"]);
 }
 
 #[test]
 fn tabs_and_status_line() {
     let out = render_view(&App::new().view(), 120, 36);
-    assert!(out.contains("1 Arr"), "{out}");
-    assert!(out.contains("2 Pat"), "{out}");
-    assert!(out.contains("4 Mix"), "{out}");
-    assert!(out.contains("NORMAL  Pat  C4 step 1/64 vel -"), "{out}");
-    assert!(out.contains("q:quit"), "{out}");
+    assert_shows(
+        &out,
+        &[
+            "1 Arr",
+            "2 Pat",
+            "4 Mix",
+            "NORMAL  Pat  C4 step 1/64 vel -",
+            "q:quit",
+        ],
+    );
 }
 
 #[test]
@@ -107,20 +121,32 @@ fn grid_shows_notes_cursor_and_separators() {
         let x = usize::from(step_x(step));
         cells[x..x + 2].iter().collect()
     };
-    assert_eq!(cell(0), "\u{2588}\u{2588}", "note on step 1: {c4}");
-    assert_eq!(cell(4), "[]", "the cursor on a note shows brackets: {c4}");
-    assert_eq!(cell(1), "\u{b7} ", "empty step: {c4}");
-    // Bar separator before step 0 and beat separators before steps 4, 8, 12.
-    assert_eq!(cells[usize::from(step_x(0)) - 1], '\u{2503}');
-    assert_eq!(cells[usize::from(step_x(4)) - 1], '\u{2502}');
-    assert_eq!(cells[usize::from(step_x(12)) - 1], '\u{2502}');
+    // A note, the cursor on a note (brackets), and an empty step.
+    assert_eq!(
+        [cell(0), cell(4), cell(1)],
+        ["\u{2588}\u{2588}", "[]", "\u{b7} "],
+        "steps 1, 5 and 2 in: {c4}"
+    );
+    // Bar separator before step 0 and beat separators before steps 4 and 12.
+    let before = |step: u16| cells[usize::from(step_x(step)) - 1];
+    assert_eq!(
+        [before(0), before(4), before(12)],
+        ['\u{2503}', '\u{2502}', '\u{2502}'],
+        "separators in: {c4}"
+    );
     // Header, ruler with bar and beat numbers, and the piano column.
     let out = rows.join("\n");
-    assert!(out.contains("Pattern 1  64 steps, 15360 ticks"), "{out}");
-    assert!(out.contains("C#4"), "{out}");
-    assert!(out.contains("B4 ") && out.contains("C3 "), "{out}");
+    assert_shows(
+        &out,
+        &[
+            "Pattern 1  64 steps, 15360 ticks",
+            "C#4",
+            "B4 ",
+            "C3 ",
+            "C4 step 5/64 vel 100",
+        ],
+    );
     assert!(rows.iter().any(|r| r.contains("1  2") || r.contains("1 ")));
-    assert!(out.contains("C4 step 5/64 vel 100"), "{out}");
 }
 
 #[test]
@@ -223,12 +249,15 @@ fn picker_overlay_lists_the_presets() {
     app.dispatch(Action::PickerOpen);
     app.dispatch(Action::PickerDown);
     let out = render_view(&app.view(), 120, 36);
-    assert!(out.contains("Patch"), "{out}");
-    assert!(out.contains("  Init"), "{out}");
-    assert!(out.contains("> Sub Pluck Bass"), "{out}");
-    assert!(
-        out.contains("Saw Lead") && out.contains("Warm Pad"),
-        "{out}"
+    assert_shows(
+        &out,
+        &[
+            "Patch",
+            "  Init",
+            "> Sub Pluck Bass",
+            "Saw Lead",
+            "Warm Pad",
+        ],
     );
 }
 
@@ -237,11 +266,10 @@ fn help_overlay_groups_the_bindings() {
     let mut app = App::new();
     app.dispatch(Action::HelpToggle);
     let out = render_view(&app.view(), 120, 36);
-    assert!(out.contains("Help"), "{out}");
-    assert!(out.contains("global"), "{out}");
-    assert!(out.contains("pattern"), "{out}");
-    assert!(out.contains("space"), "{out}");
-    assert!(out.contains("Toggle the step"), "{out}");
+    assert_shows(
+        &out,
+        &["Help", "global", "pattern", "space", "Toggle the step"],
+    );
 }
 
 #[test]
@@ -274,11 +302,16 @@ fn dirty_title_has_a_star() {
 #[test]
 fn renders_running_audio() {
     let out = render_view(&running_view(-12.0, -3.0), 120, 36);
-    assert!(out.contains("fader   -3.0 dB"), "{out}");
-    assert!(out.contains("-12.0 dBFS"), "{out}");
-    assert!(out.contains("xruns 2"), "{out}");
-    assert!(out.contains("CPU   5%"), "{out}");
-    assert!(out.contains("Output: Test Device"), "{out}");
+    assert_shows(
+        &out,
+        &[
+            "fader   -3.0 dB",
+            "-12.0 dBFS",
+            "xruns 2",
+            "CPU   5%",
+            "Output: Test Device",
+        ],
+    );
 }
 
 #[test]

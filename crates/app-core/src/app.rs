@@ -69,8 +69,12 @@ pub struct App {
     /// Changed since load or save.
     pub(crate) dirty: bool,
     pub(crate) should_quit: bool,
-    /// The monotonic time of the last `tick`, in ms (the model has no clock).
+    /// The latest monotonic time seen, in ms (from `tick` or `set_now_ms`;
+    /// the model has no clock). Used for input times and expiry.
     pub(crate) now_ms: u64,
+    /// The time of the last `tick`: meter ballistics measure from it, so key
+    /// presses (which move `now_ms`) do not shorten the elapsed time.
+    pub(crate) last_tick_ms: u64,
     pub(crate) loops_wrapped: u32,
     /// What the app last told the engine (only `App` sends transport commands).
     pub(crate) playing: bool,
@@ -114,6 +118,7 @@ impl App {
             dirty: false,
             should_quit: false,
             now_ms: 0,
+            last_tick_ms: 0,
             loops_wrapped: 0,
             playing: false,
             auditions: Vec::new(),
@@ -230,6 +235,7 @@ impl App {
 
     fn command_key(&mut self, chord: KeyChord) {
         let mods = chord.mods();
+        let plain = !mods.ctrl && !mods.alt;
         match chord.key() {
             Key::Enter => self.run_command_line(),
             Key::Esc => self.close_command_line(),
@@ -239,8 +245,8 @@ impl App {
                     self.close_command_line();
                 }
             }
-            Key::Space if !mods.ctrl && !mods.alt => self.ui.command_line.push(' '),
-            Key::Char(c) if !mods.ctrl && !mods.alt => self.ui.command_line.push(c),
+            Key::Space if plain => self.ui.command_line.push(' '),
+            Key::Char(c) if plain => self.ui.command_line.push(c),
             _ => {}
         }
     }
@@ -343,9 +349,25 @@ impl App {
         }
     }
 
+    /// Also ends auditions now: their note-offs would otherwise land during
+    /// playback and cut sequencer notes of the same pitch short.
     fn start_playing(&mut self) {
         self.playing = true;
         self.loops_wrapped = 0;
+        self.end_auditions(u64::MAX);
+    }
+
+    /// Sends the note-off of every audition due at `now` and forgets it.
+    fn end_auditions(&mut self, now: u64) {
+        let (due, kept): (Vec<Audition>, Vec<Audition>) =
+            self.auditions.drain(..).partition(|a| a.off_at_ms <= now);
+        self.auditions = kept;
+        for audition in due {
+            self.outbox.push(Command::NoteOff {
+                track: INSTRUMENT_TRACK,
+                pitch: audition.pitch,
+            });
+        }
     }
 
     fn play_from_cursor(&mut self) {
@@ -372,22 +394,10 @@ impl App {
     /// engine's events, frees what it retired, ends auditions, applies meter
     /// ballistics and flushes the outbox. Cheap.
     pub fn tick(&mut self, now_ms: u64) {
-        let dt_s = now_ms.saturating_sub(self.now_ms) as f32 / 1000.0;
+        let dt_s = now_ms.saturating_sub(self.last_tick_ms) as f32 / 1000.0;
+        self.last_tick_ms = self.last_tick_ms.max(now_ms);
         self.now_ms = self.now_ms.max(now_ms);
-        let now = self.now_ms;
-        let due: Vec<u8> = self
-            .auditions
-            .iter()
-            .filter(|a| a.off_at_ms <= now)
-            .map(|a| a.pitch)
-            .collect();
-        self.auditions.retain(|a| a.off_at_ms > now);
-        for pitch in due {
-            self.outbox.push(Command::NoteOff {
-                track: INSTRUMENT_TRACK,
-                pitch,
-            });
-        }
+        self.end_auditions(self.now_ms);
         if let AudioState::Running(a) = &mut self.audio {
             while let Some(event) = a.handle.poll_event() {
                 if event == Event::LoopWrapped {

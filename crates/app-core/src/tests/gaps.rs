@@ -1,38 +1,13 @@
 //! Tests for the corners of the M7 behaviour: overlays, limits, boundaries.
 
-use engine::{Command, Engine, EngineConfig};
+use engine::{Command, Engine};
 use project::dirty::Dirty;
 use project::ids::PatternId;
 use project::model::{Clip, TempoPoint};
 
-use super::{one_bar_song, press, sent, type_command};
+use super::{note_pitches, one_bar_song, press, running, sent, temp_path, type_command};
 use crate::view::AudioView;
 use crate::{Action, App, Mode, Screen, default_song};
-
-fn note_vels(app: &App) -> Vec<(i64, u8, u8)> {
-    app.edited_pattern()
-        .unwrap()
-        .notes
-        .iter()
-        .map(|n| (n.start, n.pitch, n.velocity))
-        .collect()
-}
-
-fn running(project: project::Project) -> (App, Engine) {
-    let (engine, handle) = Engine::new(EngineConfig {
-        sample_rate: 48_000,
-    });
-    (
-        App::with_audio(project, None, handle, "test device".into()),
-        engine,
-    )
-}
-
-fn temp_path(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("synth-gaps-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("song.song.ron")
-}
 
 // ---- quit ---------------------------------------------------------------
 
@@ -87,7 +62,7 @@ fn an_open_overlay_swallows_global_and_screen_keys() {
     for overlay in ["p", "?"] {
         let mut app = App::recording(default_song());
         press(&mut app, "enter"); // something to undo
-        let notes = note_vels(&app);
+        let notes = note_pitches(&app);
         press(&mut app, overlay);
         let before = sent(&app).len();
         for key in [
@@ -103,7 +78,7 @@ fn an_open_overlay_swallows_global_and_screen_keys() {
         assert!(!app.is_playing(), "{overlay}");
         assert_eq!(app.view().screen, Screen::Pattern, "{overlay}");
         assert_eq!(app.view().mode, Mode::Normal, "{overlay}");
-        assert_eq!(note_vels(&app), notes, "{overlay}: undo did not run");
+        assert_eq!(note_pitches(&app), notes, "{overlay}: undo did not run");
         assert_eq!(sent(&app).len(), before, "{overlay}: nothing was sent");
         assert!(app.project.loop_region.is_some(), "{overlay}");
         let open = if overlay == "p" {
@@ -138,7 +113,7 @@ fn a_screen_binding_wins_over_a_global_one() {
     .unwrap();
     press(&mut app, "x");
     assert!(!app.should_quit());
-    assert_eq!(note_vels(&app).len(), 1);
+    assert_eq!(note_pitches(&app).len(), 1);
 }
 
 // ---- velocity -----------------------------------------------------------
@@ -155,11 +130,11 @@ fn velocity_stops_at_127_and_at_1_without_new_undo_steps() {
         app.tick(t);
         press(&mut app, "]");
     }
-    assert_eq!(note_vels(&app), [(0, 60, 124)]);
+    assert_eq!(note_pitches(&app), [(0, 60, 124)]);
     t += 100;
     app.tick(t);
     press(&mut app, "]");
-    assert_eq!(note_vels(&app), [(0, 60, 127)]);
+    assert_eq!(note_pitches(&app), [(0, 60, 127)]);
     // Save, wait out the coalescing window, press at the ceiling: no new step.
     type_command(&mut app, &format!("w {}", path.display()));
     let steps = app.history.undo_len();
@@ -168,7 +143,7 @@ fn velocity_stops_at_127_and_at_1_without_new_undo_steps() {
     press(&mut app, "]");
     assert_eq!(app.history.undo_len(), steps, "no new step at the ceiling");
     assert!(!app.is_dirty(), "a press at the ceiling changes nothing");
-    assert_eq!(note_vels(&app), [(0, 60, 127)]);
+    assert_eq!(note_pitches(&app), [(0, 60, 127)]);
 
     // Down to the floor: 127 - 8 * 15 = 7, then 1.
     t += 1000;
@@ -177,12 +152,12 @@ fn velocity_stops_at_127_and_at_1_without_new_undo_steps() {
         app.tick(t);
         press(&mut app, "[");
     }
-    assert_eq!(note_vels(&app), [(0, 60, 7)]);
+    assert_eq!(note_pitches(&app), [(0, 60, 7)]);
     t += 100;
     app.tick(t);
     press(&mut app, "[");
     assert_eq!(
-        note_vels(&app),
+        note_pitches(&app),
         [(0, 60, 1)],
         "velocity 0 would be a note-off"
     );
@@ -192,7 +167,7 @@ fn velocity_stops_at_127_and_at_1_without_new_undo_steps() {
     t += 1000;
     app.tick(t);
     press(&mut app, "[");
-    assert_eq!(note_vels(&app), [(0, 60, 1)]);
+    assert_eq!(note_pitches(&app), [(0, 60, 1)]);
     assert_eq!(app.history.undo_len(), steps);
     assert!(!app.is_dirty(), "a press at the limit changes nothing");
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -213,11 +188,11 @@ fn velocity_edits_of_different_notes_are_separate_undo_steps() {
     press(&mut app, "k");
     app.tick(1100);
     press(&mut app, "]"); // B, within 500 ms of A
-    assert_eq!(note_vels(&app), [(0, 60, 108), (0, 62, 108)]);
+    assert_eq!(note_pitches(&app), [(0, 60, 108), (0, 62, 108)]);
     press(&mut app, "u");
-    assert_eq!(note_vels(&app), [(0, 60, 108), (0, 62, 100)]);
+    assert_eq!(note_pitches(&app), [(0, 60, 108), (0, 62, 100)]);
     press(&mut app, "u");
-    assert_eq!(note_vels(&app), [(0, 60, 100), (0, 62, 100)]);
+    assert_eq!(note_pitches(&app), [(0, 60, 100), (0, 62, 100)]);
 }
 
 // ---- grid ---------------------------------------------------------------
@@ -229,10 +204,10 @@ fn toggling_next_to_a_neighbour_adds_a_note_instead_of_removing_it() {
     press(&mut app, "enter");
     press(&mut app, "h");
     press(&mut app, "enter");
-    assert_eq!(note_vels(&app), [(0, 60, 100), (240, 60, 100)]);
+    assert_eq!(note_pitches(&app), [(0, 60, 100), (240, 60, 100)]);
     press(&mut app, "x");
     assert_eq!(
-        note_vels(&app),
+        note_pitches(&app),
         [(240, 60, 100)],
         "delete takes the note of this step only"
     );
@@ -286,6 +261,52 @@ fn bpm_labels_the_undo_step_with_the_clamped_value() {
 }
 
 // ---- audition -----------------------------------------------------------
+
+#[test]
+fn starting_playback_ends_auditions_at_once() {
+    // A note-off left for later would cut a sequencer note of the same pitch.
+    let mut app = App::recording(default_song());
+    let note_offs = |app: &App| {
+        sent(app)
+            .iter()
+            .filter(|c| matches!(c, Command::NoteOff { pitch: 60, .. }))
+            .count()
+    };
+    app.tick(0);
+    press(&mut app, "enter"); // auditioned, off due at 200
+    press(&mut app, "space"); // play
+    app.flush();
+    assert_eq!(note_offs(&app), 1, "ended when playback started");
+    app.tick(300);
+    assert_eq!(
+        note_offs(&app),
+        1,
+        "and not again when it would have expired"
+    );
+}
+
+#[test]
+fn key_presses_do_not_slow_the_meter_fall() {
+    let (mut app, mut engine) = running(default_song());
+    press(&mut app, "enter");
+    engine::offline::render(&mut engine, 9600, 256);
+    app.tick(16);
+    let AudioView::Running { peak_db, .. } = app.view().audio else {
+        panic!()
+    };
+    app.set_now_ms(400); // a key press between two ticks
+    app.tick(516); // 500 ms since the last tick: falls 10 dB
+    let AudioView::Running {
+        peak_db: fallen, ..
+    } = app.view().audio
+    else {
+        panic!()
+    };
+    assert!(
+        (fallen - (peak_db - 10.0)).abs() < 1e-3,
+        "{peak_db} -> {fallen}"
+    );
+}
 
 #[test]
 fn retriggering_an_audition_moves_its_note_off_later() {

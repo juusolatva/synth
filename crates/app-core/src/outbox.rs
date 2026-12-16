@@ -6,7 +6,9 @@
 //! * A new `SetScore` removes the older unsent one and is appended at the
 //!   tail. If the older one sits inside a batch that has not been sent, the
 //!   batch keeps its place and its `SetScore` is replaced by the newer score
-//!   instead (a batch is never broken), and nothing is appended.
+//!   instead (a batch is never broken), and nothing is appended. A score
+//!   queued at or before a transport command (a seek converts ticks with the
+//!   score installed before it) is never moved or replaced.
 //! * A batch (`BatchBegin` .. `BatchEnd`) is pushed only when the engine queue
 //!   has room for all of it, so the engine never sees half of one.
 //! * Nothing structural or discrete is ever dropped, so no resync protocol is
@@ -121,20 +123,24 @@ impl Outbox {
     }
 
     fn absorb_score(&mut self, cmd: Command) -> Option<Command> {
+        // A queued transport command converts ticks to frames with the score
+        // installed before it, so scores at or before the last one stay.
+        let first = self
+            .queue
+            .iter()
+            .rposition(|c| matches!(c, Command::Transport(_)))
+            .map_or(0, |i| i + 1);
         let mut depth = 0usize;
         let mut replaced = false;
         let mut keep = Vec::with_capacity(self.queue.len());
-        for old in &mut self.queue {
-            match old {
-                Command::BatchBegin => depth += 1,
-                Command::BatchEnd => depth = depth.saturating_sub(1),
-                Command::SetScore(_) if depth > 0 => {
-                    *old = cmd.clone();
-                    replaced = true;
-                }
-                _ => {}
+        for (i, old) in self.queue.iter_mut().enumerate() {
+            depth = batch_depth(old, depth);
+            let coalesce = i >= first && matches!(old, Command::SetScore(_));
+            if coalesce && depth > 0 {
+                *old = cmd.clone();
+                replaced = true;
             }
-            keep.push(!(matches!(old, Command::SetScore(_)) && depth == 0));
+            keep.push(!(coalesce && depth == 0));
         }
         if keep.iter().any(|k| !k) {
             let mut flags = keep.into_iter();
@@ -147,47 +153,55 @@ impl Outbox {
     /// Returns the number of commands sent.
     pub fn flush(&mut self, sink: &mut impl CommandSink) -> usize {
         let mut sent = 0;
-        while let Some(front) = self.queue.front() {
-            let end = if matches!(front, Command::BatchBegin) {
-                self.queue
-                    .iter()
-                    .position(|c| matches!(c, Command::BatchEnd))
-            } else {
-                None
-            };
-            let need = end.map_or(1, |end| end + 1);
+        while let Some(need) = self.front_len() {
             if need > 1 && need > sink.capacity() {
                 // Can never fit: send it without the brackets rather than
                 // block everything behind it for ever.
                 unwrap_front_batch(&mut self.queue);
                 continue;
             }
-            if sink.free_slots() < need {
+            if sink.free_slots() < need || !self.send_front(sink, need) {
                 break;
             }
-            if need == 1 {
-                let Some(cmd) = self.queue.pop_front() else {
-                    break;
-                };
-                if let Err(cmd) = sink.try_push(cmd) {
-                    self.queue.push_front(cmd);
-                    return sent;
-                }
-                sent += 1;
-            } else {
-                // One publication: the engine can never run between the
-                // commands of a batch.
-                let cmds: Vec<Command> = self.queue.drain(..need).collect();
-                if let Err(cmds) = sink.try_push_batch(cmds) {
-                    for cmd in cmds.into_iter().rev() {
-                        self.queue.push_front(cmd);
-                    }
-                    return sent;
-                }
-                sent += need;
-            }
+            sent += need;
         }
         sent
+    }
+
+    /// How many commands the front item spans: a whole batch, or one command.
+    fn front_len(&self) -> Option<usize> {
+        let front = self.queue.front()?;
+        let end = matches!(front, Command::BatchBegin)
+            .then(|| {
+                self.queue
+                    .iter()
+                    .position(|c| matches!(c, Command::BatchEnd))
+            })
+            .flatten();
+        Some(end.map_or(1, |end| end + 1))
+    }
+
+    /// Pushes the first `need` commands (one publication for a batch, so the
+    /// engine can never run between its commands). On refusal they go back
+    /// to the front in order and this returns `false`.
+    fn send_front(&mut self, sink: &mut impl CommandSink, need: usize) -> bool {
+        if need == 1 {
+            let Some(cmd) = self.queue.pop_front() else {
+                return false;
+            };
+            return sink
+                .try_push(cmd)
+                .map_err(|cmd| self.queue.push_front(cmd))
+                .is_ok();
+        }
+        let cmds: Vec<Command> = self.queue.drain(..need).collect();
+        sink.try_push_batch(cmds)
+            .map_err(|cmds| {
+                for cmd in cmds.into_iter().rev() {
+                    self.queue.push_front(cmd);
+                }
+            })
+            .is_ok()
     }
 
     /// Drops everything (used when there is no engine to send to).
@@ -202,6 +216,15 @@ fn same_slot(a: &Command, b: &Command) -> bool {
         (Command::SetParam { id: x, .. }, Command::SetParam { id: y, .. }) => x == y,
         (Command::SetScore(_), Command::SetScore(_)) => true,
         _ => false,
+    }
+}
+
+/// The batch nesting depth after `cmd`, given the depth before it.
+fn batch_depth(cmd: &Command, depth: usize) -> usize {
+    match cmd {
+        Command::BatchBegin => depth + 1,
+        Command::BatchEnd => depth.saturating_sub(1),
+        _ => depth,
     }
 }
 
@@ -426,29 +449,91 @@ mod tests {
     fn a_new_score_replaces_the_old_one_at_the_tail() {
         let mut ob = Outbox::new();
         ob.push(score(1));
-        ob.push(play());
+        ob.push(Command::Panic);
         ob.push(score(2));
         let mut sink = Recorder::unlimited();
         ob.flush(&mut sink);
         assert_eq!(sink.sent.len(), 2);
-        assert_eq!(sink.sent[0], play());
+        assert_eq!(sink.sent[0], Command::Panic);
         assert_eq!(version(&sink.sent[1]), 2);
     }
 
     #[test]
     fn a_score_inside_a_queued_batch_is_replaced_there() {
         let mut ob = Outbox::new();
-        ob.push_batch(vec![score(1), play()]);
+        ob.push_batch(vec![score(1), param(1, 1.0)]);
         ob.push(Command::Panic);
         ob.push(score(2));
         assert_eq!(ob.len(), 5, "no new score is appended");
         let mut sink = Recorder::unlimited();
         ob.flush(&mut sink);
-        assert_eq!(sink.sent[0], Command::BatchBegin);
-        assert_eq!(version(&sink.sent[1]), 2);
-        assert_eq!(sink.sent[2], play());
-        assert_eq!(sink.sent[3], Command::BatchEnd);
-        assert_eq!(sink.sent[4], Command::Panic);
+        assert_eq!(
+            sink.sent,
+            [
+                Command::BatchBegin,
+                score(2),
+                param(1, 1.0),
+                Command::BatchEnd,
+                Command::Panic
+            ]
+        );
+    }
+
+    fn seek(tick: i64) -> Command {
+        Command::Transport(engine::TransportCmd::Seek(tick))
+    }
+
+    /// A seek converts its tick with the score installed before it, so that
+    /// score must stay ahead of it (a tempo change queued before `P`).
+    #[test]
+    fn a_score_queued_before_a_seek_stays_ahead_of_it() {
+        let mut ob = Outbox::new();
+        ob.push(score(1));
+        ob.push_batch(vec![seek(960), play()]);
+        ob.push(score(2));
+        let mut sink = Recorder::unlimited();
+        ob.flush(&mut sink);
+        let versions: Vec<Option<u64>> = sink
+            .sent
+            .iter()
+            .map(|c| matches!(c, Command::SetScore(_)).then(|| version(c)))
+            .collect();
+        assert_eq!(
+            versions,
+            [Some(1), None, None, None, None, Some(2)],
+            "{:?}",
+            sink.sent
+        );
+        assert_eq!(sink.sent[2], seek(960));
+    }
+
+    #[test]
+    fn a_score_inside_a_batch_before_a_seek_is_not_replaced() {
+        let mut ob = Outbox::new();
+        ob.push_batch(vec![score(1), param(1, 1.0)]);
+        ob.push(seek(0));
+        ob.push(score(2));
+        assert_eq!(
+            ob.len(),
+            6,
+            "the batched score stays and the new one is appended"
+        );
+        let mut sink = Recorder::unlimited();
+        ob.flush(&mut sink);
+        assert_eq!(version(&sink.sent[1]), 1);
+        assert_eq!(version(&sink.sent[5]), 2);
+    }
+
+    #[test]
+    fn scores_after_the_last_seek_still_coalesce() {
+        let mut ob = Outbox::new();
+        ob.push(score(1));
+        ob.push(seek(0));
+        ob.push(score(2));
+        ob.push(score(3));
+        let mut sink = Recorder::unlimited();
+        ob.flush(&mut sink);
+        assert_eq!(sink.sent, [score(1), seek(0), score(3)]);
     }
 
     #[test]
@@ -481,15 +566,28 @@ mod tests {
         ob.push_batch(vec![play(), Command::Panic, param(3, 1.0)]); // 5 with brackets
         ob.push(Command::Panic);
         let mut sink = limited(4);
-        assert_eq!(ob.flush(&mut sink), 0, "4 free places, 5 needed");
-        assert!(sink.sent.is_empty());
+        let first = ob.flush(&mut sink);
+        let sent_after_first = sink.sent.len();
         sink.room = 5;
-        assert_eq!(ob.flush(&mut sink), 5, "the single command behind it waits");
+        let second = ob.flush(&mut sink);
         sink.room = 1;
-        assert_eq!(ob.flush(&mut sink), 1);
-        assert_eq!(sink.sent.len(), 6);
-        assert_eq!(sink.sent[0], Command::BatchBegin);
-        assert_eq!(sink.sent[4], Command::BatchEnd);
+        let third = ob.flush(&mut sink);
+        assert_eq!(
+            (first, sent_after_first, second, third),
+            (0, 0, 5, 1),
+            "4 free places for 5 needed; then the batch goes and the single command waits"
+        );
+        assert_eq!(
+            sink.sent,
+            [
+                Command::BatchBegin,
+                play(),
+                Command::Panic,
+                param(3, 1.0),
+                Command::BatchEnd,
+                Command::Panic
+            ]
+        );
     }
 
     #[test]
@@ -560,10 +658,17 @@ mod tests {
         ob.push(score(2));
         let mut sink = Recorder::unlimited();
         ob.flush(&mut sink);
-        assert_eq!(sink.sent.len(), 6);
-        assert_eq!(sink.sent[3], Command::BatchEnd);
-        assert_eq!(sink.sent[4], Command::NoteOff { track: 0, pitch: 1 });
-        assert_eq!(version(&sink.sent[5]), 2);
+        assert_eq!(
+            sink.sent,
+            [
+                Command::BatchBegin,
+                Command::Panic,
+                play(),
+                Command::BatchEnd,
+                Command::NoteOff { track: 0, pitch: 1 },
+                score(2)
+            ]
+        );
     }
 
     #[test]
@@ -657,13 +762,17 @@ mod tests {
             ob.push(Command::Panic);
         }
         ob.push_batch(vec![play(), play()]);
-        assert_eq!(ob.flush(&mut handle), total);
-        assert_eq!(ob.len(), 10 + 4);
-        assert_eq!(handle.queued(), total);
+        let flushed = ob.flush(&mut handle);
         assert_eq!(
-            handle.shared.dropped_commands(),
-            0,
-            "a full queue is never probed with a failing push"
+            (
+                flushed,
+                ob.len(),
+                handle.queued(),
+                handle.shared.dropped_commands()
+            ),
+            (total, 10 + 4, total, 0),
+            "(flushed, left queued, in the engine queue, dropped): \
+             a full queue is never probed with a failing push"
         );
     }
 

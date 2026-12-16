@@ -1,0 +1,99 @@
+//! The patch picker and the help overlay.
+
+use super::{last_patch, press};
+use crate::{Action, App, Scope, default_song};
+
+#[test]
+fn the_picker_sends_the_chosen_preset() {
+    let mut app = App::recording(default_song());
+    press(&mut app, "p");
+    let v = app.view().picker.unwrap();
+    assert_eq!(
+        v.items,
+        ["Init", "Sub Pluck Bass", "Saw Lead", "Warm Pad"].map(String::from)
+    );
+    assert_eq!(v.selected, 0, "starts on the current patch");
+    press(&mut app, "j");
+    press(&mut app, "j");
+    press(&mut app, "j");
+    press(&mut app, "j"); // clamps at the end
+    assert_eq!(app.view().picker.unwrap().selected, 3);
+    press(&mut app, "k");
+    press(&mut app, "enter");
+    assert!(app.view().picker.is_none());
+    let presets = project::patch::presets::factory();
+    let swap = last_patch(&app).unwrap();
+    assert_eq!(swap.track, 0);
+    assert_eq!(swap.patch, engine::synth::compile_patch(&presets[1]));
+    assert_eq!(app.view().patch_name, presets[1].name);
+    assert_eq!(
+        app.project.patches[0].id,
+        project::ids::PatchId(1),
+        "id is kept"
+    );
+    // Undo restores the old patch and tells the engine.
+    press(&mut app, "u");
+    assert_eq!(app.view().patch_name, "Init");
+    assert_eq!(
+        last_patch(&app).unwrap().patch,
+        engine::offline::slot0_patch(&app.project)
+    );
+    // Reopening starts on the current patch name.
+    press(&mut app, "ctrl-r");
+    press(&mut app, "p");
+    assert_eq!(app.view().picker.unwrap().selected, 2);
+    press(&mut app, "esc");
+    assert!(app.view().picker.is_none());
+}
+
+#[test]
+fn picker_keys_do_not_leak_to_the_screen_and_q_closes_it() {
+    let mut app = App::recording(default_song());
+    press(&mut app, "p");
+    press(&mut app, "l"); // not bound in the picker
+    assert_eq!(app.view().grid.cursor_step, 0);
+    press(&mut app, "q");
+    assert!(!app.should_quit());
+    assert!(app.view().picker.is_none());
+    press(&mut app, "p");
+    press(&mut app, "ctrl-c");
+    assert!(app.should_quit());
+}
+
+#[test]
+fn help_lists_the_bindings_of_the_current_screen_and_global() {
+    let mut app = App::new();
+    assert!(app.view().help.is_none());
+    press(&mut app, "?");
+    let help = app.view().help.unwrap();
+    assert_eq!(
+        help.iter().map(|g| g.scope).collect::<Vec<_>>(),
+        [Scope::Pattern, Scope::Global]
+    );
+    let toggle = help[0]
+        .entries
+        .iter()
+        .find(|e| e.action == Action::StepToggle)
+        .unwrap();
+    assert_eq!(toggle.chords, "enter");
+    assert_eq!(toggle.description, "Toggle the step");
+    let left = help[0]
+        .entries
+        .iter()
+        .find(|e| e.action == Action::CursorLeft)
+        .unwrap();
+    assert_eq!(left.chords, "h/left");
+    press(&mut app, "l"); // swallowed by the overlay
+    assert_eq!(app.view().grid.cursor_step, 0);
+    press(&mut app, "?");
+    assert!(app.view().help.is_none());
+    press(&mut app, "3");
+    press(&mut app, "?");
+    let help = app.view().help.unwrap();
+    assert_eq!(
+        help.iter().map(|g| g.scope).collect::<Vec<_>>(),
+        [Scope::Global]
+    );
+    press(&mut app, "esc");
+    assert!(app.view().help.is_none());
+}

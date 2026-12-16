@@ -1,14 +1,55 @@
-//! App-level tests: behaviour (`behavior`) and the engine-mirror property
-//! test (`mirror`).
+//! App-level tests, by topic, plus the shared helpers they use. `gaps` holds
+//! the corner cases and `mirror` the engine-mirror property test.
 
-mod behavior;
+mod audio;
+mod command_line;
+mod editing;
+mod files;
 mod gaps;
 mod mirror;
+mod navigation;
+mod overlays;
+mod transport;
 
-use engine::Command;
+use std::path::PathBuf;
+
+use engine::{Command, Engine, EngineConfig};
 use project::compile::Score;
 
 use crate::{App, KeyChord};
+
+/// Renders `frames` frames of the engine offline.
+pub(super) fn render(engine: &mut Engine, frames: usize) -> Vec<f32> {
+    engine::offline::render(engine, frames, 256)
+}
+
+/// An app attached to a real in-process engine at 48 kHz.
+pub(super) fn running(project: project::Project) -> (App, Engine) {
+    let (engine, handle) = Engine::new(EngineConfig {
+        sample_rate: 48_000,
+    });
+    (
+        App::with_audio(project, None, handle, "test device".into()),
+        engine,
+    )
+}
+
+/// A fresh per-test directory's song path. The caller removes its parent.
+pub(super) fn temp_path(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("synth-app-core-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("song.song.ron")
+}
+
+/// `(start, pitch, velocity)` of every note in the edited pattern.
+pub(super) fn note_pitches(app: &App) -> Vec<(i64, u8, u8)> {
+    app.edited_pattern()
+        .unwrap()
+        .notes
+        .iter()
+        .map(|n| (n.start, n.pitch, n.velocity))
+        .collect()
+}
 
 /// Presses a key given as a chord string.
 pub(super) fn press(app: &mut App, chord: &str) {

@@ -32,6 +32,13 @@ impl Dirty {
         self.loop_region |= other.loop_region;
     }
 
+    /// True if the compiled score must be rebuilt (some track, all tracks,
+    /// the track list or the loop region changed).
+    #[must_use]
+    pub fn affects_score(&self) -> bool {
+        self.all_tracks || self.track_list || self.loop_region || !self.tracks.is_empty()
+    }
+
     /// True if nothing is marked.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -42,6 +49,26 @@ impl Dirty {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn affects_score_for_track_timing_list_and_loop_changes_only() {
+        assert!(!Dirty::default().affects_score());
+        let only = |f: fn(&mut Dirty)| {
+            let mut d = Dirty::default();
+            f(&mut d);
+            d.affects_score()
+        };
+        assert!(only(|d| {
+            d.tracks.insert(TrackId(1));
+        }));
+        assert!(only(|d| d.all_tracks = true));
+        assert!(only(|d| d.track_list = true));
+        assert!(only(|d| d.loop_region = true));
+        assert!(!only(|d| d.mixer = true));
+        assert!(!only(|d| {
+            d.patches.insert(PatchId(1));
+        }));
+    }
 
     #[test]
     fn merge_unions_everything() {

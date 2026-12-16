@@ -59,18 +59,30 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-/// The steps of the page that holds the cursor. Pages are whole bars, so the
-/// view jumps by a page instead of creeping.
+/// The steps of the page that holds the cursor. The view jumps by a page
+/// instead of creeping.
 fn visible_steps(grid: &GridView, width: u16) -> std::ops::Range<u32> {
+    let page = page_steps(grid, u32::from(width.saturating_sub(KEY_WIDTH)));
+    let first = grid.cursor_step / page * page;
+    first..grid.steps.min(first + page)
+}
+
+/// Steps per page in `avail` columns: as many whole bars as fit, else whole
+/// beats (a wide bar, such as 16/4), else single steps. Always at least one.
+fn page_steps(grid: &GridView, avail: u32) -> u32 {
     let per_bar = grid.steps_per_bar.max(1);
     let per_beat = grid.steps_per_beat.max(1);
-    let beats_per_bar = per_bar.div_ceil(per_beat);
-    let bar_cols = u32::from(CELL_WIDTH) * per_bar + beats_per_bar;
-    let avail = u32::from(width.saturating_sub(KEY_WIDTH));
-    let bars_fit = (avail / bar_cols).max(1);
-    let first_bar = grid.cursor_step / per_bar / bars_fit * bars_fit;
-    let first = first_bar * per_bar;
-    first..grid.steps.min(first + bars_fit * per_bar)
+    // Every bar or beat starts with a one-column separator.
+    let cols = |steps: u32, separators: u32| u32::from(CELL_WIDTH) * steps + separators;
+    let bar_cols = cols(per_bar, per_bar.div_ceil(per_beat));
+    if bar_cols <= avail {
+        return avail / bar_cols * per_bar;
+    }
+    let beat_cols = cols(per_beat, 1);
+    if beat_cols <= avail {
+        return avail / beat_cols * per_beat;
+    }
+    (avail / cols(1, 1)).max(1)
 }
 
 const fn is_black_key(pitch: u8) -> bool {
@@ -129,12 +141,12 @@ fn row(grid: &GridView, steps: &std::ops::Range<u32>, pitch: u8) -> Line<'static
         .map(|t| u32::try_from(t.max(0) / grid.step_ticks.max(1)).unwrap_or(u32::MAX));
     for step in steps.clone() {
         spans.extend(separator(grid, step));
-        spans.push(cell(grid, step, pitch, black, playhead_step == Some(step)));
+        spans.push(cell(grid, step, pitch, playhead_step == Some(step)));
     }
     Line::from(spans)
 }
 
-fn cell(grid: &GridView, step: u32, pitch: u8, black: bool, playhead: bool) -> Span<'static> {
+fn cell(grid: &GridView, step: u32, pitch: u8, playhead: bool) -> Span<'static> {
     let from = i64::from(step) * grid.step_ticks;
     let to = from + grid.step_ticks;
     let note = grid
@@ -170,7 +182,7 @@ fn cell(grid: &GridView, step: u32, pitch: u8, black: bool, playhead: bool) -> S
             } else {
                 Color::DarkGray
             };
-            let text = if black { "  " } else { "\u{b7} " };
+            let text = if is_black_key(pitch) { "  " } else { "\u{b7} " };
             (text, with_bg(Style::new().fg(fg)))
         }
     };
@@ -213,9 +225,7 @@ mod tests {
     const EMPTY: &str = "\u{b7} ";
 
     fn glyph(g: &GridView, step: u32, pitch: u8) -> String {
-        cell(g, step, pitch, is_black_key(pitch), false)
-            .content
-            .to_string()
+        cell(g, step, pitch, false).content.to_string()
     }
 
     #[test]
@@ -230,29 +240,46 @@ mod tests {
         assert_eq!(glyph(&g, 4, 62), EMPTY);
     }
 
+    /// A 16/4 bar (64 steps, 144 columns) cannot fit in 100 columns, so the
+    /// view pages by beats and the cursor stays on screen.
+    #[test]
+    fn a_bar_wider_than_the_screen_pages_by_beats() {
+        let mut g = view_with(Vec::new());
+        g.steps = 64;
+        g.steps_per_bar = 64;
+        g.steps_per_beat = 4;
+        for cursor in [0, 30, 48, 63] {
+            g.cursor_step = cursor;
+            let steps = visible_steps(&g, 100);
+            assert!(steps.contains(&cursor), "cursor {cursor} in {steps:?}");
+            let cols = u32::from(CELL_WIDTH) * steps.len() as u32 + steps.len() as u32 / 4;
+            assert!(
+                cols <= u32::from(100 - KEY_WIDTH),
+                "{steps:?} needs {cols} columns"
+            );
+            assert_eq!(steps.start % 4, 0, "pages start on a beat");
+        }
+        // Too narrow for even one beat: single steps, never an empty page.
+        g.cursor_step = 5;
+        let steps = visible_steps(&g, KEY_WIDTH + 4);
+        assert!(steps.contains(&5), "{steps:?}");
+    }
+
     #[test]
     fn black_keys_are_found_by_pitch_class() {
         let black: Vec<u8> = (60..72).filter(|p| is_black_key(*p)).collect();
         assert_eq!(black, [61, 63, 66, 68, 70]);
         let g = view_with(Vec::new());
-        assert_eq!(
-            cell(&g, 0, 70, true, false).content,
-            "  ",
-            "no dot on black keys"
-        );
-        assert_eq!(cell(&g, 0, 69, false, false).content, EMPTY);
-        assert_eq!(
-            cell(&g, 0, 70, true, false).style.bg,
-            None,
-            "no fixed shading"
-        );
+        assert_eq!(cell(&g, 0, 70, false).content, "  ", "no dot on black keys");
+        assert_eq!(cell(&g, 0, 69, false).content, EMPTY);
+        assert_eq!(cell(&g, 0, 70, false).style.bg, None, "no fixed shading");
     }
 
     #[test]
     fn velocity_colours_change_at_48_and_96() {
         let colour = |v: u8| {
             let g = view_with(vec![note(0, 240, 60, v)]);
-            cell(&g, 0, 60, false, false).style.fg
+            cell(&g, 0, 60, false).style.fg
         };
         assert_eq!(colour(1), Some(Color::Blue));
         assert_eq!(colour(47), Some(Color::Blue));
@@ -283,10 +310,10 @@ mod tests {
         let mut g = view_with(vec![note(0, 480, 60, 100)]);
         g.cursor_pitch = 60;
         let styles = [
-            cell(&g, 0, 60, false, true).style, // note start under the playhead
-            cell(&g, 1, 60, false, false).style, // sustain
-            cell(&g, 2, 60, false, false).style, // empty
-            cell(&g, 2, 61, true, true).style,  // empty black key, playhead
+            cell(&g, 0, 60, true).style,  // note start under the playhead
+            cell(&g, 1, 60, false).style, // sustain
+            cell(&g, 2, 60, false).style, // empty
+            cell(&g, 2, 61, true).style,  // empty black key, playhead
         ];
         for s in styles {
             for c in [s.fg, s.bg].into_iter().flatten() {
@@ -303,7 +330,7 @@ mod tests {
         let mut g = view_with(vec![note(0, 240, 60, 100)]);
         g.cursor_pitch = 60;
         g.cursor_step = 0;
-        let on_note = cell(&g, 0, 60, false, false);
+        let on_note = cell(&g, 0, 60, false);
         assert_eq!(on_note.content, "[]");
         assert_eq!(
             on_note.style.bg,
@@ -311,7 +338,7 @@ mod tests {
             "drawn on the note colour"
         );
         g.cursor_step = 1;
-        let on_empty = cell(&g, 1, 60, false, false);
+        let on_empty = cell(&g, 1, 60, false);
         assert_eq!(on_empty.content, "[]");
         assert!(on_empty.style.add_modifier.contains(Modifier::REVERSED));
         assert_eq!(on_empty.style.bg, None);
@@ -333,9 +360,10 @@ mod tests {
         assert_eq!(visible_steps(&g, 120), 0..48);
         g.cursor_step = 64; // bar 5 is on the second page
         assert_eq!(visible_steps(&g, 120), 48..80);
-        // Too narrow for even one bar: still one bar per page, never zero.
-        g.cursor_step = 48;
-        assert_eq!(visible_steps(&g, 20), 48..64);
+        // Too narrow for one bar (15 columns): pages of whole beats instead,
+        // so the cursor stays visible.
+        g.cursor_step = 50;
+        assert_eq!(visible_steps(&g, 20), 48..52);
         // Exactly two bars fit.
         g.cursor_step = 48;
         assert_eq!(visible_steps(&g, 5 + 72), 32..64);
