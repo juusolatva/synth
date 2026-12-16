@@ -4,6 +4,8 @@ mod args;
 mod audio;
 mod devices;
 mod input;
+#[cfg(debug_assertions)]
+mod null_audio;
 mod terminal;
 mod ui;
 
@@ -48,7 +50,7 @@ fn main() -> std::io::Result<()> {
     // The backend owns the stream. It is created before the terminal and
     // declared first, so it is dropped last: the terminal is restored before
     // audio shuts down (PLAN.md 2.3). `--no-audio` keeps it unopened.
-    let mut backend = audio::CpalBackend::new(args.output.clone());
+    let mut backend = make_backend(&args);
     let mut app = if args.no_audio {
         App::with_project(song, args.song)
     } else {
@@ -58,7 +60,20 @@ fn main() -> std::io::Result<()> {
         }
     };
     let mut term = terminal::TerminalGuard::new();
-    run(&mut app, &mut backend, &mut term)
+    run(&mut app, backend.as_mut(), &mut term)
+}
+
+/// The audio backend: the real device, or in debug builds the scripted null
+/// device when `SYNTH_SMOKE_AUDIO_LOSS_MS` is set (scripts/smoke-tui.py
+/// `--unplug`). Release builds ignore the variable.
+fn make_backend(args: &args::RunArgs) -> Box<dyn AudioBackend> {
+    #[cfg(debug_assertions)]
+    if !args.no_audio
+        && let Some(delay) = null_audio::loss_delay_from_env()
+    {
+        return Box::new(null_audio::NullBackend::new(delay));
+    }
+    Box::new(audio::CpalBackend::new(args.output.clone()))
 }
 
 fn run(
