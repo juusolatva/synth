@@ -180,6 +180,16 @@ impl App {
         app
     }
 
+    /// A test app whose commands go to a real bare engine (the mirror test).
+    #[cfg(test)]
+    pub(crate) fn mirrored(project: Project) -> Self {
+        let mut app = Self::with_project(project, None);
+        app.recorder = Some(crate::outbox::Recorder::mirrored());
+        app.sync_engine();
+        app.flush();
+        app
+    }
+
     /// The sample rate of the connected engine, if there is one.
     pub(crate) fn engine_rate(&self) -> Option<u32> {
         #[cfg(test)]

@@ -2,10 +2,8 @@
 //! commands (PLAN.md 2.4, 4.4).
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use engine::synth::compile_patch;
-use engine::{Command, PatchSwap};
+use engine::Command;
 use project::dirty::Dirty;
 use project::edit::Edit;
 use project::ids::{NoteId, PatternId, Slot};
@@ -201,39 +199,6 @@ impl App {
         self.dirty = true;
         self.revalidate_ui();
         self.translate(dirty);
-    }
-
-    /// Edit to command translation (PLAN.md 4.4), driven by what the edit
-    /// dirtied, so undo and redo use the same path. The commands of one edit
-    /// go out as one batch. Without an engine nothing is compiled.
-    pub(crate) fn translate(&mut self, dirty: &Dirty) {
-        let Some(sample_rate) = self.engine_rate() else {
-            return;
-        };
-        let mut cmds = Vec::new();
-        cmds.extend(self.patch_commands(dirty));
-        if dirty.affects_score() {
-            let score = self.compiler.compile(&self.project, dirty, sample_rate);
-            cmds.push(Command::SetScore(Arc::new(score)));
-        }
-        self.outbox.push_batch(cmds);
-    }
-
-    /// `SetPatch` for every track whose instrument is a patch the edit changed.
-    fn patch_commands(&self, dirty: &Dirty) -> Vec<Command> {
-        let mut cmds = Vec::new();
-        for track in &self.project.tracks {
-            let InstrumentRef::Synth(id) = track.instrument;
-            if dirty.patches.contains(&id)
-                && let Some(spec) = self.project.patches.iter().find(|p| p.id == id)
-            {
-                cmds.push(Command::SetPatch(Box::new(PatchSwap {
-                    track: track.slot.0,
-                    patch: compile_patch(spec),
-                })));
-            }
-        }
-        cmds
     }
 
     // ---- step grid -------------------------------------------------------

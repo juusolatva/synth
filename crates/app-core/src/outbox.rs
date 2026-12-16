@@ -330,10 +330,27 @@ fn unwrap_front_batch(queue: &mut VecDeque<Command>) {
     }
 }
 
+/// A real engine fed by a [`Recorder`] next to the record (the mirror test).
+#[cfg(test)]
+pub(crate) struct MirrorEngine {
+    pub engine: engine::Engine,
+    pub handle: EngineHandle,
+}
+
+#[cfg(test)]
+impl std::fmt::Debug for MirrorEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MirrorEngine").finish_non_exhaustive()
+    }
+}
+
 /// A sink that records what it is sent, with a settable capacity (tests).
+/// With a mirror, commands also reach a real engine, and its queue limits
+/// what the sink accepts.
 #[cfg(test)]
 #[derive(Debug, Default)]
 pub(crate) struct Recorder {
+    pub mirror: Option<Box<MirrorEngine>>,
     pub sent: Vec<Command>,
     /// Commands accepted before it reports full; `usize::MAX` for no limit.
     pub room: usize,
@@ -350,6 +367,20 @@ impl Recorder {
             room: usize::MAX,
             cap: usize::MAX,
             batches: 0,
+            mirror: None,
+        }
+    }
+
+    /// Unlimited, and feeding a bare 48 kHz engine.
+    pub fn mirrored() -> Self {
+        let config = engine::EngineConfig {
+            sample_rate: 48_000,
+        };
+        let (engine, handle) = engine::Engine::bare(config);
+        Self {
+            mirror: Some(Box::new(MirrorEngine { engine, handle })),
+            cap: engine::COMMAND_QUEUE_CAPACITY,
+            ..Self::unlimited()
         }
     }
 }
@@ -357,7 +388,9 @@ impl Recorder {
 #[cfg(test)]
 impl CommandSink for Recorder {
     fn free_slots(&self) -> usize {
-        self.room
+        self.mirror
+            .as_ref()
+            .map_or(self.room, |m| self.room.min(m.handle.free_slots()))
     }
 
     fn capacity(&self) -> usize {
@@ -368,8 +401,11 @@ impl CommandSink for Recorder {
         if self.room == 0 {
             return Err(cmd);
         }
+        match &mut self.mirror {
+            Some(m) => m.handle.send(cmd)?,
+            None => self.sent.push(cmd),
+        }
         self.room = self.room.saturating_sub(1);
-        self.sent.push(cmd);
         Ok(())
     }
 
@@ -377,9 +413,13 @@ impl CommandSink for Recorder {
         if self.room < cmds.len() {
             return Err(cmds);
         }
-        self.room = self.room.saturating_sub(cmds.len());
+        let n = cmds.len();
+        match &mut self.mirror {
+            Some(m) => m.handle.send_batch(cmds)?,
+            None => self.sent.extend(cmds),
+        }
+        self.room = self.room.saturating_sub(n);
         self.batches += 1;
-        self.sent.extend(cmds);
         Ok(())
     }
 }
@@ -428,6 +468,7 @@ mod tests {
             room,
             cap: 4096,
             batches: 0,
+            mirror: None,
         }
     }
 
@@ -810,6 +851,7 @@ mod tests {
             room: 4,
             cap: 4,
             batches: 0,
+            mirror: None,
         };
         assert_eq!(ob.flush(&mut sink), 4);
         assert_eq!(sink.sent.first(), Some(&Command::BatchBegin));
@@ -822,6 +864,7 @@ mod tests {
             room: 4,
             cap: 4,
             batches: 0,
+            mirror: None,
         };
         assert_eq!(ob.flush(&mut sink), 3);
         assert_eq!(sink.sent, [play(), Command::Panic, play()]);
@@ -836,6 +879,7 @@ mod tests {
             room: 2,
             cap: 2,
             batches: 0,
+            mirror: None,
         };
         assert_eq!(ob.flush(&mut sink), 2);
         sink.room = 2;

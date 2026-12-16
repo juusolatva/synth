@@ -7,8 +7,10 @@ mod editing;
 mod files;
 mod gaps;
 mod mirror;
+mod mixer_actions;
 mod navigation;
 mod overlays;
+mod translate;
 mod transport;
 
 use std::path::PathBuf;
