@@ -8,6 +8,7 @@ mod common;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+use engine::mixer::{StripInit, StripKind, StripRef};
 use engine::rt::AudioScope;
 use engine::synth::compile_patch;
 use engine::{
@@ -15,6 +16,7 @@ use engine::{
     PatchSwap, TransportCmd, offline,
 };
 use project::ids::{ParamId, strip, synth};
+use project::model::PanLaw;
 use project::patch::presets;
 
 thread_local! {
@@ -477,4 +479,216 @@ fn render_project_allocates_only_outside_the_audio_scope() {
         assert!(stats.peak > 0.0);
         assert_eq!(sink.samples.len() as u64, stats.frames * 2);
     }
+}
+
+/// Every strip, insert and master parameter with ordinary and hostile values.
+fn mixer_param_storm(handle: &mut EngineHandle, round: usize) {
+    use project::ids::insert;
+    let values = [0.0, 1.0, -1.0, 1e30, -1e30, f32::NAN, f32::INFINITY, -6.0];
+    let v = |k: usize| values[(round + k) % values.len()];
+    let strip_ids = [
+        strip::FADER_DB,
+        strip::TRIM_DB,
+        strip::PAN,
+        0x10,
+        0x11,
+        0x20,
+        0x21,
+    ];
+    let mut ids = Vec::new();
+    for p in strip_ids {
+        ids.push(ParamId::track_strip(0, p));
+        ids.push(ParamId::track_strip(1, p));
+        ids.push(ParamId::return_strip(0, p));
+    }
+    for p in [0, 1, 5, 9, 13, 14, insert::BYPASS] {
+        ids.push(ParamId::track_insert(0, 0, p));
+        ids.push(ParamId::track_insert(0, 1, p));
+        ids.push(ParamId::return_insert(0, 0, p));
+        ids.push(ParamId::master_insert(0, p));
+    }
+    for p in [
+        strip::FADER_DB,
+        strip::LIMITER_CEILING_DB,
+        strip::LIMITER_RELEASE_MS,
+    ] {
+        ids.push(ParamId::master(p));
+    }
+    for (k, id) in ids.into_iter().enumerate() {
+        handle.send(Command::SetParam { id, value: v(k) }).unwrap();
+    }
+}
+
+fn eq_insert(strip: StripRef, slot: u8) -> Command {
+    let model = project::model::InsertModel::default();
+    Command::InsertEffect(engine::build::insert_swap(44_100, strip, slot, &model))
+}
+
+fn filter_insert(strip: StripRef, slot: u8) -> Command {
+    let model = project::model::InsertModel {
+        kind: project::model::EffectKind::Filter,
+        ..Default::default()
+    };
+    Command::InsertEffect(engine::build::insert_swap(44_100, strip, slot, &model))
+}
+
+fn fresh_strip(kind: StripKind, init: &StripInit) -> Box<engine::mixer::Strip> {
+    engine::mixer::Strip::with_init(kind, 44_100.0, init, dsp::pan::PanLaw::Zero)
+}
+
+fn add_strip(target: StripRef, kind: StripKind) -> Command {
+    let init = StripInit {
+        sends: vec![(0, -6.0, false)],
+        ..StripInit::default()
+    };
+    Command::AddStrip(Box::new(engine::mixer::StripSwap {
+        target,
+        strip: Some(fresh_strip(kind, &init)),
+    }))
+}
+
+fn synth_swap(track: u8) -> Command {
+    let inst = engine::synth::SynthInstrument::new(44_100.0, engine::synth::SynthPatch::default());
+    Command::SetInstrument(Box::new(engine::mixer::InstrumentSwap {
+        track,
+        patch: Some(engine::synth::SynthPatch::default()),
+        instrument: Some(engine::mixer::InstrumentBox(Box::new(inst))),
+    }))
+}
+
+/// One round of structural commands, built outside the audio scope.
+fn structural_round(handle: &mut EngineHandle, i: usize) {
+    use engine::mixer::StripRef::{Master, Return, Track};
+    let flip = i.is_multiple_of(2);
+    let cmds: Vec<Command> = match i % 12 {
+        0 => vec![
+            add_strip(Track(0), StripKind::Track),
+            add_strip(Return(0), StripKind::Return),
+        ],
+        1 => vec![
+            synth_swap(0),
+            synth_swap(1),
+            Command::SetPatch(Box::new(PatchSwap {
+                track: 9,
+                patch: engine::synth::SynthPatch::sine(),
+            })),
+        ],
+        2 => vec![
+            eq_insert(Track(0), 0),
+            filter_insert(Track(0), 1),
+            eq_insert(Return(0), 0),
+            eq_insert(Master, 0),
+        ],
+        3 => (0..9).map(|k| eq_insert(Track(1), k)).collect(), // the ninth is rejected
+        4 => vec![
+            Command::MoveInsert {
+                strip: Track(1),
+                from: 0,
+                to: 7,
+            },
+            Command::MoveInsert {
+                strip: Track(1),
+                from: 9,
+                to: 0,
+            },
+        ],
+        5 => vec![
+            Command::RemoveInsert {
+                strip: Track(1),
+                slot: 2,
+            },
+            Command::RemoveInsert {
+                strip: Track(1),
+                slot: 20,
+            },
+        ],
+        6 => vec![
+            Command::SetSolo {
+                strip: Track(0),
+                on: flip,
+            },
+            Command::SetMute {
+                strip: Track(1),
+                on: flip,
+            },
+            Command::SetSoloSafe {
+                strip: Return(0),
+                on: flip,
+            },
+        ],
+        7 => vec![Command::SetPanLaw(
+            [
+                PanLaw::Zero,
+                PanLaw::Minus3dB,
+                PanLaw::Minus4_5dB,
+                PanLaw::Minus6dB,
+            ][(i / 12) % 4],
+        )],
+        8 => vec![
+            Command::RemoveStrip(Track(1)),
+            Command::RemoveStrip(Master),
+            Command::RemoveStrip(Return(7)),
+        ],
+        9 => vec![
+            add_strip(Track(1), StripKind::Track),
+            synth_swap(1),
+            Command::SetRouting(Box::default()),
+        ],
+        10 => vec![
+            Command::SetPatch(Box::new(PatchSwap {
+                track: 1,
+                patch: engine::synth::SynthPatch::sine(),
+            })),
+            add_strip(Track(64), StripKind::Track),
+            synth_swap(70),
+        ],
+        _ => vec![
+            Command::RemoveStrip(Return(0)),
+            add_strip(Return(0), StripKind::Return),
+        ],
+    };
+    for c in cmds {
+        handle.send(c).unwrap();
+    }
+}
+
+#[test]
+fn strip_commands_never_allocate_or_free() {
+    let (mut engine, mut handle) = Engine::bare(EngineConfig {
+        sample_rate: 44_100,
+    });
+    for c in [
+        add_strip(StripRef::Track(0), StripKind::Track),
+        add_strip(StripRef::Track(1), StripKind::Track),
+        add_strip(StripRef::Return(0), StripKind::Return),
+        synth_swap(0),
+        synth_swap(1),
+    ] {
+        handle.send(c).unwrap();
+    }
+    let mut buf = vec![0.0f32; 2 * 1021];
+    let before = violations();
+    for i in 0..600usize {
+        if i.is_multiple_of(9) {
+            for t in 0..2 {
+                handle
+                    .send(Command::NoteOn {
+                        track: t,
+                        pitch: 50 + 5 * t + (i % 7) as u8,
+                        vel: 100,
+                    })
+                    .unwrap();
+            }
+        }
+        structural_round(&mut handle, i);
+        mixer_param_storm(&mut handle, i);
+        engine.process(&mut buf[..2 * [64, 17, 1021, 333][i % 4]]);
+        handle.collect_garbage();
+    }
+    assert_eq!(
+        violations() - before,
+        0,
+        "a mixer command allocated or freed"
+    );
+    assert_eq!(handle.shared.leaked_garbage(), 0);
 }

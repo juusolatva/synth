@@ -270,7 +270,16 @@ fn same_slot(a: &Command, b: &Command) -> bool {
 /// are addressed by position and strips by slot, so every structural mixer
 /// command belongs here (extend this when new ones are added).
 fn is_structural(cmd: &Command) -> bool {
-    matches!(cmd, Command::SetRouting(_))
+    matches!(
+        cmd,
+        Command::SetRouting(_)
+            | Command::InsertEffect(_)
+            | Command::RemoveInsert { .. }
+            | Command::MoveInsert { .. }
+            | Command::AddStrip(_)
+            | Command::RemoveStrip(_)
+            | Command::SetInstrument(_)
+    )
 }
 
 /// The newest `SetParam` with this id that a new one may replace: scans from
@@ -887,6 +896,45 @@ mod tests {
         let mut sink = Recorder::unlimited();
         ob.flush(&mut sink);
         assert_eq!(sink.sent, [param(1, 1.0), routing(), param(1, 3.0)]);
+    }
+
+    #[test]
+    fn every_structural_mixer_command_is_a_barrier() {
+        use engine::mixer::{InsertSwap, InstrumentSwap, StripRef, StripSwap};
+        let strip = StripRef::Track(0);
+        let barriers = [
+            Command::AddStrip(Box::new(StripSwap {
+                target: strip,
+                strip: None,
+            })),
+            Command::RemoveStrip(strip),
+            Command::InsertEffect(Box::new(InsertSwap {
+                strip,
+                slot: 0,
+                kind: project::model::EffectKind::Eq,
+                bypass: false,
+                params: [0.0; 16],
+                effect: None,
+            })),
+            Command::RemoveInsert { strip, slot: 0 },
+            Command::MoveInsert {
+                strip,
+                from: 0,
+                to: 1,
+            },
+            Command::SetInstrument(Box::new(InstrumentSwap {
+                track: 0,
+                patch: None,
+                instrument: None,
+            })),
+        ];
+        for barrier in barriers {
+            let mut ob = Outbox::new();
+            ob.push(param(1, 1.0));
+            ob.push(barrier);
+            ob.push(param(1, 2.0));
+            assert_eq!(ob.len(), 3, "{:?}", ob.queue[1]);
+        }
     }
 
     #[test]

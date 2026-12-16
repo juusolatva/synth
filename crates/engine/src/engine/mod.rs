@@ -3,15 +3,19 @@ use std::sync::Arc;
 use dsp::denormal::FtzGuard;
 use dsp::{BLOCK, StereoBuf};
 use project::compile::Score;
+use project::ids::MAX_TRACKS;
 use project::timing::{TempoSeg, tick_of};
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::effects::ProcessCtx;
 use crate::garbage::{GARBAGE_QUEUE_CAPACITY, Garbage, GarbageSink};
-use crate::instrument::{Instrument, NoteEvent, TimedEvent};
+use crate::instrument::{NoteEvent, TimedEvent};
 use crate::master::MasterChain;
 use crate::meter::MeterAcc;
+use crate::mixer::{InstrumentBox, Mixer, Strip, StripKind};
 use crate::rt::AudioScope;
 use crate::sequencer::Sequencer;
+use crate::state::MixerState;
 use crate::synth::{SynthInstrument, SynthPatch};
 use crate::{
     COMMAND_QUEUE_CAPACITY, Command, EVENT_QUEUE_CAPACITY, EngineConfig, EngineShared, Event,
@@ -19,6 +23,10 @@ use crate::{
 };
 
 mod apply;
+mod events;
+mod strips;
+
+use events::{ALL, LiveEvent, fill_track_events};
 
 /// Tempo used for seeks while no score is installed.
 const FALLBACK_BPM: f32 = 120.0;
@@ -27,9 +35,18 @@ const FALLBACK_BPM: f32 = 120.0;
 /// plus one track's sequencer events.
 const EVENT_LIST_LEN: usize = MAX_COMMANDS_PER_BLOCK + crate::sequencer::EVENTS_PER_TRACK;
 
-/// The track whose notes and synth parameters reach the one instrument. M8
-/// adds a strip per track; until then commands for other tracks are ignored.
+/// The slot [`Engine::new`] pre-populates with a strip and a synth, and the
+/// track app-core auditions on. Every other slot is empty until a strip and an
+/// instrument are installed with commands.
 pub const INSTRUMENT_TRACK: u8 = 0;
+
+/// An installed instrument and the patch it was last given (for
+/// introspection).
+#[derive(Debug)]
+pub(crate) struct InstrumentSlot {
+    pub(crate) instrument: InstrumentBox,
+    pub(crate) patch: Option<SynthPatch>,
+}
 
 /// The audio-thread half. Moved into the device callback (or the offline
 /// renderer) and never shared.
@@ -38,17 +55,18 @@ pub struct Engine {
     commands: Consumer<Command>,
     garbage: GarbageSink,
     shared: Arc<EngineShared>,
-    instrument: Box<dyn Instrument>,
-    /// This block's events for the instrument: live events first, all at
-    /// frame 0 (PLAN.md 2.2), one per command drained at most, then the
-    /// sequencer events of `INSTRUMENT_TRACK` in frame order.
-    events: Box<[TimedEvent]>,
-    event_count: usize,
+    mixer: Mixer,
+    instruments: Box<[Option<InstrumentSlot>; MAX_TRACKS]>,
+    /// Live events of this block, in arrival order, each for one track or
+    /// `ALL`. They reach an instrument at frame 0, before its sequencer events
+    /// (PLAN.md 2.2).
+    live: Box<[LiveEvent]>,
+    live_count: usize,
+    /// Scratch: one track's events for one block, refilled per track.
+    track_events: Box<[TimedEvent]>,
     event_tx: Producer<Event>,
     sample_rate: u32,
-    /// The installed score and its sequencer. Only the events of slot
-    /// `INSTRUMENT_TRACK` reach the instrument until M8 gives every track a
-    /// strip; the other slots are tracked (active notes) but discarded.
+    /// The installed score and its sequencer.
     score: Option<Arc<Score>>,
     /// 120 bpm at the engine rate, for seeks while there is no score.
     fallback_tempo: [TempoSeg; 1],
@@ -75,8 +93,9 @@ pub struct EngineHandle {
 }
 
 impl Engine {
-    /// Builds an engine with the default synth patch, and its handle.
-    /// Allocates; call off the audio thread.
+    /// Builds an engine with one default track strip and a synth with the
+    /// default patch in slot `INSTRUMENT_TRACK`, and its handle. Allocates;
+    /// call off the audio thread. See [`Engine::bare`] for an empty mixer.
     #[must_use]
     pub fn new(config: EngineConfig) -> (Self, EngineHandle) {
         Self::with_patch(config, SynthPatch::default())
@@ -86,6 +105,25 @@ impl Engine {
     /// live with [`Command::SetPatch`].
     #[must_use]
     pub fn with_patch(config: EngineConfig, patch: SynthPatch) -> (Self, EngineHandle) {
+        let (mut engine, handle) = Self::bare(config);
+        let sr = config.sample_rate as f32;
+        let slot = usize::from(INSTRUMENT_TRACK);
+        let strip = Strip::new(StripKind::Track, sr);
+        let installed = engine
+            .mixer
+            .install(crate::mixer::StripRef::Track(INSTRUMENT_TRACK), strip);
+        debug_assert!(matches!(installed, Ok(None)));
+        engine.instruments[slot] = Some(InstrumentSlot {
+            instrument: InstrumentBox(Box::new(SynthInstrument::new(sr, patch))),
+            patch: Some(patch),
+        });
+        (engine, handle)
+    }
+
+    /// An engine with no strips and no instruments (pan law `Zero`, the
+    /// default routing table): everything arrives through commands. Allocates.
+    #[must_use]
+    pub fn bare(config: EngineConfig) -> (Self, EngineHandle) {
         let sr = config.sample_rate as f32;
         let (tx, rx) = RingBuffer::new(COMMAND_QUEUE_CAPACITY);
         let (garbage_tx, garbage_rx) = RingBuffer::new(GARBAGE_QUEUE_CAPACITY);
@@ -95,8 +133,11 @@ impl Engine {
             commands: rx,
             garbage: GarbageSink::new(garbage_tx),
             shared: Arc::clone(&shared),
-            instrument: Box::new(SynthInstrument::new(sr, patch)),
-            events: vec![
+            mixer: Mixer::new(sr),
+            instruments: Box::new(std::array::from_fn(|_| None)),
+            live: vec![LiveEvent::EMPTY; MAX_COMMANDS_PER_BLOCK].into_boxed_slice(),
+            live_count: 0,
+            track_events: vec![
                 TimedEvent {
                     frame: 0,
                     event: NoteEvent::AllOff,
@@ -104,7 +145,6 @@ impl Engine {
                 EVENT_LIST_LEN
             ]
             .into_boxed_slice(),
-            event_count: 0,
             event_tx,
             sample_rate: config.sample_rate,
             score: None,
@@ -163,6 +203,7 @@ impl Engine {
             }
         }
         self.shared.meters.master().publish(&mut self.master_meter);
+        self.mixer.publish_meters(&self.shared.meters);
         self.shared.add_frames(total as u64);
     }
 
@@ -179,20 +220,70 @@ impl Engine {
                 || !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")),
             "render_block must run inside the FtzGuard entered by process()"
         );
-        self.event_count = 0;
+        self.live_count = 0;
         self.garbage.retry_pending();
         self.drain_commands();
         if self.playing {
             self.advance_sequencer();
         }
         self.publish_transport();
-        self.block.clear();
-        self.instrument
-            .render(&self.events[..self.event_count], &mut self.block);
+        self.render_mixer();
+    }
+
+    /// Instruments, strips, returns, master inserts and the master chain.
+    fn render_mixer(&mut self) {
+        let ctx = ProcessCtx {
+            sidechain: None,
+            bpm: self.current_bpm(),
+            playing: self.playing,
+        };
+        self.mixer.begin_block();
+        let mut bad = 0;
+        for slot in 0..MAX_TRACKS {
+            bad += self.render_track(slot, &ctx);
+        }
+        bad += self.mixer.finish_block(&ctx, &mut self.block);
         let stats = self.master.process(&mut self.block);
-        self.shared.add_non_finite(stats.non_finite);
+        self.shared.add_non_finite(stats.non_finite + bad);
         self.shared.add_limiter_overshoots(stats.limiter_overshoots);
         self.master_meter.add_master(&stats);
+    }
+
+    /// Renders the instrument of track `slot` into its strip and runs the
+    /// strip. A slot without a strip is skipped, instrument included (it has
+    /// no output path). Returns the non-finite samples replaced.
+    fn render_track(&mut self, slot: usize, ctx: &ProcessCtx) -> u32 {
+        let Some(input) = self.mixer.track_input(slot) else {
+            return 0;
+        };
+        input.clear();
+        if let Some(inst) = self.instruments[slot].as_mut() {
+            let from_score = if self.playing {
+                self.sequencer.events(slot)
+            } else {
+                &[]
+            };
+            let n = fill_track_events(
+                &self.live[..self.live_count],
+                from_score,
+                slot as u8,
+                &mut self.track_events,
+            );
+            inst.instrument.0.render(&self.track_events[..n], input);
+        }
+        self.mixer.process_track(slot, ctx)
+    }
+
+    /// Tempo at the playhead, for tempo-synced effects.
+    fn current_bpm(&self) -> f32 {
+        let pos = self.sequencer.position();
+        let tempo = self.tempo();
+        tempo
+            .iter()
+            .rev()
+            .find(|seg| seg.start_frame <= pos)
+            .or_else(|| tempo.first())
+            .map_or(FALLBACK_BPM, |seg| seg.bpm)
     }
 
     /// Applies queued commands: at most `MAX_COMMANDS_PER_BLOCK`, except that
@@ -223,14 +314,23 @@ impl Engine {
     }
 
     /// Live events go to frame 0 of this block, in arrival order, so a
-    /// parameter change and the notes around it keep their order.
-    fn push_event(&mut self, event: NoteEvent) {
-        if self.event_count >= MAX_COMMANDS_PER_BLOCK {
-            return;
+    /// parameter change and the notes around it keep their order. `track` is
+    /// a slot or `ALL`.
+    fn push_event(&mut self, track: u8, event: NoteEvent) {
+        if let Some(slot) = self.live.get_mut(self.live_count) {
+            *slot = LiveEvent::new(track, event);
+            self.live_count += 1;
         }
-        if let Some(slot) = self.events.get_mut(self.event_count) {
-            *slot = TimedEvent { frame: 0, event };
-            self.event_count += 1;
+    }
+
+    /// A live event for one track, only if it has an instrument.
+    fn push_track_event(&mut self, track: u8, event: NoteEvent) {
+        let has_instrument = self
+            .instruments
+            .get(usize::from(track))
+            .is_some_and(Option::is_some);
+        if has_instrument {
+            self.push_event(track, event);
         }
     }
 
@@ -247,8 +347,8 @@ impl Engine {
         }
     }
 
-    /// Advances the sequencer by one block and appends slot 0's events after
-    /// the live ones.
+    /// Advances the sequencer by one block. Each track's events are fetched
+    /// when that track renders.
     fn advance_sequencer(&mut self) {
         let wraps = match &self.score {
             Some(score) => self.sequencer.advance(score, BLOCK),
@@ -262,11 +362,6 @@ impl Engine {
         }
         self.shared
             .add_dropped_notes(self.sequencer.take_dropped_notes());
-        let room = self.events.len() - self.event_count;
-        let from_score = self.sequencer.events(usize::from(INSTRUMENT_TRACK));
-        let n = from_score.len().min(room);
-        self.events[self.event_count..self.event_count + n].copy_from_slice(&from_score[..n]);
-        self.event_count += n;
     }
 
     fn publish_transport(&self) {
@@ -282,13 +377,28 @@ impl Engine {
         }
     }
 
-    /// Stops advancing: releases the instrument (at frame 0, in order with
-    /// the live events) and forgets the active notes.
+    /// Stops advancing: releases every instrument (at frame 0, in order with
+    /// the live events) and forgets the active notes of every track.
     fn halt(&mut self) {
         self.playing = false;
-        self.push_event(NoteEvent::AllOff);
+        self.push_event(ALL, NoteEvent::AllOff);
         self.sequencer.release_all();
         self.emit(Event::TransportStopped);
+    }
+}
+
+impl Engine {
+    /// The mixer as last commanded (targets, not smoothed values). Not real
+    /// time safe: for tests and diagnostics.
+    #[must_use]
+    pub fn mixer_state(&self) -> MixerState {
+        MixerState::of(&self.mixer, &self.instruments, &self.master)
+    }
+
+    /// The installed score. Not real time safe: for tests and diagnostics.
+    #[must_use]
+    pub fn score(&self) -> Option<&Arc<Score>> {
+        self.score.as_ref()
     }
 }
 

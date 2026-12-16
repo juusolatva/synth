@@ -88,17 +88,14 @@ impl MasterChain {
     }
 
     /// The fader target as last set (after the clamp).
-    #[allow(dead_code)] // read by `Engine::mixer_state` (stage 3b)
     pub(crate) fn fader_db(&self) -> f32 {
         self.fader_db
     }
 
-    #[allow(dead_code)] // read by `Engine::mixer_state` (stage 3b)
     pub(crate) fn ceiling_db(&self) -> f32 {
         self.ceiling_db
     }
 
-    #[allow(dead_code)] // read by `Engine::mixer_state` (stage 3b)
     pub(crate) fn release_ms(&self) -> f32 {
         self.release_ms
     }

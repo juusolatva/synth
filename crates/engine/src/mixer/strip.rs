@@ -1,0 +1,531 @@
+//! One channel strip: input buffer, trim, inserts, fader, mute and pan, sends
+//! (PLAN.md 5.1, 5.2). Strips are built on the UI thread; the audio thread only
+//! moves, steps and retires them.
+
+use dsp::pan::{PanLaw, pan_gains};
+use dsp::ramp::{BlockRamp, BlockSpan, LinearRamp};
+use dsp::{BLOCK, StereoBuf};
+use project::ids::{MAX_INSERTS, MAX_RETURNS, strip};
+use project::model::EffectKind;
+
+use super::level::{clamp_level_db, clamp_pan, clamp_trim_db, fader_gain, send_gain, trim_gain};
+use super::swap::EffectBox;
+use crate::effects::{MAX_EFFECT_PARAMS, ProcessCtx, param_descs};
+use crate::meter::MeterAcc;
+
+/// Smoothing time of trim, fader, pan and send levels.
+const GAIN_SMOOTH_S: f32 = 0.010;
+/// Length of the mute fade.
+const MUTE_RAMP_S: f32 = 0.005;
+/// Length of the bypass crossfade.
+const BYPASS_RAMP_S: f32 = 0.005;
+
+/// The send buses a track strip adds into.
+pub(crate) type ReturnBank = [Option<Box<Strip>>; MAX_RETURNS];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StripKind {
+    Track,
+    Return,
+    Master,
+}
+
+/// The initial state of a strip built on the UI thread.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StripInit {
+    pub trim_db: f32,
+    pub fader_db: f32,
+    pub pan: f32,
+    pub mute: bool,
+    pub solo: bool,
+    pub solo_safe: bool,
+    /// `(return slot, level_db, pre_fader)`.
+    pub sends: Vec<(u8, f32, bool)>,
+}
+
+#[derive(Debug)]
+pub(crate) struct SendState {
+    pub(crate) level_db: f32,
+    level: BlockRamp,
+    pub(crate) pre_fader: bool,
+    span: BlockSpan,
+}
+
+impl SendState {
+    fn new(sample_rate: f32) -> Self {
+        Self {
+            level_db: dsp::db::SILENCE_DB,
+            level: BlockRamp::new(0.0, GAIN_SMOOTH_S, block_rate(sample_rate)),
+            pre_fader: false,
+            span: BlockSpan::default(),
+        }
+    }
+
+    fn set_level_db(&mut self, db: f32) {
+        self.level_db = clamp_level_db(db);
+        self.level.set_target(send_gain(self.level_db));
+    }
+
+    fn snap_level_db(&mut self, db: f32) {
+        self.set_level_db(db);
+        self.level.snap(send_gain(self.level_db));
+    }
+
+    fn is_silent(&self) -> bool {
+        self.span.start == 0.0 && self.span.end == 0.0
+    }
+}
+
+/// An insert effect in a strip, with its bypass crossfade.
+#[derive(Debug)]
+pub struct InsertSlot {
+    pub(crate) kind: EffectKind,
+    effect: EffectBox,
+    pub(crate) bypass: bool,
+    /// 1 = effect active, 0 = bypassed.
+    wet: LinearRamp,
+    ramps_with_latency: bool,
+    was_bypassed: bool,
+    pub(crate) params: [f32; MAX_EFFECT_PARAMS],
+}
+
+impl InsertSlot {
+    /// Wraps a prepared effect that was configured with `params`.
+    #[must_use]
+    pub fn new(
+        effect: EffectBox,
+        kind: EffectKind,
+        bypass: bool,
+        params: [f32; MAX_EFFECT_PARAMS],
+        sample_rate: f32,
+    ) -> Self {
+        let wet = if bypass { 0.0 } else { 1.0 };
+        Self {
+            kind,
+            ramps_with_latency: effect.0.latency() > 0,
+            effect,
+            bypass,
+            wet: LinearRamp::new(wet, BYPASS_RAMP_S, sample_rate),
+            was_bypassed: bypass,
+            params,
+        }
+    }
+
+    /// Hands the effect over for retirement.
+    pub(crate) fn into_effect(self) -> EffectBox {
+        self.effect
+    }
+
+    pub(crate) fn set_bypass(&mut self, bypass: bool) {
+        self.bypass = bypass;
+        self.wet.set_target(if bypass { 0.0 } else { 1.0 });
+    }
+
+    /// Stores and applies parameter `id` (clamped to its description). Unknown
+    /// ids are ignored. `value` is not NaN.
+    pub(crate) fn set_param(&mut self, id: u16, value: f32) {
+        let Some(desc) = param_descs(self.kind).get(usize::from(id)) else {
+            return;
+        };
+        let Some(stored) = self.params.get_mut(usize::from(id)) else {
+            return;
+        };
+        let v = desc.clamp(value);
+        *stored = v;
+        self.effect.0.set_param(id, v);
+    }
+
+    fn is_parked(&self) -> bool {
+        self.wet.is_settled() && self.wet.value() == 0.0
+    }
+
+    /// Resets the effect once when it first becomes fully bypassed, so
+    /// un-bypassing starts from clean state.
+    fn park(&mut self) {
+        if !self.was_bypassed {
+            self.effect.0.reset();
+            self.was_bypassed = true;
+        }
+    }
+
+    /// Processes `buf` in place. Returns how many non-finite samples the
+    /// effect produced (it is reset and the block silenced then).
+    fn process(&mut self, buf: &mut StereoBuf, ctx: &ProcessCtx, dry: &mut StereoBuf) -> u32 {
+        if self.ramps_with_latency {
+            self.wet.snap(self.wet.target());
+        }
+        if self.is_parked() {
+            self.park();
+            return 0;
+        }
+        self.was_bypassed = false;
+        let settled = self.wet.is_settled();
+        if !settled {
+            *dry = *buf;
+        }
+        self.effect.0.process(buf, ctx, BLOCK);
+        let bad = self.guard(buf);
+        if !settled {
+            self.crossfade(buf, dry);
+        }
+        bad
+    }
+
+    fn guard(&mut self, buf: &mut StereoBuf) -> u32 {
+        let bad = count_non_finite(buf);
+        if bad > 0 {
+            self.effect.0.reset();
+            buf.clear();
+        }
+        bad
+    }
+
+    /// `out = dry * (1 - m) + wet * m` with `m` ramping per sample.
+    fn crossfade(&mut self, buf: &mut StereoBuf, dry: &StereoBuf) {
+        for i in 0..BLOCK {
+            let m = self.wet.next_value();
+            buf.l[i] = dry.l[i] * (1.0 - m) + buf.l[i] * m;
+            buf.r[i] = dry.r[i] * (1.0 - m) + buf.r[i] * m;
+        }
+        if self.is_parked() {
+            self.park();
+        }
+    }
+}
+
+fn count_non_finite(buf: &StereoBuf) -> u32 {
+    buf.l
+        .iter()
+        .chain(&buf.r)
+        .map(|x| u32::from(!x.is_finite()))
+        .sum()
+}
+
+/// Non-finite samples become 0 and the rest is bounded to +-1e4. Returns how
+/// many samples were not finite.
+pub(crate) fn sanitize(buf: &mut StereoBuf) -> u32 {
+    let mut bad = 0;
+    for x in buf.l.iter_mut().chain(buf.r.iter_mut()) {
+        if x.is_finite() {
+            *x = x.clamp(-SANITIZE_BOUND, SANITIZE_BOUND);
+        } else {
+            *x = 0.0;
+            bad += 1;
+        }
+    }
+    bad
+}
+
+const SANITIZE_BOUND: f32 = 1.0e4;
+
+fn block_rate(sample_rate: f32) -> f32 {
+    sample_rate / BLOCK as f32
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct Spans {
+    trim: BlockSpan,
+    fader: BlockSpan,
+    pan_l: BlockSpan,
+    pan_r: BlockSpan,
+}
+
+/// A channel strip. The master strip holds only inserts; its fader and limiter
+/// live in the master chain.
+#[derive(Debug)]
+pub struct Strip {
+    kind: StripKind,
+    /// The instrument renders here (tracks); buses sum here (returns, master).
+    pub(crate) input: StereoBuf,
+    /// Compact: `0..insert_count` are `Some`.
+    inserts: [Option<InsertSlot>; MAX_INSERTS],
+    insert_count: u8,
+    pub(crate) trim_db: f32,
+    pub(crate) fader_db: f32,
+    pub(crate) pan: f32,
+    trim: BlockRamp,
+    fader: BlockRamp,
+    pan_l: BlockRamp,
+    pan_r: BlockRamp,
+    spans: Spans,
+    pub(crate) mute: bool,
+    pub(crate) solo: bool,
+    pub(crate) solo_safe: bool,
+    mute_gain: LinearRamp,
+    pub(crate) sends: [SendState; MAX_RETURNS],
+    pub(crate) meter: MeterAcc,
+}
+
+impl Strip {
+    /// A neutral, settled strip. Allocates: UI thread only.
+    #[must_use]
+    pub fn new(kind: StripKind, sample_rate: f32) -> Box<Strip> {
+        Self::with_init(kind, sample_rate, &StripInit::default(), PanLaw::Zero)
+    }
+
+    /// A settled strip in the state `init` describes. Allocates.
+    #[must_use]
+    pub fn with_init(
+        kind: StripKind,
+        sample_rate: f32,
+        init: &StripInit,
+        law: PanLaw,
+    ) -> Box<Strip> {
+        let br = block_rate(sample_rate);
+        let ramp = |v: f32| BlockRamp::new(v, GAIN_SMOOTH_S, br);
+        let (gl, gr) = pan_gains(law, init.pan);
+        let mut s = Box::new(Strip {
+            kind,
+            input: StereoBuf::SILENT,
+            inserts: std::array::from_fn(|_| None),
+            insert_count: 0,
+            trim_db: clamp_trim_db(init.trim_db),
+            fader_db: clamp_level_db(init.fader_db),
+            pan: clamp_pan(init.pan),
+            trim: ramp(trim_gain(init.trim_db)),
+            fader: ramp(fader_gain(init.fader_db)),
+            pan_l: ramp(gl),
+            pan_r: ramp(gr),
+            spans: Spans::default(),
+            mute: init.mute,
+            solo: init.solo,
+            solo_safe: init.solo_safe,
+            mute_gain: LinearRamp::new(if init.mute { 0.0 } else { 1.0 }, MUTE_RAMP_S, sample_rate),
+            sends: std::array::from_fn(|_| SendState::new(sample_rate)),
+            meter: MeterAcc::default(),
+        });
+        for &(slot, level_db, pre) in &init.sends {
+            if let Some(send) = s.sends.get_mut(usize::from(slot)) {
+                send.snap_level_db(level_db);
+                send.pre_fader = pre;
+            }
+        }
+        s
+    }
+
+    #[must_use]
+    pub fn kind(&self) -> StripKind {
+        self.kind
+    }
+
+    /// Appends an insert (builder helper, UI thread). False when full.
+    pub fn push_insert(&mut self, slot: InsertSlot) -> bool {
+        self.add_insert(usize::from(self.insert_count), slot)
+            .is_ok()
+    }
+
+    pub(crate) fn insert_count(&self) -> usize {
+        usize::from(self.insert_count)
+    }
+
+    pub(crate) fn inserts(&self) -> impl Iterator<Item = &InsertSlot> {
+        self.inserts[..self.insert_count()].iter().flatten()
+    }
+
+    /// Puts `slot` at position `at` (clamped to the count); later inserts
+    /// shift up. Hands the slot back when the strip is full.
+    pub(crate) fn add_insert(&mut self, at: usize, slot: InsertSlot) -> Result<(), InsertSlot> {
+        let n = self.insert_count();
+        if n >= MAX_INSERTS {
+            return Err(slot);
+        }
+        let at = at.min(n);
+        self.inserts[n] = Some(slot);
+        self.inserts[at..=n].rotate_right(1);
+        self.insert_count += 1;
+        Ok(())
+    }
+
+    /// Removes the insert at `at`; later inserts shift down.
+    pub(crate) fn remove_insert(&mut self, at: usize) -> Option<InsertSlot> {
+        let n = self.insert_count();
+        if at >= n {
+            return None;
+        }
+        self.inserts[at..n].rotate_left(1);
+        self.insert_count -= 1;
+        self.inserts[n - 1].take()
+    }
+
+    /// Moves the insert at `from` to position `to`. False when out of range.
+    pub(crate) fn move_insert(&mut self, from: usize, to: usize) -> bool {
+        let n = self.insert_count();
+        if from >= n || to >= n {
+            return false;
+        }
+        if from < to {
+            self.inserts[from..=to].rotate_left(1);
+        } else {
+            self.inserts[to..=from].rotate_right(1);
+        }
+        true
+    }
+
+    pub(crate) fn insert_mut(&mut self, at: usize) -> Option<&mut InsertSlot> {
+        if at >= self.insert_count() {
+            return None;
+        }
+        self.inserts[at].as_mut()
+    }
+
+    /// Sets a strip parameter (`strip::*`). Trim, pan and sends are not
+    /// available on the master strip. `value` is not NaN.
+    pub(crate) fn set_param(&mut self, param: u16, value: f32) {
+        if self.kind == StripKind::Master {
+            return;
+        }
+        match param {
+            strip::FADER_DB => {
+                self.fader_db = clamp_level_db(value);
+                self.fader.set_target(fader_gain(self.fader_db));
+            }
+            strip::TRIM_DB => {
+                self.trim_db = clamp_trim_db(value);
+                self.trim.set_target(trim_gain(self.trim_db));
+            }
+            strip::PAN => self.pan = clamp_pan(value),
+            p => self.set_send_param(p, value),
+        }
+    }
+
+    fn set_send_param(&mut self, param: u16, value: f32) {
+        if self.kind != StripKind::Track {
+            return;
+        }
+        let send = |base: u16| {
+            param
+                .checked_sub(base)
+                .filter(|&r| usize::from(r) < MAX_RETURNS)
+        };
+        if let Some(r) = send(strip::SEND_LEVEL_DB_BASE) {
+            self.sends[usize::from(r)].set_level_db(value);
+        } else if let Some(r) = send(strip::SEND_PRE_BASE) {
+            self.sends[usize::from(r)].pre_fader = value != 0.0;
+        }
+    }
+
+    /// Starts a block: mute target, pan targets for `law`, and this block's
+    /// spans of every ramp.
+    pub(crate) fn begin_block(&mut self, law: PanLaw, audible: bool) {
+        self.mute_gain.set_target(if audible { 1.0 } else { 0.0 });
+        let (gl, gr) = pan_gains(law, self.pan);
+        self.pan_l.set_target(gl);
+        self.pan_r.set_target(gr);
+        self.spans = Spans {
+            trim: self.trim.next_block(),
+            fader: self.fader.next_block(),
+            pan_l: self.pan_l.next_block(),
+            pan_r: self.pan_r.next_block(),
+        };
+        for s in &mut self.sends {
+            s.span = s.level.next_block();
+        }
+    }
+
+    /// Puts the pan ramps straight onto `law` (a strip that was built without
+    /// knowing the engine's law).
+    pub(crate) fn snap_pan(&mut self, law: PanLaw) {
+        let (gl, gr) = pan_gains(law, self.pan);
+        self.pan_l.snap(gl);
+        self.pan_r.snap(gr);
+    }
+
+    pub(crate) fn set_mute(&mut self, on: bool) {
+        self.mute = on;
+    }
+
+    pub(crate) fn set_solo(&mut self, on: bool) {
+        self.solo = on;
+    }
+
+    pub(crate) fn set_solo_safe(&mut self, on: bool) {
+        self.solo_safe = on;
+    }
+
+    /// Runs the whole chain on `input`: guard, trim, inserts, pre-fader sends,
+    /// fader, mute and pan, post-fader sends, meter. Returns the count of
+    /// non-finite samples the guards replaced.
+    pub(crate) fn process(
+        &mut self,
+        ctx: &ProcessCtx,
+        dry: &mut StereoBuf,
+        mut returns: Option<&mut ReturnBank>,
+    ) -> u32 {
+        let mute = self.mute_gains();
+        let mut bad = sanitize(&mut self.input);
+        scale(&mut self.input, self.spans.trim, self.spans.trim);
+        bad += self.run_inserts(ctx, dry);
+        if let Some(r) = returns.as_deref_mut() {
+            self.add_sends(r, true, Some(&mute));
+        }
+        scale(&mut self.input, self.spans.fader, self.spans.fader);
+        self.apply_mute_and_pan(&mute);
+        if let Some(r) = returns {
+            self.add_sends(r, false, None);
+        }
+        self.meter.add_block(&self.input.l, &self.input.r);
+        bad
+    }
+
+    /// Runs the inserts in order on `input` (also the master strip's job).
+    pub(crate) fn run_inserts(&mut self, ctx: &ProcessCtx, dry: &mut StereoBuf) -> u32 {
+        let mut bad = 0;
+        for slot in self.inserts[..usize::from(self.insert_count)]
+            .iter_mut()
+            .flatten()
+        {
+            bad += slot.process(&mut self.input, ctx, dry);
+            if let Some(gr) = slot.effect.0.meter() {
+                self.meter.note_gr_db(gr);
+            }
+        }
+        bad
+    }
+
+    fn mute_gains(&mut self) -> [f32; BLOCK] {
+        std::array::from_fn(|_| self.mute_gain.next_value())
+    }
+
+    fn apply_mute_and_pan(&mut self, mute: &[f32; BLOCK]) {
+        for (i, &m) in mute.iter().enumerate() {
+            self.input.l[i] *= m * self.spans.pan_l.at(i);
+            self.input.r[i] *= m * self.spans.pan_r.at(i);
+        }
+    }
+
+    /// Adds the sends of one position (pre or post fader) into the returns.
+    fn add_sends(&self, returns: &mut ReturnBank, pre: bool, mute: Option<&[f32; BLOCK]>) {
+        for (send, ret) in self.sends.iter().zip(returns.iter_mut()) {
+            if send.pre_fader != pre || send.is_silent() {
+                continue;
+            }
+            if let Some(ret) = ret.as_deref_mut() {
+                add_scaled(&mut ret.input, &self.input, send.span, mute);
+            }
+        }
+    }
+
+    /// Adds this strip's `input` into `dst` (the master bus).
+    pub(crate) fn add_into(&self, dst: &mut StereoBuf) {
+        for i in 0..BLOCK {
+            dst.l[i] += self.input.l[i];
+            dst.r[i] += self.input.r[i];
+        }
+    }
+}
+
+/// Multiplies each channel by its span.
+fn scale(buf: &mut StereoBuf, left: BlockSpan, right: BlockSpan) {
+    for i in 0..BLOCK {
+        buf.l[i] *= left.at(i);
+        buf.r[i] *= right.at(i);
+    }
+}
+
+fn add_scaled(dst: &mut StereoBuf, src: &StereoBuf, span: BlockSpan, mute: Option<&[f32; BLOCK]>) {
+    for i in 0..BLOCK {
+        let g = span.at(i) * mute.map_or(1.0, |m| m[i]);
+        dst.l[i] += src.l[i] * g;
+        dst.r[i] += src.r[i] * g;
+    }
+}

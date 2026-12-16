@@ -150,3 +150,66 @@ fn master_clips_and_reduction_publish_with_the_peak() {
     assert!(r.rms_l > 0.1 && r.rms_l <= r.peak_l, "{r:?}");
     assert_eq!(r.peak_l, r.peak_r, "a centred voice");
 }
+
+#[test]
+fn track_and_return_meters_publish_once_per_callback() {
+    use common::rig::{bare, dc_cmd, neutral, send_batch, strip_cmd};
+    use engine::mixer::{StripInit, StripRef};
+
+    let (mut e, mut h) = bare();
+    let track = StripInit {
+        fader_db: -6.0206,
+        sends: vec![(0, 0.0, false)],
+        ..neutral()
+    };
+    send_batch(
+        &mut h,
+        vec![
+            strip_cmd(StripRef::Return(0), &neutral()),
+            strip_cmd(StripRef::Track(0), &track),
+            dc_cmd(0, 0.2),
+        ],
+    );
+    run(&mut e, 4096);
+    let read = |h: &EngineHandle| {
+        (
+            h.shared.meters.track(0).take(),
+            h.shared.meters.return_(0).take(),
+        )
+    };
+    let (t, r) = read(&h);
+    for m in [t, r] {
+        assert!(
+            (m.peak_l - 0.1).abs() < 1e-4 && (m.rms_l - 0.1).abs() < 1e-4,
+            "{m:?}"
+        );
+    }
+    let (t, r) = read(&h);
+    assert_eq!((t.peak_l, r.peak_l), (0.0, 0.0), "peaks are swapped out");
+    assert!((t.rms_l - 0.1).abs() < 1e-4, "rms is the latest value");
+    run(&mut e, 1); // renders one block (a new one starts here)
+    read(&h);
+    run(&mut e, 1); // served from the carry: renders nothing, touches nothing
+    let (t, _) = read(&h);
+    assert!((t.rms_l - 0.1).abs() < 1e-4 && t.peak_l == 0.0, "{t:?}");
+}
+
+#[test]
+fn a_strip_over_full_scale_counts_clips() {
+    use common::rig::{bare, dc_cmd, neutral, send_batch, strip_cmd};
+    use engine::mixer::StripRef;
+
+    let (mut e, mut h) = bare();
+    send_batch(
+        &mut h,
+        vec![strip_cmd(StripRef::Track(0), &neutral()), dc_cmd(0, 1.5)],
+    );
+    run(&mut e, 64);
+    let m = h.shared.meters.track(0).take();
+    assert_eq!(
+        m.clip_count,
+        2 * 64,
+        "every sample of both channels is over 1.0"
+    );
+    assert!(m.peak_l >= 1.5 && m.rms_l.is_finite());
+}

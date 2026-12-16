@@ -4,14 +4,16 @@
 use std::sync::Arc;
 
 use project::compile::Score;
-use project::ids::{NO_INSERT, ParamId, ParamKind, strip};
+use project::ids::{MAX_TRACKS, NO_INSERT, ParamId, ParamKind, strip};
 use project::routing::RoutingTable;
 use project::timing::frame_of;
 use project::validate::MAX_TICK;
 
-use super::{Engine, INSTRUMENT_TRACK};
+use super::Engine;
+use super::events::ALL;
 use crate::garbage::{Garbage, Retire};
 use crate::instrument::NoteEvent;
+use crate::mixer::StripRef;
 use crate::{Command, Event, TransportCmd};
 
 impl Engine {
@@ -44,7 +46,7 @@ impl Engine {
                 let frame = frame_of(tick, self.tempo());
                 self.play_start = frame;
                 if self.playing {
-                    self.push_event(NoteEvent::AllOff);
+                    self.push_event(ALL, NoteEvent::AllOff);
                 }
                 self.set_position(frame);
             }
@@ -76,48 +78,60 @@ impl Engine {
 
     pub(super) fn apply(&mut self, cmd: Command) {
         match cmd {
-            Command::NoteOn { track, pitch, vel } if track == INSTRUMENT_TRACK => {
-                self.push_event(NoteEvent::On { pitch, vel });
+            Command::NoteOn { track, pitch, vel } => {
+                self.push_track_event(track, NoteEvent::On { pitch, vel });
             }
-            Command::NoteOff { track, pitch } if track == INSTRUMENT_TRACK => {
-                self.push_event(NoteEvent::Off { pitch });
+            Command::NoteOff { track, pitch } => {
+                self.push_track_event(track, NoteEvent::Off { pitch });
             }
-            Command::NoteOn { .. } | Command::NoteOff { .. } => {}
-            Command::SetPatch(swap) => {
-                if swap.track == INSTRUMENT_TRACK {
-                    // Events queued before the swap apply first, in order, so
-                    // "note-on, patch, note-on" behaves as sent.
-                    for e in &self.events[..self.event_count] {
-                        self.instrument.handle(e.event);
-                    }
-                    self.event_count = 0;
-                    self.instrument.set_patch(&swap.patch);
-                }
-                self.garbage
-                    .retire(Garbage::Patch(Retire::new(swap)), &self.shared);
-            }
-            Command::Panic => self.push_event(NoteEvent::AllOff),
+            Command::Panic => self.push_event(ALL, NoteEvent::AllOff),
+            Command::SetPatch(swap) => self.set_patch(swap),
             Command::SetScore(score) => self.set_score(score),
             Command::Transport(cmd) => self.transport(cmd),
             // Handled by `drain_commands`.
             Command::BatchBegin | Command::BatchEnd => {}
             Command::SetParam { id, value } => self.set_param(id, value),
             Command::SetRouting(table) => self.set_routing(table),
+            cmd => self.apply_mixer(cmd),
         }
     }
 
-    /// Synth knobs travel in the event list; master params go to the master
-    /// chain. Everything else is ignored. NaN is dropped here, once, before
-    /// any handler sees it (PLAN.md 5.3); infinities clamp in the setters.
+    /// The strip, insert, instrument, solo and mute commands.
+    fn apply_mixer(&mut self, cmd: Command) {
+        match cmd {
+            Command::SetInstrument(swap) => self.set_instrument(swap),
+            Command::AddStrip(swap) => self.add_strip(swap),
+            Command::RemoveStrip(target) => self.remove_strip(target),
+            Command::InsertEffect(swap) => self.insert_effect(swap),
+            Command::RemoveInsert { strip, slot } => self.remove_insert(strip, slot),
+            Command::MoveInsert { strip, from, to } => self.move_insert(strip, from, to),
+            Command::SetSolo { strip, on } => self.set_solo(strip, on),
+            Command::SetMute { strip, on } => self.set_mute(strip, on),
+            Command::SetSoloSafe { strip, on } => self.set_solo_safe(strip, on),
+            Command::SetPanLaw(law) => self.mixer.set_pan_law(law),
+            _ => {}
+        }
+    }
+
+    /// Strip, insert, synth and master knobs. NaN is dropped here, once,
+    /// before any handler sees it (PLAN.md 5.3); infinities clamp in the
+    /// setters. Unknown kinds and missing targets are ignored.
     fn set_param(&mut self, id: ParamId, value: f32) {
         if value.is_nan() {
             return;
         }
         match id.kind() {
-            Some(ParamKind::Synth) if id.slot() == INSTRUMENT_TRACK => {
-                self.push_event(NoteEvent::Param { id, value });
+            Some(ParamKind::Synth) if usize::from(id.slot()) < MAX_TRACKS => {
+                self.push_track_event(id.slot(), NoteEvent::Param { id, value });
+            }
+            Some(ParamKind::TrackStrip) => {
+                self.set_strip_param(StripRef::Track(id.slot()), id, value);
+            }
+            Some(ParamKind::ReturnStrip) => {
+                self.set_strip_param(StripRef::Return(id.slot()), id, value);
             }
             Some(ParamKind::Master) if id.insert() == NO_INSERT => self.set_master_param(id, value),
+            Some(ParamKind::Master) => self.set_strip_param(StripRef::Master, id, value),
             _ => {}
         }
     }
@@ -131,9 +145,10 @@ impl Engine {
         }
     }
 
-    /// There is no mixer to route yet (stage 3b), so the table is only retired.
+    /// Installs the table and retires the old one.
     fn set_routing(&mut self, table: Box<RoutingTable>) {
+        let old = self.mixer.replace_routing(table);
         self.garbage
-            .retire(Garbage::Routing(Retire::new(table)), &self.shared);
+            .retire(Garbage::Routing(Retire::new(old)), &self.shared);
     }
 }

@@ -57,7 +57,6 @@ pub(crate) struct MeterAcc {
 
 impl MeterAcc {
     /// Adds one rendered block. `clips` counts `|x| > 1.0`.
-    #[allow(dead_code)] // strips arrive with the mixer (stage 3b)
     pub(crate) fn add_block(&mut self, l: &[f32; BLOCK], r: &[f32; BLOCK]) {
         let (pl, sl, cl) = scan(l, |x| x > 1.0);
         let (pr, sr, cr) = scan(r, |x| x > 1.0);
@@ -121,7 +120,6 @@ impl MeterSlot {
     }
 
     /// Audio thread: a removed strip shows silence (RMS 0).
-    #[allow(dead_code)] // strips arrive with the mixer (stage 3b)
     pub(crate) fn publish_silent(&self) {
         self.rms_l.store(0, Relaxed);
         self.rms_r.store(0, Relaxed);

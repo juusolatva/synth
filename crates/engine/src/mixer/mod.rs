@@ -1,0 +1,329 @@
+//! The mixer (PLAN.md 5.1, 5.2): track strips, return strips and the master
+//! strip, plus solo and mute logic and the routing outputs.
+//!
+//! Strips are installed and replaced by commands; the audio thread only moves
+//! boxes in and out of the slot arrays and hands the old ones back for
+//! retirement.
+
+use dsp::StereoBuf;
+use dsp::pan::PanLaw as DspPanLaw;
+use project::ids::{MAX_RETURNS, MAX_TRACKS};
+use project::model::{Output, PanLaw};
+use project::routing::RoutingTable;
+
+use crate::effects::ProcessCtx;
+use crate::meter::MeterBank;
+
+pub mod level;
+mod strip;
+mod swap;
+
+pub use strip::{InsertSlot, Strip, StripInit, StripKind};
+pub use swap::{EffectBox, InsertSwap, InstrumentBox, InstrumentSwap, StripRef, StripSwap};
+
+pub(crate) use strip::{ReturnBank, sanitize};
+
+/// Whether a strip passes audio given the solo state (PLAN.md 5.2). Returns
+/// and tracks use the same rule; the master is always audible.
+#[must_use]
+pub fn audible(any_solo: bool, mute: bool, solo: bool, solo_safe: bool) -> bool {
+    !mute && (!any_solo || solo || solo_safe)
+}
+
+/// The model's pan law as the dsp law.
+#[must_use]
+pub fn dsp_law(law: PanLaw) -> DspPanLaw {
+    match law {
+        PanLaw::Zero => DspPanLaw::Zero,
+        PanLaw::Minus3dB => DspPanLaw::Minus3dB,
+        PanLaw::Minus4_5dB => DspPanLaw::Minus4_5dB,
+        PanLaw::Minus6dB => DspPanLaw::Minus6dB,
+    }
+}
+
+#[derive(Debug)]
+pub struct Mixer {
+    tracks: [Option<Box<Strip>>; MAX_TRACKS],
+    returns: ReturnBank,
+    /// Holds inserts only; its fader and limiter are the master chain.
+    master: Box<Strip>,
+    routing: Box<RoutingTable>,
+    pan_law: PanLaw,
+    any_solo: bool,
+    solo_dirty: bool,
+    /// Bit s: the meter of track slot s needs one `publish_silent`.
+    silent_tracks: u64,
+    silent_returns: u8,
+    scratch_dry: StereoBuf,
+}
+
+impl Mixer {
+    /// No strips, law `Zero`, the default routing table. Allocates.
+    #[must_use]
+    pub fn new(sample_rate: f32) -> Self {
+        Self {
+            tracks: std::array::from_fn(|_| None),
+            returns: std::array::from_fn(|_| None),
+            master: Strip::new(StripKind::Master, sample_rate),
+            routing: Box::default(),
+            pan_law: PanLaw::Zero,
+            any_solo: false,
+            solo_dirty: false,
+            silent_tracks: 0,
+            silent_returns: 0,
+            scratch_dry: StereoBuf::SILENT,
+        }
+    }
+
+    pub(crate) fn pan_law(&self) -> PanLaw {
+        self.pan_law
+    }
+
+    pub(crate) fn set_pan_law(&mut self, law: PanLaw) {
+        self.pan_law = law;
+    }
+
+    pub(crate) fn routing(&self) -> &RoutingTable {
+        &self.routing
+    }
+
+    /// Installs a routing table and returns the old one for retirement.
+    pub(crate) fn replace_routing(&mut self, table: Box<RoutingTable>) -> Box<RoutingTable> {
+        self.solo_dirty = true;
+        std::mem::replace(&mut self.routing, table)
+    }
+
+    pub(crate) fn mark_solo_dirty(&mut self) {
+        self.solo_dirty = true;
+    }
+
+    pub(crate) fn track(&self, slot: usize) -> Option<&Strip> {
+        self.tracks.get(slot).and_then(|s| s.as_deref())
+    }
+
+    pub(crate) fn return_strip(&self, slot: usize) -> Option<&Strip> {
+        self.returns.get(slot).and_then(|s| s.as_deref())
+    }
+
+    pub(crate) fn master(&self) -> &Strip {
+        &self.master
+    }
+
+    pub(crate) fn strip_mut(&mut self, target: StripRef) -> Option<&mut Strip> {
+        match target {
+            StripRef::Track(s) => self.tracks.get_mut(usize::from(s)),
+            StripRef::Return(s) => self.returns.get_mut(usize::from(s)),
+            StripRef::Master => return Some(&mut self.master),
+        }
+        .and_then(|s| s.as_deref_mut())
+    }
+
+    /// Installs `strip` at `target`. `Ok` holds the strip it replaced; `Err`
+    /// gives the strip back when the slot is out of range.
+    pub(crate) fn install(
+        &mut self,
+        target: StripRef,
+        mut strip: Box<Strip>,
+    ) -> Result<Option<Box<Strip>>, Box<Strip>> {
+        strip.snap_pan(self::dsp_law(self.pan_law));
+        self.solo_dirty = true;
+        match target {
+            StripRef::Track(s) => match self.tracks.get_mut(usize::from(s)) {
+                Some(slot) => Ok(slot.replace(strip)),
+                None => Err(strip),
+            },
+            StripRef::Return(s) => match self.returns.get_mut(usize::from(s)) {
+                Some(slot) => Ok(slot.replace(strip)),
+                None => Err(strip),
+            },
+            StripRef::Master => Ok(Some(std::mem::replace(&mut self.master, strip))),
+        }
+    }
+
+    /// Removes a track or return strip (the master cannot be removed) and
+    /// marks its meter for one silent publish.
+    pub(crate) fn remove(&mut self, target: StripRef) -> Option<Box<Strip>> {
+        self.solo_dirty = true;
+        match target {
+            StripRef::Track(s) if usize::from(s) < MAX_TRACKS => {
+                self.silent_tracks |= 1 << s;
+                self.tracks[usize::from(s)].take()
+            }
+            StripRef::Return(s) if usize::from(s) < MAX_RETURNS => {
+                self.silent_returns |= 1 << s;
+                self.returns[usize::from(s)].take()
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether some audible track soloes (key-only tracks never count).
+    fn refresh_any_solo(&mut self) {
+        let outputs = &self.routing.outputs;
+        self.any_solo = self
+            .tracks
+            .iter()
+            .zip(outputs)
+            .any(|(s, &out)| out != Output::None && s.as_ref().is_some_and(|s| s.solo));
+        self.solo_dirty = false;
+    }
+
+    /// Starts a block: every live strip gets its mute target, pan targets and
+    /// ramp spans; the buses are cleared.
+    pub(crate) fn begin_block(&mut self) {
+        if self.solo_dirty {
+            self.refresh_any_solo();
+        }
+        let law = self::dsp_law(self.pan_law);
+        let any_solo = self.any_solo;
+        for s in self.tracks.iter_mut().chain(&mut self.returns).flatten() {
+            let on = audible(any_solo, s.mute, s.solo, s.solo_safe);
+            s.begin_block(law, on);
+        }
+        for s in self.returns.iter_mut().flatten() {
+            s.input.clear();
+        }
+        self.master.input.clear();
+    }
+
+    /// Runs track `slot` (its `input` already holds the instrument output)
+    /// and adds it to the sends and the master bus. Returns the count of
+    /// non-finite samples replaced.
+    pub(crate) fn process_track(&mut self, slot: usize, ctx: &ProcessCtx) -> u32 {
+        let Some(mut strip) = self.tracks[slot].take() else {
+            return 0;
+        };
+        let bad = strip.process(ctx, &mut self.scratch_dry, Some(&mut self.returns));
+        if self.routing.outputs[slot] == Output::Master {
+            strip.add_into(&mut self.master.input);
+        }
+        self.tracks[slot] = Some(strip);
+        bad
+    }
+
+    /// Runs the returns and the master inserts; the master bus ends up in
+    /// `out`. Returns the count of non-finite samples replaced.
+    pub(crate) fn finish_block(&mut self, ctx: &ProcessCtx, out: &mut StereoBuf) -> u32 {
+        let mut bad = 0;
+        for slot in 0..MAX_RETURNS {
+            let Some(mut strip) = self.returns[slot].take() else {
+                continue;
+            };
+            bad += strip.process(ctx, &mut self.scratch_dry, None);
+            strip.add_into(&mut self.master.input);
+            self.returns[slot] = Some(strip);
+        }
+        bad += sanitize(&mut self.master.input);
+        bad += self.master.run_inserts(ctx, &mut self.scratch_dry);
+        *out = self.master.input;
+        bad
+    }
+
+    /// Mutable access to a live track strip's input (the instrument renders
+    /// into it).
+    pub(crate) fn track_input(&mut self, slot: usize) -> Option<&mut StereoBuf> {
+        self.tracks
+            .get_mut(slot)
+            .and_then(|s| s.as_deref_mut())
+            .map(|s| &mut s.input)
+    }
+
+    /// Publishes every strip's meter (once per callback).
+    pub(crate) fn publish_meters(&mut self, bank: &MeterBank) {
+        for (i, s) in self.tracks.iter_mut().enumerate() {
+            match s {
+                Some(s) => bank.track(i).publish(&mut s.meter),
+                None if self.silent_tracks >> i & 1 == 1 => bank.track(i).publish_silent(),
+                None => {}
+            }
+        }
+        for (i, s) in self.returns.iter_mut().enumerate() {
+            match s {
+                Some(s) => bank.return_(i).publish(&mut s.meter),
+                None if self.silent_returns >> i & 1 == 1 => bank.return_(i).publish_silent(),
+                None => {}
+            }
+        }
+        self.silent_tracks = 0;
+        self.silent_returns = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `(any_solo, mute, solo, solo_safe) -> audible`, written out by hand.
+    const TABLE: [(bool, bool, bool, bool, bool); 16] = [
+        (false, false, false, false, true),
+        (false, false, false, true, true),
+        (false, false, true, false, true),
+        (false, false, true, true, true),
+        (false, true, false, false, false),
+        (false, true, false, true, false),
+        (false, true, true, false, false),
+        (false, true, true, true, false),
+        (true, false, false, false, false),
+        (true, false, false, true, true),
+        (true, false, true, false, true),
+        (true, false, true, true, true),
+        (true, true, false, false, false),
+        (true, true, false, true, false),
+        (true, true, true, false, false),
+        (true, true, true, true, false),
+    ];
+
+    #[test]
+    fn audible_truth_table() {
+        for (any, mute, solo, safe, expected) in TABLE {
+            assert_eq!(
+                audible(any, mute, solo, safe),
+                expected,
+                "any_solo={any} mute={mute} solo={solo} solo_safe={safe}"
+            );
+        }
+    }
+
+    #[test]
+    fn law_mapping_keeps_the_names() {
+        assert_eq!(dsp_law(PanLaw::Zero), DspPanLaw::Zero);
+        assert_eq!(dsp_law(PanLaw::Minus3dB), DspPanLaw::Minus3dB);
+        assert_eq!(dsp_law(PanLaw::Minus4_5dB), DspPanLaw::Minus4_5dB);
+        assert_eq!(dsp_law(PanLaw::Minus6dB), DspPanLaw::Minus6dB);
+    }
+
+    #[test]
+    fn install_replaces_and_rejects_out_of_range() {
+        let mut m = Mixer::new(48_000.0);
+        let first = Strip::new(StripKind::Track, 48_000.0);
+        assert!(matches!(m.install(StripRef::Track(3), first), Ok(None)));
+        let second = Strip::new(StripKind::Track, 48_000.0);
+        assert!(matches!(m.install(StripRef::Track(3), second), Ok(Some(_))));
+        let third = Strip::new(StripKind::Return, 48_000.0);
+        assert!(m.install(StripRef::Return(8), third).is_err());
+        assert!(m.remove(StripRef::Master).is_none());
+    }
+
+    #[test]
+    fn insert_order_operations_keep_positions() {
+        let mut s = Strip::new(StripKind::Track, 48_000.0);
+        let kinds = [
+            project::model::EffectKind::Eq,
+            project::model::EffectKind::Filter,
+            project::model::EffectKind::Drive,
+        ];
+        for k in kinds {
+            let fx = EffectBox(crate::effects::create(k, 48_000.0));
+            assert!(s.push_insert(InsertSlot::new(fx, k, false, [0.0; 16], 48_000.0)));
+        }
+        let order = |s: &Strip| s.inserts().map(|i| i.kind).collect::<Vec<_>>();
+        assert!(s.move_insert(0, 2));
+        assert_eq!(order(&s), [kinds[1], kinds[2], kinds[0]]);
+        assert!(s.move_insert(2, 0));
+        assert_eq!(order(&s), kinds);
+        assert!(!s.move_insert(0, 3));
+        assert!(s.remove_insert(1).is_some());
+        assert_eq!(order(&s), [kinds[0], kinds[2]]);
+        assert!(s.remove_insert(2).is_none());
+    }
+}
