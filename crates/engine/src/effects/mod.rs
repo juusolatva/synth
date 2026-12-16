@@ -98,8 +98,7 @@ impl ParamDesc {
 }
 
 const fn desc(
-    key: &'static str,
-    name: &'static str,
+    (key, name): (&'static str, &'static str),
     unit: ParamUnit,
     range: (f32, f32, f32),
     scale: ParamScale,
@@ -117,13 +116,12 @@ const fn desc(
 }
 
 const fn hz(key: &'static str, name: &'static str, range: (f32, f32, f32)) -> ParamDesc {
-    desc(key, name, ParamUnit::Hz, range, ParamScale::Log)
+    desc((key, name), ParamUnit::Hz, range, ParamScale::Log)
 }
 
 const fn gain(key: &'static str, name: &'static str) -> ParamDesc {
     desc(
-        key,
-        name,
+        (key, name),
         ParamUnit::Db,
         (-24.0, 24.0, 0.0),
         ParamScale::Linear,
@@ -132,8 +130,7 @@ const fn gain(key: &'static str, name: &'static str) -> ParamDesc {
 
 const fn q(key: &'static str, name: &'static str) -> ParamDesc {
     desc(
-        key,
-        name,
+        (key, name),
         ParamUnit::None,
         (0.1, 10.0, 0.707),
         ParamScale::Log,
@@ -163,23 +160,20 @@ const FILTER_MODES: &[&str] = &["LowPass", "HighPass", "BandPass", "Notch"];
 /// Filter parameter table (index == `u16` id).
 static FILTER_PARAMS: [ParamDesc; 4] = [
     desc(
-        "mode",
-        "Mode",
+        ("mode", "Mode"),
         ParamUnit::Choice(FILTER_MODES),
         (0.0, 3.0, 0.0),
         ParamScale::Stepped,
     ),
     hz("cutoff_hz", "Cutoff", (20.0, 20000.0, 1000.0)),
     desc(
-        "resonance",
-        "Resonance",
+        ("resonance", "Resonance"),
         ParamUnit::None,
         (0.0, 0.98, 0.0),
         ParamScale::Linear,
     ),
     desc(
-        "drive",
-        "Drive",
+        ("drive", "Drive"),
         ParamUnit::None,
         (0.0, 1.0, 0.0),
         ParamScale::Linear,

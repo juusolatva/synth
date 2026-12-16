@@ -556,11 +556,10 @@ fn synth_swap(track: u8) -> Command {
     }))
 }
 
-/// One round of structural commands, built outside the audio scope.
-fn structural_round(handle: &mut EngineHandle, i: usize) {
+/// Rounds 0 to 5 of the structural commands: strips, instruments, inserts.
+fn structural_commands_a(i: usize) -> Vec<Command> {
     use engine::mixer::StripRef::{Master, Return, Track};
-    let flip = i.is_multiple_of(2);
-    let cmds: Vec<Command> = match i % 12 {
+    match i % 12 {
         0 => vec![
             add_strip(Track(0), StripKind::Track),
             add_strip(Return(0), StripKind::Return),
@@ -602,6 +601,15 @@ fn structural_round(handle: &mut EngineHandle, i: usize) {
                 slot: 20,
             },
         ],
+        _ => unreachable!("rounds 6 to 11 are in structural_commands_b"),
+    }
+}
+
+/// Rounds 6 to 11: mutes, pan law, removals and replacements.
+fn structural_commands_b(i: usize) -> Vec<Command> {
+    use engine::mixer::StripRef::{Master, Return, Track};
+    let flip = i.is_multiple_of(2);
+    match i % 12 {
         6 => vec![
             Command::SetSolo {
                 strip: Track(0),
@@ -646,6 +654,15 @@ fn structural_round(handle: &mut EngineHandle, i: usize) {
             Command::RemoveStrip(Return(0)),
             add_strip(Return(0), StripKind::Return),
         ],
+    }
+}
+
+/// One round of structural commands, built outside the audio scope.
+fn structural_round(handle: &mut EngineHandle, i: usize) {
+    let cmds = if i % 12 < 6 {
+        structural_commands_a(i)
+    } else {
+        structural_commands_b(i)
     };
     for c in cmds {
         handle.send(c).unwrap();

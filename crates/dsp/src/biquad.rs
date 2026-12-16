@@ -122,17 +122,13 @@ fn low_shelf(gain_db: f64, cos: f64, alpha: f64) -> Raw {
     ]
 }
 
+/// The high shelf is the low shelf mirrored in frequency: `cos` flips sign and
+/// the odd (first-order) coefficients change sign.
 fn high_shelf(gain_db: f64, cos: f64, alpha: f64) -> Raw {
-    let a = 10f64.powf(gain_db / 40.0);
-    let t = 2.0 * a.sqrt() * alpha;
-    [
-        a * ((a + 1.0) + (a - 1.0) * cos + t),
-        -2.0 * a * ((a - 1.0) + (a + 1.0) * cos),
-        a * ((a + 1.0) + (a - 1.0) * cos - t),
-        (a + 1.0) - (a - 1.0) * cos + t,
-        2.0 * ((a - 1.0) - (a + 1.0) * cos),
-        (a + 1.0) - (a - 1.0) * cos - t,
-    ]
+    let mut r = low_shelf(gain_db, -cos, alpha);
+    r[1] = -r[1];
+    r[4] = -r[4];
+    r
 }
 
 fn normalise(r: Raw) -> BiquadCoeffs {

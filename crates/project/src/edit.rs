@@ -596,7 +596,8 @@ impl Project {
         )
     }
 
-    fn add_track(&mut self, index: usize, mut track: Track) -> Applied {
+    /// Position, limit, id, slot and patch checks for a track about to be added.
+    fn check_track_placement(&self, index: usize, track: &Track) -> Result<(), EditError> {
         if index > self.tracks.len() {
             return Err(EditError::Invalid(format!(
                 "track index {index} is past the end ({} tracks)",
@@ -622,6 +623,11 @@ impl Project {
         }
         let InstrumentRef::Synth(patch) = track.instrument;
         self.patch_index(patch)?;
+        Ok(())
+    }
+
+    fn add_track(&mut self, index: usize, mut track: Track) -> Applied {
+        self.check_track_placement(index, &track)?;
 
         clamp_strip(&mut track.strip);
         track.clips.iter_mut().for_each(clamp_clip);
@@ -842,6 +848,35 @@ impl Project {
         Ok((Edit::SetLoop { region: old }, dirty))
     }
 
+    /// Sidechain and send references of every strip against the new mixer's returns.
+    fn check_mixer_refs(
+        &self,
+        mixer: &MixerModel,
+        returns: &BTreeSet<crate::ids::ReturnId>,
+        problems: &mut Vec<String>,
+    ) {
+        let tracks: BTreeSet<TrackId> = self.tracks.iter().map(|t| t.id).collect();
+        for t in &self.tracks {
+            check_strip_refs(
+                &format!("track \"{}\"", t.name),
+                &t.strip,
+                returns,
+                &tracks,
+                problems,
+            );
+        }
+        for r in &mixer.returns {
+            check_strip_refs(
+                &format!("return \"{}\"", r.name),
+                &r.strip,
+                returns,
+                &tracks,
+                problems,
+            );
+        }
+        crate::validate::check_inserts_refs("master", &mixer.master.inserts, &tracks, problems);
+    }
+
     fn set_mixer(&mut self, mut mixer: MixerModel) -> Applied {
         mixer
             .returns
@@ -860,31 +895,7 @@ impl Project {
                 problems.push(format!("duplicate return id {} (\"{}\")", r.id.0, r.name));
             }
         }
-        let tracks: BTreeSet<TrackId> = self.tracks.iter().map(|t| t.id).collect();
-        for t in &self.tracks {
-            check_strip_refs(
-                &format!("track \"{}\"", t.name),
-                &t.strip,
-                &seen,
-                &tracks,
-                &mut problems,
-            );
-        }
-        for r in &mixer.returns {
-            check_strip_refs(
-                &format!("return \"{}\"", r.name),
-                &r.strip,
-                &seen,
-                &tracks,
-                &mut problems,
-            );
-        }
-        crate::validate::check_inserts_refs(
-            "master",
-            &mixer.master.inserts,
-            &tracks,
-            &mut problems,
-        );
+        self.check_mixer_refs(&mixer, &seen, &mut problems);
         problems_to_result(problems)?;
         if !return_slots_usable(&mixer.returns) {
             assign_return_slots(&mut mixer.returns, &self.mixer.returns);

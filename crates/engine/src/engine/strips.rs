@@ -8,7 +8,9 @@ use super::events::take_track_events;
 use super::{Engine, InstrumentSlot};
 use crate::PatchSwap;
 use crate::garbage::{Garbage, Retire};
-use crate::mixer::{InsertSlot, InsertSwap, InstrumentSwap, StripRef, StripSwap};
+use crate::mixer::{
+    InsertConfig, InsertSlot, InsertSwap, InstrumentSwap, Strip, StripRef, StripSwap,
+};
 
 impl Engine {
     /// Hands any pending events of the track to its instrument first, so
@@ -72,10 +74,17 @@ impl Engine {
             self.garbage
                 .retire(Garbage::Strip(Retire::new(old)), &self.shared);
         }
-        if let StripRef::Track(t) = target
-            && let Some(slot) = self.instruments.get_mut(usize::from(t))
-            && let Some(old) = slot.take()
-        {
+        if let StripRef::Track(t) = target {
+            self.retire_instrument(t);
+        }
+    }
+
+    fn retire_instrument(&mut self, track: u8) {
+        let old = self
+            .instruments
+            .get_mut(usize::from(track))
+            .and_then(Option::take);
+        if let Some(old) = old {
             self.garbage.retire(
                 Garbage::Instrument(Retire::new(old.instrument)),
                 &self.shared,
@@ -87,18 +96,8 @@ impl Engine {
     /// missing or full.
     pub(super) fn insert_effect(&mut self, mut swap: Box<InsertSwap>) {
         let sr = self.sample_rate as f32;
-        if let Some(strip) = self.mixer.strip_mut(swap.strip)
-            && strip.insert_count() < MAX_INSERTS
-            && let Some(effect) = swap.effect.take()
-        {
-            debug_assert_eq!(
-                effect.0.latency(),
-                0,
-                "effects with latency need delay compensation"
-            );
-            let slot = InsertSlot::new(effect, swap.kind, swap.bypass, swap.params, sr);
-            let placed = strip.add_insert(usize::from(swap.slot), slot);
-            debug_assert!(placed.is_ok());
+        if let Some(strip) = self.mixer.strip_mut(swap.strip) {
+            place_insert(strip, &mut swap, sr);
         }
         self.garbage
             .retire(Garbage::InsertSwap(Retire::new(swap)), &self.shared);
@@ -162,4 +161,28 @@ impl Engine {
             f(strip);
         }
     }
+}
+
+/// Moves the effect of `swap` into the strip, unless the strip is full or the
+/// effect is already gone (then `swap` stays whole for retirement).
+fn place_insert(strip: &mut Strip, swap: &mut InsertSwap, sample_rate: f32) {
+    if strip.insert_count() >= MAX_INSERTS {
+        return;
+    }
+    let Some(effect) = swap.effect.take() else {
+        return;
+    };
+    debug_assert_eq!(
+        effect.0.latency(),
+        0,
+        "effects with latency need delay compensation"
+    );
+    let config = InsertConfig {
+        kind: swap.kind,
+        bypass: swap.bypass,
+        params: swap.params,
+    };
+    let slot = InsertSlot::new(effect, config, sample_rate);
+    let placed = strip.add_insert(usize::from(swap.slot), slot);
+    debug_assert!(placed.is_ok());
 }

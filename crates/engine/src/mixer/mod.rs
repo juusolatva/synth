@@ -12,14 +12,14 @@ use project::model::{Output, PanLaw};
 use project::routing::{MASTER_INDEX, RETURN_BASE, RoutingTable};
 
 use crate::effects::ProcessCtx;
-use crate::meter::MeterBank;
+use crate::meter::{MeterBank, MeterSlot};
 
 pub mod level;
 mod strip;
 mod swap;
 mod taps;
 
-pub use strip::{InsertSlot, Strip, StripInit, StripKind};
+pub use strip::{InsertConfig, InsertSlot, Strip, StripInit, StripKind};
 pub use swap::{EffectBox, InsertSwap, InstrumentBox, InstrumentSwap, StripRef, StripSwap};
 
 pub(crate) use strip::{ReturnBank, sanitize};
@@ -296,21 +296,23 @@ impl Mixer {
     /// Publishes every strip's meter (once per callback).
     pub(crate) fn publish_meters(&mut self, bank: &MeterBank) {
         for (i, s) in self.tracks.iter_mut().enumerate() {
-            match s {
-                Some(s) => bank.track(i).publish(&mut s.meter),
-                None if self.silent_tracks >> i & 1 == 1 => bank.track(i).publish_silent(),
-                None => {}
-            }
+            publish_strip(s, self.silent_tracks, i, bank.track(i));
         }
         for (i, s) in self.returns.iter_mut().enumerate() {
-            match s {
-                Some(s) => bank.return_(i).publish(&mut s.meter),
-                None if self.silent_returns >> i & 1 == 1 => bank.return_(i).publish_silent(),
-                None => {}
-            }
+            publish_strip(s, u64::from(self.silent_returns), i, bank.return_(i));
         }
         self.silent_tracks = 0;
         self.silent_returns = 0;
+    }
+}
+
+/// Publishes one strip's meter, or a single silent reading when the strip was
+/// removed since the last callback (bit `i` of `silent`).
+fn publish_strip(strip: &mut Option<Box<Strip>>, silent: u64, i: usize, slot: &MeterSlot) {
+    match strip {
+        Some(s) => slot.publish(&mut s.meter),
+        None if silent >> i & 1 == 1 => slot.publish_silent(),
+        None => {}
     }
 }
 
@@ -379,7 +381,15 @@ mod tests {
         ];
         for k in kinds {
             let fx = EffectBox(crate::effects::create(k, 48_000.0));
-            assert!(s.push_insert(InsertSlot::new(fx, k, false, [0.0; 16], 48_000.0)));
+            assert!(s.push_insert(InsertSlot::new(
+                fx,
+                InsertConfig {
+                    kind: k,
+                    bypass: false,
+                    params: [0.0; 16],
+                },
+                48_000.0,
+            )));
         }
         let order = |s: &Strip| s.inserts().map(|i| i.kind).collect::<Vec<_>>();
         assert!(s.move_insert(0, 2));

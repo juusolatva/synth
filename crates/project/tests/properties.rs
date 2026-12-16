@@ -183,11 +183,10 @@ fn tempo_from(op: &Op) -> Vec<TempoPoint> {
     v
 }
 
-/// Builds one edit from a seed. `kind` is separate so groups can mix kinds.
-fn make_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
+/// Builds the note edits (kinds 0..3).
+fn make_note_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
     let pat_id = pick(&p.patterns, op.a).map_or(PatternId(9999), |x| x.id);
-    let trk_id = pick(&p.tracks, op.b).map_or(TrackId(9999), |x| x.id);
-    match kind % KINDS {
+    match kind {
         0 => Edit::AddNote {
             pattern: pat_id,
             note: Note {
@@ -226,6 +225,14 @@ fn make_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
                 note,
             }
         }
+        _ => unreachable!("not a note edit: {kind}"),
+    }
+}
+
+/// Builds the clip edits (kinds 3..6).
+fn make_clip_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
+    let trk_id = pick(&p.tracks, op.b).map_or(TrackId(9999), |x| x.id);
+    match kind {
         3 => Edit::AddClip {
             track: trk_id,
             clip: Clip {
@@ -267,6 +274,14 @@ fn make_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
                 clip,
             }
         }
+        _ => unreachable!("not a clip edit: {kind}"),
+    }
+}
+
+/// Builds the pattern edits (kinds 6..9).
+fn make_pattern_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
+    let pat_id = pick(&p.patterns, op.a).map_or(PatternId(9999), |x| x.id);
+    match kind {
         6 => {
             let mut pattern = Pattern {
                 id: PatternId(if op.c.is_multiple_of(6) {
@@ -297,6 +312,14 @@ fn make_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
             length: tick(op.c, 8000) + 960,
             swing: fval(op),
         },
+        _ => unreachable!("not a pattern edit: {kind}"),
+    }
+}
+
+/// Builds the track edits (kinds 9..14).
+fn make_track_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
+    let trk_id = pick(&p.tracks, op.b).map_or(TrackId(9999), |x| x.id);
+    match kind {
         9 => {
             let id = TrackId(if op.c.is_multiple_of(8) {
                 trk_id.0
@@ -354,6 +377,13 @@ fn make_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
             track: trk_id,
             strip: strip_from(p, op),
         },
+        _ => unreachable!("not a track edit: {kind}"),
+    }
+}
+
+/// Builds the patch, tempo, loop, meta and mixer edits (kinds 14..22).
+fn make_patch_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
+    match kind {
         14 => Edit::AddPatch {
             patch: PatchSpec {
                 id: PatchId(if op.c.is_multiple_of(6) {
@@ -397,6 +427,19 @@ fn make_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
         21 => Edit::SetMixer {
             mixer: mixer_from(p, op),
         },
+        _ => unreachable!("not a patch, tempo, loop, meta and mixer edit: {kind}"),
+    }
+}
+
+/// Builds one edit from a seed. `kind` is separate so groups can mix kinds.
+fn make_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
+    let kind = kind % KINDS;
+    match kind {
+        0..=2 => make_note_edit(p, kind, op),
+        3..=5 => make_clip_edit(p, kind, op),
+        6..=8 => make_pattern_edit(p, kind, op),
+        9..=13 => make_track_edit(p, kind, op),
+        14..=21 => make_patch_edit(p, kind, op),
         k if k == GROUP_KIND => {
             let n = 2 + op.e % 2;
             let kinds = [op.c, op.d, op.a >> 5];
@@ -525,38 +568,11 @@ fn add_return_edit(p: &mut Project, op: &Op) -> Edit {
     }
 }
 
-/// The 18 mixer edits; `kind` is 0-based among them.
-fn make_mixer_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
+/// The insert edits among the mixer edits (mixer kinds 4..10).
+fn make_insert_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
     let target = strip_target(p, op);
     let index = op.c as usize % (insert_count(p, target) + 1);
-    let params = [StripParam::TrimDb, StripParam::FaderDb, StripParam::Pan];
     match kind {
-        0 => Edit::SetStripParam {
-            target,
-            param: params[op.e as usize % 3],
-            value: fval(op),
-        },
-        1 => Edit::SetStripFlag {
-            target,
-            flag: if op.d & 1 == 1 {
-                StripFlag::Mute
-            } else {
-                StripFlag::Solo
-            },
-            value: op.e & 1 == 1,
-        },
-        2 => Edit::SetSoloSafe {
-            target,
-            value: [None, Some(true), Some(false)][op.e as usize % 3],
-        },
-        3 => Edit::SetOutput {
-            track: pick(&p.tracks, op.b).map_or(TrackId(9999), |t| t.id),
-            output: if op.d & 1 == 1 {
-                Output::None
-            } else {
-                Output::Master
-            },
-        },
         4 => Edit::AddInsert {
             target,
             index,
@@ -588,6 +604,42 @@ fn make_mixer_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
             index,
             sidechain: sidechain_from(p, op),
         },
+        _ => unreachable!("not an insert edit: {kind}"),
+    }
+}
+
+/// The 18 mixer edits; `kind` is 0-based among them.
+fn make_mixer_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
+    let target = strip_target(p, op);
+    let params = [StripParam::TrimDb, StripParam::FaderDb, StripParam::Pan];
+    match kind {
+        0 => Edit::SetStripParam {
+            target,
+            param: params[op.e as usize % 3],
+            value: fval(op),
+        },
+        1 => Edit::SetStripFlag {
+            target,
+            flag: if op.d & 1 == 1 {
+                StripFlag::Mute
+            } else {
+                StripFlag::Solo
+            },
+            value: op.e & 1 == 1,
+        },
+        2 => Edit::SetSoloSafe {
+            target,
+            value: [None, Some(true), Some(false)][op.e as usize % 3],
+        },
+        3 => Edit::SetOutput {
+            track: pick(&p.tracks, op.b).map_or(TrackId(9999), |t| t.id),
+            output: if op.d & 1 == 1 {
+                Output::None
+            } else {
+                Output::Master
+            },
+        },
+        4..=9 => make_insert_edit(p, kind, op),
         10..=12 => send_edit(p, kind - 10, op),
         13 => add_return_edit(p, op),
         14 => Edit::RemoveReturn {
@@ -1027,7 +1079,16 @@ impl MixerShadow {
         }
     }
 
-    fn apply_send(&mut self, track: TrackId, to: ReturnId, slot: Slot, send: Option<SendModel>) {
+    fn apply_send(&mut self, op: &MixerOp) {
+        let &MixerOp::SendSet {
+            track,
+            to,
+            slot,
+            send,
+        } = op
+        else {
+            unreachable!("apply_send takes SendSet");
+        };
         let known = self
             .returns
             .get(&slot.0)
@@ -1145,12 +1206,7 @@ impl MixerShadow {
                 self.strip_mut(*target).strip.solo_safe = Some(*value);
             }
             MixerOp::Output { .. } | MixerOp::InsertSidechain { .. } => {}
-            MixerOp::SendSet {
-                track,
-                to,
-                slot,
-                send,
-            } => self.apply_send(*track, *to, *slot, *send),
+            MixerOp::SendSet { .. } => self.apply_send(op),
             MixerOp::InstrumentChanged { track, slot, patch } => {
                 let t = self.tracks.get_mut(&slot.0).expect("the track exists");
                 assert_eq!(t.id, StripId::Track(*track));

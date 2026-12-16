@@ -266,10 +266,10 @@ fn rich_app() -> App {
     app
 }
 
-#[test]
-fn every_mixer_action_is_mirrored() {
+/// Level, pan and flag edits.
+fn strip_actions() -> Vec<MixerAction> {
     use MixerAction as M;
-    let actions = [
+    vec![
         M::Param {
             t: 0,
             which: 0,
@@ -301,6 +301,13 @@ fn every_mixer_action_is_mirrored() {
             on: true,
         },
         M::SoloSafe { t: 0, v: 2 },
+    ]
+}
+
+/// Insert edits.
+fn insert_actions() -> Vec<MixerAction> {
+    use MixerAction as M;
+    vec![
         M::AddInsert {
             t: 1,
             filter: true,
@@ -329,6 +336,13 @@ fn every_mixer_action_is_mirrored() {
             at: 1,
             on: true,
         },
+    ]
+}
+
+/// Sends, returns, tracks, routing and whole-mixer edits.
+fn structure_actions() -> Vec<MixerAction> {
+    use MixerAction as M;
+    vec![
         M::AddSend {
             track: 1,
             ret: 0,
@@ -359,7 +373,12 @@ fn every_mixer_action_is_mirrored() {
             law: 0,
             drop_return: true,
         },
-    ];
+    ]
+}
+
+#[test]
+fn every_mixer_action_is_mirrored() {
+    let actions = [strip_actions(), insert_actions(), structure_actions()].concat();
     for a in &actions {
         let mut app = rich_app();
         let edit = resolve(&app.project, a);

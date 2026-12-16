@@ -108,19 +108,31 @@ fn patch_command(slot: u8, spec: &PatchSpec) -> Command {
     }))
 }
 
-impl Translation {
+/// One translation in progress: the end-state project, the engine sample
+/// rate, and the commands so far.
+struct Translator<'a> {
+    project: &'a Project,
+    sr: u32,
+    out: Translation,
+}
+
+impl Translator<'_> {
     fn push(&mut self, cmd: Command) {
-        self.cmds.push(cmd);
+        self.out.cmds.push(cmd);
     }
 
-    fn param(&mut self, project: &Project, target: StripId, param: StripParam, value: f32) {
-        if let Some(t) = strip_target(project, target) {
+    fn target(&self, id: StripId) -> Option<StripRef> {
+        strip_target(self.project, id)
+    }
+
+    fn param(&mut self, target: StripId, param: StripParam, value: f32) {
+        if let Some(t) = self.target(target) {
             self.push(set(strip_param_id(t, param_index_of(param)), value));
         }
     }
 
-    fn flag(&mut self, project: &Project, target: StripId, flag: StripFlag, on: bool) {
-        let Some(strip) = strip_target(project, target) else {
+    fn flag(&mut self, target: StripId, flag: StripFlag, on: bool) {
+        let Some(strip) = self.target(target) else {
             return;
         };
         self.push(match flag {
@@ -129,56 +141,56 @@ impl Translation {
         });
     }
 
-    fn solo_safe(&mut self, project: &Project, target: StripId, on: bool) {
-        if let Some(strip) = strip_target(project, target) {
+    fn solo_safe(&mut self, target: StripId, on: bool) {
+        if let Some(strip) = self.target(target) {
             self.push(Command::SetSoloSafe { strip, on });
         }
     }
 
-    fn snapshot(&mut self, snap: &StripSnapshot, sr: u32) {
-        self.cmds.extend(build::track_commands(snap, sr));
-        self.routing = true;
+    fn snapshot(&mut self, snap: &StripSnapshot) {
+        self.out.cmds.extend(build::track_commands(snap, self.sr));
+        self.out.routing = true;
     }
 
     /// Ops that touch an insert, addressed by position (ops run in order).
-    fn insert_op(&mut self, project: &Project, sr: u32, op: &MixerOp) {
+    fn insert_op(&mut self, op: &MixerOp) {
         match op {
             MixerOp::InsertAdded {
                 target,
                 index,
                 insert,
             } => {
-                if let Some(t) = strip_target(project, *target) {
+                if let Some(t) = self.target(*target) {
                     self.push(Command::InsertEffect(build::insert_swap(
-                        sr, t, *index, insert,
+                        self.sr, t, *index, insert,
                     )));
                 }
-                self.routing = true;
+                self.out.routing = true;
             }
             MixerOp::InsertRemoved { target, index } => {
-                if let Some(strip) = strip_target(project, *target) {
+                if let Some(strip) = self.target(*target) {
                     self.push(Command::RemoveInsert {
                         strip,
                         slot: *index,
                     });
                 }
-                self.routing = true;
+                self.out.routing = true;
             }
             MixerOp::InsertMoved { target, from, to } => {
-                if let Some(strip) = strip_target(project, *target) {
+                if let Some(strip) = self.target(*target) {
                     self.push(Command::MoveInsert {
                         strip,
                         from: *from,
                         to: *to,
                     });
                 }
-                self.routing = true;
+                self.out.routing = true;
             }
-            _ => self.insert_value_op(project, op),
+            _ => self.insert_value_op(op),
         }
     }
 
-    fn insert_value_op(&mut self, project: &Project, op: &MixerOp) {
+    fn insert_value_op(&mut self, op: &MixerOp) {
         match op {
             MixerOp::InsertParam {
                 target,
@@ -186,110 +198,108 @@ impl Translation {
                 kind,
                 key,
                 value,
-            } => self.insert_param(project, *target, *index, (*kind, key), *value),
+            } => self.insert_param((*target, *index), (*kind, key), *value),
             MixerOp::InsertBypass {
                 target,
                 index,
                 value,
             } => {
-                let id = strip_target(project, *target)
+                let id = self
+                    .target(*target)
                     .and_then(|t| insert_param_id(t, *index, insert::BYPASS));
-                self.cmds.extend(id.map(|id| set(id, bit(*value))));
+                self.out.cmds.extend(id.map(|id| set(id, bit(*value))));
             }
-            MixerOp::InsertSidechain { .. } => self.routing = true,
+            MixerOp::InsertSidechain { .. } => self.out.routing = true,
             _ => {}
         }
     }
 
     fn insert_param(
         &mut self,
-        project: &Project,
-        target: StripId,
-        index: u8,
+        (target, index): (StripId, u8),
         (kind, key): (EffectKind, &str),
         value: Option<f32>,
     ) {
         let Some(param) = param_index(kind, key) else {
             return;
         };
-        let id = strip_target(project, target).and_then(|t| insert_param_id(t, index, param));
+        let id = self
+            .target(target)
+            .and_then(|t| insert_param_id(t, index, param));
         let value = insert_param_value(kind, param, value);
         if let (Some(id), Some(value)) = (id, value) {
             self.push(set(id, value));
         }
     }
 
-    fn send_op(
-        &mut self,
-        project: &Project,
-        track: TrackId,
-        to_slot: u8,
-        send: Option<&SendModel>,
-    ) {
-        if let Some(slot) = track_slot(project, track) {
-            self.cmds.extend(send_commands(slot, to_slot, send));
+    fn send_op(&mut self, track: TrackId, to_slot: u8, send: Option<&SendModel>) {
+        if let Some(slot) = track_slot(self.project, track) {
+            self.out.cmds.extend(send_commands(slot, to_slot, send));
         }
     }
 
     /// Strips added, removed or rebuilt, and instruments.
-    fn structure_op(&mut self, project: &Project, sr: u32, op: &MixerOp) {
+    fn structure_op(&mut self, op: &MixerOp) {
         match op {
-            MixerOp::TrackAdded(snap) | MixerOp::ResyncStrip(snap) => self.snapshot(snap, sr),
-            MixerOp::ReturnAdded(snap) => {
-                self.cmds.extend(build::track_commands(snap, sr));
-                self.routing = true;
+            MixerOp::TrackAdded(snap) | MixerOp::ResyncStrip(snap) | MixerOp::ReturnAdded(snap) => {
+                self.snapshot(snap)
             }
             MixerOp::TrackRemoved { slot } => {
-                self.routing = true;
+                self.out.routing = true;
                 self.push(Command::RemoveStrip(StripRef::Track(slot.0)));
             }
             MixerOp::ReturnRemoved { slot } => {
-                self.routing = true;
+                self.out.routing = true;
                 self.push(Command::RemoveStrip(StripRef::Return(slot.0)));
             }
             MixerOp::InstrumentChanged { slot, patch, .. } => {
-                self.cmds
+                self.out
+                    .cmds
                     .extend(patch.as_ref().map(|s| patch_command(slot.0, s)));
             }
             MixerOp::ResyncMixer(snap) => {
-                self.cmds.extend(build::resync_commands(snap, sr));
-                self.routing = true;
+                self.out.cmds.extend(build::resync_commands(snap, self.sr));
+                self.out.routing = true;
             }
-            _ => self.insert_op(project, sr, op),
+            _ => self.insert_op(op),
         }
     }
 
-    fn op(&mut self, project: &Project, sr: u32, op: &MixerOp) {
+    fn op(&mut self, op: &MixerOp) {
         match op {
             MixerOp::Param {
                 target,
                 param,
                 value,
-            } => self.param(project, *target, *param, *value),
+            } => self.param(*target, *param, *value),
             MixerOp::Flag {
                 target,
                 flag,
                 value,
-            } => self.flag(project, *target, *flag, *value),
-            MixerOp::SoloSafe { target, value } => self.solo_safe(project, *target, *value),
-            MixerOp::Output { .. } => self.routing = true,
+            } => self.flag(*target, *flag, *value),
+            MixerOp::SoloSafe { target, value } => self.solo_safe(*target, *value),
+            MixerOp::Output { .. } => self.out.routing = true,
             MixerOp::SendSet {
                 track, slot, send, ..
-            } => self.send_op(project, *track, slot.0, send.as_ref()),
+            } => self.send_op(*track, slot.0, send.as_ref()),
             MixerOp::PanLaw(law) => self.push(Command::SetPanLaw(*law)),
-            MixerOp::Limiter(l) => self.cmds.extend(limiter_commands(l)),
-            _ => self.structure_op(project, sr, op),
+            MixerOp::Limiter(l) => self.out.cmds.extend(limiter_commands(l)),
+            _ => self.structure_op(op),
         }
     }
 }
 
 /// The commands of `ops`, in order, and whether routing must be resent.
 pub(crate) fn ops_to_commands(project: &Project, sr: u32, ops: &[MixerOp]) -> Translation {
-    let mut out = Translation::default();
+    let mut t = Translator {
+        project,
+        sr,
+        out: Translation::default(),
+    };
     for op in ops {
-        out.op(project, sr, op);
+        t.op(op);
     }
-    out
+    t.out
 }
 
 impl App {

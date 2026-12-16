@@ -1,0 +1,189 @@
+//! `History`: undo, redo, coalescing and labels.
+
+mod common;
+
+use common::*;
+
+use project::ids::{PatchId, TrackId};
+use project::model::{InstrumentRef, Project};
+use project::{Edit, History};
+
+fn hist_edit(p: &mut Project, h: &mut History, label: &str, name: &str, key: Option<u64>, t: u64) {
+    p.edit(
+        h,
+        label,
+        Edit::SetTrackProps {
+            id: TrackId(5),
+            name: name.into(),
+            color: 0,
+            instrument: InstrumentRef::Synth(PatchId(1)),
+            armed: false,
+        },
+        key,
+        t,
+    )
+    .unwrap();
+}
+
+#[test]
+fn history_undo_redo_and_labels() {
+    let mut p = base();
+    let mut h = History::new();
+    assert!(!h.can_undo() && !h.can_redo());
+    assert!(h.undo(&mut p).is_none() && h.redo(&mut p).is_none());
+    hist_edit(&mut p, &mut h, "rename 1", "one", None, 0);
+    hist_edit(&mut p, &mut h, "rename 2", "two", None, 10_000);
+    assert_eq!(h.undo_label(), Some("rename 2"));
+    let d = h.undo(&mut p).unwrap().unwrap();
+    assert_eq!(d.tracks, set(&[5]));
+    assert_eq!(p.tracks[0].name, "one");
+    assert_eq!(
+        (h.undo_label(), h.redo_label()),
+        (Some("rename 1"), Some("rename 2"))
+    );
+    h.redo(&mut p).unwrap().unwrap();
+    assert_eq!(p.tracks[0].name, "two");
+    h.undo(&mut p).unwrap().unwrap();
+    // A new edit clears redo.
+    hist_edit(&mut p, &mut h, "rename 3", "three", None, 20_000);
+    assert!(!h.can_redo());
+    h.clear();
+    assert!(!h.can_undo());
+}
+
+#[test]
+fn failed_edit_is_not_recorded() {
+    let mut p = base();
+    let mut h = History::new();
+    let r = p.edit(
+        &mut h,
+        "bad",
+        Edit::RemoveTrack { id: TrackId(99) },
+        None,
+        0,
+    );
+    assert!(r.is_err());
+    assert!(!h.can_undo());
+}
+
+#[test]
+fn coalescing_merges_within_the_window_only() {
+    let mut p = base();
+    let before = p.clone();
+    let mut h = History::new();
+    // A drag: same key, each push 400 ms after the previous.
+    for (i, n) in ["a", "b", "c", "d"].iter().enumerate() {
+        hist_edit(&mut p, &mut h, "drag", n, Some(1), i as u64 * 400);
+    }
+    assert_eq!(h.undo_len(), 1);
+    // Another key, and the same key after a pause, start new steps.
+    hist_edit(&mut p, &mut h, "other", "e", Some(2), 1300);
+    hist_edit(&mut p, &mut h, "drag", "f", Some(2), 1300 + 501);
+    assert_eq!(h.undo_len(), 3);
+    hist_edit(&mut p, &mut h, "no key", "g", None, 1900);
+    hist_edit(&mut p, &mut h, "no key", "h", None, 1900);
+    assert_eq!(h.undo_len(), 5);
+    while h.undo(&mut p).is_some() {}
+    assert_eq!(p, before);
+    while h.redo(&mut p).is_some() {}
+    assert_eq!(p.tracks[0].name, "h");
+}
+
+#[test]
+fn coalescing_exactly_at_the_window_edge_merges() {
+    let mut p = base();
+    let mut h = History::new();
+    hist_edit(&mut p, &mut h, "drag", "a", Some(1), 1000);
+    hist_edit(&mut p, &mut h, "drag", "b", Some(1), 1500);
+    assert_eq!(h.undo_len(), 1);
+    hist_edit(&mut p, &mut h, "drag", "c", Some(1), 2001);
+    assert_eq!(h.undo_len(), 2);
+}
+
+#[test]
+fn history_is_limited_to_500_steps() {
+    let mut p = base();
+    let mut h = History::new();
+    for i in 0..520u64 {
+        hist_edit(&mut p, &mut h, "step", &format!("n{i}"), None, i);
+    }
+    assert_eq!(h.undo_len(), 500);
+    let mut steps = 0;
+    while h.undo(&mut p).is_some() {
+        steps += 1;
+    }
+    assert_eq!(steps, 500);
+    // The oldest 20 steps are gone: the name is the one before step 20.
+    assert_eq!(p.tracks[0].name, "n19");
+}
+
+#[test]
+fn undo_that_cannot_apply_keeps_the_history() {
+    let mut p = base();
+    let mut h = History::new();
+    hist_edit(&mut p, &mut h, "rename", "x", None, 0);
+    // Break the project behind the history's back.
+    p.tracks.retain(|t| t.id != TrackId(5));
+    let r = h.undo(&mut p).expect("an entry exists");
+    assert!(r.is_err());
+    assert!(h.can_undo() && !h.can_redo());
+}
+
+#[test]
+fn history_redo_of_a_coalesced_drag_lands_on_the_last_value() {
+    let mut p = base();
+    let mut h = History::new();
+    hist_edit(&mut p, &mut h, "drag", "a", Some(1), 0);
+    hist_edit(&mut p, &mut h, "drag", "b", Some(1), 100);
+    hist_edit(&mut p, &mut h, "drag", "c", Some(1), 200);
+    assert_eq!(h.undo_len(), 1);
+    h.undo(&mut p).unwrap().unwrap();
+    assert_eq!(p.tracks[0].name, "T5");
+    h.redo(&mut p).unwrap().unwrap();
+    assert_eq!(p.tracks[0].name, "c");
+}
+
+#[test]
+fn history_clear_forgets_redo_too() {
+    let mut p = base();
+    let mut h = History::new();
+    hist_edit(&mut p, &mut h, "one", "one", None, 0);
+    hist_edit(&mut p, &mut h, "two", "two", None, 10_000);
+    h.undo(&mut p).unwrap().unwrap();
+    h.undo(&mut p).unwrap().unwrap();
+    assert!(h.can_redo());
+    h.clear();
+    assert!(!h.can_redo() && !h.can_undo());
+    assert_eq!(h.redo_label(), None);
+}
+
+#[test]
+fn redo_label_is_the_most_recently_undone_step() {
+    let mut p = base();
+    let mut h = History::new();
+    for (i, l) in ["s1", "s2", "s3"].iter().enumerate() {
+        hist_edit(&mut p, &mut h, l, l, None, i as u64 * 10_000);
+    }
+    for _ in 0..3 {
+        h.undo(&mut p).unwrap().unwrap();
+    }
+    // The oldest step was undone last, so it is redone first.
+    assert_eq!(h.redo_label(), Some("s1"));
+    h.redo(&mut p).unwrap().unwrap();
+    assert_eq!(h.redo_label(), Some("s2"));
+    h.redo(&mut p).unwrap().unwrap();
+    assert_eq!(h.redo_label(), Some("s3"));
+}
+
+#[test]
+fn redo_that_cannot_apply_keeps_the_entry() {
+    let mut p = base();
+    let mut h = History::new();
+    hist_edit(&mut p, &mut h, "rename", "x", None, 0);
+    h.undo(&mut p).unwrap().unwrap();
+    p.tracks.retain(|t| t.id != TrackId(5));
+    let r = h.redo(&mut p).expect("an entry exists");
+    assert!(r.is_err());
+    assert!(h.can_redo());
+    assert_eq!(h.redo_label(), Some("rename"));
+}

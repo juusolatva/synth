@@ -356,7 +356,7 @@ fn normalize_numbers(p: &mut Project) {
     clamp_master(&mut p.mixer.master);
 }
 
-fn check_structure(p: &Project, problems: &mut Vec<String>) {
+fn check_timing(p: &Project, problems: &mut Vec<String>) {
     if p.timing.ppq != PPQ {
         problems.push(format!(
             "ppq is {} but this app only supports {PPQ}",
@@ -371,13 +371,9 @@ fn check_structure(p: &Project, problems: &mut Vec<String>) {
     }
     check_tempo(&p.timing.tempo, problems);
     check_loop(p.loop_region.as_ref(), problems);
-    if p.tracks.len() > MAX_TRACKS {
-        problems.push(format!(
-            "{} tracks, but at most {MAX_TRACKS} are supported",
-            p.tracks.len()
-        ));
-    }
+}
 
+fn check_all_duplicates(p: &Project, problems: &mut Vec<String>) {
     check_duplicates(
         "track",
         p.tracks.iter().map(|t| (t.id.0, t.name.clone())),
@@ -398,6 +394,17 @@ fn check_structure(p: &Project, problems: &mut Vec<String>) {
         p.mixer.returns.iter().map(|t| (t.id.0, t.name.clone())),
         problems,
     );
+}
+
+fn check_structure(p: &Project, problems: &mut Vec<String>) {
+    check_timing(p, problems);
+    if p.tracks.len() > MAX_TRACKS {
+        problems.push(format!(
+            "{} tracks, but at most {MAX_TRACKS} are supported",
+            p.tracks.len()
+        ));
+    }
+    check_all_duplicates(p, problems);
 
     let patterns: BTreeSet<PatternId> = p.patterns.iter().map(|x| x.id).collect();
     let patches: BTreeSet<PatchId> = p.patches.iter().map(|x| x.id).collect();

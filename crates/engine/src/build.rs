@@ -12,8 +12,8 @@ use project::routing::{RoutingError, build_routing};
 
 use crate::effects::create_configured;
 use crate::mixer::{
-    EffectBox, InsertSlot, InsertSwap, InstrumentBox, InstrumentSwap, Strip, StripInit, StripKind,
-    StripRef, StripSwap,
+    EffectBox, InsertConfig, InsertSlot, InsertSwap, InstrumentBox, InstrumentSwap, Strip,
+    StripInit, StripKind, StripRef, StripSwap,
 };
 use crate::synth::{SynthInstrument, SynthPatch, compile_patch};
 use crate::{Command, INSTRUMENT_TRACK};
@@ -41,9 +41,11 @@ fn insert_slot(insert: &InsertModel, sample_rate: u32) -> (InsertSlot, project::
     let cfg = create_configured(insert.kind, sr, &insert.params);
     let slot = InsertSlot::new(
         EffectBox(cfg.effect),
-        insert.kind,
-        insert.bypass,
-        cfg.values,
+        InsertConfig {
+            kind: insert.kind,
+            bypass: insert.bypass,
+            params: cfg.values,
+        },
         sr,
     );
     (slot, insert.kind)
@@ -177,23 +179,25 @@ fn master_commands(snap: &MixerSnapshot, sample_rate: u32) -> [Command; 4] {
 /// return and track slot (a live engine), otherwise only the convenience slot
 /// of `Engine::new`, so a fresh engine ends up identical to a bare one.
 fn removals(snap: &MixerSnapshot, all: bool) -> Vec<Command> {
-    let used = |list: &[StripSnapshot], slot: u8| list.iter().any(|s| s.slot.0 == slot);
+    let unused = |list: &[StripSnapshot], slot: u8| !list.iter().any(|s| s.slot.0 == slot);
     let mut cmds = Vec::new();
-    if !used(&snap.tracks, INSTRUMENT_TRACK) {
+    if unused(&snap.tracks, INSTRUMENT_TRACK) {
         cmds.push(Command::RemoveStrip(StripRef::Track(INSTRUMENT_TRACK)));
     }
-    if all {
-        for slot in (0..MAX_TRACKS as u8).filter(|&s| s != INSTRUMENT_TRACK) {
-            if !used(&snap.tracks, slot) {
-                cmds.push(Command::RemoveStrip(StripRef::Track(slot)));
-            }
-        }
-        for slot in 0..MAX_RETURNS as u8 {
-            if !used(&snap.returns, slot) {
-                cmds.push(Command::RemoveStrip(StripRef::Return(slot)));
-            }
-        }
+    if !all {
+        return cmds;
     }
+    let tracks = (0..MAX_TRACKS as u8).filter(|&s| s != INSTRUMENT_TRACK);
+    cmds.extend(
+        tracks
+            .filter(|&s| unused(&snap.tracks, s))
+            .map(|s| Command::RemoveStrip(StripRef::Track(s))),
+    );
+    cmds.extend(
+        (0..MAX_RETURNS as u8)
+            .filter(|&s| unused(&snap.returns, s))
+            .map(|s| Command::RemoveStrip(StripRef::Return(s))),
+    );
     cmds
 }
 

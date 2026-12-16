@@ -155,13 +155,12 @@ pub fn build_routing(project: &Project) -> Result<Box<RoutingTable>, RoutingErro
         live |= 1 << s;
         table.outputs[s] = t.strip.output;
         let owner = format!("track \"{}\"", t.name);
-        let edges = add_keys(
-            project,
-            &mut table,
-            TRACK_BASE + s,
-            &owner,
-            &t.strip.inserts,
-        )?;
+        let strip = KeyedStrip {
+            index: TRACK_BASE + s,
+            owner: &owner,
+            inserts: &t.strip.inserts,
+        };
+        let edges = add_keys(project, &mut table, &strip)?;
         if edges & (1 << s) != 0 {
             return Err(RoutingError::SelfKey { track: t.id });
         }
@@ -174,11 +173,19 @@ pub fn build_routing(project: &Project) -> Result<Box<RoutingTable>, RoutingErro
         .filter(|r| usize::from(r.slot.0) < MAX_RETURNS)
     {
         let owner = format!("return \"{}\"", r.name);
-        let base = RETURN_BASE + usize::from(r.slot.0);
-        add_keys(project, &mut table, base, &owner, &r.strip.inserts)?;
+        let strip = KeyedStrip {
+            index: RETURN_BASE + usize::from(r.slot.0),
+            owner: &owner,
+            inserts: &r.strip.inserts,
+        };
+        add_keys(project, &mut table, &strip)?;
     }
-    let master = &project.mixer.master.inserts;
-    add_keys(project, &mut table, MASTER_INDEX, "master", master)?;
+    let master = KeyedStrip {
+        index: MASTER_INDEX,
+        owner: "master",
+        inserts: &project.mixer.master.inserts,
+    };
+    add_keys(project, &mut table, &master)?;
     order_tracks(project, &mut table, &preds, live)?;
     Ok(table)
 }
@@ -187,14 +194,25 @@ fn in_range(slot: u8) -> bool {
     usize::from(slot) < MAX_TRACKS
 }
 
+/// One strip whose insert keys are recorded: its table index, a name for
+/// errors and its inserts.
+struct KeyedStrip<'a> {
+    index: usize,
+    owner: &'a str,
+    inserts: &'a [InsertModel],
+}
+
 /// Records the keys of one strip's inserts; returns the mask of source slots.
 fn add_keys(
     project: &Project,
     table: &mut RoutingTable,
-    strip_index: usize,
-    owner: &str,
-    inserts: &[InsertModel],
+    strip: &KeyedStrip,
 ) -> Result<u64, RoutingError> {
+    let KeyedStrip {
+        index: strip_index,
+        owner,
+        inserts,
+    } = *strip;
     let mut sources = 0u64;
     for (pos, ins) in inserts.iter().enumerate().take(MAX_INSERTS) {
         let Some(sc) = ins.sidechain else { continue };

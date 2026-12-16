@@ -90,16 +90,23 @@ pub struct InsertSlot {
     pub(crate) params: [f32; MAX_EFFECT_PARAMS],
 }
 
+/// Static configuration of an insert slot.
+#[derive(Clone, Copy, Debug)]
+pub struct InsertConfig {
+    pub kind: EffectKind,
+    pub bypass: bool,
+    pub params: [f32; MAX_EFFECT_PARAMS],
+}
+
 impl InsertSlot {
     /// Wraps a prepared effect that was configured with `params`.
     #[must_use]
-    pub fn new(
-        effect: EffectBox,
-        kind: EffectKind,
-        bypass: bool,
-        params: [f32; MAX_EFFECT_PARAMS],
-        sample_rate: f32,
-    ) -> Self {
+    pub fn new(effect: EffectBox, config: InsertConfig, sample_rate: f32) -> Self {
+        let InsertConfig {
+            kind,
+            bypass,
+            params,
+        } = config;
         let wet = if bypass { 0.0 } else { 1.0 };
         Self {
             kind,

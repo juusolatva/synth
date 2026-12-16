@@ -403,10 +403,10 @@ fn mixer_table(key_only: bool) -> Box<project::routing::RoutingTable> {
     t
 }
 
-/// Mixer commands injected at block boundaries.
-fn mixer_script() -> Vec<(usize, Command)> {
+/// Solo, mute and insert commands of the script, up to the first routing swap.
+fn mixer_script_inserts() -> Vec<(usize, Command)> {
     use common::rig::*;
-    use engine::mixer::StripRef::{Master, Return, Track};
+    use engine::mixer::StripRef::Track;
     let solo = |t, on| Command::SetSolo {
         strip: Track(t),
         on,
@@ -457,6 +457,26 @@ fn mixer_script() -> Vec<(usize, Command)> {
             },
         ),
         (360, Command::SetRouting(mixer_table(false))),
+    ]
+}
+
+/// Pan law, strip, routing and parameter commands of the script.
+fn mixer_script_strips() -> Vec<(usize, Command)> {
+    use common::rig::*;
+    use engine::mixer::StripRef::{Master, Return, Track};
+    let solo = |t, on| Command::SetSolo {
+        strip: Track(t),
+        on,
+    };
+    let mute = |t, on| Command::SetMute {
+        strip: Track(t),
+        on,
+    };
+    let eq = |strip, slot| {
+        let model = project::model::InsertModel::default();
+        Command::InsertEffect(engine::build::insert_swap(SR, strip, slot, &model))
+    };
+    vec![
         (400, Command::SetPanLaw(project::model::PanLaw::Minus6dB)),
         (
             430,
@@ -495,6 +515,13 @@ fn mixer_script() -> Vec<(usize, Command)> {
         ),
         (700, eq(Master, 1)),
     ]
+}
+
+/// Mixer commands injected at block boundaries.
+fn mixer_script() -> Vec<(usize, Command)> {
+    let mut script = mixer_script_inserts();
+    script.extend(mixer_script_strips());
+    script
 }
 
 #[test]

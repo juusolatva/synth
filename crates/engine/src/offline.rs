@@ -411,6 +411,73 @@ impl Tail {
     }
 }
 
+/// Frames written and the output peak so far, for a range of `range_frames`.
+struct Totals {
+    range_frames: u64,
+    written: u64,
+    peak: f32,
+}
+
+/// Takes the frames of `buf` from `skip` on into `totals`, feeding the tail
+/// detector once the range is done. Returns the end frame index of the part
+/// to write and whether the render is over.
+fn scan_chunk(buf: &[f32], skip: usize, tail: &mut Tail, totals: &mut Totals) -> (usize, bool) {
+    let mut end = skip;
+    for frame in buf.as_chunks::<2>().0.iter().skip(skip) {
+        let past_range = totals.written >= totals.range_frames;
+        if past_range && tail.is_over() {
+            return (end, true);
+        }
+        if past_range {
+            tail.accept(*frame);
+        }
+        totals.peak = totals.peak.max(frame[0].abs()).max(frame[1].abs());
+        totals.written += 1;
+        end += 1;
+    }
+    (end, false)
+}
+
+/// The loop start to seek to (loop render) and the frames of the range. A loop
+/// render cuts the score at the loop end.
+fn plan_range(score: &mut Score, range: RenderRange) -> Result<(Option<Tick>, u64), RenderError> {
+    let loop_region = score.loop_region.take();
+    let (seek_to, range_frames) = match range {
+        RenderRange::Song => (None, frame_of(score.song_end, &score.tempo)),
+        RenderRange::Loop => {
+            let (start, end) = loop_region.ok_or(RenderError::NoLoop)?;
+            let frames = frame_of(end, &score.tempo) - frame_of(start, &score.tempo);
+            cut_score_at(score, end);
+            (Some(start), frames)
+        }
+    };
+    Ok((seek_to, u64::try_from(range_frames).unwrap_or(0)))
+}
+
+/// The one batch that sets up a bare engine: mixer, routing, score, transport.
+fn setup_batch(
+    project: &Project,
+    options: &RenderOptions,
+    score: Score,
+    seek_to: Option<Tick>,
+) -> Result<Vec<Command>, RenderError> {
+    let routing = crate::build::routing_command(project)
+        .map_err(|_| RenderError::BadOptions("invalid routing"))?;
+    let mut setup = vec![Command::BatchBegin];
+    setup.extend(crate::build::mixer_commands_from(
+        &project.mixer_snapshot(),
+        options.sample_rate,
+    ));
+    setup.push(routing);
+    setup.push(Command::SetScore(Arc::new(score)));
+    if let Some(tick) = seek_to {
+        setup.push(Command::Transport(TransportCmd::Seek(tick)));
+    }
+    setup.push(Command::Transport(TransportCmd::Play));
+    setup.push(Command::BatchEnd);
+    Ok(setup)
+}
+
 /// Renders `project` into `sink` (PLAN.md 7.3).
 ///
 /// Compiles the project at `options.sample_rate`, builds a fresh [`Engine::bare`]
@@ -450,35 +517,12 @@ pub fn render_project(
     report(0);
 
     let mut score = compile_all(project, options.sample_rate);
-    let loop_region = score.loop_region.take();
-    let (seek_to, range_frames) = match options.range {
-        RenderRange::Song => (None, frame_of(score.song_end, &score.tempo)),
-        RenderRange::Loop => {
-            let (start, end) = loop_region.ok_or(RenderError::NoLoop)?;
-            let frames = frame_of(end, &score.tempo) - frame_of(start, &score.tempo);
-            cut_score_at(&mut score, end);
-            (Some(start), frames)
-        }
-    };
-    let range_frames = u64::try_from(range_frames).unwrap_or(0);
+    let (seek_to, range_frames) = plan_range(&mut score, options.range)?;
 
-    let routing = crate::build::routing_command(project)
-        .map_err(|_| RenderError::BadOptions("invalid routing"))?;
+    let setup = setup_batch(project, options, score, seek_to)?;
     let (mut engine, mut handle) = Engine::bare(EngineConfig {
         sample_rate: options.sample_rate,
     });
-    let mut setup = vec![Command::BatchBegin];
-    setup.extend(crate::build::mixer_commands_from(
-        &project.mixer_snapshot(),
-        options.sample_rate,
-    ));
-    setup.push(routing);
-    setup.push(Command::SetScore(Arc::new(score)));
-    if let Some(tick) = seek_to {
-        setup.push(Command::Transport(TransportCmd::Seek(tick)));
-    }
-    setup.push(Command::Transport(TransportCmd::Play));
-    setup.push(Command::BatchEnd);
     if handle.send_batch(setup).is_err() {
         return Err(RenderError::BadOptions("the command queue is full"));
     }
@@ -486,41 +530,32 @@ pub fn render_project(
     let mut buf = vec![0.0f32; RENDER_CHUNK_FRAMES * 2];
     let mut to_discard = engine.latency_frames();
     let mut tail = Tail::new(options.sample_rate, options.max_tail_s);
-    let mut written: u64 = 0;
-    let mut peak = 0.0f32;
-    'render: loop {
+    let mut totals = Totals {
+        range_frames,
+        written: 0,
+        peak: 0.0,
+    };
+    loop {
         engine.process(&mut buf);
         handle.collect_garbage();
         while handle.poll_event().is_some() {}
 
         let skip = to_discard.min(RENDER_CHUNK_FRAMES);
         to_discard -= skip;
-        let mut end = skip;
-        let mut finished = false;
-        for frame in buf.as_chunks::<2>().0.iter().skip(skip) {
-            if written >= range_frames && tail.is_over() {
-                finished = true;
-                break;
-            }
-            if written >= range_frames {
-                tail.accept(*frame);
-            }
-            peak = peak.max(frame[0].abs()).max(frame[1].abs());
-            written += 1;
-            end += 1;
-        }
+        let (end, finished) = scan_chunk(&buf, skip, &mut tail, &mut totals);
         if end > skip {
             sink.write(&buf[skip * 2..end * 2])?;
         }
-        if let Some(done) = (written.min(range_frames) * 1000).checked_div(range_frames) {
+        if let Some(done) = (totals.written.min(range_frames) * 1000).checked_div(range_frames) {
             report(u32::try_from(done).unwrap_or(1000));
         }
         if finished {
-            break 'render;
+            break;
         }
     }
     sink.finish()?;
     report(1000);
+    let (written, peak) = (totals.written, totals.peak);
 
     let shared = &handle.shared;
     Ok(RenderStats {

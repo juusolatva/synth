@@ -458,6 +458,22 @@ mod tests {
         }
     }
 
+    /// An outbox with `cmds` pushed one by one.
+    fn outbox_of(cmds: Vec<Command>) -> Outbox {
+        let mut ob = Outbox::new();
+        for cmd in cmds {
+            ob.push(cmd);
+        }
+        ob
+    }
+
+    /// Everything the outbox sends into an unlimited sink.
+    fn flushed(mut ob: Outbox) -> Vec<Command> {
+        let mut sink = Recorder::unlimited();
+        ob.flush(&mut sink);
+        sink.sent
+    }
+
     fn play() -> Command {
         Command::Transport(TransportCmd::Play)
     }
@@ -565,10 +581,8 @@ mod tests {
         let mut ob = Outbox::new();
         ob.push_batch(vec![param(1, 1.0), play()]);
         ob.push(param(1, 9.0));
-        let mut sink = Recorder::unlimited();
-        ob.flush(&mut sink);
         assert_eq!(
-            sink.sent,
+            flushed(ob),
             [
                 Command::BatchBegin,
                 param(1, 9.0),
@@ -580,15 +594,10 @@ mod tests {
 
     #[test]
     fn a_new_score_replaces_the_old_one_at_the_tail() {
-        let mut ob = Outbox::new();
-        ob.push(score(1));
-        ob.push(Command::Panic);
-        ob.push(score(2));
-        let mut sink = Recorder::unlimited();
-        ob.flush(&mut sink);
-        assert_eq!(sink.sent.len(), 2);
-        assert_eq!(sink.sent[0], Command::Panic);
-        assert_eq!(version(&sink.sent[1]), 2);
+        let sent = flushed(outbox_of(vec![score(1), Command::Panic, score(2)]));
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0], Command::Panic);
+        assert_eq!(version(&sent[1]), 2);
     }
 
     #[test]
@@ -671,14 +680,12 @@ mod tests {
 
     #[test]
     fn a_batch_with_a_score_replaces_older_scores() {
-        let mut ob = Outbox::new();
-        ob.push(score(1));
+        let mut ob = outbox_of(vec![score(1)]);
         ob.push_batch(vec![play(), score(2)]);
-        let mut sink = Recorder::unlimited();
-        ob.flush(&mut sink);
-        assert_eq!(sink.sent.len(), 4);
-        assert_eq!(sink.sent[0], Command::BatchBegin);
-        assert_eq!(version(&sink.sent[2]), 2);
+        let sent = flushed(ob);
+        assert_eq!(sent.len(), 4);
+        assert_eq!(sent[0], Command::BatchBegin);
+        assert_eq!(version(&sent[2]), 2);
     }
 
     #[test]
@@ -1007,10 +1014,8 @@ mod tests {
     fn set_param_does_not_merge_across_a_structural_command_inside_one_batch() {
         let mut ob = Outbox::new();
         ob.push_batch(vec![param(1, 1.0), routing(), param(1, 2.0), param(1, 3.0)]);
-        let mut sink = Recorder::unlimited();
-        ob.flush(&mut sink);
         assert_eq!(
-            sink.sent,
+            flushed(ob),
             [
                 Command::BatchBegin,
                 param(1, 1.0),
@@ -1051,14 +1056,13 @@ mod tests {
 
     #[test]
     fn a_new_routing_table_replaces_the_old_one_at_the_tail() {
-        let mut ob = Outbox::new();
-        ob.push(marked_routing(1));
-        ob.push(Command::Panic);
-        ob.push(marked_routing(2));
-        let mut sink = Recorder::unlimited();
-        ob.flush(&mut sink);
-        assert_eq!(sink.sent.len(), 2);
-        assert_eq!((&sink.sent[0], mark(&sink.sent[1])), (&Command::Panic, 2));
+        let sent = flushed(outbox_of(vec![
+            marked_routing(1),
+            Command::Panic,
+            marked_routing(2),
+        ]));
+        assert_eq!(sent.len(), 2);
+        assert_eq!((&sent[0], mark(&sent[1])), (&Command::Panic, 2));
     }
 
     #[test]
@@ -1078,22 +1082,20 @@ mod tests {
     fn routing_tables_in_one_batch_collapse_to_the_last() {
         let mut ob = Outbox::new();
         ob.push_batch(vec![marked_routing(1), play(), marked_routing(2)]);
-        let mut sink = Recorder::unlimited();
-        ob.flush(&mut sink);
-        assert_eq!(sink.sent.len(), 4);
-        assert_eq!(mark(&sink.sent[1]), 2);
+        let sent = flushed(ob);
+        assert_eq!(sent.len(), 4);
+        assert_eq!(mark(&sent[1]), 2);
     }
 
     #[test]
     fn a_routing_table_ignores_the_transport_exception_of_scores() {
-        let mut ob = Outbox::new();
-        ob.push(marked_routing(1));
-        ob.push(seek(0));
-        ob.push(marked_routing(2));
-        let mut sink = Recorder::unlimited();
-        ob.flush(&mut sink);
-        assert_eq!(sink.sent.len(), 2);
-        assert_eq!(mark(&sink.sent[1]), 2);
+        let sent = flushed(outbox_of(vec![
+            marked_routing(1),
+            seek(0),
+            marked_routing(2),
+        ]));
+        assert_eq!(sent.len(), 2);
+        assert_eq!(mark(&sent[1]), 2);
     }
 
     #[test]

@@ -19,6 +19,12 @@ use crate::validate::{
     clamp_limiter, clamp_pan, clamp_return_strip, clamp_send_db, clamp_trim_db,
 };
 
+/// A new value (or removal) for one named insert parameter.
+struct ParamChange {
+    key: String,
+    value: Option<f32>,
+}
+
 fn u8_index(i: usize) -> u8 {
     u8::try_from(i).unwrap_or(u8::MAX)
 }
@@ -74,7 +80,7 @@ impl Project {
                 index,
                 key,
                 value,
-            } => self.set_insert_param(target, index, key, value),
+            } => self.set_insert_param(target, index, ParamChange { key, value }),
             Edit::SetInsertBypass {
                 target,
                 index,
@@ -366,13 +372,8 @@ impl Project {
         Ok((inverse, Dirty::op(op)))
     }
 
-    fn set_insert_param(
-        &mut self,
-        target: StripId,
-        index: usize,
-        key: String,
-        value: Option<f32>,
-    ) -> Applied {
+    fn set_insert_param(&mut self, target: StripId, index: usize, change: ParamChange) -> Applied {
+        let ParamChange { key, value } = change;
         if value.is_some_and(|v| !v.is_finite()) {
             return Err(EditError::Invalid(format!(
                 "insert parameter \"{key}\" must be finite"
