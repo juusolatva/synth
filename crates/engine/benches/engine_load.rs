@@ -12,6 +12,7 @@
 mod common;
 
 use std::hint::black_box;
+use std::time::{Duration, Instant};
 
 use common::{Load, REFERENCE};
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
@@ -19,6 +20,9 @@ use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 const SR: u32 = 48_000;
 const BLOCK_FRAMES: usize = 64;
 const WARMUP_BLOCKS: usize = 500;
+/// Blocks timed on one engine before a fresh one is built (80 s of audio).
+/// The fixture's notes end after 128 s, so the load never goes silent.
+const MAX_BLOCKS_PER_ENGINE: u64 = 60_000;
 
 fn bench_load(c: &mut Criterion) {
     let cases: [(&str, Load); 3] = [
@@ -43,15 +47,34 @@ fn bench_load(c: &mut Criterion) {
     group.throughput(Throughput::Elements(BLOCK_FRAMES as u64));
     for (name, load) in cases {
         let project = common::reference_project(load);
-        let (mut engine, mut handle) = common::rig(&project, SR);
-        let mut buf = [0.0f32; BLOCK_FRAMES * 2];
+        group.bench_function(name, |b| {
+            b.iter_custom(|iters| time_blocks(&project, iters))
+        });
+    }
+    group.finish();
+}
+
+/// Times `iters` 64-frame `process` calls. A warmed-up engine is rebuilt,
+/// outside the timed part, every [`MAX_BLOCKS_PER_ENGINE`] calls.
+fn time_blocks(project: &project::Project, iters: u64) -> Duration {
+    let mut total = Duration::ZERO;
+    let mut left = iters;
+    let mut buf = [0.0f32; BLOCK_FRAMES * 2];
+    while left > 0 {
+        let chunk = left.min(MAX_BLOCKS_PER_ENGINE);
+        let (mut engine, mut handle) = common::rig(project, SR);
         for _ in 0..WARMUP_BLOCKS {
             engine.process(&mut buf);
             handle.collect_garbage();
         }
-        group.bench_function(name, |b| b.iter(|| engine.process(black_box(&mut buf))));
+        let start = Instant::now();
+        for _ in 0..chunk {
+            engine.process(black_box(&mut buf));
+        }
+        total += start.elapsed();
+        left -= chunk;
     }
-    group.finish();
+    total
 }
 
 criterion_group!(benches, bench_load);

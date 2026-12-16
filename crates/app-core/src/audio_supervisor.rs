@@ -243,13 +243,20 @@ fn bounded(text: &str) -> String {
 impl Audio {
     /// The transport state to resume from: the engine's last published one,
     /// or the one this stream was started with if it never rendered.
-    fn resume_point(&self) -> Resume {
-        match self.rebuilt {
+    /// Where to resume. It plays only if the engine was playing and the app
+    /// still wants it: a Stop pressed after the callback died never reached
+    /// the engine, and recovery must never start playback on its own.
+    fn resume_point(&self, app_playing: bool) -> Resume {
+        let engine = match self.rebuilt {
             Some(r) if !self.watchdog.has_rendered() => r.resume,
             _ => Resume {
                 tick: self.handle.shared.playhead_ticks().max(0),
                 playing: self.handle.shared.is_playing(),
             },
+        };
+        Resume {
+            playing: engine.playing && app_playing,
+            ..engine
         }
     }
 
@@ -362,7 +369,7 @@ impl App {
             reason,
             failures,
             next_try_ms: self.now_ms + RecoveryPolicy::backoff_ms(failures),
-            resume: a.resume_point(),
+            resume: a.resume_point(self.playing),
             xruns_base: a.xruns_total(),
             fader_db: a.fader_db,
             last_error: None,

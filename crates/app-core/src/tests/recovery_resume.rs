@@ -85,3 +85,18 @@ fn rebuilt_stream_that_never_renders_backs_off() {
         AudioView::Running { .. } | AudioView::Recovering { .. }
     ));
 }
+
+#[test]
+fn a_stop_pressed_after_the_callback_died_is_kept() {
+    let mut rig = Rig::start(one_bar_song(), []);
+    press(&mut rig.app, "space");
+    rig.run(500);
+    // The callback has died: the Stop is queued but never reaches the engine.
+    press(&mut rig.app, "space");
+    rig.unplug();
+    rig.run_until_rebuilt(2);
+    assert!(
+        !rig.shared().is_playing(),
+        "recovery must not restart playback"
+    );
+}
