@@ -235,12 +235,16 @@ impl Translation {
     fn structure_op(&mut self, project: &Project, sr: u32, op: &MixerOp) {
         match op {
             MixerOp::TrackAdded(snap) | MixerOp::ResyncStrip(snap) => self.snapshot(snap, sr),
-            MixerOp::ReturnAdded(snap) => self.cmds.extend(build::track_commands(snap, sr)),
+            MixerOp::ReturnAdded(snap) => {
+                self.cmds.extend(build::track_commands(snap, sr));
+                self.routing = true;
+            }
             MixerOp::TrackRemoved { slot } => {
                 self.routing = true;
                 self.push(Command::RemoveStrip(StripRef::Track(slot.0)));
             }
             MixerOp::ReturnRemoved { slot } => {
+                self.routing = true;
                 self.push(Command::RemoveStrip(StripRef::Return(slot.0)));
             }
             MixerOp::InstrumentChanged { slot, patch, .. } => {

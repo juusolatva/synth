@@ -274,8 +274,11 @@ fn returns_are_added_and_removed_by_slot() {
     assert_eq!(
         (added, removed),
         (
-            vec![m("AddStrip")],
-            vec![show(&Command::RemoveStrip(StripRef::Return(2)))]
+            vec![m("AddStrip"), m("SetRouting")],
+            vec![
+                show(&Command::RemoveStrip(StripRef::Return(2))),
+                m("SetRouting")
+            ]
         )
     );
 }
@@ -515,6 +518,35 @@ fn group_param_move_param_ends_with_the_right_values() {
             insert_param(0, Some(-2.0)),
         ],
     );
+}
+
+#[test]
+fn undo_of_remove_return_with_a_keyed_insert_restores_the_key() {
+    let mut app = mirrored_with_two_tracks();
+    let mut ret = return_model(60, 1);
+    ret.strip.inserts.push(InsertModel {
+        kind: EffectKind::Compressor,
+        sidechain: Some(project::model::SidechainModel {
+            track: TrackId(1),
+            ..Default::default()
+        }),
+        ..InsertModel::default()
+    });
+    let add = Edit::AddReturn { index: 0, ret };
+    assert!(app.edit("add", add, None));
+    check(&mut app);
+    assert!(app.edit("rm", Edit::RemoveReturn { id: ReturnId(60) }, None));
+    check(&mut app);
+    // An unrelated routing resend now drops the stale key.
+    let out = Edit::SetOutput {
+        track: TrackId(1),
+        output: Output::Master,
+    };
+    assert!(app.edit("out", out, None));
+    check(&mut app);
+    super::press(&mut app, "u");
+    super::press(&mut app, "u");
+    check(&mut app);
 }
 
 #[test]

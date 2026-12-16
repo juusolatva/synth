@@ -435,6 +435,11 @@ impl Strip {
         self.pan_r.snap(gr);
     }
 
+    /// Puts the mute ramp straight onto its settled value.
+    pub(crate) fn snap_mute(&mut self, audible: bool) {
+        self.mute_gain.snap(if audible { 1.0 } else { 0.0 });
+    }
+
     pub(crate) fn set_mute(&mut self, on: bool) {
         self.mute = on;
     }

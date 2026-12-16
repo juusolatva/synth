@@ -1112,3 +1112,16 @@ fn two_valid_orders_match_within_1e_6() {
         .fold(0.0, f32::max);
     assert!(worst < 1e-6, "worst difference {worst}");
 }
+
+#[test]
+fn a_strip_added_during_a_solo_stays_silent_while_its_mute_ramp_would_close() {
+    let (mut e, mut h) = matrix();
+    send(&mut h, vec![solo(0, true)]);
+    render_blocks(&mut e, 40);
+    // T2 (0.05) is not soloed. Replacing its strip must not leak it while a
+    // fresh mute ramp closes.
+    send(&mut h, vec![strip_cmd(StripRef::Track(1), &neutral())]);
+    let out = render_blocks(&mut e, 6);
+    let peak = out.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+    assert!((peak - 0.20).abs() < 1e-4, "leaked: {peak}");
+}

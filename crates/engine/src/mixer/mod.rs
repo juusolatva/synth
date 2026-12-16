@@ -134,18 +134,29 @@ impl Mixer {
         mut strip: Box<Strip>,
     ) -> Result<Option<Box<Strip>>, Box<Strip>> {
         strip.snap_pan(self::dsp_law(self.pan_law));
-        self.solo_dirty = true;
-        match target {
+        let replaced = match target {
             StripRef::Track(s) => match self.tracks.get_mut(usize::from(s)) {
-                Some(slot) => Ok(slot.replace(strip)),
-                None => Err(strip),
+                Some(slot) => slot.replace(strip),
+                None => return Err(strip),
             },
             StripRef::Return(s) => match self.returns.get_mut(usize::from(s)) {
-                Some(slot) => Ok(slot.replace(strip)),
-                None => Err(strip),
+                Some(slot) => slot.replace(strip),
+                None => return Err(strip),
             },
-            StripRef::Master => Ok(Some(std::mem::replace(&mut self.master, strip))),
+            StripRef::Master => Some(std::mem::replace(&mut self.master, strip)),
+        };
+        // The new strip's own solo flag counts, so refresh after placing it,
+        // then start its mute ramp settled on what the solo state implies.
+        self.refresh_any_solo();
+        let any_solo = self.any_solo;
+        if let Some(s) = self
+            .strip_mut(target)
+            .filter(|_| target != StripRef::Master)
+        {
+            let on = audible(any_solo, s.mute, s.solo, s.solo_safe);
+            s.snap_mute(on);
         }
+        Ok(replaced)
     }
 
     /// Removes a track or return strip (the master cannot be removed) and

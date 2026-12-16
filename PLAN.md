@@ -403,7 +403,7 @@ All commands for one edit go inside `BatchBegin`/`BatchEnd`, in the order listed
 | `AddSend`, `RemoveSend`, `SetSend` (`SendSet`, carries the return slot) | `SetParam` level (`SEND_LEVEL_DB_BASE + slot`, -120 when removed) and, when set, `SEND_PRE_BASE + slot` |
 | `SetStripFlag` (`Flag`), `SetSoloSafe` (`SoloSafe`, the effective value), `SetPanLaw` (`PanLaw`) | `SetMute` or `SetSolo`, `SetSoloSafe`, `SetPanLaw` |
 | `SetMasterLimiter` (`Limiter`) | two `SetParam`s (`LIMITER_CEILING_DB`, `LIMITER_RELEASE_MS`) |
-| `AddReturn`, `RemoveReturn` (`ReturnAdded`, `ReturnRemoved`) | `AddStrip` (return), `RemoveStrip(Return(slot))` |
+| `AddReturn`, `RemoveReturn` (`ReturnAdded`, `ReturnRemoved`) | `AddStrip` (return) plus `SetRouting`, `RemoveStrip(Return(slot))` plus `SetRouting` (the return keys live at its slot) |
 | `SetOutput`, `SetInsertSidechain` (`Output`, `InsertSidechain`) | `SetRouting` (whole table, recomputed on the UI thread from the end state) |
 | insert add, remove, move (`InsertAdded`, `InsertRemoved`, `InsertMoved`) | `InsertEffect`, `RemoveInsert`, `MoveInsert` + `SetRouting` (the key follows its effect) |
 | sampler zone/sample edit (M19) | `SetInstrument` |
