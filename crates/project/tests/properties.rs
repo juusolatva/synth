@@ -10,13 +10,17 @@ use std::collections::BTreeMap;
 use proptest::prelude::*;
 
 use project::compile::{Compiler, Score, compile_all};
-use project::ids::{ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, TrackId};
+use project::dirty::{MixerOp, MixerSnapshot, StripFlag, StripParam, StripSnapshot};
+use project::ids::{
+    ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, StripId, TrackId,
+};
 use project::model::{
-    Clip, EffectKind, InsertModel, InstrumentRef, LoopRegion, Meta, MixerModel, Note, Output,
-    PanLaw, Pattern, Project, ReturnModel, SendModel, SidechainModel, StripModel, Tap, TempoPoint,
-    Track,
+    Clip, EffectKind, InsertModel, InstrumentRef, LimiterModel, LoopRegion, MasterModel, Meta,
+    MixerModel, Note, Output, PanLaw, Pattern, Project, ReturnModel, SendModel, SidechainModel,
+    StripModel, Tap, TempoPoint, Track,
 };
 use project::patch::PatchSpec;
+use project::routing::build_routing;
 use project::{Dirty, Edit, History, project_from_ron, project_to_ron};
 
 const SR: u32 = 48_000;
@@ -33,7 +37,10 @@ struct Op {
     fv: f32,
 }
 
-const KINDS: u8 = 23;
+/// 22 older kinds, 18 mixer kinds, then `Group`.
+const KINDS: u8 = 41;
+const FIRST_MIXER_KIND: u8 = 22;
+const GROUP_KIND: u8 = KINDS - 1;
 
 fn op_strategy() -> impl Strategy<Value = Op> {
     (
@@ -390,7 +397,7 @@ fn make_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
         21 => Edit::SetMixer {
             mixer: mixer_from(p, op),
         },
-        _ => {
+        k if k == GROUP_KIND => {
             let n = 2 + op.e % 2;
             let kinds = [op.c, op.d, op.a >> 5];
             Edit::Group(
@@ -399,8 +406,215 @@ fn make_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
                     .collect(),
             )
         }
+        k => make_mixer_edit(p, k - FIRST_MIXER_KIND, op),
     }
 }
+
+fn strip_target(p: &Project, op: &Op) -> StripId {
+    match op.a % 5 {
+        0 | 1 => StripId::Track(pick(&p.tracks, op.b).map_or(TrackId(9999), |t| t.id)),
+        2 | 3 => StripId::Return(pick(&p.mixer.returns, op.b).map_or(ReturnId(9999), |r| r.id)),
+        _ => StripId::Master,
+    }
+}
+
+fn insert_count(p: &Project, target: StripId) -> usize {
+    match target {
+        StripId::Track(t) => p
+            .tracks
+            .iter()
+            .find(|x| x.id == t)
+            .map(|x| x.strip.inserts.len()),
+        StripId::Return(r) => p
+            .mixer
+            .returns
+            .iter()
+            .find(|x| x.id == r)
+            .map(|x| x.strip.inserts.len()),
+        StripId::Master => Some(p.mixer.master.inserts.len()),
+    }
+    .unwrap_or(0)
+}
+
+fn sidechain_from(p: &Project, op: &Op) -> Option<SidechainModel> {
+    if op.e.is_multiple_of(3) {
+        return None;
+    }
+    pick(&p.tracks, op.d).map(|t| SidechainModel {
+        track: t.id,
+        tap: if op.c & 1 == 1 {
+            Tap::PreFader
+        } else {
+            Tap::PostFader
+        },
+    })
+}
+
+fn insert_from(p: &Project, op: &Op) -> InsertModel {
+    let kinds = [
+        EffectKind::Eq,
+        EffectKind::Filter,
+        EffectKind::Compressor,
+        EffectKind::Compressor,
+        EffectKind::Delay,
+    ];
+    let mut params = BTreeMap::new();
+    params.insert("k".to_string(), op.fv);
+    InsertModel {
+        kind: kinds[op.c as usize % kinds.len()],
+        bypass: op.d & 1 == 1,
+        params,
+        sidechain: sidechain_from(p, op),
+    }
+}
+
+fn param_key(op: &Op) -> String {
+    ["a", "b", "k"][op.d as usize % 3].to_string()
+}
+
+fn send_edit(p: &Project, kind: u8, op: &Op) -> Edit {
+    let track = pick(&p.tracks, op.b).map_or(TrackId(9999), |t| t.id);
+    let existing = p
+        .tracks
+        .iter()
+        .find(|t| t.id == track)
+        .map(|t| &t.strip.sends);
+    let index = existing.map_or(0, |s| op.c as usize % (s.len() + 1));
+    let known = existing.and_then(|s| pick(s, op.e)).map(|s| s.to);
+    let any_return = pick(&p.mixer.returns, op.a).map_or(ReturnId(777), |r| r.id);
+    let to = if kind == 0 {
+        any_return
+    } else {
+        known.unwrap_or(any_return)
+    };
+    let send = SendModel {
+        to,
+        level_db: fval(op),
+        pre_fader: op.a & 1 == 1,
+    };
+    match kind {
+        0 => Edit::AddSend { track, index, send },
+        1 => Edit::RemoveSend { track, index },
+        _ => Edit::SetSend { track, index, send },
+    }
+}
+
+fn add_return_edit(p: &mut Project, op: &Op) -> Edit {
+    let id = if op.c.is_multiple_of(8) {
+        pick(&p.mixer.returns, op.d).map_or(ReturnId(9999), |r| r.id)
+    } else {
+        ReturnId(p.alloc_id())
+    };
+    let slot = if op.d.is_multiple_of(6) {
+        Slot((op.e % 9) as u8)
+    } else {
+        p.free_return_slot().unwrap_or(Slot(0))
+    };
+    let mut strip = strip_from(p, op);
+    if !op.e.is_multiple_of(7) {
+        strip.sends.clear();
+    }
+    Edit::AddReturn {
+        index: op.b as usize % (p.mixer.returns.len() + 2),
+        ret: ReturnModel {
+            id,
+            name: format!("R{}", op.a % 10),
+            strip,
+            slot,
+        },
+    }
+}
+
+/// The 18 mixer edits; `kind` is 0-based among them.
+fn make_mixer_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
+    let target = strip_target(p, op);
+    let index = op.c as usize % (insert_count(p, target) + 1);
+    let params = [StripParam::TrimDb, StripParam::FaderDb, StripParam::Pan];
+    match kind {
+        0 => Edit::SetStripParam {
+            target,
+            param: params[op.e as usize % 3],
+            value: fval(op),
+        },
+        1 => Edit::SetStripFlag {
+            target,
+            flag: if op.d & 1 == 1 {
+                StripFlag::Mute
+            } else {
+                StripFlag::Solo
+            },
+            value: op.e & 1 == 1,
+        },
+        2 => Edit::SetSoloSafe {
+            target,
+            value: [None, Some(true), Some(false)][op.e as usize % 3],
+        },
+        3 => Edit::SetOutput {
+            track: pick(&p.tracks, op.b).map_or(TrackId(9999), |t| t.id),
+            output: if op.d & 1 == 1 {
+                Output::None
+            } else {
+                Output::Master
+            },
+        },
+        4 => Edit::AddInsert {
+            target,
+            index,
+            insert: insert_from(p, op),
+        },
+        5 => Edit::RemoveInsert { target, index },
+        6 => Edit::MoveInsert {
+            target,
+            from: index,
+            to: op.d as usize % 4,
+        },
+        7 => Edit::SetInsertParam {
+            target,
+            index,
+            key: param_key(op),
+            value: if op.e.is_multiple_of(4) {
+                None
+            } else {
+                Some(fval(op))
+            },
+        },
+        8 => Edit::SetInsertBypass {
+            target,
+            index,
+            bypass: op.d & 1 == 1,
+        },
+        9 => Edit::SetInsertSidechain {
+            target,
+            index,
+            sidechain: sidechain_from(p, op),
+        },
+        10..=12 => send_edit(p, kind - 10, op),
+        13 => add_return_edit(p, op),
+        14 => Edit::RemoveReturn {
+            id: pick(&p.mixer.returns, op.b).map_or(ReturnId(9999), |r| r.id),
+        },
+        15 => Edit::SetReturnName {
+            id: pick(&p.mixer.returns, op.b).map_or(ReturnId(9999), |r| r.id),
+            name: format!("Renamed {}", op.d % 10),
+        },
+        16 => Edit::SetPanLaw {
+            law: PAN_LAWS[op.a as usize % 4],
+        },
+        _ => Edit::SetMasterLimiter {
+            limiter: LimiterModel {
+                ceiling_db: op.fv / 5.0,
+                release_ms: fval(op),
+            },
+        },
+    }
+}
+
+const PAN_LAWS: [PanLaw; 4] = [
+    PanLaw::Zero,
+    PanLaw::Minus3dB,
+    PanLaw::Minus4_5dB,
+    PanLaw::Minus6dB,
+];
 
 /// A small valid starting project.
 fn scaffold() -> Project {
@@ -682,9 +896,334 @@ fn every_edit_kind_is_exercised_both_ways() {
     }
     for k in 0..KINDS as usize {
         assert!(ok[k] > 0, "kind {k} never succeeded");
-        // SetMeta, SetStrip-free kinds that cannot fail are allowed to never fail.
-        if ![20].contains(&k) {
+        // Kinds that cannot fail are allowed to never fail: SetMeta, SetPanLaw,
+        // SetMasterLimiter.
+        if ![20, 22 + 16, 22 + 17].contains(&k) {
             assert!(err[k] > 0, "kind {k} never failed");
+        }
+    }
+}
+
+// ---- MixerShadow: the ops are complete ----
+
+/// A track or return as the ops describe it: the strip plus the instrument
+/// reference. Routing-only data (outputs, sidechains) is not in any op and is
+/// normalised away; `routing_ops_cover_routing_changes` checks it instead.
+#[derive(Debug, Clone, PartialEq)]
+struct ShadowStrip {
+    id: StripId,
+    strip: StripModel,
+    instrument: Option<InstrumentRef>,
+}
+
+/// A model-level interpreter of `MixerOp`s with the same field set as the
+/// engine's mixer state, keyed by slot like the engine.
+#[derive(Debug, Clone, PartialEq)]
+struct MixerShadow {
+    pan_law: PanLaw,
+    master: MasterModel,
+    returns: BTreeMap<u8, ShadowStrip>,
+    tracks: BTreeMap<u8, ShadowStrip>,
+}
+
+impl ShadowStrip {
+    fn from_snapshot(s: &StripSnapshot) -> Self {
+        Self {
+            id: s.id,
+            strip: s.strip.clone(),
+            instrument: s.instrument.as_ref().map(|(i, _)| *i),
+        }
+    }
+
+    fn normalized(&self) -> Self {
+        let mut out = self.clone();
+        let is_return = matches!(out.id, StripId::Return(_));
+        out.strip.solo_safe = Some(out.strip.effective_solo_safe(is_return));
+        out.strip.output = Output::Master;
+        out.strip
+            .inserts
+            .iter_mut()
+            .for_each(|i| i.sidechain = None);
+        out.strip.sends.sort_by_key(|s| s.to);
+        out
+    }
+}
+
+impl MixerShadow {
+    fn of(p: &Project) -> Self {
+        Self {
+            pan_law: p.mixer.pan_law,
+            master: p.mixer.master.clone(),
+            returns: p
+                .mixer
+                .returns
+                .iter()
+                .map(|r| {
+                    let id = StripId::Return(r.id);
+                    (
+                        r.slot.0,
+                        ShadowStrip {
+                            id,
+                            strip: r.strip.clone(),
+                            instrument: None,
+                        },
+                    )
+                })
+                .collect(),
+            tracks: p
+                .tracks
+                .iter()
+                .map(|t| {
+                    let id = StripId::Track(t.id);
+                    let strip = ShadowStrip {
+                        id,
+                        strip: t.strip.clone(),
+                        instrument: Some(t.instrument),
+                    };
+                    (t.slot.0, strip)
+                })
+                .collect(),
+        }
+    }
+
+    fn normalized(&self) -> Self {
+        let mut out = self.clone();
+        out.master
+            .inserts
+            .iter_mut()
+            .for_each(|i| i.sidechain = None);
+        for s in out.returns.values_mut().chain(out.tracks.values_mut()) {
+            *s = s.normalized();
+        }
+        out
+    }
+
+    fn strip_mut(&mut self, id: StripId) -> &mut ShadowStrip {
+        self.returns
+            .values_mut()
+            .chain(self.tracks.values_mut())
+            .find(|s| s.id == id)
+            .unwrap_or_else(|| panic!("op names {id:?}, which the shadow does not have"))
+    }
+
+    fn inserts_mut(&mut self, id: StripId) -> &mut Vec<InsertModel> {
+        if id == StripId::Master {
+            return &mut self.master.inserts;
+        }
+        &mut self.strip_mut(id).strip.inserts
+    }
+
+    fn apply_param(&mut self, target: StripId, param: StripParam, value: f32) {
+        if target == StripId::Master {
+            assert_eq!(param, StripParam::FaderDb);
+            self.master.fader_db = value;
+            return;
+        }
+        let strip = &mut self.strip_mut(target).strip;
+        match param {
+            StripParam::TrimDb => strip.trim_db = value,
+            StripParam::FaderDb => strip.fader_db = value,
+            StripParam::Pan => strip.pan = value,
+        }
+    }
+
+    fn apply_send(&mut self, track: TrackId, to: ReturnId, slot: Slot, send: Option<SendModel>) {
+        let known = self
+            .returns
+            .get(&slot.0)
+            .is_some_and(|r| r.id == StripId::Return(to));
+        assert!(
+            known,
+            "SendSet names slot {slot:?} which is not return {to:?}"
+        );
+        let sends = &mut self.strip_mut(StripId::Track(track)).strip.sends;
+        sends.retain(|s| s.to != to);
+        sends.extend(send);
+    }
+
+    fn apply_insert_op(&mut self, op: &MixerOp) {
+        match op {
+            MixerOp::InsertAdded {
+                target,
+                index,
+                insert,
+            } => {
+                self.inserts_mut(*target)
+                    .insert(usize::from(*index), insert.clone());
+            }
+            MixerOp::InsertRemoved { target, index } => {
+                self.inserts_mut(*target).remove(usize::from(*index));
+            }
+            MixerOp::InsertMoved { target, from, to } => {
+                let list = self.inserts_mut(*target);
+                let ins = list.remove(usize::from(*from));
+                list.insert(usize::from(*to), ins);
+            }
+            MixerOp::InsertParam {
+                target,
+                index,
+                kind,
+                key,
+                value,
+            } => {
+                let ins = &mut self.inserts_mut(*target)[usize::from(*index)];
+                assert_eq!(ins.kind, *kind, "InsertParam carries the kind at the time");
+                match value {
+                    Some(v) => ins.params.insert(key.clone(), *v),
+                    None => ins.params.remove(key),
+                };
+            }
+            MixerOp::InsertBypass {
+                target,
+                index,
+                value,
+            } => {
+                self.inserts_mut(*target)[usize::from(*index)].bypass = *value;
+            }
+            _ => unreachable!("not an insert op"),
+        }
+    }
+
+    fn apply_snapshot_op(&mut self, op: &MixerOp) {
+        match op {
+            MixerOp::ReturnAdded(s) => {
+                self.returns.insert(s.slot.0, ShadowStrip::from_snapshot(s));
+            }
+            MixerOp::ReturnRemoved { slot } => {
+                self.returns.remove(&slot.0).expect("removed return exists");
+            }
+            MixerOp::TrackAdded(s) => {
+                self.tracks.insert(s.slot.0, ShadowStrip::from_snapshot(s));
+            }
+            MixerOp::TrackRemoved { slot } => {
+                self.tracks.remove(&slot.0).expect("removed track exists");
+            }
+            MixerOp::ResyncStrip(s) => {
+                let map = if matches!(s.id, StripId::Track(_)) {
+                    &mut self.tracks
+                } else {
+                    &mut self.returns
+                };
+                map.insert(s.slot.0, ShadowStrip::from_snapshot(s));
+            }
+            MixerOp::ResyncMixer(m) => self.resync(m),
+            _ => unreachable!("not a snapshot op"),
+        }
+    }
+
+    fn resync(&mut self, m: &MixerSnapshot) {
+        let by_slot = |v: &[StripSnapshot]| {
+            v.iter()
+                .map(|s| (s.slot.0, ShadowStrip::from_snapshot(s)))
+                .collect()
+        };
+        self.pan_law = m.pan_law;
+        self.master = m.master.clone();
+        self.returns = by_slot(&m.returns);
+        self.tracks = by_slot(&m.tracks);
+    }
+
+    fn apply(&mut self, op: &MixerOp) {
+        match op {
+            MixerOp::Param {
+                target,
+                param,
+                value,
+            } => self.apply_param(*target, *param, *value),
+            MixerOp::Flag {
+                target,
+                flag,
+                value,
+            } => {
+                let strip = &mut self.strip_mut(*target).strip;
+                match flag {
+                    StripFlag::Mute => strip.mute = *value,
+                    StripFlag::Solo => strip.solo = *value,
+                }
+            }
+            MixerOp::SoloSafe { target, value } => {
+                self.strip_mut(*target).strip.solo_safe = Some(*value);
+            }
+            MixerOp::Output { .. } | MixerOp::InsertSidechain { .. } => {}
+            MixerOp::SendSet {
+                track,
+                to,
+                slot,
+                send,
+            } => self.apply_send(*track, *to, *slot, *send),
+            MixerOp::InstrumentChanged { track, slot, patch } => {
+                let t = self.tracks.get_mut(&slot.0).expect("the track exists");
+                assert_eq!(t.id, StripId::Track(*track));
+                t.instrument = patch.as_ref().map(|s| InstrumentRef::Synth(s.id));
+            }
+            MixerOp::PanLaw(law) => self.pan_law = *law,
+            MixerOp::Limiter(l) => self.master.limiter = *l,
+            MixerOp::InsertAdded { .. }
+            | MixerOp::InsertRemoved { .. }
+            | MixerOp::InsertMoved { .. }
+            | MixerOp::InsertParam { .. }
+            | MixerOp::InsertBypass { .. } => self.apply_insert_op(op),
+            _ => self.apply_snapshot_op(op),
+        }
+    }
+}
+
+fn replay(before: &Project, ops: &[MixerOp]) -> MixerShadow {
+    let mut shadow = MixerShadow::of(before);
+    ops.iter().for_each(|op| shadow.apply(op));
+    shadow.normalized()
+}
+
+fn is_routing_op(op: &MixerOp) -> bool {
+    !matches!(
+        op,
+        MixerOp::Param { .. }
+            | MixerOp::Flag { .. }
+            | MixerOp::SoloSafe { .. }
+            | MixerOp::InsertParam { .. }
+            | MixerOp::InsertBypass { .. }
+            | MixerOp::SendSet { .. }
+            | MixerOp::InstrumentChanged { .. }
+            | MixerOp::PanLaw(_)
+            | MixerOp::Limiter(_)
+    )
+}
+
+/// Checks one applied edit: the ops replay onto the shadow of `before` to the
+/// shadow of `after`, and a changed routing table comes with a routing op.
+fn check_ops(before: &Project, after: &Project, ops: &[MixerOp]) -> Result<(), TestCaseError> {
+    prop_assert_eq!(replay(before, ops), MixerShadow::of(after).normalized());
+    let routing_changed = build_routing(before) != build_routing(after);
+    prop_assert!(
+        !routing_changed || ops.iter().any(is_routing_op),
+        "routing changed without a routing op"
+    );
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 128,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    /// The mixer ops of every edit (single, group, coarse, and the inverses
+    /// that undo them) replay on a model-level shadow to the mixer data of
+    /// the edited project: the ops are complete.
+    #[test]
+    fn ops_replay_to_the_same_mixer(seeds in ops(60)) {
+        let mut p = scaffold();
+        for op in &seeds {
+            let edit = make_edit(&mut p, op.kind, op);
+            let before = p.clone();
+            let Ok((inverse, dirty)) = p.apply(edit) else { continue };
+            let applied = p.clone();
+            check_ops(&before, &applied, &dirty.mixer_ops)?;
+            if op.c % 2 == 0 {
+                let (_, undo) = p.apply(inverse).expect("an inverse always applies");
+                check_ops(&applied, &p, &undo.mixer_ops)?;
+            }
         }
     }
 }

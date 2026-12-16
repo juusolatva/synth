@@ -2,10 +2,15 @@
 
 use std::collections::BTreeSet;
 
-use project::ids::{ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, TrackId};
+use project::dirty::{MixerOp, StripFlag, StripParam};
+use project::ids::{
+    ClipId, MAX_INSERTS, MAX_RETURNS, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot,
+    StripId, TrackId,
+};
 use project::model::{
-    Clip, EffectKind, InsertModel, InstrumentRef, LoopRegion, Meta, MixerModel, Note, Pattern,
-    Project, ReturnModel, SendModel, SidechainModel, StripModel, TempoPoint, Track,
+    Clip, EffectKind, InsertModel, InstrumentRef, LimiterModel, LoopRegion, Meta, MixerModel, Note,
+    Output, PanLaw, Pattern, Project, ReturnModel, SendModel, SidechainModel, StripModel,
+    TempoPoint, Track,
 };
 use project::patch::PatchSpec;
 use project::{Dirty, Edit, EditError, History};
@@ -1486,4 +1491,851 @@ fn set_mixer_keeps_slots_of_returns_that_stay() {
     p.apply(Edit::SetMixer { mixer }).unwrap();
     let slots: Vec<(u32, u8)> = p.mixer.returns.iter().map(|r| (r.id.0, r.slot.0)).collect();
     assert_eq!(slots, [(42, 1), (7, 0)]);
+}
+
+// ---- mixer edits (M8) ----
+
+const T5: StripId = StripId::Track(TrackId(5));
+const T6: StripId = StripId::Track(TrackId(6));
+const R7: StripId = StripId::Return(ReturnId(7));
+
+fn insert(kind: EffectKind) -> InsertModel {
+    InsertModel {
+        kind,
+        ..InsertModel::default()
+    }
+}
+
+fn keyed(source: u32) -> InsertModel {
+    InsertModel {
+        kind: EffectKind::Compressor,
+        sidechain: Some(SidechainModel {
+            track: TrackId(source),
+            ..SidechainModel::default()
+        }),
+        ..InsertModel::default()
+    }
+}
+
+fn send_to(id: u32, level_db: f32) -> SendModel {
+    SendModel {
+        to: ReturnId(id),
+        level_db,
+        pre_fader: false,
+    }
+}
+
+/// Round-trips `edit` on `base()` after `setup` and returns its ops.
+fn ops_of(setup: &[Edit], edit: Edit) -> Vec<MixerOp> {
+    let mut p = base();
+    for e in setup {
+        p.apply(e.clone()).expect("setup applies");
+    }
+    let before = p.clone();
+    let (inverse, dirty) = p.apply(edit.clone()).expect("edit applies");
+    assert!(dirty.mixer, "{edit:?} must set the mixer flag");
+    assert_ne!(p, before, "{edit:?} changed nothing");
+    p.apply(inverse).expect("inverse applies");
+    assert_eq!(p, before);
+    dirty.mixer_ops
+}
+
+fn add_insert(target: StripId, index: usize, insert: InsertModel) -> Edit {
+    Edit::AddInsert {
+        target,
+        index,
+        insert,
+    }
+}
+
+#[test]
+fn set_strip_param_clamps_and_reports_the_stored_value() {
+    let param = |target, param, value| Edit::SetStripParam {
+        target,
+        param,
+        value,
+    };
+    let fader = ops_of(&[], param(T5, StripParam::FaderDb, 40.0));
+    let trim = ops_of(&[], param(R7, StripParam::TrimDb, -100.0));
+    let pan = ops_of(&[], param(T6, StripParam::Pan, 0.25));
+    let master = ops_of(&[], param(StripId::Master, StripParam::FaderDb, -3.0));
+    let op = |target, param, value| MixerOp::Param {
+        target,
+        param,
+        value,
+    };
+    assert_eq!(
+        [fader, trim, pan, master],
+        [
+            vec![op(T5, StripParam::FaderDb, 6.0)],
+            vec![op(R7, StripParam::TrimDb, -60.0)],
+            vec![op(T6, StripParam::Pan, 0.25)],
+            vec![op(StripId::Master, StripParam::FaderDb, -3.0)],
+        ]
+    );
+}
+
+#[test]
+fn nan_param_takes_the_default() {
+    let mut p = base();
+    p.apply(Edit::SetStripParam {
+        target: T5,
+        param: StripParam::Pan,
+        value: 0.5,
+    })
+    .unwrap();
+    p.apply(Edit::SetStripParam {
+        target: T5,
+        param: StripParam::Pan,
+        value: f32::NAN,
+    })
+    .unwrap();
+    assert!(p.tracks[0].strip.pan.abs() < f32::EPSILON);
+}
+
+#[test]
+fn master_rejects_trim_and_pan() {
+    for param in [StripParam::TrimDb, StripParam::Pan] {
+        let e = fails(Edit::SetStripParam {
+            target: StripId::Master,
+            param,
+            value: 1.0,
+        });
+        assert!(matches!(e, EditError::Invalid(_)));
+    }
+    for flag in [StripFlag::Mute, StripFlag::Solo] {
+        fails(Edit::SetStripFlag {
+            target: StripId::Master,
+            flag,
+            value: true,
+        });
+    }
+}
+
+#[test]
+fn missing_targets_are_reported() {
+    let e = fails(Edit::SetStripParam {
+        target: StripId::Track(TrackId(99)),
+        param: StripParam::Pan,
+        value: 0.0,
+    });
+    assert!(matches!(e, EditError::Missing(_)));
+    let e = fails(Edit::SetStripFlag {
+        target: StripId::Return(ReturnId(99)),
+        flag: StripFlag::Mute,
+        value: true,
+    });
+    assert!(matches!(e, EditError::Missing(_)));
+}
+
+#[test]
+fn flags_and_solo_safe_emit_ops() {
+    let flag = |target, flag| Edit::SetStripFlag {
+        target,
+        flag,
+        value: true,
+    };
+    let mute = ops_of(&[], flag(T5, StripFlag::Mute));
+    let solo = ops_of(&[], flag(R7, StripFlag::Solo));
+    assert_eq!(
+        [mute, solo],
+        [
+            vec![MixerOp::Flag {
+                target: T5,
+                flag: StripFlag::Mute,
+                value: true
+            }],
+            vec![MixerOp::Flag {
+                target: R7,
+                flag: StripFlag::Solo,
+                value: true
+            }],
+        ]
+    );
+}
+
+#[test]
+fn solo_safe_defaults_by_kind() {
+    let solo_safe = |target, value| Edit::SetSoloSafe { target, value };
+    // Clearing an unset value is no change, so start from an explicit one.
+    let track_on = ops_of(&[], solo_safe(T5, Some(true)));
+    let track_unset = ops_of(&[solo_safe(T5, Some(true))], solo_safe(T5, None));
+    let ret_off = ops_of(&[], solo_safe(R7, Some(false)));
+    let ret_unset = ops_of(&[solo_safe(R7, Some(false))], solo_safe(R7, None));
+    let op = |target, value| vec![MixerOp::SoloSafe { target, value }];
+    assert_eq!(
+        [track_on, track_unset, ret_off, ret_unset],
+        [op(T5, true), op(T5, false), op(R7, false), op(R7, true)]
+    );
+    fails(solo_safe(StripId::Master, Some(true)));
+}
+
+#[test]
+fn set_output_changes_routing_only() {
+    let ops = ops_of(
+        &[],
+        Edit::SetOutput {
+            track: TrackId(5),
+            output: Output::None,
+        },
+    );
+    assert_eq!(ops, [MixerOp::Output { track: TrackId(5) }]);
+}
+
+#[test]
+fn insert_edits_emit_ops_and_invert() {
+    let added = ops_of(&[], add_insert(T5, 0, insert(EffectKind::Eq)));
+    assert!(matches!(added[..], [MixerOp::InsertAdded { index: 0, .. }]));
+    let setup = [
+        add_insert(R7, 0, insert(EffectKind::Eq)),
+        add_insert(R7, 1, insert(EffectKind::Filter)),
+    ];
+    let removed = ops_of(
+        &setup,
+        Edit::RemoveInsert {
+            target: R7,
+            index: 0,
+        },
+    );
+    let moved = ops_of(
+        &setup,
+        Edit::MoveInsert {
+            target: R7,
+            from: 0,
+            to: 1,
+        },
+    );
+    assert_eq!(
+        [removed, moved],
+        [
+            vec![MixerOp::InsertRemoved {
+                target: R7,
+                index: 0
+            }],
+            vec![MixerOp::InsertMoved {
+                target: R7,
+                from: 0,
+                to: 1
+            }],
+        ]
+    );
+}
+
+#[test]
+fn master_takes_inserts() {
+    let ops = ops_of(&[], add_insert(StripId::Master, 0, insert(EffectKind::Eq)));
+    assert_eq!(ops.len(), 1);
+}
+
+#[test]
+fn insert_param_bypass_and_sidechain_ops() {
+    let setup = [add_insert(T5, 0, insert(EffectKind::Compressor))];
+    let param = ops_of(
+        &setup,
+        Edit::SetInsertParam {
+            target: T5,
+            index: 0,
+            key: "gain_db".into(),
+            value: Some(3.0),
+        },
+    );
+    let bypass = ops_of(
+        &setup,
+        Edit::SetInsertBypass {
+            target: T5,
+            index: 0,
+            bypass: true,
+        },
+    );
+    let sidechain = ops_of(
+        &setup,
+        Edit::SetInsertSidechain {
+            target: T5,
+            index: 0,
+            sidechain: Some(SidechainModel {
+                track: TrackId(6),
+                ..SidechainModel::default()
+            }),
+        },
+    );
+    assert_eq!(
+        [param, bypass, sidechain],
+        [
+            vec![MixerOp::InsertParam {
+                target: T5,
+                index: 0,
+                kind: EffectKind::Compressor,
+                key: "gain_db".into(),
+                value: Some(3.0)
+            }],
+            vec![MixerOp::InsertBypass {
+                target: T5,
+                index: 0,
+                value: true
+            }],
+            vec![MixerOp::InsertSidechain {
+                target: T5,
+                index: 0
+            }],
+        ]
+    );
+}
+
+#[test]
+fn insert_param_removal_restores_the_old_value() {
+    let mut p = base();
+    p.apply(add_insert(T5, 0, insert(EffectKind::Eq))).unwrap();
+    let set = |value| Edit::SetInsertParam {
+        target: T5,
+        index: 0,
+        key: "k".into(),
+        value,
+    };
+    p.apply(set(Some(2.0))).unwrap();
+    let (inverse, _) = p.apply(set(None)).unwrap();
+    assert!(p.tracks[0].strip.inserts[0].params.is_empty());
+    p.apply(inverse).unwrap();
+    assert_eq!(p.tracks[0].strip.inserts[0].params["k"], 2.0);
+    fails_on(
+        &mut p,
+        Edit::SetInsertParam {
+            target: T5,
+            index: 0,
+            key: "k".into(),
+            value: Some(f32::NAN),
+        },
+    );
+}
+
+fn fails_on(p: &mut Project, edit: Edit) -> EditError {
+    let before = p.clone();
+    let e = p.apply(edit).expect_err("must fail");
+    assert_eq!(*p, before, "a failed edit must change nothing");
+    e
+}
+
+#[test]
+fn insert_index_errors() {
+    let mut p = base();
+    p.apply(add_insert(T5, 0, insert(EffectKind::Eq))).unwrap();
+    let bad = [
+        add_insert(T5, 2, insert(EffectKind::Eq)),
+        Edit::RemoveInsert {
+            target: T5,
+            index: 1,
+        },
+        Edit::MoveInsert {
+            target: T5,
+            from: 0,
+            to: 1,
+        },
+        Edit::SetInsertBypass {
+            target: T5,
+            index: 1,
+            bypass: true,
+        },
+    ];
+    for edit in bad {
+        assert!(matches!(fails_on(&mut p, edit), EditError::Invalid(_)));
+    }
+}
+
+#[test]
+fn ninth_insert_and_ninth_return_rejected() {
+    let mut p = base();
+    for i in 0..MAX_INSERTS {
+        p.apply(add_insert(T5, i, insert(EffectKind::Eq))).unwrap();
+    }
+    let e = fails_on(&mut p, add_insert(T5, MAX_INSERTS, insert(EffectKind::Eq)));
+    assert!(matches!(e, EditError::Invalid(_)));
+    for id in 8..8 + (MAX_RETURNS as u32 - 1) {
+        let slot = p.free_return_slot().unwrap();
+        p.apply(Edit::AddReturn {
+            index: 0,
+            ret: ReturnModel {
+                id: ReturnId(id),
+                slot,
+                ..ReturnModel::default()
+            },
+        })
+        .unwrap();
+    }
+    assert!(p.free_return_slot().is_none());
+    let e = fails_on(
+        &mut p,
+        Edit::AddReturn {
+            index: 0,
+            ret: ReturnModel {
+                id: ReturnId(99),
+                slot: Slot(0),
+                ..ReturnModel::default()
+            },
+        },
+    );
+    assert!(matches!(e, EditError::Invalid(_)));
+}
+
+#[test]
+fn send_edits_emit_ops_with_the_return_slot() {
+    let added = ops_of(
+        &[],
+        Edit::AddSend {
+            track: TrackId(5),
+            index: 0,
+            send: send_to(7, -6.0),
+        },
+    );
+    let setup = [Edit::AddSend {
+        track: TrackId(5),
+        index: 0,
+        send: send_to(7, -6.0),
+    }];
+    let removed = ops_of(
+        &setup,
+        Edit::RemoveSend {
+            track: TrackId(5),
+            index: 0,
+        },
+    );
+    let changed = ops_of(
+        &setup,
+        Edit::SetSend {
+            track: TrackId(5),
+            index: 0,
+            send: send_to(7, 100.0),
+        },
+    );
+    let op = |send| MixerOp::SendSet {
+        track: TrackId(5),
+        to: ReturnId(7),
+        slot: Slot(0),
+        send,
+    };
+    assert_eq!(
+        [added, removed, changed],
+        [
+            vec![op(Some(send_to(7, -6.0)))],
+            vec![op(None)],
+            vec![op(Some(send_to(7, 6.0)))],
+        ]
+    );
+}
+
+#[test]
+fn duplicate_send_to_same_return_rejected() {
+    let mut p = base();
+    let add = Edit::AddSend {
+        track: TrackId(5),
+        index: 0,
+        send: send_to(7, 0.0),
+    };
+    p.apply(add.clone()).unwrap();
+    assert!(matches!(fails_on(&mut p, add), EditError::Duplicate(_)));
+}
+
+#[test]
+fn send_errors() {
+    let mut p = base();
+    p.apply(Edit::AddSend {
+        track: TrackId(5),
+        index: 0,
+        send: send_to(7, 0.0),
+    })
+    .unwrap();
+    let bad = [
+        Edit::AddSend {
+            track: TrackId(5),
+            index: 0,
+            send: send_to(99, 0.0),
+        },
+        Edit::AddSend {
+            track: TrackId(6),
+            index: 3,
+            send: send_to(7, 0.0),
+        },
+        Edit::RemoveSend {
+            track: TrackId(5),
+            index: 1,
+        },
+        Edit::SetSend {
+            track: TrackId(5),
+            index: 0,
+            send: send_to(99, 0.0),
+        },
+    ];
+    for edit in bad {
+        fails_on(&mut p, edit);
+    }
+}
+
+#[test]
+fn return_edits_emit_snapshots_and_slots() {
+    let ret = ReturnModel {
+        id: ReturnId(20),
+        name: "Delay".into(),
+        slot: Slot(3),
+        ..ReturnModel::default()
+    };
+    let added = ops_of(
+        &[],
+        Edit::AddReturn {
+            index: 0,
+            ret: ret.clone(),
+        },
+    );
+    let [MixerOp::ReturnAdded(snap)] = &added[..] else {
+        panic!("expected ReturnAdded, got {added:?}");
+    };
+    assert_eq!(
+        (snap.id, snap.slot, snap.instrument.is_none()),
+        (StripId::Return(ReturnId(20)), Slot(3), true)
+    );
+    let removed = ops_of(&[], Edit::RemoveReturn { id: ReturnId(7) });
+    assert_eq!(removed, [MixerOp::ReturnRemoved { slot: Slot(0) }]);
+}
+
+#[test]
+fn return_inverse_restores_position_and_slot() {
+    let mut p = base();
+    let slot = p.free_return_slot().unwrap();
+    p.apply(Edit::AddReturn {
+        index: 0,
+        ret: ReturnModel {
+            id: ReturnId(30),
+            slot,
+            ..ReturnModel::default()
+        },
+    })
+    .unwrap();
+    let (inverse, _) = p.apply(Edit::RemoveReturn { id: ReturnId(7) }).unwrap();
+    p.apply(inverse).unwrap();
+    let got: Vec<(u32, u8)> = p.mixer.returns.iter().map(|r| (r.id.0, r.slot.0)).collect();
+    assert_eq!(got, [(30, 1), (7, 0)]);
+}
+
+#[test]
+fn remove_return_in_use_is_refused() {
+    let mut p = base();
+    p.apply(Edit::AddSend {
+        track: TrackId(6),
+        index: 0,
+        send: send_to(7, 0.0),
+    })
+    .unwrap();
+    let e = fails_on(&mut p, Edit::RemoveReturn { id: ReturnId(7) });
+    assert!(matches!(e, EditError::InUse(_)));
+}
+
+#[test]
+fn returns_reject_sends_and_key_only_output() {
+    let mut p = base();
+    let mut strip = StripModel {
+        output: Output::None,
+        ..StripModel::default()
+    };
+    let with_return = |strip: StripModel| Edit::AddReturn {
+        index: 0,
+        ret: ReturnModel {
+            id: ReturnId(40),
+            slot: Slot(1),
+            strip,
+            ..ReturnModel::default()
+        },
+    };
+    p.apply(with_return(strip.clone())).unwrap();
+    assert_eq!(p.mixer.returns[0].strip.output, Output::Master);
+    p.apply(Edit::RemoveReturn { id: ReturnId(40) }).unwrap();
+    strip.sends.push(send_to(7, 0.0));
+    assert!(matches!(
+        fails_on(&mut p, with_return(strip)),
+        EditError::Invalid(_)
+    ));
+}
+
+#[test]
+fn return_slot_and_id_conflicts() {
+    let mut p = base();
+    let add = |id, slot| Edit::AddReturn {
+        index: 0,
+        ret: ReturnModel {
+            id: ReturnId(id),
+            slot: Slot(slot),
+            ..ReturnModel::default()
+        },
+    };
+    assert!(matches!(
+        fails_on(&mut p, add(7, 1)),
+        EditError::Duplicate(_)
+    ));
+    assert!(matches!(
+        fails_on(&mut p, add(50, 0)),
+        EditError::Duplicate(_)
+    ));
+    assert!(matches!(
+        fails_on(&mut p, add(50, 8)),
+        EditError::Invalid(_)
+    ));
+}
+
+#[test]
+fn return_name_has_no_op() {
+    let mut p = base();
+    let (inverse, dirty) = p
+        .apply(Edit::SetReturnName {
+            id: ReturnId(7),
+            name: "Hall".into(),
+        })
+        .unwrap();
+    assert!(dirty.mixer && dirty.mixer_ops.is_empty());
+    assert_eq!(p.mixer.returns[0].name, "Hall");
+    p.apply(inverse).unwrap();
+    assert_eq!(p.mixer.returns[0].name, "Verb");
+    assert!(matches!(
+        fails_on(
+            &mut p,
+            Edit::SetReturnName {
+                id: ReturnId(1),
+                name: String::new()
+            }
+        ),
+        EditError::Missing(_)
+    ));
+}
+
+#[test]
+fn pan_law_and_limiter() {
+    let law = ops_of(
+        &[],
+        Edit::SetPanLaw {
+            law: PanLaw::Minus6dB,
+        },
+    );
+    let limiter = ops_of(
+        &[],
+        Edit::SetMasterLimiter {
+            limiter: LimiterModel {
+                ceiling_db: -50.0,
+                release_ms: 10.0,
+            },
+        },
+    );
+    assert_eq!(
+        [law, limiter],
+        [
+            vec![MixerOp::PanLaw(PanLaw::Minus6dB)],
+            vec![MixerOp::Limiter(LimiterModel {
+                ceiling_db: -24.0,
+                release_ms: 10.0
+            })],
+        ]
+    );
+}
+
+#[test]
+fn set_insert_sidechain_cycle_is_rejected_and_project_unchanged() {
+    let mut p = base();
+    p.apply(add_insert(T5, 0, insert(EffectKind::Compressor)))
+        .unwrap();
+    p.apply(add_insert(T6, 0, keyed(5))).unwrap();
+    let cycle = Edit::SetInsertSidechain {
+        target: T5,
+        index: 0,
+        sidechain: Some(SidechainModel {
+            track: TrackId(6),
+            ..SidechainModel::default()
+        }),
+    };
+    let e = fails_on(&mut p, cycle);
+    assert!(e.to_string().contains("cycle"), "{e}");
+    let own = Edit::SetInsertSidechain {
+        target: T5,
+        index: 0,
+        sidechain: Some(SidechainModel {
+            track: TrackId(5),
+            ..SidechainModel::default()
+        }),
+    };
+    assert!(matches!(fails_on(&mut p, own), EditError::Invalid(_)));
+}
+
+#[test]
+fn keyed_insert_edits_need_an_accepting_kind_and_a_source() {
+    let mut p = base();
+    let mut eq = insert(EffectKind::Eq);
+    eq.sidechain = keyed(6).sidechain;
+    for bad in [eq, keyed(99)] {
+        let e = fails_on(&mut p, add_insert(T5, 0, bad));
+        assert!(matches!(e, EditError::Invalid(_)));
+    }
+    p.apply(add_insert(T5, 0, keyed(6))).unwrap();
+}
+
+#[test]
+fn add_track_with_sidechain_to_missing_track_rejected() {
+    let mut p = base();
+    let mut t = track(9, 2, 1);
+    t.strip.inserts.push(keyed(99));
+    let e = fails_on(&mut p, Edit::AddTrack { index: 0, track: t });
+    assert!(matches!(e, EditError::Invalid(_)));
+}
+
+#[test]
+fn group_rolls_back_a_cycle() {
+    let mut p = base();
+    p.apply(add_insert(T5, 0, insert(EffectKind::Compressor)))
+        .unwrap();
+    p.apply(add_insert(T6, 0, keyed(5))).unwrap();
+    let group = Edit::Group(vec![
+        Edit::SetStripParam {
+            target: T5,
+            param: StripParam::Pan,
+            value: 0.5,
+        },
+        Edit::SetInsertSidechain {
+            target: T5,
+            index: 0,
+            sidechain: Some(SidechainModel {
+                track: TrackId(6),
+                ..SidechainModel::default()
+            }),
+        },
+    ]);
+    let e = fails_on(&mut p, group);
+    assert!(e.to_string().contains("cycle"), "{e}");
+}
+
+#[test]
+fn undo_of_remove_insert_restores_position_and_params() {
+    let mut p = base();
+    let mut eq = insert(EffectKind::Eq);
+    eq.params.insert("hp_hz".into(), 150.0);
+    eq.bypass = true;
+    p.apply(add_insert(R7, 0, insert(EffectKind::Filter)))
+        .unwrap();
+    p.apply(add_insert(R7, 1, eq)).unwrap();
+    p.apply(add_insert(R7, 2, insert(EffectKind::Drive)))
+        .unwrap();
+    let before = p.clone();
+    let (inverse, _) = p
+        .apply(Edit::RemoveInsert {
+            target: R7,
+            index: 1,
+        })
+        .unwrap();
+    assert_eq!(p.mixer.returns[0].strip.inserts.len(), 2);
+    let (_, dirty) = p.apply(inverse).unwrap();
+    assert_eq!(p, before);
+    assert!(matches!(
+        dirty.mixer_ops[..],
+        [MixerOp::InsertAdded { index: 1, .. }]
+    ));
+}
+
+#[test]
+fn existing_edits_emit_mixer_ops() {
+    let mut p = base();
+    let (inv, dirty) = p
+        .apply(Edit::AddTrack {
+            index: 2,
+            track: track(9, 2, 1),
+        })
+        .unwrap();
+    let [MixerOp::TrackAdded(snap)] = &dirty.mixer_ops[..] else {
+        panic!("expected TrackAdded, got {:?}", dirty.mixer_ops);
+    };
+    assert_eq!(
+        (snap.id, snap.slot, snap.return_slots.clone()),
+        (T9, Slot(2), vec![(ReturnId(7), Slot(0))])
+    );
+    let (_, dirty) = p.apply(inv).unwrap();
+    assert_eq!(dirty.mixer_ops, [MixerOp::TrackRemoved { slot: Slot(2) }]);
+    let (_, dirty) = p
+        .apply(Edit::SetTrackProps {
+            id: TrackId(5),
+            name: "A".into(),
+            color: 0,
+            instrument: InstrumentRef::Synth(PatchId(2)),
+            armed: false,
+        })
+        .unwrap();
+    let [MixerOp::InstrumentChanged { track, slot, patch }] = &dirty.mixer_ops[..] else {
+        panic!("expected InstrumentChanged");
+    };
+    assert_eq!(
+        (*track, *slot, patch.as_ref().map(|s| s.id)),
+        (TrackId(5), Slot(0), Some(PatchId(2)))
+    );
+}
+
+const T9: StripId = StripId::Track(TrackId(9));
+
+#[test]
+fn set_strip_and_set_mixer_emit_snapshots() {
+    let mut p = base();
+    let strip = StripModel {
+        fader_db: -4.0,
+        ..StripModel::default()
+    };
+    let (_, dirty) = p
+        .apply(Edit::SetStrip {
+            track: TrackId(6),
+            strip,
+        })
+        .unwrap();
+    let [MixerOp::ResyncStrip(snap)] = &dirty.mixer_ops[..] else {
+        panic!("expected ResyncStrip");
+    };
+    assert_eq!((snap.id, snap.strip.fader_db), (T6, -4.0));
+    let mut mixer = p.mixer.clone();
+    mixer.pan_law = PanLaw::Zero;
+    let (_, dirty) = p.apply(Edit::SetMixer { mixer }).unwrap();
+    let [MixerOp::ResyncMixer(snap)] = &dirty.mixer_ops[..] else {
+        panic!("expected ResyncMixer");
+    };
+    assert_eq!(
+        (snap.pan_law, snap.tracks.len(), snap.returns.len()),
+        (PanLaw::Zero, 2, 1)
+    );
+    assert_eq!(snap, &Box::new(p.mixer_snapshot()));
+}
+
+#[test]
+fn group_ops_are_in_order() {
+    let mut p = base();
+    let (inverse, dirty) = p
+        .apply(Edit::Group(vec![
+            Edit::SetStripFlag {
+                target: T5,
+                flag: StripFlag::Mute,
+                value: true,
+            },
+            Edit::SetPanLaw { law: PanLaw::Zero },
+        ]))
+        .unwrap();
+    assert!(matches!(
+        dirty.mixer_ops[..],
+        [MixerOp::Flag { .. }, MixerOp::PanLaw(PanLaw::Zero)]
+    ));
+    let (_, undo) = p.apply(inverse).unwrap();
+    assert!(matches!(
+        undo.mixer_ops[..],
+        [MixerOp::PanLaw(_), MixerOp::Flag { value: false, .. }]
+    ));
+}
+
+#[test]
+fn strips_and_mixer_respect_the_insert_limit() {
+    let mut p = base();
+    let strip = StripModel {
+        inserts: vec![insert(EffectKind::Eq); MAX_INSERTS + 1],
+        ..StripModel::default()
+    };
+    let e = fails_on(
+        &mut p,
+        Edit::SetStrip {
+            track: TrackId(5),
+            strip,
+        },
+    );
+    assert!(matches!(e, EditError::Invalid(_)));
 }

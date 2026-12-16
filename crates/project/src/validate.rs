@@ -62,18 +62,43 @@ pub fn clamp_clip(c: &mut Clip) {
     c.offset = c.offset.clamp(0, MAX_TICK);
 }
 
-fn clamp_insert(ins: &mut InsertModel) {
+/// Clamps a trim in dB: -60..=24 (NaN becomes 0).
+#[must_use]
+pub fn clamp_trim_db(v: f32) -> f32 {
+    clamp_f32(v, -60.0, 24.0, 0.0)
+}
+
+/// Clamps a fader in dB: -120..=6 (NaN becomes 0).
+#[must_use]
+pub fn clamp_fader_db(v: f32) -> f32 {
+    clamp_f32(v, FADER_MIN_DB, FADER_MAX_DB, 0.0)
+}
+
+/// Clamps a pan: -1..=1 (NaN becomes centre).
+#[must_use]
+pub fn clamp_pan(v: f32) -> f32 {
+    clamp_f32(v, -1.0, 1.0, 0.0)
+}
+
+/// Clamps a send level in dB: -120..=6 (NaN becomes off).
+#[must_use]
+pub fn clamp_send_db(v: f32) -> f32 {
+    clamp_f32(v, FADER_MIN_DB, FADER_MAX_DB, FADER_MIN_DB)
+}
+
+/// Drops non-finite insert parameters.
+pub fn clamp_insert(ins: &mut InsertModel) {
     ins.params.retain(|_, v| v.is_finite());
 }
 
 /// Clamps a strip: trim -60..=24 dB, fader -120..=6 dB, pan -1..=1, send
 /// level -120..=6 dB; non-finite insert parameters are dropped.
 pub fn clamp_strip(s: &mut StripModel) {
-    s.trim_db = clamp_f32(s.trim_db, -60.0, 24.0, 0.0);
-    s.fader_db = clamp_f32(s.fader_db, FADER_MIN_DB, FADER_MAX_DB, 0.0);
-    s.pan = clamp_f32(s.pan, -1.0, 1.0, 0.0);
+    s.trim_db = clamp_trim_db(s.trim_db);
+    s.fader_db = clamp_fader_db(s.fader_db);
+    s.pan = clamp_pan(s.pan);
     for send in &mut s.sends {
-        send.level_db = clamp_f32(send.level_db, FADER_MIN_DB, FADER_MAX_DB, FADER_MIN_DB);
+        send.level_db = clamp_send_db(send.level_db);
     }
     s.inserts.iter_mut().for_each(clamp_insert);
 }
@@ -89,11 +114,16 @@ pub fn clamp_return_strip(s: &mut StripModel) {
 /// Clamps the master bus: fader -120..=6 dB, limiter ceiling -24..=0 dB,
 /// release 1..=2000 ms.
 pub fn clamp_master(m: &mut MasterModel) {
-    m.fader_db = clamp_f32(m.fader_db, FADER_MIN_DB, FADER_MAX_DB, 0.0);
-    let d = LimiterModel::default();
-    m.limiter.ceiling_db = clamp_f32(m.limiter.ceiling_db, -24.0, 0.0, d.ceiling_db);
-    m.limiter.release_ms = clamp_f32(m.limiter.release_ms, 1.0, 2000.0, d.release_ms);
+    m.fader_db = clamp_fader_db(m.fader_db);
+    clamp_limiter(&mut m.limiter);
     m.inserts.iter_mut().for_each(clamp_insert);
+}
+
+/// Clamps the master limiter: ceiling -24..=0 dB, release 1..=2000 ms.
+pub fn clamp_limiter(l: &mut LimiterModel) {
+    let d = LimiterModel::default();
+    l.ceiling_db = clamp_f32(l.ceiling_db, -24.0, 0.0, d.ceiling_db);
+    l.release_ms = clamp_f32(l.release_ms, 1.0, 2000.0, d.release_ms);
 }
 
 /// Reports too many returns and returns that have sends (returns have none).
@@ -154,6 +184,20 @@ pub fn assign_return_slots(returns: &mut [ReturnModel], old: &[ReturnModel]) {
         r.slot = Slot(free.unwrap_or(u8::MAX));
         used |= free.map_or(0, |s| 1 << s);
     }
+}
+
+/// True if every return already has its own slot below [`MAX_RETURNS`] (an
+/// inverse edit carries the slots it had; callers building new returns leave
+/// the default slot, which collides and is then reassigned).
+#[must_use]
+pub fn return_slots_usable(returns: &[ReturnModel]) -> bool {
+    let mut used = 0u16;
+    returns.iter().all(|r| {
+        let bit = 1u16.checked_shl(u32::from(r.slot.0)).unwrap_or(0);
+        let fresh = usize::from(r.slot.0) < MAX_RETURNS && used & bit == 0;
+        used |= bit;
+        fresh
+    })
 }
 
 /// Checks a time signature: numerator 1..=32, denominator a power of two 1..=32.
