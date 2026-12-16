@@ -33,7 +33,13 @@ pub struct ParamId(pub u32);
 impl ParamId {
     /// `insert` must be `0..=7` or [`NO_INSERT`].
     #[must_use]
-    pub const fn new(kind: ParamKind, slot: u8, insert: u8, param: u16) -> Self {
+    pub fn new(
+        kind: ParamKind,
+        slot: impl Into<Slot>,
+        insert: impl Into<InsertIdx>,
+        param: impl Into<ParamIndex>,
+    ) -> Self {
+        let (slot, insert, param) = (slot.into().0, insert.into().0, param.into().0);
         assert!(
             insert <= 7 || insert == NO_INSERT,
             "insert slot out of range"
@@ -43,44 +49,52 @@ impl ParamId {
 
     /// A parameter of the synth instrument on track `slot`.
     #[must_use]
-    pub const fn synth(slot: u8, param: u16) -> Self {
-        Self::new(ParamKind::Synth, slot, NO_INSERT, param)
+    pub fn synth(slot: impl Into<Slot>, param: impl Into<ParamIndex>) -> Self {
+        Self::new(ParamKind::Synth, slot, InsertIdx(NO_INSERT), param)
     }
 
     /// A parameter of the master strip itself.
     #[must_use]
-    pub const fn master(param: u16) -> Self {
-        Self::new(ParamKind::Master, 0, NO_INSERT, param)
+    pub fn master(param: impl Into<ParamIndex>) -> Self {
+        Self::new(ParamKind::Master, Slot(0), InsertIdx(NO_INSERT), param)
     }
 
     /// A parameter of the strip of track `slot` itself.
     #[must_use]
-    pub const fn track_strip(slot: u8, param: u16) -> Self {
-        Self::new(ParamKind::TrackStrip, slot, NO_INSERT, param)
+    pub fn track_strip(slot: impl Into<Slot>, param: impl Into<ParamIndex>) -> Self {
+        Self::new(ParamKind::TrackStrip, slot, InsertIdx(NO_INSERT), param)
     }
 
     /// A parameter of the return strip in `slot` itself.
     #[must_use]
-    pub const fn return_strip(slot: u8, param: u16) -> Self {
-        Self::new(ParamKind::ReturnStrip, slot, NO_INSERT, param)
+    pub fn return_strip(slot: impl Into<Slot>, param: impl Into<ParamIndex>) -> Self {
+        Self::new(ParamKind::ReturnStrip, slot, InsertIdx(NO_INSERT), param)
     }
 
     /// A parameter of insert `insert` (`0..MAX_INSERTS`) on track `slot`.
     #[must_use]
-    pub const fn track_insert(slot: u8, insert: u8, param: u16) -> Self {
+    pub fn track_insert(
+        slot: impl Into<Slot>,
+        insert: impl Into<InsertIdx>,
+        param: impl Into<ParamIndex>,
+    ) -> Self {
         Self::new(ParamKind::TrackStrip, slot, insert, param)
     }
 
     /// A parameter of insert `insert` (`0..MAX_INSERTS`) on the return in `slot`.
     #[must_use]
-    pub const fn return_insert(slot: u8, insert: u8, param: u16) -> Self {
+    pub fn return_insert(
+        slot: impl Into<Slot>,
+        insert: impl Into<InsertIdx>,
+        param: impl Into<ParamIndex>,
+    ) -> Self {
         Self::new(ParamKind::ReturnStrip, slot, insert, param)
     }
 
     /// A parameter of insert `insert` (`0..MAX_INSERTS`) on the master strip.
     #[must_use]
-    pub const fn master_insert(insert: u8, param: u16) -> Self {
-        Self::new(ParamKind::Master, 0, insert, param)
+    pub fn master_insert(insert: impl Into<InsertIdx>, param: impl Into<ParamIndex>) -> Self {
+        Self::new(ParamKind::Master, Slot(0), insert, param)
     }
 
     #[must_use]
@@ -323,6 +337,32 @@ pub const MAX_TRACKS: usize = 64;
 /// assigned on load in track order. Display order is the `Vec` order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Slot(pub u8);
+
+impl From<u8> for Slot {
+    fn from(slot: u8) -> Self {
+        Self(slot)
+    }
+}
+
+/// The position of an insert on a strip (`0..MAX_INSERTS`), or [`NO_INSERT`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct InsertIdx(pub u8);
+
+impl From<u8> for InsertIdx {
+    fn from(insert: u8) -> Self {
+        Self(insert)
+    }
+}
+
+/// A parameter's index within its strip, insert or synth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ParamIndex(pub u16);
+
+impl From<u16> for ParamIndex {
+    fn from(param: u16) -> Self {
+        Self(param)
+    }
+}
 
 #[cfg(test)]
 mod tests {

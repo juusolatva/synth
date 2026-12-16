@@ -119,6 +119,11 @@ pub enum Command {
         on: bool,
     },
     SetPanLaw(PanLaw),
+    /// Ends a mixer setup batch: every strip's mute and pan ramps jump to
+    /// the end state of solo, mute, routing and pan law, so a project with a
+    /// soloed track starts without the other strips' opening audio. Live
+    /// edits never send it (their solo and mute changes ramp).
+    SettleMixer,
     /// Opens a batch: the engine applies everything up to the matching
     /// `BatchEnd` in one block, even past `MAX_COMMANDS_PER_BLOCK` (PLAN.md
     /// 2.5). A `BatchBegin` inside a batch does nothing.

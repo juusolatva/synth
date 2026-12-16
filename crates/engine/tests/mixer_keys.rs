@@ -49,12 +49,12 @@ fn key_only_track_is_processed_tapped_and_not_heard() {
     // The post tap follows the fader.
     close(keyed_peaks(PostFader, vec![]).0, post);
     // Mute never touches the taps; the key-only strip itself is silent then.
-    let muted = keyed_peaks(PreFader, vec![mute(0, true)]);
+    let muted = keyed_peaks(PreFader, vec![mute(Slot(0))]);
     close(muted.0, 0.2);
     close(muted.1, 0.0);
-    close(keyed_peaks(PostFader, vec![mute(0, true)]).0, post);
+    close(keyed_peaks(PostFader, vec![mute(Slot(0))]).0, post);
     // A source that solo hides is still a key (the destination is soloed).
-    close(keyed_peaks(PreFader, vec![solo(1, true)]).0, 0.2);
+    close(keyed_peaks(PreFader, vec![solo(Slot(1))]).0, 0.2);
 }
 
 #[test]
@@ -123,7 +123,11 @@ fn a_destination_before_its_source_trips_the_debug_stamp() {
 fn two_valid_orders_match_within_1e_6() {
     let run = |order: &[u8]| {
         let (mut e, mut h) = bare();
-        let init = with_send(0, -6.0, false);
+        let init = with_send(SendSpec {
+            slot: 0,
+            level_db: -6.0,
+            pre: false,
+        });
         let mut cmds = vec![strip_cmd(StripRef::Return(0), &neutral())];
         for t in 0..3u8 {
             cmds.push(strip_cmd(StripRef::Track(t), &init));

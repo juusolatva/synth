@@ -18,6 +18,50 @@ pub enum BiquadKind {
     HighShelf { gain_db: f32 },
 }
 
+impl BiquadKind {
+    /// The gain in dB clamped to +-36 dB (NaN gives 0 dB); 0 for the pass
+    /// filters, which have none.
+    fn clamped_gain_db(self) -> f64 {
+        match self {
+            Self::LowPass | Self::HighPass => 0.0,
+            Self::Peaking { gain_db }
+            | Self::LowShelf { gain_db }
+            | Self::HighShelf { gain_db } => {
+                if gain_db.is_nan() {
+                    0.0
+                } else {
+                    f64::from(gain_db.clamp(-MAX_GAIN_DB, MAX_GAIN_DB))
+                }
+            }
+        }
+    }
+}
+
+/// What a design is for: the sample rate, the centre or corner frequency and
+/// the quality factor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Band {
+    pub sample_rate: f32,
+    pub freq_hz: f32,
+    pub q: f32,
+}
+
+/// A frequency to measure the response at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Probe {
+    pub sample_rate: f32,
+    pub freq_hz: f32,
+}
+
+/// The cookbook intermediates of one design: `cos(w0)`, `alpha` and the
+/// clamped gain.
+#[derive(Debug, Clone, Copy)]
+struct Warp {
+    gain_db: f64,
+    cos: f64,
+    alpha: f64,
+}
+
 /// Normalised coefficients (`a0 == 1`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BiquadCoeffs {
@@ -44,7 +88,12 @@ impl BiquadCoeffs {
     /// `[0.1, 20]` and the gain to +-36 dB. NaN freq gives 1000 Hz, NaN q gives
     /// 0.7071 and NaN gain gives 0 dB.
     #[must_use]
-    pub fn design(kind: BiquadKind, sample_rate: f32, freq_hz: f32, q: f32) -> Self {
+    pub fn design(kind: BiquadKind, band: Band) -> Self {
+        let Band {
+            sample_rate,
+            freq_hz,
+            q,
+        } = band;
         let max_hz = (sample_rate * MAX_FREQ_RATIO).max(MIN_FREQ_HZ);
         let freq = if freq_hz.is_nan() { 1000.0 } else { freq_hz };
         let q = if q.is_nan() {
@@ -54,12 +103,21 @@ impl BiquadCoeffs {
         };
         let w0 = TAU * f64::from(freq.clamp(MIN_FREQ_HZ, max_hz)) / f64::from(sample_rate);
         let alpha = w0.sin() / (2.0 * f64::from(q.clamp(MIN_Q, MAX_Q)));
-        normalise(raw(kind, w0.cos(), alpha))
+        let warp = Warp {
+            gain_db: kind.clamped_gain_db(),
+            cos: w0.cos(),
+            alpha,
+        };
+        normalise(raw(kind, warp))
     }
 
     /// `|H(e^jw)|` at `freq_hz`, for tests and UI curves.
     #[must_use]
-    pub fn magnitude_at(&self, freq_hz: f32, sample_rate: f32) -> f64 {
+    pub fn magnitude_at(&self, probe: Probe) -> f64 {
+        let Probe {
+            sample_rate,
+            freq_hz,
+        } = probe;
         let w = TAU * f64::from(freq_hz) / f64::from(sample_rate);
         let (c1, s1) = (w.cos(), w.sin());
         let (c2, s2) = ((2.0 * w).cos(), (2.0 * w).sin());
@@ -75,15 +133,12 @@ impl BiquadCoeffs {
     }
 }
 
-fn clamp_gain_db(gain_db: f32) -> f64 {
-    if gain_db.is_nan() {
-        0.0
-    } else {
-        f64::from(gain_db.clamp(-MAX_GAIN_DB, MAX_GAIN_DB))
-    }
-}
-
-fn raw(kind: BiquadKind, cos: f64, alpha: f64) -> Raw {
+fn raw(kind: BiquadKind, warp: Warp) -> Raw {
+    let Warp {
+        gain_db,
+        cos,
+        alpha,
+    } = warp;
     match kind {
         BiquadKind::LowPass => {
             let b = (1.0 - cos) / 2.0;
@@ -93,8 +148,8 @@ fn raw(kind: BiquadKind, cos: f64, alpha: f64) -> Raw {
             let b = (1.0 + cos) / 2.0;
             [b, -(1.0 + cos), b, 1.0 + alpha, -2.0 * cos, 1.0 - alpha]
         }
-        BiquadKind::Peaking { gain_db } => {
-            let a = 10f64.powf(clamp_gain_db(gain_db) / 40.0);
+        BiquadKind::Peaking { .. } => {
+            let a = 10f64.powf(gain_db / 40.0);
             [
                 1.0 + alpha * a,
                 -2.0 * cos,
@@ -104,12 +159,17 @@ fn raw(kind: BiquadKind, cos: f64, alpha: f64) -> Raw {
                 1.0 - alpha / a,
             ]
         }
-        BiquadKind::LowShelf { gain_db } => low_shelf(clamp_gain_db(gain_db), cos, alpha),
-        BiquadKind::HighShelf { gain_db } => high_shelf(clamp_gain_db(gain_db), cos, alpha),
+        BiquadKind::LowShelf { .. } => low_shelf(warp),
+        BiquadKind::HighShelf { .. } => high_shelf(warp),
     }
 }
 
-fn low_shelf(gain_db: f64, cos: f64, alpha: f64) -> Raw {
+fn low_shelf(warp: Warp) -> Raw {
+    let Warp {
+        gain_db,
+        cos,
+        alpha,
+    } = warp;
     let a = 10f64.powf(gain_db / 40.0);
     let t = 2.0 * a.sqrt() * alpha;
     [
@@ -124,8 +184,11 @@ fn low_shelf(gain_db: f64, cos: f64, alpha: f64) -> Raw {
 
 /// The high shelf is the low shelf mirrored in frequency: `cos` flips sign and
 /// the odd (first-order) coefficients change sign.
-fn high_shelf(gain_db: f64, cos: f64, alpha: f64) -> Raw {
-    let mut r = low_shelf(gain_db, -cos, alpha);
+fn high_shelf(warp: Warp) -> Raw {
+    let mut r = low_shelf(Warp {
+        cos: -warp.cos,
+        ..warp
+    });
     r[1] = -r[1];
     r[4] = -r[4];
     r
@@ -197,28 +260,36 @@ mod tests {
 
     const SR: f32 = 48_000.0;
 
+    const BUTTERWORTH: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
     fn db(x: f64) -> f64 {
         20.0 * x.log10()
     }
 
-    fn mag_db(kind: BiquadKind, f: f32, q: f32, at: f32) -> f64 {
-        db(BiquadCoeffs::design(kind, SR, f, q).magnitude_at(at, SR))
+    fn mag_db(kind: BiquadKind, band: Band, at: Probe) -> f64 {
+        db(BiquadCoeffs::design(kind, band).magnitude_at(at))
+    }
+
+    /// A band at `SR` with the Butterworth Q, unless stated otherwise.
+    const fn band_at(freq_hz: f32) -> Band {
+        Band {
+            sample_rate: SR,
+            freq_hz,
+            q: BUTTERWORTH,
+        }
+    }
+
+    const fn probe(freq_hz: f32) -> Probe {
+        Probe {
+            sample_rate: SR,
+            freq_hz,
+        }
     }
 
     #[test]
     fn corner_is_minus_3_db() {
-        let lp = mag_db(
-            BiquadKind::LowPass,
-            1000.0,
-            std::f32::consts::FRAC_1_SQRT_2,
-            1000.0,
-        );
-        let hp = mag_db(
-            BiquadKind::HighPass,
-            1000.0,
-            std::f32::consts::FRAC_1_SQRT_2,
-            1000.0,
-        );
+        let lp = mag_db(BiquadKind::LowPass, band_at(1000.0), probe(1000.0));
+        let hp = mag_db(BiquadKind::HighPass, band_at(1000.0), probe(1000.0));
         assert!(
             (lp + 3.01).abs() < 0.02 && (hp + 3.01).abs() < 0.02,
             "{lp} {hp}"
@@ -227,26 +298,23 @@ mod tests {
 
     #[test]
     fn lp_and_hp_pass_and_stop() {
-        let lp = BiquadCoeffs::design(
-            BiquadKind::LowPass,
-            SR,
-            1000.0,
-            std::f32::consts::FRAC_1_SQRT_2,
-        );
-        let hp = BiquadCoeffs::design(
-            BiquadKind::HighPass,
-            SR,
-            1000.0,
-            std::f32::consts::FRAC_1_SQRT_2,
-        );
-        assert!(lp.magnitude_at(20.0, SR) > 0.999 && lp.magnitude_at(10_000.0, SR) < 0.02);
-        assert!(hp.magnitude_at(20_000.0, SR) > 0.99 && hp.magnitude_at(50.0, SR) < 0.01);
+        let lp = BiquadCoeffs::design(BiquadKind::LowPass, band_at(1000.0));
+        let hp = BiquadCoeffs::design(BiquadKind::HighPass, band_at(1000.0));
+        assert!(lp.magnitude_at(probe(20.0)) > 0.999 && lp.magnitude_at(probe(10_000.0)) < 0.02);
+        assert!(hp.magnitude_at(probe(20_000.0)) > 0.99 && hp.magnitude_at(probe(50.0)) < 0.01);
     }
 
     #[test]
     fn peaking_gain_at_centre_equals_gain_db() {
         for g in [-12.0f32, -3.0, 2.0, 12.0] {
-            let got = mag_db(BiquadKind::Peaking { gain_db: g }, 3000.0, 1.0, 3000.0);
+            let got = mag_db(
+                BiquadKind::Peaking { gain_db: g },
+                Band {
+                    q: 1.0,
+                    ..band_at(3000.0)
+                },
+                probe(3000.0),
+            );
             assert!((got - f64::from(g)).abs() < 0.01, "{g}: {got}");
         }
     }
@@ -256,10 +324,10 @@ mod tests {
         let lo = BiquadKind::LowShelf { gain_db: 9.0 };
         let hi = BiquadKind::HighShelf { gain_db: -9.0 };
         let got = [
-            mag_db(lo, 500.0, std::f32::consts::FRAC_1_SQRT_2, 20.0),
-            mag_db(lo, 500.0, std::f32::consts::FRAC_1_SQRT_2, 15_000.0),
-            mag_db(hi, 4000.0, std::f32::consts::FRAC_1_SQRT_2, 20_000.0),
-            mag_db(hi, 4000.0, std::f32::consts::FRAC_1_SQRT_2, 50.0),
+            mag_db(lo, band_at(500.0), probe(20.0)),
+            mag_db(lo, band_at(500.0), probe(15_000.0)),
+            mag_db(hi, band_at(4000.0), probe(20_000.0)),
+            mag_db(hi, band_at(4000.0), probe(50.0)),
         ];
         let want = [9.0, 0.0, -9.0, 0.0];
         for (g, w) in got.iter().zip(want) {
@@ -285,7 +353,14 @@ mod tests {
         for kind in kinds {
             for f in hostile {
                 for q in hostile {
-                    let c = BiquadCoeffs::design(kind, SR, f, q);
+                    let c = BiquadCoeffs::design(
+                        kind,
+                        Band {
+                            sample_rate: SR,
+                            freq_hz: f,
+                            q,
+                        },
+                    );
                     let finite = [c.b0, c.b1, c.b2, c.a1, c.a2].iter().all(|x| x.is_finite());
                     assert!(finite && stable(&c), "{kind:?} {f} {q}: {c:?}");
                 }
@@ -296,7 +371,13 @@ mod tests {
     #[test]
     fn impulse_response_decays() {
         for kind in [BiquadKind::LowPass, BiquadKind::Peaking { gain_db: 12.0 }] {
-            let mut b = Biquad::new(BiquadCoeffs::design(kind, SR, 200.0, 10.0));
+            let mut b = Biquad::new(BiquadCoeffs::design(
+                kind,
+                Band {
+                    q: 10.0,
+                    ..band_at(200.0)
+                },
+            ));
             let mut out: Vec<f32> = (0..48_000)
                 .map(|i| b.process(if i == 0 { 1.0 } else { 0.0 }))
                 .collect();
@@ -307,12 +388,7 @@ mod tests {
 
     #[test]
     fn process_flushes_denormals_and_survives_non_finite_input() {
-        let mut b = Biquad::new(BiquadCoeffs::design(
-            BiquadKind::LowPass,
-            SR,
-            50.0,
-            std::f32::consts::FRAC_1_SQRT_2,
-        ));
+        let mut b = Biquad::new(BiquadCoeffs::design(BiquadKind::LowPass, band_at(50.0)));
         b.process(1.0);
         for _ in 0..200_000 {
             b.process(0.0);
@@ -328,12 +404,7 @@ mod tests {
     fn identity_passes_through_and_coeff_swap_keeps_state() {
         let mut b = Biquad::new(BiquadCoeffs::IDENTITY);
         assert_eq!(b.process(0.25), 0.25);
-        let mut lp = Biquad::new(BiquadCoeffs::design(
-            BiquadKind::LowPass,
-            SR,
-            100.0,
-            std::f32::consts::FRAC_1_SQRT_2,
-        ));
+        let mut lp = Biquad::new(BiquadCoeffs::design(BiquadKind::LowPass, band_at(100.0)));
         lp.process(1.0);
         let z = lp.z1;
         lp.set_coeffs(BiquadCoeffs::IDENTITY);
@@ -354,7 +425,15 @@ mod tests {
         let mut stages: Vec<Biquad> = kinds
             .iter()
             .zip(freqs)
-            .map(|(&k, f)| Biquad::new(BiquadCoeffs::design(k, SR, f, 0.9)))
+            .map(|(&k, f)| {
+                Biquad::new(BiquadCoeffs::design(
+                    k,
+                    Band {
+                        q: 0.9,
+                        ..band_at(f)
+                    },
+                ))
+            })
             .collect();
         let mut seed = 0x9E37_79B9u32;
         let (mut err, mut sig) = (0.0f64, 0.0f64);
@@ -377,7 +456,18 @@ mod tests {
 
     #[test]
     fn nyquist_is_never_reached() {
-        let c = BiquadCoeffs::design(BiquadKind::HighPass, 8000.0, 1e9, 1.0);
-        assert!(stable(&c) && c.magnitude_at(3900.0, 8000.0).is_finite());
+        let c = BiquadCoeffs::design(
+            BiquadKind::HighPass,
+            Band {
+                sample_rate: 8000.0,
+                freq_hz: 1e9,
+                q: 1.0,
+            },
+        );
+        let probe = Probe {
+            sample_rate: 8000.0,
+            freq_hz: 3900.0,
+        };
+        assert!(stable(&c) && c.magnitude_at(probe).is_finite());
     }
 }

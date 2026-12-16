@@ -80,13 +80,13 @@ fn send_edits_emit_ops_with_the_return_slot() {
         Edit::AddSend {
             track: TrackId(5),
             index: 0,
-            send: send_to(7, -6.0),
+            send: send_to(ReturnId(7), -6.0),
         },
     );
     let setup = [Edit::AddSend {
         track: TrackId(5),
         index: 0,
-        send: send_to(7, -6.0),
+        send: send_to(ReturnId(7), -6.0),
     }];
     let removed = ops_of(
         &setup,
@@ -100,7 +100,7 @@ fn send_edits_emit_ops_with_the_return_slot() {
         Edit::SetSend {
             track: TrackId(5),
             index: 0,
-            send: send_to(7, 100.0),
+            send: send_to(ReturnId(7), 100.0),
         },
     );
     let op = |send| MixerOp::SendSet {
@@ -112,9 +112,9 @@ fn send_edits_emit_ops_with_the_return_slot() {
     assert_eq!(
         [added, removed, changed],
         [
-            vec![op(Some(send_to(7, -6.0)))],
+            vec![op(Some(send_to(ReturnId(7), -6.0)))],
             vec![op(None)],
-            vec![op(Some(send_to(7, 6.0)))],
+            vec![op(Some(send_to(ReturnId(7), 6.0)))],
         ]
     );
 }
@@ -125,7 +125,7 @@ fn duplicate_send_to_same_return_rejected() {
     let add = Edit::AddSend {
         track: TrackId(5),
         index: 0,
-        send: send_to(7, 0.0),
+        send: send_to(ReturnId(7), 0.0),
     };
     p.apply(add.clone()).unwrap();
     assert!(matches!(fails_on(&mut p, add), EditError::Duplicate(_)));
@@ -137,19 +137,19 @@ fn send_errors() {
     p.apply(Edit::AddSend {
         track: TrackId(5),
         index: 0,
-        send: send_to(7, 0.0),
+        send: send_to(ReturnId(7), 0.0),
     })
     .unwrap();
     let bad = [
         Edit::AddSend {
             track: TrackId(5),
             index: 0,
-            send: send_to(99, 0.0),
+            send: send_to(ReturnId(99), 0.0),
         },
         Edit::AddSend {
             track: TrackId(6),
             index: 3,
-            send: send_to(7, 0.0),
+            send: send_to(ReturnId(7), 0.0),
         },
         Edit::RemoveSend {
             track: TrackId(5),
@@ -158,7 +158,7 @@ fn send_errors() {
         Edit::SetSend {
             track: TrackId(5),
             index: 0,
-            send: send_to(99, 0.0),
+            send: send_to(ReturnId(99), 0.0),
         },
     ];
     for edit in bad {
@@ -217,7 +217,7 @@ fn remove_return_in_use_is_refused() {
     p.apply(Edit::AddSend {
         track: TrackId(6),
         index: 0,
-        send: send_to(7, 0.0),
+        send: send_to(ReturnId(7), 0.0),
     })
     .unwrap();
     let e = fails_on(&mut p, Edit::RemoveReturn { id: ReturnId(7) });
@@ -243,7 +243,7 @@ fn returns_reject_sends_and_key_only_output() {
     p.apply(with_return(strip.clone())).unwrap();
     assert_eq!(p.mixer.returns[0].strip.output, Output::Master);
     p.apply(Edit::RemoveReturn { id: ReturnId(40) }).unwrap();
-    strip.sends.push(send_to(7, 0.0));
+    strip.sends.push(send_to(ReturnId(7), 0.0));
     assert!(matches!(
         fails_on(&mut p, with_return(strip)),
         EditError::Invalid(_)
@@ -334,7 +334,7 @@ fn set_insert_sidechain_cycle_is_rejected_and_project_unchanged() {
     let mut p = base();
     p.apply(add_insert(T5, 0, insert(EffectKind::Compressor)))
         .unwrap();
-    p.apply(add_insert(T6, 0, keyed(5))).unwrap();
+    p.apply(add_insert(T6, 0, keyed(TrackId(5)))).unwrap();
     let cycle = Edit::SetInsertSidechain {
         target: T5,
         index: 0,
@@ -360,19 +360,19 @@ fn set_insert_sidechain_cycle_is_rejected_and_project_unchanged() {
 fn keyed_insert_edits_need_an_accepting_kind_and_a_source() {
     let mut p = base();
     let mut eq = insert(EffectKind::Eq);
-    eq.sidechain = keyed(6).sidechain;
-    for bad in [eq, keyed(99)] {
+    eq.sidechain = keyed(TrackId(6)).sidechain;
+    for bad in [eq, keyed(TrackId(99))] {
         let e = fails_on(&mut p, add_insert(T5, 0, bad));
         assert!(matches!(e, EditError::Invalid(_)));
     }
-    p.apply(add_insert(T5, 0, keyed(6))).unwrap();
+    p.apply(add_insert(T5, 0, keyed(TrackId(6)))).unwrap();
 }
 
 #[test]
 fn add_track_with_sidechain_to_missing_track_rejected() {
     let mut p = base();
-    let mut t = track(9, 2, 1);
-    t.strip.inserts.push(keyed(99));
+    let mut t = track(TrackId(9), Slot(2), PatchId(1));
+    t.strip.inserts.push(keyed(TrackId(99)));
     let e = fails_on(&mut p, Edit::AddTrack { index: 0, track: t });
     assert!(matches!(e, EditError::Invalid(_)));
 }
@@ -382,7 +382,7 @@ fn group_rolls_back_a_cycle() {
     let mut p = base();
     p.apply(add_insert(T5, 0, insert(EffectKind::Compressor)))
         .unwrap();
-    p.apply(add_insert(T6, 0, keyed(5))).unwrap();
+    p.apply(add_insert(T6, 0, keyed(TrackId(5)))).unwrap();
     let group = Edit::Group(vec![
         Edit::SetStripParam {
             target: T5,
@@ -435,7 +435,7 @@ fn existing_edits_emit_mixer_ops() {
     let (inv, dirty) = p
         .apply(Edit::AddTrack {
             index: 2,
-            track: track(9, 2, 1),
+            track: track(TrackId(9), Slot(2), PatchId(1)),
         })
         .unwrap();
     let [MixerOp::TrackAdded(snap)] = &dirty.mixer_ops[..] else {

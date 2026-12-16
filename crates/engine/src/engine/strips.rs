@@ -9,7 +9,7 @@ use super::{Engine, InstrumentSlot};
 use crate::PatchSwap;
 use crate::garbage::{Garbage, Retire};
 use crate::mixer::{
-    InsertConfig, InsertSlot, InsertSwap, InstrumentSwap, Strip, StripRef, StripSwap,
+    InsertConfig, InsertSlot, InsertSwap, InstrumentSwap, Mixer, Strip, StripRef, StripSwap,
 };
 
 impl Engine {
@@ -57,9 +57,11 @@ impl Engine {
     pub(super) fn add_strip(&mut self, mut swap: Box<StripSwap>) {
         if let Some(strip) = swap.strip.take() {
             match self.mixer.install(swap.target, strip) {
-                Ok(Some(old)) => self
-                    .garbage
-                    .retire(Garbage::Strip(Retire::new(old)), &self.shared),
+                Ok(Some(mut old)) => {
+                    Mixer::publish_retired(swap.target, &mut old, &self.shared.meters);
+                    self.garbage
+                        .retire(Garbage::Strip(Retire::new(old)), &self.shared);
+                }
                 Ok(None) => {}
                 Err(rejected) => swap.strip = Some(rejected),
             }
@@ -70,7 +72,8 @@ impl Engine {
 
     /// Removes a track or return strip; a track's instrument goes with it.
     pub(super) fn remove_strip(&mut self, target: StripRef) {
-        if let Some(old) = self.mixer.remove(target) {
+        if let Some(mut old) = self.mixer.remove(target) {
+            Mixer::publish_retired(target, &mut old, &self.shared.meters);
             self.garbage
                 .retire(Garbage::Strip(Retire::new(old)), &self.shared);
         }

@@ -19,9 +19,9 @@ fn strip_gain_chain() {
     let cmds = |law| {
         vec![
             Command::SetPanLaw(law),
-            track_param(0, strip::TRIM_DB, 6.0206),
-            track_param(0, strip::FADER_DB, -6.0206),
-            track_param(0, strip::PAN, 0.5),
+            track_param(ParamId::track_strip(0, strip::TRIM_DB), 6.0206),
+            track_param(ParamId::track_strip(0, strip::FADER_DB), -6.0206),
+            track_param(ParamId::track_strip(0, strip::PAN), 0.5),
         ]
     };
     let (mut e, h) = dc_master(0.1, &neutral(), cmds(PanLaw::Zero));
@@ -32,10 +32,17 @@ fn strip_gain_chain() {
 
 #[test]
 fn fader_above_6_db_is_clamped_and_minus_90_is_silence() {
-    let (mut e, mut h) = dc_master(0.1, &neutral(), vec![track_param(0, strip::FADER_DB, 20.0)]);
+    let (mut e, mut h) = dc_master(
+        0.1,
+        &neutral(),
+        vec![track_param(ParamId::track_strip(0, strip::FADER_DB), 20.0)],
+    );
     close(settled_peaks(&mut e, &h), (0.199_526, 0.199_526));
     assert_eq!(e.mixer_state().tracks[0].as_ref().unwrap().fader_db, 6.0);
-    send(&mut h, vec![track_param(0, strip::FADER_DB, -90.0)]);
+    send(
+        &mut h,
+        vec![track_param(ParamId::track_strip(0, strip::FADER_DB), -90.0)],
+    );
     let (l, r) = settled_peaks(&mut e, &h);
     assert_eq!((l, r), (0.0, 0.0));
 }
@@ -78,7 +85,7 @@ fn state_reports_targets_not_smoothed_values() {
     let (mut e, mut h) = dc_master(
         0.1,
         &neutral(),
-        vec![track_param(0, strip::FADER_DB, -12.0)],
+        vec![track_param(ParamId::track_strip(0, strip::FADER_DB), -12.0)],
     );
     render_blocks(&mut e, 1); // the ramp has only just started
     let s = e.mixer_state();
@@ -111,7 +118,7 @@ fn sends_pre_and_post_fader() {
     // Direct: L 0, R 0.05. Pre send: 0.1 both (before fader and pan). Post
     // send: L 0, R 0.05.
     close(settled_peaks(&mut e, &h), (0.1, 0.2));
-    send(&mut h, vec![mute(0, true)]);
+    send(&mut h, vec![mute(Slot(0))]);
     assert_eq!(
         settled_peaks(&mut e, &h),
         (0.0, 0.0),
@@ -120,16 +127,16 @@ fn sends_pre_and_post_fader() {
     send(
         &mut h,
         vec![
-            mute(0, false),
-            track_param(0, strip::SEND_LEVEL_DB_BASE, -90.0),
+            unmute(Slot(0)),
+            track_param(ParamId::track_strip(0, strip::SEND_LEVEL_DB_BASE), -90.0),
         ],
     );
     close(settled_peaks(&mut e, &h), (0.0, 0.1));
     send(
         &mut h,
         vec![
-            track_param(0, strip::SEND_PRE_BASE, 1.0),
-            track_param(0, strip::SEND_LEVEL_DB_BASE, 0.0),
+            track_param(ParamId::track_strip(0, strip::SEND_PRE_BASE), 1.0),
+            track_param(ParamId::track_strip(0, strip::SEND_LEVEL_DB_BASE), 0.0),
         ],
     );
     close(settled_peaks(&mut e, &h), (0.1, 0.2));
@@ -137,7 +144,15 @@ fn sends_pre_and_post_fader() {
 
 #[test]
 fn a_send_to_a_missing_return_is_silent() {
-    let (mut e, h) = dc_master(0.1, &with_send(5, 0.0, false), vec![]);
+    let (mut e, h) = dc_master(
+        0.1,
+        &with_send(SendSpec {
+            slot: 5,
+            level_db: 0.0,
+            pre: false,
+        }),
+        vec![],
+    );
     close(settled_peaks(&mut e, &h), (0.1, 0.1));
 }
 
@@ -153,9 +168,23 @@ fn returns_sum_tracks_and_apply_their_inserts_and_fader() {
         &mut h,
         vec![
             strip_cmd(StripRef::Return(0), &ret),
-            strip_cmd(StripRef::Track(0), &with_send(0, 0.0, false)),
+            strip_cmd(
+                StripRef::Track(0),
+                &with_send(SendSpec {
+                    slot: 0,
+                    level_db: 0.0,
+                    pre: false,
+                }),
+            ),
             dc_cmd(0, 0.1),
-            strip_cmd(StripRef::Track(1), &with_send(0, 0.0, false)),
+            strip_cmd(
+                StripRef::Track(1),
+                &with_send(SendSpec {
+                    slot: 0,
+                    level_db: 0.0,
+                    pre: false,
+                }),
+            ),
             dc_cmd(1, 0.05),
             dc_insert(StripRef::Return(0), 0, 0.1, &calls),
         ],

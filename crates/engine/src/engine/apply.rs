@@ -109,6 +109,7 @@ impl Engine {
             Command::SetMute { strip, on } => self.set_mute(strip, on),
             Command::SetSoloSafe { strip, on } => self.set_solo_safe(strip, on),
             Command::SetPanLaw(law) => self.mixer.set_pan_law(law),
+            Command::SettleMixer => self.mixer.settle(),
             _ => {}
         }
     }

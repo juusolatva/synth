@@ -5,33 +5,52 @@ use engine::mixer::{StripInit, StripRef};
 use engine::synth::{SynthInstrument, SynthPatch};
 use engine::{Command, EngineHandle};
 use project::ids::ParamId;
+pub use project::ids::Slot;
 
 use super::rig::*;
 
-pub fn track_param(slot: u8, param: u16, value: f32) -> Command {
-    Command::SetParam {
-        id: ParamId::track_strip(slot, param),
-        value,
-    }
+pub fn track_param(id: ParamId, value: f32) -> Command {
+    Command::SetParam { id, value }
 }
 
-pub fn mute(slot: u8, on: bool) -> Command {
+pub fn mute(slot: Slot) -> Command {
     Command::SetMute {
-        strip: StripRef::Track(slot),
-        on,
+        strip: StripRef::Track(slot.0),
+        on: true,
     }
 }
 
-pub fn solo(slot: u8, on: bool) -> Command {
+pub fn unmute(slot: Slot) -> Command {
+    Command::SetMute {
+        strip: StripRef::Track(slot.0),
+        on: false,
+    }
+}
+
+pub fn solo(slot: Slot) -> Command {
     Command::SetSolo {
-        strip: StripRef::Track(slot),
-        on,
+        strip: StripRef::Track(slot.0),
+        on: true,
     }
 }
 
-pub fn with_send(slot: u8, level_db: f32, pre: bool) -> StripInit {
+pub fn unsolo(slot: Slot) -> Command {
+    Command::SetSolo {
+        strip: StripRef::Track(slot.0),
+        on: false,
+    }
+}
+
+/// A send of a track strip to a return.
+pub struct SendSpec {
+    pub slot: u8,
+    pub level_db: f32,
+    pub pre: bool,
+}
+
+pub fn with_send(send: SendSpec) -> StripInit {
     StripInit {
-        sends: vec![(slot, level_db, pre)],
+        sends: vec![(send.slot, send.level_db, send.pre)],
         ..neutral()
     }
 }

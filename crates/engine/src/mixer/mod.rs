@@ -106,11 +106,11 @@ impl Mixer {
     }
 
     pub(crate) fn track(&self, slot: usize) -> Option<&Strip> {
-        self.tracks.get(slot).and_then(|s| s.as_deref())
+        self.tracks.get(slot).and_then(Option::as_deref)
     }
 
     pub(crate) fn return_strip(&self, slot: usize) -> Option<&Strip> {
-        self.returns.get(slot).and_then(|s| s.as_deref())
+        self.returns.get(slot).and_then(Option::as_deref)
     }
 
     pub(crate) fn master(&self) -> &Strip {
@@ -123,7 +123,7 @@ impl Mixer {
             StripRef::Return(s) => self.returns.get_mut(usize::from(s)),
             StripRef::Master => return Some(&mut self.master),
         }
-        .and_then(|s| s.as_deref_mut())
+        .and_then(Option::as_deref_mut)
     }
 
     /// Installs `strip` at `target`. `Ok` holds the strip it replaced; `Err`
@@ -173,6 +173,32 @@ impl Mixer {
                 self.returns[usize::from(s)].take()
             }
             _ => None,
+        }
+    }
+
+    /// Puts every strip's mute and pan ramps straight onto the end state of
+    /// the solo, mute, routing and pan law now in place. A freshly built
+    /// mixer ends its setup batch with this, so strips installed before the
+    /// last solo or routing command do not fade in or out audibly. Live
+    /// solo and mute changes never call it and still ramp.
+    pub(crate) fn settle(&mut self) {
+        self.refresh_any_solo();
+        let law = self::dsp_law(self.pan_law);
+        let any_solo = self.any_solo;
+        for s in self.tracks.iter_mut().chain(&mut self.returns).flatten() {
+            s.snap_pan(law);
+            s.snap_mute(audible(any_solo, s.mute, s.solo, s.solo_safe));
+        }
+    }
+
+    /// Publishes the meter totals a strip collected since the last callback
+    /// before it is retired (lock-free `fetch_max`), so a replaced or removed
+    /// strip does not swallow a peak. The master has no strip meter slot.
+    pub(crate) fn publish_retired(target: StripRef, strip: &mut Strip, bank: &MeterBank) {
+        match target {
+            StripRef::Track(s) => bank.track(usize::from(s)).publish(&mut strip.meter),
+            StripRef::Return(s) => bank.return_(usize::from(s)).publish(&mut strip.meter),
+            StripRef::Master => {}
         }
     }
 
@@ -289,7 +315,7 @@ impl Mixer {
     pub(crate) fn track_input(&mut self, slot: usize) -> Option<&mut StereoBuf> {
         self.tracks
             .get_mut(slot)
-            .and_then(|s| s.as_deref_mut())
+            .and_then(Option::as_deref_mut)
             .map(|s| &mut s.input)
     }
 

@@ -206,18 +206,26 @@ impl InsertSlot {
 }
 
 fn count_non_finite(buf: &StereoBuf) -> u32 {
-    buf.l
-        .iter()
-        .chain(&buf.r)
-        .map(|x| u32::from(!x.is_finite()))
-        .sum()
+    non_finite_in(&buf.l) + non_finite_in(&buf.r)
+}
+
+fn non_finite_in(ch: &[f32; BLOCK]) -> u32 {
+    let mut bad = 0;
+    for x in ch {
+        bad += u32::from(!x.is_finite());
+    }
+    bad
 }
 
 /// Non-finite samples become 0 and the rest is bounded to +-1e4. Returns how
 /// many samples were not finite.
 pub(crate) fn sanitize(buf: &mut StereoBuf) -> u32 {
+    sanitize_channel(&mut buf.l) + sanitize_channel(&mut buf.r)
+}
+
+fn sanitize_channel(ch: &mut [f32; BLOCK]) -> u32 {
     let mut bad = 0;
-    for x in buf.l.iter_mut().chain(buf.r.iter_mut()) {
+    for x in ch {
         if x.is_finite() {
             *x = x.clamp(-SANITIZE_BOUND, SANITIZE_BOUND);
         } else {
@@ -521,9 +529,12 @@ impl Strip {
     }
 
     fn apply_mute_and_pan(&mut self, mute: &[f32; BLOCK]) {
-        for (i, &m) in mute.iter().enumerate() {
-            self.input.l[i] *= m * self.spans.pan_l.at(i);
-            self.input.r[i] *= m * self.spans.pan_r.at(i);
+        let (pan_l, pan_r) = (self.spans.pan_l.values(), self.spans.pan_r.values());
+        for ((x, &m), g) in self.input.l.iter_mut().zip(mute).zip(pan_l) {
+            *x *= m * g;
+        }
+        for ((x, &m), g) in self.input.r.iter_mut().zip(mute).zip(pan_r) {
+            *x *= m * g;
         }
     }
 
@@ -550,16 +561,36 @@ impl Strip {
 
 /// Multiplies each channel by its span.
 fn scale(buf: &mut StereoBuf, left: BlockSpan, right: BlockSpan) {
-    for i in 0..BLOCK {
-        buf.l[i] *= left.at(i);
-        buf.r[i] *= right.at(i);
+    scale_channel(&mut buf.l, left);
+    scale_channel(&mut buf.r, right);
+}
+
+fn scale_channel(ch: &mut [f32; BLOCK], span: BlockSpan) {
+    if span.is_flat() {
+        let g = span.end;
+        for x in ch {
+            *x *= g;
+        }
+    } else {
+        for (x, g) in ch.iter_mut().zip(span.values()) {
+            *x *= g;
+        }
     }
 }
 
 fn add_scaled(dst: &mut StereoBuf, src: &StereoBuf, span: BlockSpan, mute: Option<&[f32; BLOCK]>) {
-    for i in 0..BLOCK {
-        let g = span.at(i) * mute.map_or(1.0, |m| m[i]);
-        dst.l[i] += src.l[i] * g;
-        dst.r[i] += src.r[i] * g;
+    let mut gain = span.values();
+    if let Some(m) = mute {
+        for (g, &m) in gain.iter_mut().zip(m) {
+            *g *= m;
+        }
+    }
+    add_channel(&mut dst.l, &src.l, &gain);
+    add_channel(&mut dst.r, &src.r, &gain);
+}
+
+fn add_channel(dst: &mut [f32; BLOCK], src: &[f32; BLOCK], gain: &[f32; BLOCK]) {
+    for ((d, &s), &g) in dst.iter_mut().zip(src).zip(gain) {
+        *d += s * g;
     }
 }

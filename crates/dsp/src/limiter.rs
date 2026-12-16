@@ -43,10 +43,26 @@ pub struct Limiter {
     ceiling_grace_samples: usize,
 }
 
+/// What a [`Limiter`] is built from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LimiterConfig {
+    pub sample_rate: f32,
+    /// About 3 ms in practice.
+    pub lookahead_s: f32,
+    pub release_s: f32,
+    /// Typically -1.
+    pub ceiling_db: f32,
+}
+
 impl Limiter {
-    /// `lookahead_s` is about 3 ms in practice; `ceiling_db` is typically -1.
     #[must_use]
-    pub fn new(sample_rate: f32, lookahead_s: f32, release_s: f32, ceiling_db: f32) -> Self {
+    pub fn new(config: LimiterConfig) -> Self {
+        let LimiterConfig {
+            sample_rate,
+            lookahead_s,
+            release_s,
+            ceiling_db,
+        } = config;
         let window = ((lookahead_s * sample_rate).round() as usize).max(1);
         let delay = window - 1;
         Self {
@@ -209,7 +225,12 @@ mod tests {
     const SR: f32 = 48_000.0;
 
     fn limiter() -> Limiter {
-        Limiter::new(SR, 0.003, 0.08, -1.0)
+        Limiter::new(LimiterConfig {
+            sample_rate: SR,
+            lookahead_s: 0.003,
+            release_s: 0.08,
+            ceiling_db: -1.0,
+        })
     }
 
     /// Deterministic xorshift noise in -1..1.
@@ -311,7 +332,12 @@ mod tests {
 
     #[test]
     fn sliding_minimum_matches_brute_force() {
-        let mut lim = Limiter::new(SR, 0.0002, 0.05, -1.0); // window of 10
+        let mut lim = Limiter::new(LimiterConfig {
+            sample_rate: SR,
+            lookahead_s: 0.0002,
+            release_s: 0.05,
+            ceiling_db: -1.0,
+        }); // window of 10
         let w = lim.window;
         let mut seed = 99;
         let gains: Vec<f32> = (0..5_000).map(|_| noise(&mut seed).abs()).collect();
@@ -402,7 +428,12 @@ mod tests {
 
     #[test]
     fn tiny_window_still_limits() {
-        let mut lim = Limiter::new(SR, 0.0, 0.01, -6.0);
+        let mut lim = Limiter::new(LimiterConfig {
+            sample_rate: SR,
+            lookahead_s: 0.0,
+            release_s: 0.01,
+            ceiling_db: -6.0,
+        });
         assert_eq!(lim.latency(), 0);
         let (mut l, mut r) = ([2.0f32, -3.0, 0.1], [0.0f32; 3]);
         lim.process(&mut l, &mut r);

@@ -19,9 +19,23 @@ fn matrix() -> (engine::Engine, EngineHandle) {
         &mut h,
         vec![
             strip_cmd(StripRef::Return(0), &safe),
-            strip_cmd(StripRef::Track(0), &with_send(0, 0.0, false)),
+            strip_cmd(
+                StripRef::Track(0),
+                &with_send(SendSpec {
+                    slot: 0,
+                    level_db: 0.0,
+                    pre: false,
+                }),
+            ),
             dc_cmd(0, 0.1),
-            strip_cmd(StripRef::Track(1), &with_send(0, 0.0, false)),
+            strip_cmd(
+                StripRef::Track(1),
+                &with_send(SendSpec {
+                    slot: 0,
+                    level_db: 0.0,
+                    pre: false,
+                }),
+            ),
             dc_cmd(1, 0.05),
             strip_cmd(StripRef::Track(2), &neutral()),
             dc_cmd(2, 0.2),
@@ -46,21 +60,21 @@ fn solo_mute_matrix() {
     };
     let cases: Vec<(&str, Vec<Command>, f32)> = vec![
         ("a: nothing", vec![], 0.30),
-        ("b: T1 muted", vec![mute(0, true)], 0.10),
-        ("c: T1 soloed, R safe", vec![solo(0, true)], 0.20),
+        ("b: T1 muted", vec![mute(Slot(0))], 0.10),
+        ("c: T1 soloed, R safe", vec![solo(Slot(0))], 0.20),
         (
             "d: T1 soloed, R not safe",
-            vec![solo(0, true), off(0)],
+            vec![solo(Slot(0)), off(0)],
             0.10,
         ),
         (
             "e: T1 and T2 soloed",
-            vec![solo(0, true), solo(1, true)],
+            vec![solo(Slot(0)), solo(Slot(1))],
             0.30,
         ),
         (
             "g: T1 muted and soloed",
-            vec![mute(0, true), solo(0, true)],
+            vec![mute(Slot(0)), solo(Slot(0))],
             0.0,
         ),
         (
@@ -83,7 +97,7 @@ fn solo_mute_matrix() {
 
 #[test]
 fn soloing_a_key_only_track_changes_nothing_audible() {
-    let (master, key_meter) = matrix_peak(vec![solo(2, true)]);
+    let (master, key_meter) = matrix_peak(vec![solo(Slot(2))]);
     assert!((master - 0.30).abs() < 1e-4, "master {master}");
     assert!((key_meter - 0.2).abs() < 1e-4, "key-only meter {key_meter}");
 }
@@ -150,7 +164,11 @@ fn audible_matches_rendered_output_for_a_return() {
         };
         let source = StripInit {
             solo_safe: true,
-            ..with_send(0, 0.0, false)
+            ..with_send(SendSpec {
+                slot: 0,
+                level_db: 0.0,
+                pre: false,
+            })
         };
         let helper = StripInit {
             solo: any,
@@ -187,7 +205,7 @@ fn mute_ramp_is_5ms_and_click_free() {
         vec![strip_cmd(StripRef::Track(0), &neutral()), dc_cmd(0, 0.5)],
     );
     render_blocks(&mut e, 40); // the start of the DC is not under test
-    send(&mut h, vec![mute(0, true)]);
+    send(&mut h, vec![mute(Slot(0))]);
     let out = left(&render_blocks(&mut e, 40));
     let step = 0.5 / (0.005 * SRF);
     assert!(max_step(&out) <= step * 1.05, "max step {}", max_step(&out));
@@ -202,7 +220,7 @@ fn mute_ramp_is_5ms_and_click_free() {
 #[test]
 fn a_strip_added_during_a_solo_stays_silent_while_its_mute_ramp_would_close() {
     let (mut e, mut h) = matrix();
-    send(&mut h, vec![solo(0, true)]);
+    send(&mut h, vec![solo(Slot(0))]);
     render_blocks(&mut e, 40);
     // T2 (0.05) is not soloed. Replacing its strip must not leak it while a
     // fresh mute ramp closes.
@@ -210,4 +228,59 @@ fn a_strip_added_during_a_solo_stays_silent_while_its_mute_ramp_would_close() {
     let out = render_blocks(&mut e, 6);
     let peak = out.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
     assert!((peak - 0.20).abs() < 1e-4, "leaked: {peak}");
+}
+
+/// Track 0 (loud, unsoloed) is installed before track 1 (quiet, soloed), the
+/// order of a project built at startup, export or resync.
+fn solo_after_loud(settle: bool) -> Vec<Command> {
+    let soloed = StripInit {
+        solo: true,
+        ..neutral()
+    };
+    let mut cmds = vec![
+        strip_cmd(StripRef::Track(0), &neutral()),
+        dc_cmd(0, 0.5),
+        strip_cmd(StripRef::Track(1), &soloed),
+        dc_cmd(1, 0.1),
+        Command::SetRouting(Box::default()),
+    ];
+    if settle {
+        cmds.push(Command::SettleMixer);
+    }
+    cmds
+}
+
+#[test]
+fn settled_build_does_not_leak_the_opening_of_an_unsoloed_track() {
+    let first_block = |cmds: Vec<Command>| {
+        let (mut e, mut h) = bare();
+        send_batch(&mut h, cmds);
+        render_blocks(&mut e, 20)
+    };
+    let only_soloed = first_block(vec![
+        strip_cmd(StripRef::Track(1), &neutral()),
+        dc_cmd(1, 0.1),
+    ]);
+    let settled = first_block(solo_after_loud(true));
+    assert!(
+        settled == only_soloed,
+        "the unsoloed track is silent from the first sample"
+    );
+    // Without the settle step the unsoloed track fades out over 5 ms.
+    let unsettled = first_block(solo_after_loud(false));
+    assert!(
+        unsettled != only_soloed,
+        "the control leaks, so the test bites"
+    );
+}
+
+#[test]
+fn a_live_solo_press_still_ramps() {
+    let (mut e, mut h) = bare();
+    send_batch(&mut h, solo_after_loud(true));
+    render_blocks(&mut e, 40);
+    send(&mut h, vec![solo(Slot(0)), unsolo(Slot(1)), solo(Slot(1))]);
+    send(&mut h, vec![unsolo(Slot(1))]);
+    let out = left(&render_blocks(&mut e, 8));
+    assert!(max_step(&out) < 0.2, "no hard jump: {}", max_step(&out));
 }

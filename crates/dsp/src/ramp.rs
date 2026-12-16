@@ -85,6 +85,17 @@ impl BlockSpan {
         }
     }
 
+    /// The whole block at once: `values()[i]` is bit-identical to `at(i)`.
+    /// Computed once per block so per-sample loops carry no branch.
+    #[inline]
+    #[must_use]
+    pub fn values(&self) -> [f32; BLOCK] {
+        if self.is_flat() {
+            return [self.end; BLOCK];
+        }
+        std::array::from_fn(|i| self.at(i))
+    }
+
     #[must_use]
     pub fn is_flat(&self) -> bool {
         self.start == self.end
@@ -206,6 +217,17 @@ mod tests {
         }
         assert!(last.is_flat() && last.end == 1.0);
         assert_eq!(r.target(), 1.0);
+    }
+
+    #[test]
+    fn block_span_values_are_bit_identical_to_at() {
+        for (start, end) in [(0.0, 6.4), (1.0, 1.0), (0.3, 0.0), (-2.5, 7.25), (0.0, 0.0)] {
+            let s = BlockSpan { start, end };
+            let v = s.values();
+            for (i, x) in v.iter().enumerate() {
+                assert_eq!(x.to_bits(), s.at(i).to_bits(), "{start}..{end} at {i}");
+            }
+        }
     }
 
     #[test]

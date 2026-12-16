@@ -10,7 +10,7 @@ use common::rig::*;
 use engine::mixer::StripRef;
 use engine::synth::SynthPatch;
 use engine::{Command, EngineHandle, NoteEvent, TransportCmd};
-use project::ids::strip;
+use project::ids::{ParamId, strip};
 use project::model::PanLaw;
 
 fn recording(track: u8) -> (Command, Arc<Mutex<Vec<NoteEvent>>>) {
@@ -149,7 +149,14 @@ fn repeated_renders_are_bit_identical() {
         let (mut e, mut h) = bare();
         send_batch(
             &mut h,
-            synth_track(SynthPatch::default(), &with_send(0, -6.0, true)),
+            synth_track(
+                SynthPatch::default(),
+                &with_send(SendSpec {
+                    slot: 0,
+                    level_db: -6.0,
+                    pre: true,
+                }),
+            ),
         );
         send_batch(&mut h, vec![strip_cmd(StripRef::Return(0), &neutral())]);
         send(
@@ -163,7 +170,10 @@ fn repeated_renders_are_bit_identical() {
         let mut out = render_blocks(&mut e, 100);
         send(
             &mut h,
-            vec![track_param(0, strip::PAN, -0.7), mute(0, true)],
+            vec![
+                track_param(ParamId::track_strip(0, strip::PAN), -0.7),
+                mute(Slot(0)),
+            ],
         );
         out.extend(render_blocks(&mut e, 100));
         out

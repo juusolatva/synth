@@ -374,7 +374,8 @@ fn set_mixer_rebuilds_everything_it_names() {
     mixer.pan_law = PanLaw::Zero;
     let cmds = commands_of(&mut app, Edit::SetMixer { mixer });
     assert!(cmds.contains(&show(&Command::SetPanLaw(PanLaw::Zero))));
-    assert!(cmds.contains(&m("SetRouting")));
+    let at = |name: &str| cmds.iter().position(|c| *c == name);
+    assert!(at("SetRouting") < at("SettleMixer") && at("SettleMixer").is_some());
 }
 
 #[test]
@@ -586,4 +587,39 @@ fn group_set_mixer_then_add_insert() {
     };
     run_group(&mut app, vec![Edit::SetMixer { mixer }, master]);
     settle(&mut app);
+}
+
+/// A group switches the track to patch B, edits B, rebuilds the strip (which
+/// installs B as edited) and restores B: the engine must end on the restored
+/// B even though an identical `SetPatch` came before the rebuild.
+#[test]
+fn group_patch_restored_after_a_strip_rebuild_reaches_the_engine() {
+    let mut app = App::mirrored(default_song());
+    let original = app.project.patches[0].clone();
+    let mut b = original.clone();
+    b.id = project::ids::PatchId(77);
+    b.name = "B".into();
+    b.voices = 3;
+    let mut b_edited = b.clone();
+    b_edited.voices = 5;
+    let t = &app.project.tracks[0];
+    let switch = Edit::SetTrackProps {
+        id: t.id,
+        name: t.name.clone(),
+        color: t.color,
+        instrument: InstrumentRef::Synth(b.id),
+        armed: t.armed,
+    };
+    let strip = t.strip.clone();
+    let edits = vec![
+        Edit::AddPatch { patch: b.clone() },
+        switch,
+        Edit::SetPatch { patch: b_edited },
+        Edit::SetStrip {
+            track: TrackId(1),
+            strip,
+        },
+        Edit::SetPatch { patch: b },
+    ];
+    run_group(&mut app, edits);
 }

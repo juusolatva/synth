@@ -22,6 +22,8 @@ use crate::app::App;
 pub(crate) struct Translation {
     pub cmds: Vec<Command>,
     pub routing: bool,
+    /// A whole mixer was rebuilt: end the batch with `SettleMixer`.
+    pub settle: bool,
 }
 
 /// The engine address of a strip, from the end-state project. `None` when
@@ -106,6 +108,29 @@ fn patch_command(slot: u8, spec: &PatchSpec) -> Command {
         track: slot,
         patch: compile_patch(spec),
     }))
+}
+
+/// The track a command replaces the instrument or patch of.
+fn instrument_track(cmd: &Command) -> Option<u8> {
+    match cmd {
+        Command::SetPatch(swap) => Some(swap.track),
+        Command::SetInstrument(swap) => Some(swap.track),
+        _ => None,
+    }
+}
+
+/// Whether `cmd` (a `SetPatch`) equals the last command in `cmds` that sets
+/// the instrument or patch of the same track. An identical `SetPatch` earlier
+/// in the list does not count when a later `SetInstrument` or `SetPatch`
+/// replaced it (a group that switches a track to another patch and back).
+fn is_last_instrument_command(cmds: &[Command], cmd: &Command) -> bool {
+    let Some(track) = instrument_track(cmd) else {
+        return false;
+    };
+    cmds.iter()
+        .rev()
+        .find(|c| instrument_track(c) == Some(track))
+        .is_some_and(|last| last == cmd)
 }
 
 /// One translation in progress: the end-state project, the engine sample
@@ -260,6 +285,7 @@ impl Translator<'_> {
             MixerOp::ResyncMixer(snap) => {
                 self.out.cmds.extend(build::resync_commands(snap, self.sr));
                 self.out.routing = true;
+                self.out.settle = true;
             }
             _ => self.insert_op(op),
         }
@@ -311,12 +337,15 @@ impl App {
         };
         let mut t = ops_to_commands(&self.project, sample_rate, &dirty.mixer_ops);
         for cmd in self.patch_commands(dirty) {
-            if !t.cmds.contains(&cmd) {
+            if !is_last_instrument_command(&t.cmds, &cmd) {
                 t.cmds.push(cmd);
             }
         }
         if t.routing {
             self.push_routing(&mut t.cmds);
+        }
+        if t.settle {
+            t.cmds.push(Command::SettleMixer);
         }
         if dirty.affects_score() {
             let score = self.compiler.compile(&self.project, dirty, sample_rate);

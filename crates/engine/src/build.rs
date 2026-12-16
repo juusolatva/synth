@@ -18,6 +18,23 @@ use crate::mixer::{
 use crate::synth::{SynthInstrument, SynthPatch, compile_patch};
 use crate::{Command, INSTRUMENT_TRACK};
 
+/// The sample rate the builders configure strips, effects and instruments
+/// for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SampleRate(pub u32);
+
+impl SampleRate {
+    fn hz(self) -> f32 {
+        self.0 as f32
+    }
+}
+
+impl From<u32> for SampleRate {
+    fn from(hz: u32) -> Self {
+        Self(hz)
+    }
+}
+
 /// The engine address of a strip.
 #[must_use]
 pub fn strip_ref(id: StripId, slot: Slot) -> StripRef {
@@ -36,8 +53,11 @@ fn strip_kind(id: StripId) -> StripKind {
     }
 }
 
-fn insert_slot(insert: &InsertModel, sample_rate: u32) -> (InsertSlot, project::model::EffectKind) {
-    let sr = sample_rate as f32;
+fn insert_slot(
+    insert: &InsertModel,
+    sample_rate: SampleRate,
+) -> (InsertSlot, project::model::EffectKind) {
+    let sr = sample_rate.hz();
     let cfg = create_configured(insert.kind, sr, &insert.params);
     let slot = InsertSlot::new(
         EffectBox(cfg.effect),
@@ -78,9 +98,10 @@ fn init_of(snap: &StripSnapshot) -> StripInit {
 /// A strip with its inserts and sends, ready to install. The pan ramps are
 /// built for law `Zero`; the engine snaps them to its own law on install.
 #[must_use]
-pub fn strip_swap(snap: &StripSnapshot, sample_rate: u32) -> Box<StripSwap> {
+pub fn strip_swap(snap: &StripSnapshot, sample_rate: impl Into<SampleRate>) -> Box<StripSwap> {
+    let sample_rate: SampleRate = sample_rate.into();
     let law = dsp::pan::PanLaw::Zero;
-    let mut strip = Strip::with_init(strip_kind(snap.id), sample_rate as f32, &init_of(snap), law);
+    let mut strip = Strip::with_init(strip_kind(snap.id), sample_rate.hz(), &init_of(snap), law);
     for insert in &snap.strip.inserts {
         let (slot, _) = insert_slot(insert, sample_rate);
         if !strip.push_insert(slot) {
@@ -96,12 +117,13 @@ pub fn strip_swap(snap: &StripSnapshot, sample_rate: u32) -> Box<StripSwap> {
 /// One insert effect for position `index` of `strip`.
 #[must_use]
 pub fn insert_swap(
-    sample_rate: u32,
+    sample_rate: impl Into<SampleRate>,
     strip: StripRef,
     index: u8,
     insert: &InsertModel,
 ) -> Box<InsertSwap> {
-    let sr = sample_rate as f32;
+    let sample_rate: SampleRate = sample_rate.into();
+    let sr = sample_rate.hz();
     let cfg = create_configured(insert.kind, sr, &insert.params);
     Box::new(InsertSwap {
         strip,
@@ -116,7 +138,11 @@ pub fn insert_swap(
 /// The instrument of a track strip (a synth with its resolved patch, or the
 /// default patch when the project has none). `None` for returns and master.
 #[must_use]
-pub fn instrument_swap(snap: &StripSnapshot, sample_rate: u32) -> Option<Box<InstrumentSwap>> {
+pub fn instrument_swap(
+    snap: &StripSnapshot,
+    sample_rate: impl Into<SampleRate>,
+) -> Option<Box<InstrumentSwap>> {
+    let sample_rate: SampleRate = sample_rate.into();
     let StripId::Track(_) = snap.id else {
         return None;
     };
@@ -124,7 +150,7 @@ pub fn instrument_swap(snap: &StripSnapshot, sample_rate: u32) -> Option<Box<Ins
     let patch = spec
         .as_ref()
         .map_or_else(SynthPatch::default, compile_patch);
-    let instrument = SynthInstrument::new(sample_rate as f32, patch);
+    let instrument = SynthInstrument::new(sample_rate.hz(), patch);
     Some(Box::new(InstrumentSwap {
         track: snap.slot.0,
         patch: Some(patch),
@@ -134,7 +160,8 @@ pub fn instrument_swap(snap: &StripSnapshot, sample_rate: u32) -> Option<Box<Ins
 
 /// `AddStrip` and, for a track with an instrument, `SetInstrument`.
 #[must_use]
-pub fn track_commands(snap: &StripSnapshot, sample_rate: u32) -> Vec<Command> {
+pub fn track_commands(snap: &StripSnapshot, sample_rate: impl Into<SampleRate>) -> Vec<Command> {
+    let sample_rate: SampleRate = sample_rate.into();
     let mut cmds = vec![Command::AddStrip(strip_swap(snap, sample_rate))];
     cmds.extend(instrument_swap(snap, sample_rate).map(Command::SetInstrument));
     cmds
@@ -162,7 +189,7 @@ fn master_snapshot(snap: &MixerSnapshot) -> StripSnapshot {
     }
 }
 
-fn master_commands(snap: &MixerSnapshot, sample_rate: u32) -> [Command; 4] {
+fn master_commands(snap: &MixerSnapshot, sample_rate: SampleRate) -> [Command; 4] {
     let set = |param, value| Command::SetParam {
         id: ParamId::master(param),
         value,
@@ -201,7 +228,7 @@ fn removals(snap: &MixerSnapshot, all: bool) -> Vec<Command> {
     cmds
 }
 
-fn strips_from(snap: &MixerSnapshot, sample_rate: u32, remove_all: bool) -> Vec<Command> {
+fn strips_from(snap: &MixerSnapshot, sample_rate: SampleRate, remove_all: bool) -> Vec<Command> {
     let mut cmds = removals(snap, remove_all);
     cmds.push(Command::SetPanLaw(snap.pan_law));
     for ret in &snap.returns {
@@ -218,7 +245,11 @@ fn strips_from(snap: &MixerSnapshot, sample_rate: u32, remove_all: bool) -> Vec<
 /// order of PLAN.md 7.3 (no routing, score or transport). The caller wraps
 /// the list in a batch.
 #[must_use]
-pub fn mixer_commands_from(snap: &MixerSnapshot, sample_rate: u32) -> Vec<Command> {
+pub fn mixer_commands_from(
+    snap: &MixerSnapshot,
+    sample_rate: impl Into<SampleRate>,
+) -> Vec<Command> {
+    let sample_rate: SampleRate = sample_rate.into();
     strips_from(snap, sample_rate, false)
 }
 
@@ -226,17 +257,20 @@ pub fn mixer_commands_from(snap: &MixerSnapshot, sample_rate: u32) -> Vec<Comman
 /// return and track slot the snapshot does not use, so no ghost strip
 /// survives (`RemoveStrip` on a missing strip is a no-op).
 #[must_use]
-pub fn resync_commands(snap: &MixerSnapshot, sample_rate: u32) -> Vec<Command> {
+pub fn resync_commands(snap: &MixerSnapshot, sample_rate: impl Into<SampleRate>) -> Vec<Command> {
+    let sample_rate: SampleRate = sample_rate.into();
     strips_from(snap, sample_rate, true)
 }
 
 /// The whole mixer of `project` (see [`mixer_commands_from`]) followed by
-/// `SetRouting`. A project whose routing fails (impossible once validated)
+/// `SetRouting` and `SettleMixer`. A project whose routing fails (impossible once validated)
 /// yields no routing command.
 #[must_use]
-pub fn mixer_commands(project: &Project, sample_rate: u32) -> Vec<Command> {
+pub fn mixer_commands(project: &Project, sample_rate: impl Into<SampleRate>) -> Vec<Command> {
+    let sample_rate: SampleRate = sample_rate.into();
     let mut cmds = mixer_commands_from(&project.mixer_snapshot(), sample_rate);
     cmds.extend(routing_command(project).ok());
+    cmds.push(Command::SettleMixer);
     cmds
 }
 
@@ -410,8 +444,8 @@ mod tests {
         assert!(cmds.len() <= crate::COMMAND_QUEUE_CAPACITY);
         assert_eq!(
             cmds.len(),
-            1 + 8 + 4 + 2 * 64 + 1,
-            "pan law, returns, master, tracks, routing"
+            1 + 8 + 4 + 2 * 64 + 2,
+            "pan law, returns, master, tracks, routing, settle"
         );
         let snap = p.mixer_snapshot();
         assert!(resync_commands(&snap, 48_000).len() <= crate::COMMAND_QUEUE_CAPACITY);

@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use project::dirty::MixerOp;
-use project::ids::{ClipId, NoteId, PatchId, PatternId, ReturnId, Slot, StripId, TrackId};
+pub use project::ids::{ClipId, NoteId, PatchId, PatternId, ReturnId, Slot, StripId, TrackId};
 use project::model::{
     Clip, EffectKind, InsertModel, InstrumentRef, Note, Pattern, Project, ReturnModel, SendModel,
     SidechainModel, Track,
@@ -12,9 +12,9 @@ use project::model::{
 use project::patch::PatchSpec;
 use project::{Edit, EditError};
 
-pub fn note(id: u64, start: i64, pitch: u8) -> Note {
+pub fn note(id: NoteId, start: i64, pitch: u8) -> Note {
     Note {
-        id: NoteId(id),
+        id,
         start,
         length: 240,
         pitch,
@@ -22,22 +22,22 @@ pub fn note(id: u64, start: i64, pitch: u8) -> Note {
     }
 }
 
-pub fn clip(id: u64, pattern: u32, start: i64, length: i64) -> Clip {
+pub fn clip(id: ClipId, pattern: PatternId, start: i64, length: i64) -> Clip {
     Clip {
-        id: ClipId(id),
-        pattern: PatternId(pattern),
+        id,
+        pattern,
         start,
         length,
         ..Clip::default()
     }
 }
 
-pub fn track(id: u32, slot: u8, patch: u32) -> Track {
+pub fn track(id: TrackId, slot: Slot, patch: PatchId) -> Track {
     Track {
-        id: TrackId(id),
-        name: format!("T{id}"),
-        instrument: InstrumentRef::Synth(PatchId(patch)),
-        slot: Slot(slot),
+        id,
+        name: format!("T{}", id.0),
+        instrument: InstrumentRef::Synth(patch),
+        slot,
         ..Track::default()
     }
 }
@@ -57,7 +57,7 @@ pub fn base() -> Project {
         id: PatternId(3),
         name: "Hook".into(),
         length: 3840,
-        notes: vec![note(1, 0, 60), note(2, 480, 64)],
+        notes: vec![note(NoteId(1), 0, 60), note(NoteId(2), 480, 64)],
         ..Pattern::default()
     });
     p.patterns.push(Pattern {
@@ -66,10 +66,10 @@ pub fn base() -> Project {
         length: 1920,
         ..Pattern::default()
     });
-    let mut t5 = track(5, 0, 1);
-    t5.clips.push(clip(3, 3, 0, 3840));
+    let mut t5 = track(TrackId(5), Slot(0), PatchId(1));
+    t5.clips.push(clip(ClipId(3), PatternId(3), 0, 3840));
     p.tracks.push(t5);
-    p.tracks.push(track(6, 1, 2));
+    p.tracks.push(track(TrackId(6), Slot(1), PatchId(2)));
     p.mixer.returns.push(ReturnModel {
         id: ReturnId(7),
         name: "Verb".into(),
@@ -80,8 +80,8 @@ pub fn base() -> Project {
     p
 }
 
-pub fn set(ids: &[u32]) -> BTreeSet<TrackId> {
-    ids.iter().map(|i| TrackId(*i)).collect()
+pub fn set(ids: &[TrackId]) -> BTreeSet<TrackId> {
+    ids.iter().copied().collect()
 }
 
 pub fn fails(edit: Edit) -> EditError {
@@ -104,20 +104,20 @@ pub fn insert(kind: EffectKind) -> InsertModel {
     }
 }
 
-pub fn keyed(source: u32) -> InsertModel {
+pub fn keyed(source: TrackId) -> InsertModel {
     InsertModel {
         kind: EffectKind::Compressor,
         sidechain: Some(SidechainModel {
-            track: TrackId(source),
+            track: source,
             ..SidechainModel::default()
         }),
         ..InsertModel::default()
     }
 }
 
-pub fn send_to(id: u32, level_db: f32) -> SendModel {
+pub fn send_to(to: ReturnId, level_db: f32) -> SendModel {
     SendModel {
-        to: ReturnId(id),
+        to,
         level_db,
         pre_fader: false,
     }

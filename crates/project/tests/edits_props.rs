@@ -19,8 +19,12 @@ fn load_sorts_patterns_patches_and_clips_like_edits_keep_them() {
     let mut p = base();
     p.patterns.reverse();
     p.patches.reverse();
-    p.tracks[0].clips.push(clip(11, 4, 5000, 100));
-    p.tracks[0].clips.push(clip(12, 4, 4000, 100));
+    p.tracks[0]
+        .clips
+        .push(clip(ClipId(11), PatternId(4), 5000, 100));
+    p.tracks[0]
+        .clips
+        .push(clip(ClipId(12), PatternId(4), 4000, 100));
     let loaded = project::project_from_ron(&project::project_to_ron(&p)).unwrap();
     let ids = |v: Vec<u32>| v;
     assert_eq!(
@@ -44,7 +48,7 @@ fn order(p: &Project) -> Vec<u32> {
 #[test]
 fn move_track_inverse_restores_a_non_adjacent_move() {
     let mut p = base();
-    p.tracks.push(track(8, 2, 1));
+    p.tracks.push(track(TrackId(8), Slot(2), PatchId(1)));
     let before = p.clone();
     let (inverse, dirty) = p.apply(Edit::MoveTrack { from: 0, to: 2 }).unwrap();
     assert_eq!(order(&p), vec![6, 8, 5]);
@@ -117,31 +121,37 @@ fn set_pattern_props_writes_every_field_and_the_inverse_carries_the_old_ones() {
 #[test]
 fn add_track_validates_and_clamps_its_clips() {
     // Overlapping clips are refused.
-    let mut t = track(20, 5, 1);
-    t.clips = vec![clip(20, 3, 0, 100), clip(21, 3, 50, 100)];
+    let mut t = track(TrackId(20), Slot(5), PatchId(1));
+    t.clips = vec![
+        clip(ClipId(20), PatternId(3), 0, 100),
+        clip(ClipId(21), PatternId(3), 50, 100),
+    ];
     assert!(matches!(
         fails(Edit::AddTrack { index: 2, track: t }),
         EditError::Invalid(m) if m.contains("overlap")
     ));
     // Clip numbers are clamped.
-    let mut t = track(20, 5, 1);
+    let mut t = track(TrackId(20), Slot(5), PatchId(1));
     t.clips = vec![Clip {
         offset: -1,
-        ..clip(20, 3, -5, 0)
+        ..clip(ClipId(20), PatternId(3), -5, 0)
     }];
     let mut p = base();
     p.apply(Edit::AddTrack { index: 2, track: t }).unwrap();
     let c = &p.tracks[2].clips[0];
     assert_eq!((c.start, c.length, c.offset), (0, 1, 0));
     // A clip id used on another track, or twice in the new track, is a duplicate.
-    let mut t = track(20, 5, 1);
-    t.clips = vec![clip(3, 3, 0, 100)];
+    let mut t = track(TrackId(20), Slot(5), PatchId(1));
+    t.clips = vec![clip(ClipId(3), PatternId(3), 0, 100)];
     assert!(matches!(
         fails(Edit::AddTrack { index: 2, track: t }),
         EditError::Duplicate(_)
     ));
-    let mut t = track(20, 5, 1);
-    t.clips = vec![clip(30, 3, 0, 100), clip(30, 3, 200, 100)];
+    let mut t = track(TrackId(20), Slot(5), PatchId(1));
+    t.clips = vec![
+        clip(ClipId(30), PatternId(3), 0, 100),
+        clip(ClipId(30), PatternId(3), 200, 100),
+    ];
     assert!(matches!(
         fails(Edit::AddTrack { index: 2, track: t }),
         EditError::Duplicate(_)
@@ -156,10 +166,10 @@ fn add_pattern_clamps_and_sorts_its_notes() {
             id: PatternId(9),
             length: 960,
             notes: vec![
-                note(21, 500, 60),
+                note(NoteId(21), 500, 60),
                 Note {
                     velocity: 0,
-                    ..note(20, -1, 200)
+                    ..note(NoteId(20), -1, 200)
                 },
             ],
             ..Pattern::default()
@@ -191,7 +201,7 @@ fn alloc_ids_are_distinct_and_edits_with_chosen_ids_move_the_counters() {
     let mut p = base();
     p.apply(Edit::AddClip {
         track: TrackId(6),
-        clip: clip(100, 3, 0, 100),
+        clip: clip(ClipId(100), PatternId(3), 0, 100),
     })
     .unwrap();
     assert_eq!(p.alloc_session_id(), 101);
@@ -200,7 +210,7 @@ fn alloc_ids_are_distinct_and_edits_with_chosen_ids_move_the_counters() {
     p.apply(Edit::AddPattern {
         pattern: Pattern {
             id: PatternId(9),
-            notes: vec![note(100, 0, 60)],
+            notes: vec![note(NoteId(100), 0, 60)],
             ..Pattern::default()
         },
     })
@@ -208,8 +218,8 @@ fn alloc_ids_are_distinct_and_edits_with_chosen_ids_move_the_counters() {
     assert_eq!(p.alloc_session_id(), 101);
     // A track whose clips carry chosen ids (the track id itself is small).
     let mut p = base();
-    let mut t = track(9, 5, 1);
-    t.clips = vec![clip(100, 3, 0, 100)];
+    let mut t = track(TrackId(9), Slot(5), PatchId(1));
+    t.clips = vec![clip(ClipId(100), PatternId(3), 0, 100)];
     p.apply(Edit::AddTrack { index: 2, track: t }).unwrap();
     assert_eq!(p.alloc_session_id(), 101);
     // A patch with a chosen id.
@@ -260,10 +270,10 @@ fn set_clip_and_the_inverse_of_remove_patch_report_dirty() {
     let (_, d) = p
         .apply(Edit::SetClip {
             track: TrackId(5),
-            clip: clip(3, 3, 100, 1000),
+            clip: clip(ClipId(3), PatternId(3), 100, 1000),
         })
         .unwrap();
-    assert_eq!(d.tracks, set(&[5]));
+    assert_eq!(d.tracks, set(&[TrackId(5)]));
     // RemovePatch's inverse is AddPatch, which must mark the patch.
     p.apply(Edit::AddPatch {
         patch: PatchSpec {

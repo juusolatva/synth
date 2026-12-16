@@ -3,7 +3,7 @@
 use core::f32::consts::FRAC_1_SQRT_2;
 
 use dsp::StereoBuf;
-use dsp::biquad::{Biquad, BiquadCoeffs, BiquadKind};
+use dsp::biquad::{Band, Biquad, BiquadCoeffs, BiquadKind};
 use project::model::EffectKind;
 
 use super::{Effect, ProcessCtx, param_descs};
@@ -15,6 +15,40 @@ const BAND_ACTIVE_DB: f32 = 0.01;
 const HP: u16 = 0;
 const LP: u16 = 1;
 const FIRST_BAND: u16 = 2;
+
+/// A parameter id of the EQ (`HP`, `LP` or a band parameter).
+#[derive(Debug, Clone, Copy)]
+struct ParamIx(u16);
+
+/// A band number, 0 (low shelf) to 3 (high shelf).
+#[derive(Debug, Clone, Copy)]
+struct BandPos(usize);
+
+/// A stage's coefficients and whether it runs.
+#[derive(Debug, Clone, Copy)]
+struct Design {
+    on: bool,
+    coeffs: BiquadCoeffs,
+}
+
+/// How a pass filter reads its frequency: the kind, the index into the
+/// values and when the filter counts as off.
+struct PassFilter {
+    kind: BiquadKind,
+    value: usize,
+    is_on: fn(f32) -> bool,
+}
+
+const HIGH_PASS: PassFilter = PassFilter {
+    kind: BiquadKind::HighPass,
+    value: 0,
+    is_on: |hz| hz > HP_OFF_HZ,
+};
+const LOW_PASS: PassFilter = PassFilter {
+    kind: BiquadKind::LowPass,
+    value: 1,
+    is_on: |hz| hz < LP_OFF_HZ,
+};
 
 /// A stereo biquad pair that can be skipped.
 #[derive(Debug)]
@@ -34,7 +68,8 @@ impl Stage {
     }
 
     /// Turns the stage on with `c`, or off (clearing the state).
-    fn update(&mut self, on: bool, c: BiquadCoeffs) {
+    fn update(&mut self, design: Design) {
+        let Design { on, coeffs: c } = design;
         if !on {
             self.reset();
         }
@@ -73,16 +108,16 @@ pub struct Eq {
 }
 
 /// Index into `stages` for a parameter id.
-fn stage_index(id: u16) -> usize {
-    match id {
+fn stage_index(id: ParamIx) -> usize {
+    match id.0 {
         HP => 0,
         LP => 5,
-        _ => 1 + usize::from(id - FIRST_BAND) / 3,
+        id => 1 + usize::from(id - FIRST_BAND) / 3,
     }
 }
 
-fn band_kind(band: usize, gain_db: f32) -> BiquadKind {
-    match band {
+fn band_kind(band: BandPos, gain_db: f32) -> BiquadKind {
+    match band.0 {
         0 => BiquadKind::LowShelf { gain_db },
         3 => BiquadKind::HighShelf { gain_db },
         _ => BiquadKind::Peaking { gain_db },
@@ -124,45 +159,53 @@ impl Eq {
             FIRST_BAND + 6,
             FIRST_BAND + 9,
         ] {
-            self.redesign(id);
+            self.redesign(ParamIx(id));
         }
     }
 
-    fn redesign(&mut self, id: u16) {
+    fn redesign(&mut self, id: ParamIx) {
         let idx = stage_index(id);
-        let (on, c) = match id {
-            HP => self.pass_filter(BiquadKind::HighPass, 0, |hz| hz > HP_OFF_HZ),
-            LP => self.pass_filter(BiquadKind::LowPass, 1, |hz| hz < LP_OFF_HZ),
-            _ => self.band(idx - 1),
+        let design = match id.0 {
+            HP => self.pass_filter(&HIGH_PASS),
+            LP => self.pass_filter(&LOW_PASS),
+            _ => self.band(BandPos(idx - 1)),
         };
-        self.stages[idx].update(on, c);
+        self.stages[idx].update(design);
     }
 
-    fn pass_filter(
-        &self,
-        kind: BiquadKind,
-        value: usize,
-        is_on: fn(f32) -> bool,
-    ) -> (bool, BiquadCoeffs) {
-        let hz = self.values[value];
-        (
-            is_on(hz),
-            BiquadCoeffs::design(kind, self.sr, hz, FRAC_1_SQRT_2),
-        )
+    fn pass_filter(&self, filter: &PassFilter) -> Design {
+        let hz = self.values[filter.value];
+        Design {
+            on: (filter.is_on)(hz),
+            coeffs: BiquadCoeffs::design(
+                filter.kind,
+                Band {
+                    sample_rate: self.sr,
+                    freq_hz: hz,
+                    q: FRAC_1_SQRT_2,
+                },
+            ),
+        }
     }
 
-    fn band(&self, band: usize) -> (bool, BiquadCoeffs) {
-        let base = usize::from(FIRST_BAND) + band * 3;
+    fn band(&self, band: BandPos) -> Design {
+        let base = usize::from(FIRST_BAND) + band.0 * 3;
         let (hz, gain_db, q) = (
             self.values[base],
             self.values[base + 1],
             self.values[base + 2],
         );
-        let on = self.force_bands || gain_db.abs() >= BAND_ACTIVE_DB;
-        (
-            on,
-            BiquadCoeffs::design(band_kind(band, gain_db), self.sr, hz, q),
-        )
+        Design {
+            on: self.force_bands || gain_db.abs() >= BAND_ACTIVE_DB,
+            coeffs: BiquadCoeffs::design(
+                band_kind(band, gain_db),
+                Band {
+                    sample_rate: self.sr,
+                    freq_hz: hz,
+                    q,
+                },
+            ),
+        }
     }
 }
 
@@ -186,7 +229,7 @@ impl Effect for Eq {
             return;
         }
         self.values[usize::from(id)] = d.clamp(v);
-        self.redesign(id);
+        self.redesign(ParamIx(id));
     }
 
     fn process(&mut self, buf: &mut StereoBuf, _ctx: &ProcessCtx, n: usize) {
@@ -199,6 +242,10 @@ impl Effect for Eq {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use dsp::biquad::Probe;
+
     use super::*;
 
     const SR: f32 = 48_000.0;
@@ -211,20 +258,23 @@ mod tests {
         }
     }
 
+    /// Noise amplitude of every test signal.
+    const AMP: f32 = 0.5;
+
     struct Noise(u32);
 
     impl Noise {
-        fn next(&mut self, amp: f32) -> f32 {
+        fn next(&mut self) -> f32 {
             self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            ((self.0 >> 8) as f32 / 8_388_608.0 - 1.0) * amp
+            ((self.0 >> 8) as f32 / 8_388_608.0 - 1.0) * AMP
         }
     }
 
-    fn noise_block(n: &mut Noise, amp: f32) -> StereoBuf {
+    fn noise_block(n: &mut Noise) -> StereoBuf {
         let mut b = StereoBuf::SILENT;
         for i in 0..64 {
-            b.l[i] = n.next(amp);
-            b.r[i] = n.next(amp);
+            b.l[i] = n.next();
+            b.r[i] = n.next();
         }
         b
     }
@@ -240,12 +290,12 @@ mod tests {
         }
     }
 
-    /// Runs `seconds` of noise through `eq`; returns (input, output) left channels.
-    fn run_noise(eq: &mut Eq, seconds: f32, amp: f32) -> (Vec<f32>, Vec<f32>) {
+    /// Runs `length` of noise through `eq`; returns (input, output) left channels.
+    fn run_noise(eq: &mut Eq, length: Duration) -> (Vec<f32>, Vec<f32>) {
         let mut n = Noise(7);
         let (mut inp, mut out) = (Vec::new(), Vec::new());
-        for _ in 0..(seconds * SR / 64.0) as usize {
-            let mut b = noise_block(&mut n, amp);
+        for _ in 0..(length.as_secs_f32() * SR / 64.0) as usize {
+            let mut b = noise_block(&mut n);
             inp.extend_from_slice(&b.l);
             eq.process(&mut b, &ctx(), 64);
             out.extend_from_slice(&b.l);
@@ -261,7 +311,7 @@ mod tests {
     #[test]
     fn default_eq_is_exact_identity() {
         let mut eq = Eq::new(SR);
-        let (inp, out) = run_noise(&mut eq, 1.0, 0.5);
+        let (inp, out) = run_noise(&mut eq, Duration::from_secs(1));
         assert_eq!(inp, out);
     }
 
@@ -269,7 +319,7 @@ mod tests {
     fn zero_db_biquads_null_below_minus_120_db() {
         let mut eq = Eq::new(SR);
         eq.force_all_bands_active();
-        let (inp, out) = run_noise(&mut eq, 10.0, 0.5);
+        let (inp, out) = run_noise(&mut eq, Duration::from_secs(10));
         assert!(out.iter().all(|x| x.is_finite()));
         assert!(error_rms_ratio(&inp, &out) < 1e-6);
     }
@@ -294,11 +344,20 @@ mod tests {
         for b in 1..=4 {
             set(&mut eq, &[(&format!("b{b}_gain_db"), 0.011)]);
         }
-        let (inp, out) = run_noise(&mut eq, 2.0, 0.5);
+        let (inp, out) = run_noise(&mut eq, Duration::from_secs(2));
         let kinds = [(0, 100.0), (1, 400.0), (2, 2500.0), (3, 8000.0)];
         let cs: Vec<BiquadCoeffs> = kinds
             .iter()
-            .map(|(band, hz)| BiquadCoeffs::design(band_kind(*band, 0.011), SR, *hz, FRAC_1_SQRT_2))
+            .map(|(band, hz)| {
+                BiquadCoeffs::design(
+                    band_kind(BandPos(*band), 0.011),
+                    Band {
+                        sample_rate: SR,
+                        freq_hz: *hz,
+                        q: FRAC_1_SQRT_2,
+                    },
+                )
+            })
             .collect();
         let want = reference(&inp, &cs);
         let err: f64 = want
@@ -310,7 +369,15 @@ mod tests {
         assert!((err / sig).sqrt() < 1e-6);
         for i in 0..20 {
             let f = 40.0 * 1.35f32.powi(i);
-            let mag: f64 = cs.iter().map(|c| c.magnitude_at(f, SR)).product();
+            let mag: f64 = cs
+                .iter()
+                .map(|c| {
+                    c.magnitude_at(Probe {
+                        sample_rate: SR,
+                        freq_hz: f,
+                    })
+                })
+                .product();
             assert!((20.0 * mag.log10()).abs() < 0.011 * 4.0 + 1e-9, "{f}");
         }
     }
@@ -335,14 +402,19 @@ mod tests {
         f64::from(peak)
     }
 
-    fn assert_matches_design(setup: &[(&str, f32)], kind: BiquadKind, hz: f32, q: f32) {
-        let c = BiquadCoeffs::design(kind, SR, hz, q);
+    fn assert_matches_design(setup: &[(&str, f32)], kind: BiquadKind, band: Band) {
+        let c = BiquadCoeffs::design(kind, band);
         for i in 0..20 {
             let f = 60.0 * 1.28f32.powi(i);
             let mut eq = Eq::new(SR);
             set(&mut eq, setup);
             let got = 20.0 * measured_gain(&mut eq, f).log10();
-            let want = 20.0 * c.magnitude_at(f, SR).log10();
+            let want = 20.0
+                * c.magnitude_at(Probe {
+                    sample_rate: SR,
+                    freq_hz: f,
+                })
+                .log10();
             assert!(
                 (got - want).abs() < 0.05,
                 "{kind:?} {f} Hz: {got} vs {want}"
@@ -352,17 +424,28 @@ mod tests {
 
     #[test]
     fn measured_magnitude_matches_design_for_every_stage() {
+        let band = |freq_hz, q| Band {
+            sample_rate: SR,
+            freq_hz,
+            q,
+        };
         let q = FRAC_1_SQRT_2;
-        assert_matches_design(&[("hp_hz", 800.0)], BiquadKind::HighPass, 800.0, q);
-        assert_matches_design(&[("lp_hz", 3000.0)], BiquadKind::LowPass, 3000.0, q);
+        let hp = [("hp_hz", 800.0)];
+        assert_matches_design(&hp, BiquadKind::HighPass, band(800.0, q));
+        let lp = [("lp_hz", 3000.0)];
+        assert_matches_design(&lp, BiquadKind::LowPass, band(3000.0, q));
         let b1 = [("b1_hz", 200.0), ("b1_gain_db", 6.0), ("b1_q", 1.0)];
-        assert_matches_design(&b1, BiquadKind::LowShelf { gain_db: 6.0 }, 200.0, 1.0);
+        assert_matches_design(&b1, BiquadKind::LowShelf { gain_db: 6.0 }, band(200.0, 1.0));
         let b2 = [("b2_hz", 700.0), ("b2_gain_db", -9.0), ("b2_q", 2.0)];
-        assert_matches_design(&b2, BiquadKind::Peaking { gain_db: -9.0 }, 700.0, 2.0);
+        assert_matches_design(&b2, BiquadKind::Peaking { gain_db: -9.0 }, band(700.0, 2.0));
         let b3 = [("b3_hz", 3000.0), ("b3_gain_db", 5.0)];
-        assert_matches_design(&b3, BiquadKind::Peaking { gain_db: 5.0 }, 3000.0, q);
+        assert_matches_design(&b3, BiquadKind::Peaking { gain_db: 5.0 }, band(3000.0, q));
         let b4 = [("b4_hz", 6000.0), ("b4_gain_db", -7.0)];
-        assert_matches_design(&b4, BiquadKind::HighShelf { gain_db: -7.0 }, 6000.0, q);
+        assert_matches_design(
+            &b4,
+            BiquadKind::HighShelf { gain_db: -7.0 },
+            band(6000.0, q),
+        );
     }
 
     #[test]
@@ -418,14 +501,14 @@ mod tests {
             for id in 0..PARAMS as u16 {
                 eq.set_param(id, extreme);
             }
-            let (_, out) = run_noise(&mut eq, 10.0, 0.5);
+            let (_, out) = run_noise(&mut eq, Duration::from_secs(10));
             assert!(out.iter().all(|x| x.is_finite()), "{extreme}");
         }
         let mut eq = Eq::new(SR);
         for (id, d) in param_descs(EffectKind::Eq).iter().enumerate() {
             eq.set_param(id as u16, d.min);
         }
-        let (_, out) = run_noise(&mut eq, 10.0, 0.5);
+        let (_, out) = run_noise(&mut eq, Duration::from_secs(10));
         assert!(out.iter().all(|x| x.is_finite()));
     }
 }

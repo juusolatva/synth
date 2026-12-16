@@ -469,6 +469,7 @@ fn setup_batch(
         options.sample_rate,
     ));
     setup.push(routing);
+    setup.push(Command::SettleMixer);
     setup.push(Command::SetScore(Arc::new(score)));
     if let Some(tick) = seek_to {
         setup.push(Command::Transport(TransportCmd::Seek(tick)));

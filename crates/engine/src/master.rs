@@ -1,7 +1,7 @@
 //! Master output chain (PLAN.md 5.4): NaN guard, fader, brickwall limiter,
 //! final safety clamp. Present from M1 so nothing can reach the speakers hot.
 
-use dsp::limiter::Limiter;
+use dsp::limiter::{Limiter, LimiterConfig};
 use dsp::smoothed::Smoothed;
 use dsp::{BLOCK, StereoBuf};
 
@@ -48,7 +48,12 @@ impl MasterChain {
     pub(crate) fn new(sample_rate: f32) -> Self {
         Self {
             fader: Smoothed::new(1.0, FADER_SMOOTH_S, sample_rate),
-            limiter: Limiter::new(sample_rate, LOOKAHEAD_S, RELEASE_S, CEILING_DB),
+            limiter: Limiter::new(LimiterConfig {
+                sample_rate,
+                lookahead_s: LOOKAHEAD_S,
+                release_s: RELEASE_S,
+                ceiling_db: CEILING_DB,
+            }),
             fader_db: 0.0,
             ceiling_db: CEILING_DB,
             release_ms: RELEASE_S * 1000.0,

@@ -41,24 +41,24 @@ fn round_trip(edit: Edit) -> Dirty {
 fn note_edits_dirty_the_tracks_using_the_pattern() {
     let d = round_trip(Edit::AddNote {
         pattern: PatternId(3),
-        note: note(10, 240, 62),
+        note: note(NoteId(10), 240, 62),
     });
-    assert_eq!(d.tracks, set(&[5]));
+    assert_eq!(d.tracks, set(&[TrackId(5)]));
     assert!(!d.all_tracks && !d.track_list);
     let d = round_trip(Edit::RemoveNote {
         pattern: PatternId(3),
         id: NoteId(1),
     });
-    assert_eq!(d.tracks, set(&[5]));
+    assert_eq!(d.tracks, set(&[TrackId(5)]));
     let d = round_trip(Edit::SetNote {
         pattern: PatternId(3),
-        note: note(1, 1000, 70),
+        note: note(NoteId(1), 1000, 70),
     });
-    assert_eq!(d.tracks, set(&[5]));
+    assert_eq!(d.tracks, set(&[TrackId(5)]));
     // An unused pattern dirties nothing.
     let d = round_trip(Edit::AddNote {
         pattern: PatternId(4),
-        note: note(10, 0, 60),
+        note: note(NoteId(10), 0, 60),
     });
     assert!(d.is_empty());
 }
@@ -85,7 +85,7 @@ fn notes_stay_sorted_and_are_clamped() {
     // Moving a note re-sorts.
     p.apply(Edit::SetNote {
         pattern: PatternId(3),
-        note: note(1, 900, 60),
+        note: note(NoteId(1), 900, 60),
     })
     .unwrap();
     let ids: Vec<u64> = p.patterns[0].notes.iter().map(|n| n.id.0).collect();
@@ -98,14 +98,14 @@ fn note_errors() {
     assert!(matches!(
         fails(Edit::AddNote {
             pattern: PatternId(99),
-            note: note(10, 0, 60)
+            note: note(NoteId(10), 0, 60)
         }),
         EditError::Missing(_)
     ));
     assert!(matches!(
         fails(Edit::AddNote {
             pattern: PatternId(3),
-            note: note(1, 0, 60)
+            note: note(NoteId(1), 0, 60)
         }),
         EditError::Duplicate(_)
     ));
@@ -119,7 +119,7 @@ fn note_errors() {
     assert!(matches!(
         fails(Edit::SetNote {
             pattern: PatternId(3),
-            note: note(99, 0, 60)
+            note: note(NoteId(99), 0, 60)
         }),
         EditError::Missing(_)
     ));
@@ -129,28 +129,28 @@ fn note_errors() {
 fn clip_edits() {
     let d = round_trip(Edit::AddClip {
         track: TrackId(5),
-        clip: clip(10, 4, 3840, 1920),
+        clip: clip(ClipId(10), PatternId(4), 3840, 1920),
     });
-    assert_eq!(d.tracks, set(&[5]));
+    assert_eq!(d.tracks, set(&[TrackId(5)]));
     round_trip(Edit::RemoveClip {
         track: TrackId(5),
         id: ClipId(3),
     });
     round_trip(Edit::SetClip {
         track: TrackId(5),
-        clip: clip(3, 4, 480, 960),
+        clip: clip(ClipId(3), PatternId(4), 480, 960),
     });
     // Touching clips are fine.
     let mut p = base();
     p.apply(Edit::AddClip {
         track: TrackId(5),
-        clip: clip(10, 4, 3840, 960),
+        clip: clip(ClipId(10), PatternId(4), 3840, 960),
     })
     .unwrap();
     // Clips stay sorted by start.
     p.apply(Edit::SetClip {
         track: TrackId(5),
-        clip: clip(3, 3, 5000, 100),
+        clip: clip(ClipId(3), PatternId(3), 5000, 100),
     })
     .unwrap();
     let ids: Vec<u64> = p.tracks[0].clips.iter().map(|c| c.id.0).collect();
@@ -160,27 +160,27 @@ fn clip_edits() {
 #[test]
 fn clip_errors() {
     assert!(matches!(
-        fails(Edit::AddClip { track: TrackId(5), clip: clip(10, 4, 3000, 1000) }),
+        fails(Edit::AddClip { track: TrackId(5), clip: clip(ClipId(10), PatternId(4), 3000, 1000) }),
         EditError::Invalid(m) if m.contains("T5") && m.contains("overlap")
     ));
     assert!(matches!(
         fails(Edit::AddClip {
             track: TrackId(5),
-            clip: clip(10, 99, 5000, 10)
+            clip: clip(ClipId(10), PatternId(99), 5000, 10)
         }),
         EditError::Missing(_)
     ));
     assert!(matches!(
         fails(Edit::AddClip {
             track: TrackId(99),
-            clip: clip(10, 4, 5000, 10)
+            clip: clip(ClipId(10), PatternId(4), 5000, 10)
         }),
         EditError::Missing(_)
     ));
     assert!(matches!(
         fails(Edit::AddClip {
             track: TrackId(6),
-            clip: clip(3, 4, 0, 10)
+            clip: clip(ClipId(3), PatternId(4), 0, 10)
         }),
         EditError::Duplicate(_)
     ));
@@ -195,7 +195,7 @@ fn clip_errors() {
     let mut p = base();
     p.apply(Edit::SetClip {
         track: TrackId(5),
-        clip: clip(3, 3, 100, 3840),
+        clip: clip(ClipId(3), PatternId(3), 100, 3840),
     })
     .unwrap();
 }
@@ -208,11 +208,11 @@ fn pattern_edits() {
         length: 1920,
         swing: 0.5,
     });
-    assert_eq!(d.tracks, set(&[5]));
+    assert_eq!(d.tracks, set(&[TrackId(5)]));
     let d = round_trip(Edit::AddPattern {
         pattern: Pattern {
             id: PatternId(20),
-            notes: vec![note(10, 0, 60)],
+            notes: vec![note(NoteId(10), 0, 60)],
             ..Pattern::default()
         },
     });
@@ -235,7 +235,7 @@ fn pattern_edits() {
         fails(Edit::AddPattern {
             pattern: Pattern {
                 id: PatternId(21),
-                notes: vec![note(1, 0, 60)],
+                notes: vec![note(NoteId(1), 0, 60)],
                 ..Pattern::default()
             }
         }),
@@ -272,12 +272,12 @@ fn patterns_stay_sorted_by_id_across_remove_and_undo() {
 fn track_edits_and_dirty() {
     let d = round_trip(Edit::AddTrack {
         index: 1,
-        track: track(20, 5, 1),
+        track: track(TrackId(20), Slot(5), PatchId(1)),
     });
-    assert_eq!(d.tracks, set(&[20]));
+    assert_eq!(d.tracks, set(&[TrackId(20)]));
     assert!(d.track_list);
     let d = round_trip(Edit::RemoveTrack { id: TrackId(5) });
-    assert_eq!(d.tracks, set(&[5]));
+    assert_eq!(d.tracks, set(&[TrackId(5)]));
     assert!(d.track_list);
     let d = round_trip(Edit::MoveTrack { from: 0, to: 1 });
     assert!(d.track_list && d.tracks.is_empty());
@@ -288,7 +288,7 @@ fn track_edits_and_dirty() {
         instrument: InstrumentRef::Synth(PatchId(1)),
         armed: true,
     });
-    assert_eq!(d.tracks, set(&[5]));
+    assert_eq!(d.tracks, set(&[TrackId(5)]));
     assert!(d.patches.is_empty() && !d.track_list);
     let d = round_trip(Edit::SetTrackProps {
         id: TrackId(5),
@@ -321,42 +321,44 @@ fn track_errors() {
     assert!(matches!(
         fails(Edit::AddTrack {
             index: 1,
-            track: track(5, 9, 1)
+            track: track(TrackId(5), Slot(9), PatchId(1))
         }),
         EditError::Duplicate(_)
     ));
     assert!(matches!(
-        fails(Edit::AddTrack { index: 1, track: track(20, 1, 1) }),
+        fails(Edit::AddTrack { index: 1, track: track(TrackId(20), Slot(1), PatchId(1)) }),
         EditError::Duplicate(m) if m.contains("slot")
     ));
     assert!(matches!(
         fails(Edit::AddTrack {
             index: 1,
-            track: track(20, 64, 1)
+            track: track(TrackId(20), Slot(64), PatchId(1))
         }),
         EditError::Invalid(_)
     ));
     assert!(matches!(
         fails(Edit::AddTrack {
             index: 3,
-            track: track(20, 5, 1)
+            track: track(TrackId(20), Slot(5), PatchId(1))
         }),
         EditError::Invalid(_)
     ));
     assert!(matches!(
         fails(Edit::AddTrack {
             index: 0,
-            track: track(20, 5, 99)
+            track: track(TrackId(20), Slot(5), PatchId(99))
         }),
         EditError::Missing(_)
     ));
-    let mut with_bad_clip = track(20, 5, 1);
-    with_bad_clip.clips.push(clip(10, 99, 0, 10));
+    let mut with_bad_clip = track(TrackId(20), Slot(5), PatchId(1));
+    with_bad_clip
+        .clips
+        .push(clip(ClipId(10), PatternId(99), 0, 10));
     assert!(matches!(
         fails(Edit::AddTrack { index: 0, track: with_bad_clip }),
         EditError::Invalid(m) if m.contains("missing pattern")
     ));
-    let mut with_bad_send = track(20, 5, 1);
+    let mut with_bad_send = track(TrackId(20), Slot(5), PatchId(1));
     with_bad_send.strip.sends.push(SendModel {
         to: ReturnId(99),
         ..SendModel::default()
@@ -411,7 +413,7 @@ fn track_limit_and_free_slot() {
     let err = p
         .apply(Edit::AddTrack {
             index: 0,
-            track: track(999, 0, 1),
+            track: track(TrackId(999), Slot(0), PatchId(1)),
         })
         .unwrap_err();
     assert!(matches!(err, EditError::Invalid(_)));
@@ -679,14 +681,14 @@ fn group_applies_in_order_and_inverts_in_reverse() {
             // Depends on the previous one.
             Edit::AddClip {
                 track: TrackId(6),
-                clip: clip(10, 20, 0, 480),
+                clip: clip(ClipId(10), PatternId(20), 0, 480),
             },
             Edit::SetTempo {
                 tempo: vec![TempoPoint { tick: 0, bpm: 90.0 }],
             },
         ]))
         .unwrap();
-    assert_eq!(dirty.tracks, set(&[6]));
+    assert_eq!(dirty.tracks, set(&[TrackId(6)]));
     assert!(dirty.all_tracks);
     let Edit::Group(inv) = &inverse else {
         panic!("inverse of a group is a group")
@@ -705,7 +707,7 @@ fn failed_group_rolls_back() {
         .apply(Edit::Group(vec![
             Edit::AddNote {
                 pattern: PatternId(3),
-                note: note(10, 0, 60),
+                note: note(NoteId(10), 0, 60),
             },
             Edit::RemoveTrack { id: TrackId(5) },
             Edit::SetTempo {
@@ -736,7 +738,7 @@ fn explicit_ids_move_the_counters() {
     assert_eq!(p.alloc_id(), 501);
     p.apply(Edit::AddNote {
         pattern: PatternId(500),
-        note: note(900, 0, 60),
+        note: note(NoteId(900), 0, 60),
     })
     .unwrap();
     assert_eq!(p.alloc_session_id(), 901);

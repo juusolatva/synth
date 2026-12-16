@@ -173,12 +173,15 @@ fn param_and_insert_rows() -> Vec<Row> {
         ("SetParam unknown kind", vec![unknown_kind], 0),
         (
             "SetParam missing strip",
-            vec![track_param(9, strip::FADER_DB, -3.0)],
+            vec![track_param(ParamId::track_strip(9, strip::FADER_DB), -3.0)],
             0,
         ),
         (
             "SetParam out-of-range param",
-            vec![track_param(0, 0x18, 1.0), track_param(0, 0x3FFF, 1.0)],
+            vec![
+                track_param(ParamId::track_strip(0, 0x18), 1.0),
+                track_param(ParamId::track_strip(0, 0x3FFF), 1.0),
+            ],
             0,
         ),
         (
