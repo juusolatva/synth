@@ -451,6 +451,7 @@ impl App {
             }
             CommandLine::Write(path) => self.save(path.map(PathBuf::from)),
             CommandLine::Bars(bars) => self.set_pattern_bars(bars),
+            CommandLine::AudioRestart => self.dispatch(crate::Action::AudioRestart),
             CommandLine::Bpm(bpm) => {
                 let tempo = vec![TempoPoint {
                     tick: 0,

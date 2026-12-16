@@ -256,7 +256,7 @@ mod tests {
     use crate::key::Key;
 
     /// Actions the default keymap leaves unbound on purpose.
-    const DELIBERATELY_UNBOUND: [Action; 0] = [];
+    const DELIBERATELY_UNBOUND: [Action; 1] = [Action::AudioRestart];
 
     #[test]
     fn the_embedded_keymap_parses_and_binds_every_action() {

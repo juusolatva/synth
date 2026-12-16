@@ -1,0 +1,87 @@
+//! Where the transport resumes after a rebuild, and flapping streams.
+
+use engine::{Command, TransportCmd};
+
+use super::fake_backend::Rig;
+use super::recovery::three_tracks;
+use super::{one_bar_song, press};
+use crate::view::AudioView;
+
+#[test]
+fn loss_during_a_count_in_resumes_at_zero() {
+    let mut rig = Rig::start(three_tracks(), []);
+    rig.send(Command::Transport(TransportCmd::Seek(-960)));
+    assert_eq!(rig.playhead(), -960);
+    rig.unplug();
+    rig.run_until_rebuilt(2);
+    assert!(rig.playhead().abs() <= 3);
+}
+
+#[test]
+fn loss_with_the_loop_on_resumes_inside_the_loop() {
+    let mut rig = Rig::start(one_bar_song(), []);
+    press(&mut rig.app, "space");
+    rig.run(2600);
+    rig.unplug();
+    rig.run_until_rebuilt(2);
+    let tick = rig.playhead();
+    assert!((0..3840).contains(&tick), "{tick}");
+    assert!(rig.shared().is_playing());
+}
+
+#[test]
+fn loss_while_stopped_keeps_the_cursor_and_shows_it_while_recovering() {
+    let mut rig = Rig::start(three_tracks(), []);
+    rig.send(Command::Transport(TransportCmd::Seek(1000)));
+    rig.fake.script.push_back(Err("gone".to_owned()));
+    rig.unplug();
+    rig.run_until(100, |r| r.is_recovering());
+    assert_eq!(rig.app.view().transport.playhead_tick, 1000);
+    rig.run_until_rebuilt(3);
+    assert!((rig.playhead() - 1000).abs() <= 3);
+    assert!(!rig.shared().is_playing());
+}
+
+fn delays_close_to_open(rig: &Rig) -> Vec<u64> {
+    let log = &rig.fake.log;
+    let closes = log
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, e))| *e == super::fake_backend::Ev::Close);
+    closes
+        .filter_map(|(i, (t, _))| {
+            let open = log[i..]
+                .iter()
+                .find(|(_, e)| matches!(e, super::fake_backend::Ev::Open(_)))?;
+            Some(open.0 - t)
+        })
+        .collect()
+}
+
+#[test]
+fn flapping_stream_keeps_backoff() {
+    let mut rig = Rig::start(three_tracks(), []);
+    rig.unplug();
+    rig.run_until_rebuilt(2);
+    rig.run(1000);
+    rig.unplug();
+    rig.run_until_rebuilt(3);
+    rig.run(11_000);
+    rig.unplug();
+    rig.run_until_rebuilt(4);
+    assert_eq!(delays_close_to_open(&rig), [0, 250, 0]);
+}
+
+#[test]
+fn rebuilt_stream_that_never_renders_backs_off() {
+    let mut rig = Rig::start(three_tracks(), []);
+    rig.unplug();
+    rig.run_until_rebuilt(2);
+    rig.fake.render = false;
+    rig.run_until(40_000, |r| r.fake.opens() >= 5);
+    assert_eq!(delays_close_to_open(&rig)[..4], [0, 250, 500, 1000]);
+    assert!(matches!(
+        rig.audio_view(),
+        AudioView::Running { .. } | AudioView::Recovering { .. }
+    ));
+}

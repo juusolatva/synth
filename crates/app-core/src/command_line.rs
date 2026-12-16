@@ -11,6 +11,8 @@ pub enum CommandLine {
     Bpm(f32),
     /// `:bars N`: the edited pattern's length in bars.
     Bars(u32),
+    /// `:audio-restart` (or `:ar`): reopen the audio stream.
+    AudioRestart,
 }
 
 /// Longest pattern `:bars` accepts.
@@ -36,6 +38,7 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
         "w" | "write" => Ok(Some(CommandLine::Write(
             (!arg.is_empty()).then(|| arg.to_owned()),
         ))),
+        "audio-restart" | "ar" => no_arg(CommandLine::AudioRestart),
         "bpm" => match arg.parse::<f32>() {
             Ok(bpm) if bpm.is_finite() => Ok(Some(CommandLine::Bpm(bpm))),
             _ => Err("usage: bpm NUMBER".to_owned()),
@@ -74,6 +77,8 @@ mod tests {
         assert_eq!(parse("bars 8"), Ok(Some(CommandLine::Bars(8))));
         assert_eq!(parse("bars 1"), Ok(Some(CommandLine::Bars(1))));
         assert_eq!(parse("bars 64"), Ok(Some(CommandLine::Bars(64))));
+        assert_eq!(parse("audio-restart"), parse("ar"));
+        assert_eq!(parse("ar"), Ok(Some(CommandLine::AudioRestart)));
     }
 
     #[test]
@@ -86,6 +91,7 @@ mod tests {
         assert!(parse("bars 0").is_err());
         assert!(parse("bars 65").is_err());
         assert!(parse("bars -2").is_err());
+        assert!(parse("ar now").is_err());
         assert!(parse("bars 2.5").is_err());
         assert_eq!(parse("frob"), Err("Unknown command: frob".to_owned()));
     }

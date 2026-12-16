@@ -50,10 +50,13 @@ pub enum Action {
     MasterFaderDown,
     /// Temporary: the +1 dB master fader step, until the mixer arrives (M8).
     MasterFaderUp,
+    /// Closes and reopens the audio stream, trying the requested output first.
+    /// Reachable from the command line (`:audio-restart`) only.
+    AudioRestart,
 }
 
 /// `(action, TOML name, description for the help overlay)`, in declaration order.
-const TABLE: [(Action, &str, &str); 37] = [
+const TABLE: [(Action, &str, &str); 38] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -155,12 +158,17 @@ const TABLE: [(Action, &str, &str); 37] = [
         "master.fader_up",
         "Master fader +1 dB",
     ),
+    (
+        Action::AudioRestart,
+        "audio.restart",
+        "Restart the audio stream",
+    ),
 ];
 
 impl Action {
     /// Every action, in declaration order.
-    pub const ALL: [Self; 37] = {
-        let mut all = [Self::Quit; 37];
+    pub const ALL: [Self; 38] = {
+        let mut all = [Self::Quit; 38];
         let mut i = 0;
         while i < TABLE.len() {
             all[i] = TABLE[i].0;
@@ -231,7 +239,7 @@ mod tests {
         assert_eq!(names.len(), TABLE.len());
         assert_eq!(Action::ALL.len(), TABLE.len());
         assert_eq!(Action::StepToggle as usize, 20, "ALL covers every variant");
-        assert_eq!(Action::MasterFaderUp as usize, TABLE.len() - 1);
+        assert_eq!(Action::AudioRestart as usize, TABLE.len() - 1);
     }
 
     #[test]

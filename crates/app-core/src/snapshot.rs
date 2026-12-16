@@ -98,16 +98,23 @@ impl App {
                     fader_db: a.fader_db,
                     peak_db: a.peak_db,
                     cpu: a.cpu,
-                    xruns: a.handle.shared.xruns(),
+                    xruns: a.xruns_base + a.handle.shared.xruns(),
                     stream_error: (err != StreamErrorCode::None).then_some(err),
                 }
             }
+            AudioState::Recovering(r) => AudioView::Recovering {
+                reason: r.reason.to_string(),
+                failures: r.failures,
+                retry_in_ms: r.next_try_ms.saturating_sub(self.now_ms),
+                last_error: r.last_error.clone(),
+            },
         }
     }
 
     fn playhead_tick(&self) -> Tick {
         match &self.audio {
             AudioState::Running(a) => a.handle.shared.playhead_ticks(),
+            AudioState::Recovering(r) => r.resume.tick,
             _ => 0,
         }
     }

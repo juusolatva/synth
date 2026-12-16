@@ -54,6 +54,11 @@ fn audio_line(view: &ViewSnapshot) -> Line<'static> {
         AudioView::Failed(msg) => {
             Line::styled(format!(" NO AUDIO: {msg}"), Style::new().fg(Color::Red))
         }
+        // Minimal until the transport bar learns the recovery banner (M9 S4).
+        AudioView::Recovering { reason, .. } => Line::styled(
+            format!(" AUDIO LOST: {reason}"),
+            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+        ),
         AudioView::Running {
             device,
             fader_db,
