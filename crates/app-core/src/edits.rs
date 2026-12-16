@@ -2,13 +2,11 @@
 //! commands (PLAN.md 2.4, 4.4).
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use engine::synth::compile_patch;
-use engine::{Command, INSTRUMENT_TRACK, PatchSwap};
+use engine::Command;
 use project::dirty::Dirty;
 use project::edit::Edit;
-use project::ids::{NoteId, PatchId, PatternId, Slot};
+use project::ids::{NoteId, PatternId, Slot};
 use project::model::{InstrumentRef, LoopRegion, Note, Pattern, TempoPoint, Track};
 use project::patch::PatchSpec;
 use project::timing::{Tick, bar_ticks};
@@ -36,14 +34,25 @@ impl App {
         self.project.tracks.iter().find(|t| t.slot == Slot(0))
     }
 
-    /// The patch of the slot-0 track (the only audible one until M8).
-    pub(crate) fn slot0_patch_spec(&self) -> Option<&PatchSpec> {
-        let InstrumentRef::Synth(id) = self.slot0_track()?.instrument;
-        self.project.patches.iter().find(|p| p.id == id)
+    /// The track the edited pattern belongs to: the lowest slot among the
+    /// tracks with a clip of it, else the track with the lowest slot. Audition
+    /// and the patch picker work on this track.
+    pub(crate) fn edited_track(&self) -> Option<&Track> {
+        let by_slot = |t: &&Track| t.slot;
+        let id = self.ui.pattern;
+        let owner = self
+            .project
+            .tracks
+            .iter()
+            .filter(|t| id.is_some_and(|id| t.clips.iter().any(|c| c.pattern == id)))
+            .min_by_key(by_slot);
+        owner.or_else(|| self.project.tracks.iter().min_by_key(by_slot))
     }
 
-    pub(crate) fn slot0_patch_id(&self) -> Option<PatchId> {
-        self.slot0_patch_spec().map(|p| p.id)
+    /// The patch of the edited track.
+    pub(crate) fn edited_patch_spec(&self) -> Option<&PatchSpec> {
+        let InstrumentRef::Synth(id) = self.edited_track()?.instrument;
+        self.project.patches.iter().find(|p| p.id == id)
     }
 
     /// The pattern of the first clip of the slot-0 track, else the first pattern.
@@ -192,29 +201,6 @@ impl App {
         self.translate(dirty);
     }
 
-    /// Edit to command translation (PLAN.md 4.4), driven by what the edit
-    /// dirtied, so undo and redo use the same path. The commands of one edit
-    /// go out as one batch. Without an engine nothing is compiled.
-    pub(crate) fn translate(&mut self, dirty: &Dirty) {
-        let Some(sample_rate) = self.engine_rate() else {
-            return;
-        };
-        let mut cmds = Vec::new();
-        if let Some(spec) = self.slot0_patch_spec()
-            && dirty.patches.contains(&spec.id)
-        {
-            cmds.push(Command::SetPatch(Box::new(PatchSwap {
-                track: INSTRUMENT_TRACK,
-                patch: compile_patch(spec),
-            })));
-        }
-        if dirty.affects_score() {
-            let score = self.compiler.compile(&self.project, dirty, sample_rate);
-            cmds.push(Command::SetScore(Arc::new(score)));
-        }
-        self.outbox.push_batch(cmds);
-    }
-
     // ---- step grid -------------------------------------------------------
 
     pub(crate) fn step_toggle(&mut self) {
@@ -249,15 +235,22 @@ impl App {
         if self.playing || self.engine_rate().is_none() {
             return;
         }
-        self.outbox.push(Command::NoteOn {
-            track: INSTRUMENT_TRACK,
-            pitch,
-            vel,
-        });
+        let Some(track) = self.edited_track().map(|t| t.slot.0) else {
+            return;
+        };
+        self.outbox.push(Command::NoteOn { track, pitch, vel });
         let off_at_ms = self.now_ms + AUDITION_MS;
-        match self.auditions.iter_mut().find(|a| a.pitch == pitch) {
+        match self
+            .auditions
+            .iter_mut()
+            .find(|a| a.pitch == pitch && a.track == track)
+        {
             Some(a) => a.off_at_ms = off_at_ms,
-            None => self.auditions.push(Audition { pitch, off_at_ms }),
+            None => self.auditions.push(Audition {
+                pitch,
+                track,
+                off_at_ms,
+            }),
         }
     }
 
@@ -396,8 +389,8 @@ impl App {
     // ---- patch picker ----------------------------------------------------
 
     pub(crate) fn picker_open(&mut self) {
-        let Some(current) = self.slot0_patch_spec().map(|p| p.name.clone()) else {
-            self.set_status("The first track has no patch");
+        let Some(current) = self.edited_patch_spec().map(|p| p.name.clone()) else {
+            self.set_status("The track has no patch");
             return;
         };
         let mut items = vec![PatchSpec {
@@ -423,7 +416,7 @@ impl App {
         let Some(chosen) = picker.items.get(picker.selected) else {
             return;
         };
-        let Some(id) = self.slot0_patch_id() else {
+        let Some(id) = self.edited_patch_spec().map(|p| p.id) else {
             return;
         };
         let patch = PatchSpec {

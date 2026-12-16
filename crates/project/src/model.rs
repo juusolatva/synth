@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ClipId, NoteId, PatchId, PatternId, ReturnId, Slot, TrackId};
+use crate::ids::{ClipId, MAX_RETURNS, NoteId, PatchId, PatternId, ReturnId, Slot, TrackId};
 use crate::patch::PatchSpec;
 use crate::timing::{PPQ, Tick};
 
@@ -225,6 +225,14 @@ pub enum EffectKind {
     Drive,
 }
 
+impl EffectKind {
+    /// Whether an insert of this kind can take a sidechain key.
+    #[must_use]
+    pub fn accepts_sidechain(self) -> bool {
+        matches!(self, Self::Compressor)
+    }
+}
+
 /// A sidechain source: another track's signal at `tap`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -267,6 +275,19 @@ pub struct StripModel {
     pub output: Output,
     pub inserts: Vec<InsertModel>,
     pub sends: Vec<SendModel>,
+    /// `None` = the default for the strip's kind: false for tracks, true for
+    /// returns (PLAN.md 5.2). Not written when unset, so older files and the
+    /// golden file are unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub solo_safe: Option<bool>,
+}
+
+impl StripModel {
+    /// Whether a solo elsewhere leaves this strip audible.
+    #[must_use]
+    pub fn effective_solo_safe(&self, is_return: bool) -> bool {
+        self.solo_safe.unwrap_or(is_return)
+    }
 }
 
 impl Default for StripModel {
@@ -280,17 +301,29 @@ impl Default for StripModel {
             output: Output::Master,
             inserts: Vec::new(),
             sends: Vec::new(),
+            solo_safe: None,
         }
     }
 }
 
 /// A send bus with its own strip.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+///
+/// `slot` is session-only (assigned on load in file order); equality ignores it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReturnModel {
     pub id: ReturnId,
     pub name: String,
     pub strip: StripModel,
+    #[serde(skip)]
+    pub slot: Slot,
+}
+
+impl PartialEq for ReturnModel {
+    /// Content equality: ignores [`ReturnModel::slot`].
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.name == other.name && self.strip == other.strip
+    }
 }
 
 /// The master limiter.
@@ -425,6 +458,15 @@ impl Project {
         let id = self.next_session_id;
         self.next_session_id = id.saturating_add(1);
         id
+    }
+
+    /// The lowest return slot (`0..MAX_RETURNS`) no return uses, or `None` when all are taken.
+    #[must_use]
+    pub fn free_return_slot(&self) -> Option<Slot> {
+        (0..MAX_RETURNS)
+            .filter_map(|i| u8::try_from(i).ok())
+            .find(|i| self.mixer.returns.iter().all(|r| r.slot.0 != *i))
+            .map(Slot)
     }
 
     /// Recomputes `next_id` as one past the largest saved id in use.

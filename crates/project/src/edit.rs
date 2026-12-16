@@ -17,17 +17,23 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::dirty::Dirty;
-use crate::ids::{ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, Slot, TrackId};
+use crate::dirty::{Dirty, MixerOp, StripFlag, StripParam};
+use crate::ids::{
+    ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, StripId, TrackId,
+};
 use crate::model::{
-    Clip, InstrumentRef, LoopRegion, Meta, MixerModel, Note, Pattern, Project, StripModel,
-    TempoPoint, Track,
+    Clip, InsertModel, InstrumentRef, LimiterModel, LoopRegion, Meta, MixerModel, Note, Output,
+    PanLaw, Pattern, Project, ReturnModel, SendModel, SidechainModel, StripModel, TempoPoint,
+    Track,
 };
 use crate::patch::PatchSpec;
+use crate::routing::build_routing;
 use crate::timing::Tick;
 use crate::validate::{
-    MAX_TICK, check_loop, check_overlaps, check_strip_refs, check_tempo, clamp_bpm, clamp_clip,
-    clamp_master, clamp_note, clamp_pattern_props, clamp_strip, time_signature_ok,
+    MAX_TICK, assign_return_slots, check_insert_count, check_loop, check_overlaps,
+    check_return_rules, check_strip_limits, check_strip_refs, check_tempo, clamp_bpm, clamp_clip,
+    clamp_master, clamp_note, clamp_pattern_props, clamp_return_strip, clamp_strip,
+    return_slots_usable, time_signature_ok,
 };
 
 /// One small change to a project. See the module docs.
@@ -96,7 +102,8 @@ pub enum Edit {
         instrument: InstrumentRef,
         armed: bool,
     },
-    /// Replaces a track's whole strip (finer mixer edits arrive with M8).
+    /// Replaces a track's whole strip (coarse; the finer mixer edits below
+    /// are what the UI uses).
     SetStrip {
         track: TrackId,
         strip: StripModel,
@@ -127,6 +134,95 @@ pub enum Edit {
     /// Replaces the mixer data (placeholder until M8 splits it).
     SetMixer {
         mixer: MixerModel,
+    },
+    /// Sets a strip parameter. The master accepts only `FaderDb`.
+    SetStripParam {
+        target: StripId,
+        param: StripParam,
+        value: f32,
+    },
+    /// Sets mute or solo on a track or return.
+    SetStripFlag {
+        target: StripId,
+        flag: StripFlag,
+        value: bool,
+    },
+    /// `None` = the default of the strip's kind.
+    SetSoloSafe {
+        target: StripId,
+        value: Option<bool>,
+    },
+    SetOutput {
+        track: TrackId,
+        output: Output,
+    },
+    /// Inserts at position `index` (`index == len` appends).
+    AddInsert {
+        target: StripId,
+        index: usize,
+        insert: InsertModel,
+    },
+    RemoveInsert {
+        target: StripId,
+        index: usize,
+    },
+    MoveInsert {
+        target: StripId,
+        from: usize,
+        to: usize,
+    },
+    /// `None` removes the key.
+    SetInsertParam {
+        target: StripId,
+        index: usize,
+        key: String,
+        value: Option<f32>,
+    },
+    SetInsertBypass {
+        target: StripId,
+        index: usize,
+        bypass: bool,
+    },
+    SetInsertSidechain {
+        target: StripId,
+        index: usize,
+        sidechain: Option<SidechainModel>,
+    },
+    /// At most one send per return.
+    AddSend {
+        track: TrackId,
+        index: usize,
+        send: SendModel,
+    },
+    RemoveSend {
+        track: TrackId,
+        index: usize,
+    },
+    /// Replaces the send at `index`; `send.to` must not change.
+    SetSend {
+        track: TrackId,
+        index: usize,
+        send: SendModel,
+    },
+    /// Inserts a return at display position `index`. It carries its slot,
+    /// which must be free (see [`Project::free_return_slot`]).
+    AddReturn {
+        index: usize,
+        ret: ReturnModel,
+    },
+    /// Fails while any send names the return.
+    RemoveReturn {
+        id: ReturnId,
+    },
+    SetReturnName {
+        id: ReturnId,
+        name: String,
+    },
+    SetPanLaw {
+        law: PanLaw,
+    },
+    SetMasterLimiter {
+        limiter: LimiterModel,
     },
     /// Applied in order; all or nothing.
     Group(Vec<Edit>),
@@ -168,7 +264,7 @@ fn track_dirty(id: TrackId) -> Dirty {
     }
 }
 
-fn problems_to_result(problems: Vec<String>) -> Result<(), EditError> {
+pub(crate) fn problems_to_result(problems: Vec<String>) -> Result<(), EditError> {
     if problems.is_empty() {
         Ok(())
     } else {
@@ -204,7 +300,7 @@ impl Project {
                 length,
                 swing,
             } => self.set_pattern_props(id, name, length, swing),
-            Edit::AddTrack { index, track } => self.add_track(index, track),
+            Edit::AddTrack { index, track } => self.routed(|p| p.add_track(index, track)),
             Edit::RemoveTrack { id } => self.remove_track(id),
             Edit::MoveTrack { from, to } => self.move_track(from, to),
             Edit::SetTrackProps {
@@ -214,7 +310,7 @@ impl Project {
                 instrument,
                 armed,
             } => self.set_track_props(id, name, color, instrument, armed),
-            Edit::SetStrip { track, strip } => self.set_strip(track, strip),
+            Edit::SetStrip { track, strip } => self.routed(|p| p.set_strip(track, strip)),
             Edit::AddPatch { patch } => self.add_patch(patch),
             Edit::RemovePatch { id } => self.remove_patch(id),
             Edit::SetPatch { patch } => self.set_patch(patch),
@@ -227,7 +323,20 @@ impl Project {
             }
             Edit::SetMixer { mixer } => self.set_mixer(mixer),
             Edit::Group(edits) => self.apply_group(edits),
+            mixer_edit => self.apply_mixer(mixer_edit),
         }
+    }
+
+    /// Runs `edit`, then the routing check (PLAN.md 5.8); on a routing error
+    /// the edit is undone by applying its own inverse.
+    pub(crate) fn routed(&mut self, edit: impl FnOnce(&mut Self) -> Applied) -> Applied {
+        let (inverse, dirty) = edit(self)?;
+        if let Err(e) = build_routing(self) {
+            let undone = self.apply(inverse);
+            debug_assert!(undone.is_ok(), "rolling back a routing error failed");
+            return Err(EditError::Invalid(e.to_string()));
+        }
+        Ok((inverse, dirty))
     }
 
     fn apply_group(&mut self, edits: Vec<Edit>) -> Applied {
@@ -254,7 +363,7 @@ impl Project {
 
     // ---- lookups ----
 
-    fn track_index(&self, id: TrackId) -> Result<usize, EditError> {
+    pub(crate) fn track_index(&self, id: TrackId) -> Result<usize, EditError> {
         self.tracks
             .iter()
             .position(|t| t.id == id)
@@ -304,7 +413,7 @@ impl Project {
         self.next_session_id = self.next_session_id.max(used.saturating_add(1));
     }
 
-    fn bump_id(&mut self, used: u32) {
+    pub(crate) fn bump_id(&mut self, used: u32) {
         self.next_id = self.next_id.max(used.saturating_add(1));
     }
 
@@ -480,14 +589,15 @@ impl Project {
 
     // ---- tracks ----
 
-    fn mixer_sets(&self) -> (BTreeSet<crate::ids::ReturnId>, BTreeSet<TrackId>) {
+    pub(crate) fn mixer_sets(&self) -> (BTreeSet<crate::ids::ReturnId>, BTreeSet<TrackId>) {
         (
             self.mixer.returns.iter().map(|r| r.id).collect(),
             self.tracks.iter().map(|t| t.id).collect(),
         )
     }
 
-    fn add_track(&mut self, index: usize, mut track: Track) -> Applied {
+    /// Position, limit, id, slot and patch checks for a track about to be added.
+    fn check_track_placement(&self, index: usize, track: &Track) -> Result<(), EditError> {
         if index > self.tracks.len() {
             return Err(EditError::Invalid(format!(
                 "track index {index} is past the end ({} tracks)",
@@ -513,6 +623,11 @@ impl Project {
         }
         let InstrumentRef::Synth(patch) = track.instrument;
         self.patch_index(patch)?;
+        Ok(())
+    }
+
+    fn add_track(&mut self, index: usize, mut track: Track) -> Applied {
+        self.check_track_placement(index, &track)?;
 
         clamp_strip(&mut track.strip);
         track.clips.iter_mut().for_each(clamp_clip);
@@ -529,13 +644,9 @@ impl Project {
         check_overlaps(&track.name, &track.clips, &mut problems);
         let (returns, mut tracks) = self.mixer_sets();
         tracks.insert(track.id);
-        check_strip_refs(
-            &format!("track \"{}\"", track.name),
-            &track.strip,
-            &returns,
-            &tracks,
-            &mut problems,
-        );
+        let owner = format!("track \"{}\"", track.name);
+        check_strip_refs(&owner, &track.strip, &returns, &tracks, &mut problems);
+        check_strip_limits(&owner, &track.strip, &mut problems);
         problems_to_result(problems)?;
         let mut seen = BTreeSet::new();
         for c in &track.clips {
@@ -553,6 +664,9 @@ impl Project {
         }
         let mut dirty = track_dirty(id);
         dirty.track_list = true;
+        if let Some(snap) = self.strip_snapshot(StripId::Track(id)) {
+            dirty.merge(Dirty::op(MixerOp::TrackAdded(Box::new(snap))));
+        }
         Ok((Edit::RemoveTrack { id }, dirty))
     }
 
@@ -587,6 +701,7 @@ impl Project {
         let track = self.tracks.remove(ti);
         let mut dirty = track_dirty(id);
         dirty.track_list = true;
+        dirty.merge(Dirty::op(MixerOp::TrackRemoved { slot: track.slot }));
         Ok((Edit::AddTrack { index: ti, track }, dirty))
     }
 
@@ -616,11 +731,16 @@ impl Project {
     ) -> Applied {
         let ti = self.track_index(id)?;
         let InstrumentRef::Synth(patch) = instrument;
-        self.patch_index(patch)?;
+        let spec = self.patches[self.patch_index(patch)?].clone();
         let t = &mut self.tracks[ti];
         let mut dirty = track_dirty(id);
         if t.instrument != instrument {
             dirty.patches.insert(patch);
+            dirty.merge(Dirty::op(MixerOp::InstrumentChanged {
+                track: id,
+                slot: t.slot,
+                patch: Some(spec),
+            }));
         }
         let inverse = Edit::SetTrackProps {
             id,
@@ -639,12 +759,16 @@ impl Project {
         let mut problems = Vec::new();
         let owner = format!("track \"{}\"", self.tracks[ti].name);
         check_strip_refs(&owner, &strip, &returns, &tracks, &mut problems);
+        check_strip_limits(&owner, &strip, &mut problems);
         problems_to_result(problems)?;
         let old = std::mem::replace(&mut self.tracks[ti].strip, strip);
-        let dirty = Dirty {
+        let mut dirty = Dirty {
             mixer: true,
             ..Dirty::default()
         };
+        if let Some(snap) = self.strip_snapshot(StripId::Track(track)) {
+            dirty.merge(Dirty::op(MixerOp::ResyncStrip(Box::new(snap))));
+        }
         Ok((Edit::SetStrip { track, strip: old }, dirty))
     }
 
@@ -724,54 +848,68 @@ impl Project {
         Ok((Edit::SetLoop { region: old }, dirty))
     }
 
-    fn set_mixer(&mut self, mut mixer: MixerModel) -> Applied {
-        mixer
-            .returns
-            .iter_mut()
-            .for_each(|r| clamp_strip(&mut r.strip));
-        clamp_master(&mut mixer.master);
-        let mut problems = Vec::new();
-        let mut seen = BTreeSet::new();
-        for r in &mixer.returns {
-            if !seen.insert(r.id) {
-                problems.push(format!("duplicate return id {} (\"{}\")", r.id.0, r.name));
-            }
-        }
+    /// Sidechain and send references of every strip against the new mixer's returns.
+    fn check_mixer_refs(
+        &self,
+        mixer: &MixerModel,
+        returns: &BTreeSet<crate::ids::ReturnId>,
+        problems: &mut Vec<String>,
+    ) {
         let tracks: BTreeSet<TrackId> = self.tracks.iter().map(|t| t.id).collect();
         for t in &self.tracks {
             check_strip_refs(
                 &format!("track \"{}\"", t.name),
                 &t.strip,
-                &seen,
+                returns,
                 &tracks,
-                &mut problems,
+                problems,
             );
         }
         for r in &mixer.returns {
             check_strip_refs(
                 &format!("return \"{}\"", r.name),
                 &r.strip,
-                &seen,
+                returns,
                 &tracks,
-                &mut problems,
+                problems,
             );
         }
-        crate::validate::check_inserts_refs(
-            "master",
-            &mixer.master.inserts,
-            &tracks,
-            &mut problems,
-        );
+        crate::validate::check_inserts_refs("master", &mixer.master.inserts, &tracks, problems);
+    }
+
+    fn set_mixer(&mut self, mut mixer: MixerModel) -> Applied {
+        mixer
+            .returns
+            .iter_mut()
+            .for_each(|r| clamp_return_strip(&mut r.strip));
+        clamp_master(&mut mixer.master);
+        let mut problems = Vec::new();
+        check_return_rules(&mixer.returns, &mut problems);
+        check_insert_count("master", &mixer.master.inserts, &mut problems);
+        for r in &mixer.returns {
+            check_strip_limits(&format!("return \"{}\"", r.name), &r.strip, &mut problems);
+        }
+        let mut seen = BTreeSet::new();
+        for r in &mixer.returns {
+            if !seen.insert(r.id) {
+                problems.push(format!("duplicate return id {} (\"{}\")", r.id.0, r.name));
+            }
+        }
+        self.check_mixer_refs(&mixer, &seen, &mut problems);
         problems_to_result(problems)?;
+        if !return_slots_usable(&mixer.returns) {
+            assign_return_slots(&mut mixer.returns, &self.mixer.returns);
+        }
         let max_return = mixer.returns.iter().map(|r| r.id.0).max();
         let old = std::mem::replace(&mut self.mixer, mixer);
+        if let Err(e) = build_routing(self) {
+            self.mixer = old;
+            return Err(EditError::Invalid(e.to_string()));
+        }
         if let Some(m) = max_return {
             self.bump_id(m);
         }
-        let dirty = Dirty {
-            mixer: true,
-            ..Dirty::default()
-        };
+        let dirty = Dirty::op(MixerOp::ResyncMixer(Box::new(self.mixer_snapshot())));
         Ok((Edit::SetMixer { mixer: old }, dirty))
     }
 }

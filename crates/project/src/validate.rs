@@ -8,11 +8,14 @@
 
 use std::collections::BTreeSet;
 
-use crate::ids::{MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, TrackId};
-use crate::model::{
-    Clip, InsertModel, LimiterModel, LoopRegion, MasterModel, Note, Pattern, Project, StripModel,
-    TempoPoint,
+use crate::ids::{
+    MAX_INSERTS, MAX_RETURNS, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, TrackId,
 };
+use crate::model::{
+    Clip, InsertModel, LimiterModel, LoopRegion, MasterModel, Note, Output, Pattern, Project,
+    ReturnModel, StripModel, TempoPoint,
+};
+use crate::routing::build_routing;
 use crate::timing::{PPQ, Tick};
 
 /// Largest tick value accepted anywhere (about 2^40, hours at any tempo).
@@ -21,6 +24,12 @@ pub const MAX_TICK: Tick = 1 << 40;
 
 /// Tempo limits in beats per minute.
 pub const BPM_RANGE: (f32, f32) = (20.0, 999.0);
+
+/// Highest fader and send level in dB (PLAN.md 5.2).
+pub const FADER_MAX_DB: f32 = 6.0;
+
+/// Lowest fader and send level in dB.
+pub const FADER_MIN_DB: f32 = -120.0;
 
 fn clamp_f32(v: f32, lo: f32, hi: f32, default: f32) -> f32 {
     if v.is_nan() { default } else { v.clamp(lo, hi) }
@@ -53,30 +62,142 @@ pub fn clamp_clip(c: &mut Clip) {
     c.offset = c.offset.clamp(0, MAX_TICK);
 }
 
-fn clamp_insert(ins: &mut InsertModel) {
+/// Clamps a trim in dB: -60..=24 (NaN becomes 0).
+#[must_use]
+pub fn clamp_trim_db(v: f32) -> f32 {
+    clamp_f32(v, -60.0, 24.0, 0.0)
+}
+
+/// Clamps a fader in dB: -120..=6 (NaN becomes 0).
+#[must_use]
+pub fn clamp_fader_db(v: f32) -> f32 {
+    clamp_f32(v, FADER_MIN_DB, FADER_MAX_DB, 0.0)
+}
+
+/// Clamps a pan: -1..=1 (NaN becomes centre).
+#[must_use]
+pub fn clamp_pan(v: f32) -> f32 {
+    clamp_f32(v, -1.0, 1.0, 0.0)
+}
+
+/// Clamps a send level in dB: -120..=6 (NaN becomes off).
+#[must_use]
+pub fn clamp_send_db(v: f32) -> f32 {
+    clamp_f32(v, FADER_MIN_DB, FADER_MAX_DB, FADER_MIN_DB)
+}
+
+/// Drops non-finite insert parameters.
+pub fn clamp_insert(ins: &mut InsertModel) {
     ins.params.retain(|_, v| v.is_finite());
 }
 
-/// Clamps a strip: trim -60..=24 dB, fader -120..=24 dB, pan -1..=1, send
-/// level -120..=24 dB; non-finite insert parameters are dropped.
+/// Clamps a strip: trim -60..=24 dB, fader -120..=6 dB, pan -1..=1, send
+/// level -120..=6 dB; non-finite insert parameters are dropped.
 pub fn clamp_strip(s: &mut StripModel) {
-    s.trim_db = clamp_f32(s.trim_db, -60.0, 24.0, 0.0);
-    s.fader_db = clamp_f32(s.fader_db, -120.0, 24.0, 0.0);
-    s.pan = clamp_f32(s.pan, -1.0, 1.0, 0.0);
+    s.trim_db = clamp_trim_db(s.trim_db);
+    s.fader_db = clamp_fader_db(s.fader_db);
+    s.pan = clamp_pan(s.pan);
     for send in &mut s.sends {
-        send.level_db = clamp_f32(send.level_db, -120.0, 24.0, -120.0);
+        send.level_db = clamp_send_db(send.level_db);
     }
     s.inserts.iter_mut().for_each(clamp_insert);
 }
 
-/// Clamps the master bus: fader -120..=24 dB, limiter ceiling -24..=0 dB,
+/// Clamps a return's strip like [`clamp_strip`] and forces its output to master
+/// (a return cannot be key-only). Sends are not touched: a return with sends is
+/// a structural error, see [`check_return_rules`].
+pub fn clamp_return_strip(s: &mut StripModel) {
+    clamp_strip(s);
+    s.output = Output::Master;
+}
+
+/// Clamps the master bus: fader -120..=6 dB, limiter ceiling -24..=0 dB,
 /// release 1..=2000 ms.
 pub fn clamp_master(m: &mut MasterModel) {
-    m.fader_db = clamp_f32(m.fader_db, -120.0, 24.0, 0.0);
-    let d = LimiterModel::default();
-    m.limiter.ceiling_db = clamp_f32(m.limiter.ceiling_db, -24.0, 0.0, d.ceiling_db);
-    m.limiter.release_ms = clamp_f32(m.limiter.release_ms, 1.0, 2000.0, d.release_ms);
+    m.fader_db = clamp_fader_db(m.fader_db);
+    clamp_limiter(&mut m.limiter);
     m.inserts.iter_mut().for_each(clamp_insert);
+}
+
+/// Clamps the master limiter: ceiling -24..=0 dB, release 1..=2000 ms.
+pub fn clamp_limiter(l: &mut LimiterModel) {
+    let d = LimiterModel::default();
+    l.ceiling_db = clamp_f32(l.ceiling_db, -24.0, 0.0, d.ceiling_db);
+    l.release_ms = clamp_f32(l.release_ms, 1.0, 2000.0, d.release_ms);
+}
+
+/// Reports too many returns and returns that have sends (returns have none).
+pub fn check_return_rules(returns: &[ReturnModel], problems: &mut Vec<String>) {
+    if returns.len() > MAX_RETURNS {
+        problems.push(format!(
+            "{} returns, but at most {MAX_RETURNS} are supported",
+            returns.len()
+        ));
+    }
+    for r in returns.iter().filter(|r| !r.strip.sends.is_empty()) {
+        problems.push(format!("return \"{}\": returns cannot have sends", r.name));
+    }
+}
+
+/// Reports too many inserts and more than one send to the same return.
+pub fn check_strip_limits(owner: &str, strip: &StripModel, problems: &mut Vec<String>) {
+    check_insert_count(owner, &strip.inserts, problems);
+    let mut seen = BTreeSet::new();
+    for s in &strip.sends {
+        if !seen.insert(s.to) {
+            problems.push(format!("{owner}: two sends to return {}", s.to.0));
+        }
+    }
+}
+
+/// Reports more than [`MAX_INSERTS`] inserts.
+pub fn check_insert_count(owner: &str, inserts: &[InsertModel], problems: &mut Vec<String>) {
+    if inserts.len() > MAX_INSERTS {
+        problems.push(format!(
+            "{owner}: {} inserts, but at most {MAX_INSERTS} are supported",
+            inserts.len()
+        ));
+    }
+}
+
+/// Gives every return a slot: one it already had in `old` (same id) if free,
+/// otherwise the lowest free one. With an empty `old` that is file order.
+/// Slots past [`MAX_RETURNS`] saturate (such a project is rejected anyway).
+pub fn assign_return_slots(returns: &mut [ReturnModel], old: &[ReturnModel]) {
+    let mut used = 0u16;
+    let mut kept = vec![false; returns.len()];
+    for (r, keep) in returns.iter_mut().zip(&mut kept) {
+        let Some(o) = old.iter().find(|o| o.id == r.id) else {
+            continue;
+        };
+        if usize::from(o.slot.0) < MAX_RETURNS && used & (1 << o.slot.0) == 0 {
+            used |= 1 << o.slot.0;
+            r.slot = o.slot;
+            *keep = true;
+        }
+    }
+    for (r, keep) in returns.iter_mut().zip(kept) {
+        if keep {
+            continue;
+        }
+        let free = (0..=u8::try_from(MAX_RETURNS - 1).unwrap_or(7)).find(|s| used & (1 << s) == 0);
+        r.slot = Slot(free.unwrap_or(u8::MAX));
+        used |= free.map_or(0, |s| 1 << s);
+    }
+}
+
+/// True if every return already has its own slot below [`MAX_RETURNS`] (an
+/// inverse edit carries the slots it had; callers building new returns leave
+/// the default slot, which collides and is then reassigned).
+#[must_use]
+pub fn return_slots_usable(returns: &[ReturnModel]) -> bool {
+    let mut used = 0u16;
+    returns.iter().all(|r| {
+        let bit = 1u16.checked_shl(u32::from(r.slot.0)).unwrap_or(0);
+        let fresh = usize::from(r.slot.0) < MAX_RETURNS && used & bit == 0;
+        used |= bit;
+        fresh
+    })
 }
 
 /// Checks a time signature: numerator 1..=32, denominator a power of two 1..=32.
@@ -194,6 +315,7 @@ pub fn check_inserts_refs(
 pub fn validate_and_normalize(p: &mut Project) -> Result<(), Vec<String>> {
     let mut problems = Vec::new();
     normalize_numbers(p);
+    assign_slots(p);
     check_structure(p, &mut problems);
     assign_session_state(p);
     if problems.is_empty() {
@@ -229,12 +351,12 @@ fn normalize_numbers(p: &mut Project) {
         clamp_strip(&mut t.strip);
     }
     for r in &mut p.mixer.returns {
-        clamp_strip(&mut r.strip);
+        clamp_return_strip(&mut r.strip);
     }
     clamp_master(&mut p.mixer.master);
 }
 
-fn check_structure(p: &Project, problems: &mut Vec<String>) {
+fn check_timing(p: &Project, problems: &mut Vec<String>) {
     if p.timing.ppq != PPQ {
         problems.push(format!(
             "ppq is {} but this app only supports {PPQ}",
@@ -249,13 +371,9 @@ fn check_structure(p: &Project, problems: &mut Vec<String>) {
     }
     check_tempo(&p.timing.tempo, problems);
     check_loop(p.loop_region.as_ref(), problems);
-    if p.tracks.len() > MAX_TRACKS {
-        problems.push(format!(
-            "{} tracks, but at most {MAX_TRACKS} are supported",
-            p.tracks.len()
-        ));
-    }
+}
 
+fn check_all_duplicates(p: &Project, problems: &mut Vec<String>) {
     check_duplicates(
         "track",
         p.tracks.iter().map(|t| (t.id.0, t.name.clone())),
@@ -276,6 +394,17 @@ fn check_structure(p: &Project, problems: &mut Vec<String>) {
         p.mixer.returns.iter().map(|t| (t.id.0, t.name.clone())),
         problems,
     );
+}
+
+fn check_structure(p: &Project, problems: &mut Vec<String>) {
+    check_timing(p, problems);
+    if p.tracks.len() > MAX_TRACKS {
+        problems.push(format!(
+            "{} tracks, but at most {MAX_TRACKS} are supported",
+            p.tracks.len()
+        ));
+    }
+    check_all_duplicates(p, problems);
 
     let patterns: BTreeSet<PatternId> = p.patterns.iter().map(|x| x.id).collect();
     let patches: BTreeSet<PatchId> = p.patches.iter().map(|x| x.id).collect();
@@ -301,12 +430,37 @@ fn check_structure(p: &Project, problems: &mut Vec<String>) {
         }
         check_overlaps(&t.name, &t.clips, problems);
         check_strip_refs(&owner, &t.strip, &returns, &tracks, problems);
+        check_strip_limits(&owner, &t.strip, problems);
     }
     for r in &p.mixer.returns {
         let owner = format!("return \"{}\"", r.name);
         check_strip_refs(&owner, &r.strip, &returns, &tracks, problems);
+        check_strip_limits(&owner, &r.strip, problems);
     }
+    check_return_rules(&p.mixer.returns, problems);
     check_inserts_refs("master", &p.mixer.master.inserts, &tracks, problems);
+    check_insert_count("master", &p.mixer.master.inserts, problems);
+    check_routing(p, problems);
+}
+
+/// Runs the routing build and reports its error, unless the project is
+/// already over the track or return limits (slots would be meaningless).
+fn check_routing(p: &Project, problems: &mut Vec<String>) {
+    if p.tracks.len() > MAX_TRACKS || p.mixer.returns.len() > MAX_RETURNS {
+        return;
+    }
+    if let Err(e) = build_routing(p) {
+        problems.push(e.to_string());
+    }
+}
+
+/// Tracks get slots in track order, returns in file order. Done before the
+/// structure check, which builds the routing table from slots.
+fn assign_slots(p: &mut Project) {
+    for (i, t) in p.tracks.iter_mut().enumerate() {
+        t.slot = Slot(u8::try_from(i).unwrap_or(u8::MAX));
+    }
+    assign_return_slots(&mut p.mixer.returns, &[]);
 }
 
 fn assign_session_state(p: &mut Project) {
@@ -317,8 +471,7 @@ fn assign_session_state(p: &mut Project) {
             next += 1;
         }
     }
-    for (i, t) in p.tracks.iter_mut().enumerate() {
-        t.slot = Slot(u8::try_from(i).unwrap_or(u8::MAX));
+    for t in &mut p.tracks {
         for c in &mut t.clips {
             c.id = crate::ids::ClipId(next);
             next += 1;

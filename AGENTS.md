@@ -47,3 +47,12 @@ Guidance for coding agents working in this repository.
 - Units go in field names (`attack_s`, `cutoff_hz`, `gain_db`).
 - All serialized structs use `#[serde(default)]`, and never `deny_unknown_fields`.
 - Release and dev profiles use `panic = "abort"`.
+
+## CodeScene
+
+The CodeScene Code Health check gates every PR, so check before committing and before pushing:
+
+- After changing code, run `code_health_review` (CodeScene MCP) on the changed files. If Code Health drops, fix it and review again; `code_health_score` confirms the result.
+- Before committing, run `pre_commit_code_health_safeguard` and only stop when it passes.
+- Before pushing a PR branch, run `analyze_change_set` with `base_ref` `main`. It must report `quality_gates: passed`, because that is what the PR check enforces.
+- Typical findings and fixes: files over 1000 lines (split by topic, e.g. `tests/common/` helpers), functions over 70 lines, more than 4 arguments (bundle into a small struct), nested conditionals (early returns, helper fns), duplicated test bodies (shared helper), and Primitive Obsession (take existing newtypes such as `Slot` or `SampleRate`, or a small parameter struct). Keep refactors behaviour-preserving and audio output bit-identical.

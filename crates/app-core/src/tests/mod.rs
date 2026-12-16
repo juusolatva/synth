@@ -7,8 +7,10 @@ mod editing;
 mod files;
 mod gaps;
 mod mirror;
+mod mixer_actions;
 mod navigation;
 mod overlays;
+mod translate;
 mod transport;
 
 use std::path::PathBuf;
@@ -89,10 +91,22 @@ pub(super) fn last_score(app: &App) -> Option<&Score> {
     })
 }
 
-/// The newest `SetPatch` the engine was sent.
-pub(super) fn last_patch(app: &App) -> Option<&engine::PatchSwap> {
+/// The newest patch the engine was sent, as `(track, patch)`: from a
+/// `SetPatch` or from the instrument of a `SetInstrument`.
+pub(super) fn last_patch(app: &App) -> Option<(u8, engine::synth::SynthPatch)> {
     sent(app).iter().rev().find_map(|c| match c {
-        Command::SetPatch(p) => Some(&**p),
+        Command::SetPatch(p) => Some((p.track, p.patch)),
+        Command::SetInstrument(i) => i.patch.map(|patch| (i.track, patch)),
+        _ => None,
+    })
+}
+
+/// The newest patch the engine was sent for `track` (`SetPatch` or
+/// `SetInstrument`).
+pub(super) fn last_instrument_patch(app: &App, track: u8) -> Option<engine::synth::SynthPatch> {
+    sent(app).iter().rev().find_map(|c| match c {
+        Command::SetPatch(p) if p.track == track => Some(p.patch),
+        Command::SetInstrument(i) if i.track == track => i.patch,
         _ => None,
     })
 }

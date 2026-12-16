@@ -10,9 +10,11 @@
 use std::sync::Arc;
 
 use project::compile::Score;
+use project::routing::RoutingTable;
 use rtrb::Producer;
 
 use crate::command::PatchSwap;
+use crate::mixer::{EffectBox, InsertSwap, InstrumentBox, InstrumentSwap, Strip, StripSwap};
 use crate::shared::EngineShared;
 
 /// Entries in the garbage queue.
@@ -30,6 +32,25 @@ pub enum Garbage {
     /// A replaced or rejected score. The last owner of its tracks frees them.
     #[allow(dead_code)]
     Score(Retire<Arc<Score>>),
+    /// An emptied (or rejected, still full) strip shell.
+    #[allow(dead_code)]
+    StripSwap(Retire<Box<StripSwap>>),
+    /// A replaced or removed strip, with its inserts.
+    #[allow(dead_code)]
+    Strip(Retire<Box<Strip>>),
+    #[allow(dead_code)]
+    InsertSwap(Retire<Box<InsertSwap>>),
+    /// A removed insert effect.
+    #[allow(dead_code)]
+    Effect(Retire<EffectBox>),
+    #[allow(dead_code)]
+    InstrumentSwap(Retire<Box<InstrumentSwap>>),
+    /// A replaced or removed instrument.
+    #[allow(dead_code)]
+    Instrument(Retire<InstrumentBox>),
+    /// A replaced or rejected routing table.
+    #[allow(dead_code)]
+    Routing(Retire<Box<RoutingTable>>),
 }
 
 /// Marks a value that must be freed off the audio thread. Its `Drop` asserts
@@ -117,6 +138,7 @@ impl GarbageSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mixer::{InsertSwap, InstrumentSwap, StripSwap};
     use crate::synth::SynthPatch;
     use rtrb::{Consumer, RingBuffer};
 
@@ -148,6 +170,81 @@ mod tests {
             pop_all(rx, into);
         }
         assert_eq!(sink.len, 0, "everything parked came back");
+    }
+
+    const VARIANTS: usize = 9;
+
+    fn make(i: usize) -> Garbage {
+        use crate::mixer::{EffectBox, InstrumentBox, Strip, StripKind};
+        let swap_target = crate::mixer::StripRef::Master;
+        match i % VARIANTS {
+            0 => Garbage::Routing(Retire::new(Box::default())),
+            1 => Garbage::Score(Retire::new(Arc::new(Score {
+                tracks: Vec::new(),
+                tempo: Vec::new(),
+                loop_region: None,
+                song_end: 0,
+                version: i as u64,
+            }))),
+            2 => Garbage::StripSwap(Retire::new(Box::new(StripSwap {
+                target: swap_target,
+                strip: None,
+            }))),
+            3 => Garbage::Strip(Retire::new(Strip::new(StripKind::Track, 48_000.0))),
+            4 => Garbage::InsertSwap(Retire::new(Box::new(InsertSwap {
+                strip: swap_target,
+                slot: 0,
+                kind: project::model::EffectKind::Eq,
+                bypass: false,
+                params: [0.0; 16],
+                effect: None,
+            }))),
+            5 => Garbage::Effect(Retire::new(EffectBox(crate::effects::create(
+                project::model::EffectKind::Eq,
+                48_000.0,
+            )))),
+            6 => Garbage::InstrumentSwap(Retire::new(Box::new(InstrumentSwap {
+                track: 0,
+                patch: None,
+                instrument: None,
+            }))),
+            7 => Garbage::Instrument(Retire::new(InstrumentBox(Box::new(
+                crate::synth::SynthInstrument::new(48_000.0, SynthPatch::sine()),
+            )))),
+            _ => item(i as u8),
+        }
+    }
+
+    fn kind_of(g: &Garbage) -> usize {
+        match g {
+            Garbage::Routing(_) => 0,
+            Garbage::Score(_) => 1,
+            Garbage::StripSwap(_) => 2,
+            Garbage::Strip(_) => 3,
+            Garbage::InsertSwap(_) => 4,
+            Garbage::Effect(_) => 5,
+            Garbage::InstrumentSwap(_) => 6,
+            Garbage::Instrument(_) => 7,
+            Garbage::Patch(_) => 8,
+        }
+    }
+
+    #[test]
+    fn mixed_variants_round_trip_through_the_pending_ring_in_order() {
+        let (mut sink, mut rx, shared) = setup();
+        let total = CAP + 14;
+        for i in 0..total {
+            sink.retire(make(i), &shared);
+        }
+        let mut kinds = Vec::new();
+        for _ in 0..(GARBAGE_PENDING + 2) {
+            sink.retry_pending();
+            while let Ok(g) = rx.pop() {
+                kinds.push(kind_of(&g));
+            }
+        }
+        let expected: Vec<usize> = (0..total).map(|i| i % VARIANTS).collect();
+        assert_eq!((kinds, shared.leaked_garbage()), (expected, 0));
     }
 
     #[test]

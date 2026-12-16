@@ -7,11 +7,13 @@ pub mod compile;
 pub mod demo;
 pub mod dirty;
 pub mod edit;
+mod edit_mixer;
 pub mod file;
 pub mod history;
 pub mod ids;
 pub mod model;
 pub mod patch;
+pub mod routing;
 pub mod timing;
 pub mod validate;
 

@@ -375,7 +375,7 @@ fn values_are_clamped() {
     assert_eq!(q.tracks[0].clips[0].offset, 0);
     assert_eq!(q.tracks[0].clips[0].length, 1);
     assert_eq!(q.tracks[0].strip.pan, 0.0);
-    assert_eq!(q.tracks[0].strip.fader_db, 24.0);
+    assert_eq!(q.tracks[0].strip.fader_db, 6.0);
     assert_eq!(q.mixer.master.limiter.ceiling_db, 0.0);
 }
 
@@ -707,11 +707,16 @@ fn numbers_are_clamped_on_both_sides() {
             pre_fader: false,
         },
         SendModel {
-            to: ReturnId(1),
+            to: ReturnId(2),
             level_db: 99.0,
             pre_fader: false,
         },
     ];
+    p.mixer.returns.push(project::model::ReturnModel {
+        id: ReturnId(2),
+        name: "Echo".into(),
+        ..Default::default()
+    });
     p.mixer.master.fader_db = 99.0;
     p.mixer.master.limiter.release_ms = 0.0;
     p.mixer.master.inserts = vec![InsertModel {
@@ -728,8 +733,8 @@ fn numbers_are_clamped_on_both_sides() {
     assert_eq!(q.tracks[0].strip.trim_db, 24.0);
     assert_eq!(q.tracks[0].strip.fader_db, -120.0);
     assert_eq!(q.tracks[0].strip.sends[0].level_db, -120.0);
-    assert_eq!(q.tracks[0].strip.sends[1].level_db, 24.0);
-    assert_eq!(q.mixer.master.fader_db, 24.0);
+    assert_eq!(q.tracks[0].strip.sends[1].level_db, 6.0);
+    assert_eq!(q.mixer.master.fader_db, 6.0);
     assert_eq!(q.mixer.master.limiter.release_ms, 1.0);
     let params = &q.mixer.master.inserts[0].params;
     assert!(!params.contains_key("a") && params.contains_key("b"));
@@ -817,4 +822,132 @@ fn a_stale_tmp_file_is_replaced_or_removed() {
     assert!(save_project(&bad, &base()).is_err());
     assert!(!bad_tmp.exists());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// ---- M8 stage 1b: solo_safe, return slots, routing ----
+
+fn compressor_keyed_by(track: u32) -> InsertModel {
+    InsertModel {
+        kind: project::model::EffectKind::Compressor,
+        sidechain: Some(SidechainModel {
+            track: TrackId(track),
+            tap: Tap::PostFader,
+        }),
+        ..InsertModel::default()
+    }
+}
+
+#[test]
+fn hand_written_return_without_solo_safe_is_safe() {
+    let p = base();
+    let text = project_to_ron(&p);
+    assert!(!text.contains("solo_safe"), "unset is not written");
+    let q = project_from_ron(&text).unwrap();
+    let r = &q.mixer.returns[0].strip;
+    assert_eq!(r.solo_safe, None);
+    assert!(r.effective_solo_safe(true));
+    assert!(!q.tracks[0].strip.effective_solo_safe(false));
+}
+
+#[test]
+fn solo_safe_some_false_round_trips() {
+    let mut p = base();
+    p.mixer.returns[0].strip.solo_safe = Some(false);
+    p.tracks[0].strip.solo_safe = Some(true);
+    let text = project_to_ron(&p);
+    assert!(text.contains("solo_safe"));
+    let q = project_from_ron(&text).unwrap();
+    assert_eq!(q, p);
+    assert_eq!(
+        (
+            q.mixer.returns[0].strip.effective_solo_safe(true),
+            q.tracks[0].strip.effective_solo_safe(false),
+        ),
+        (false, true)
+    );
+}
+
+#[test]
+fn return_slots_assigned_on_load() {
+    let mut p = base();
+    for id in [5, 3] {
+        p.mixer.returns.push(project::model::ReturnModel {
+            id: ReturnId(id),
+            name: format!("R{id}"),
+            slot: Slot(77),
+            ..Default::default()
+        });
+    }
+    let q = reload(&p).unwrap();
+    let slots: Vec<u8> = q.mixer.returns.iter().map(|r| r.slot.0).collect();
+    assert_eq!(slots, [0, 1, 2]);
+    assert_eq!(q.free_return_slot(), Some(Slot(3)));
+    assert_eq!(p, q, "equality ignores slots");
+}
+
+#[test]
+fn return_with_sends_is_invalid() {
+    let mut p = base();
+    p.mixer.returns[0].strip.sends = vec![SendModel {
+        to: ReturnId(1),
+        ..SendModel::default()
+    }];
+    let m = invalid(&project_to_ron(&p));
+    assert!(has(&m, "returns cannot have sends"), "{m:?}");
+}
+
+#[test]
+fn return_output_is_clamped_to_master() {
+    let mut p = base();
+    p.mixer.returns[0].strip.output = Output::None;
+    let q = reload(&p).unwrap();
+    assert_eq!(q.mixer.returns[0].strip.output, Output::Master);
+}
+
+#[test]
+fn cycle_in_file_is_invalid() {
+    let mut p = base();
+    p.tracks[0].strip.inserts = vec![compressor_keyed_by(2)];
+    p.tracks[1].strip.inserts = vec![compressor_keyed_by(1)];
+    let m = invalid(&project_to_ron(&p));
+    assert!(has(&m, "sidechain cycle"), "{m:?}");
+}
+
+#[test]
+fn sidechain_on_an_effect_without_a_key_input_is_invalid() {
+    let mut p = base();
+    let mut eq = compressor_keyed_by(2);
+    eq.kind = project::model::EffectKind::Eq;
+    p.tracks[0].strip.inserts = vec![eq];
+    let m = invalid(&project_to_ron(&p));
+    assert!(has(&m, "no sidechain input"), "{m:?}");
+}
+
+#[test]
+fn a_valid_sidechain_loads() {
+    let mut p = base();
+    p.tracks[0].strip.inserts = vec![compressor_keyed_by(2)];
+    assert_eq!(reload(&p).unwrap(), p);
+}
+
+#[test]
+fn too_many_returns_inserts_and_duplicate_sends_are_reported() {
+    let mut p = base();
+    for id in 2..=9 {
+        p.mixer.returns.push(project::model::ReturnModel {
+            id: ReturnId(id),
+            name: format!("R{id}"),
+            ..Default::default()
+        });
+    }
+    p.tracks[0].strip.inserts = vec![InsertModel::default(); 9];
+    let send = SendModel {
+        to: ReturnId(1),
+        ..SendModel::default()
+    };
+    p.tracks[1].strip.sends = vec![send, send];
+    let m = invalid(&project_to_ron(&p));
+    assert!(has(&m, "9 returns, but at most 8"), "{m:?}");
+    assert!(has(&m, "9 inserts, but at most 8"), "{m:?}");
+    assert!(has(&m, "two sends to return 1"), "{m:?}");
 }

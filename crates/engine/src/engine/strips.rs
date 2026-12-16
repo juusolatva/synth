@@ -1,0 +1,191 @@
+//! Handlers of the strip, insert and instrument commands (PLAN.md 2.5). Every
+//! box that arrives or is replaced leaves through the garbage queue; a command
+//! naming something that does not exist is ignored.
+
+use project::ids::{MAX_INSERTS, MAX_TRACKS, NO_INSERT, ParamId};
+
+use super::events::take_track_events;
+use super::{Engine, InstrumentSlot};
+use crate::PatchSwap;
+use crate::garbage::{Garbage, Retire};
+use crate::mixer::{
+    InsertConfig, InsertSlot, InsertSwap, InstrumentSwap, Mixer, Strip, StripRef, StripSwap,
+};
+
+impl Engine {
+    /// Hands any pending events of the track to its instrument first, so
+    /// "note-on, patch, note-on" keeps its order, then swaps the patch.
+    pub(super) fn set_patch(&mut self, swap: Box<PatchSwap>) {
+        let track = usize::from(swap.track);
+        if track < MAX_TRACKS
+            && let Some(slot) = self.instruments[track].as_mut()
+        {
+            let inst = &mut slot.instrument.0;
+            take_track_events(&mut self.live, &mut self.live_count, swap.track, |e| {
+                inst.handle(e);
+            });
+            inst.set_patch(&swap.patch);
+            slot.patch = Some(swap.patch);
+        }
+        self.garbage
+            .retire(Garbage::Patch(Retire::new(swap)), &self.shared);
+    }
+
+    /// Installs the instrument; the new one starts clean, so pending events
+    /// of the track are dropped (and `ALL` events marked as seen by it).
+    pub(super) fn set_instrument(&mut self, mut swap: Box<InstrumentSwap>) {
+        let track = usize::from(swap.track);
+        if track < MAX_TRACKS
+            && let Some(instrument) = swap.instrument.take()
+        {
+            take_track_events(&mut self.live, &mut self.live_count, swap.track, |_| {});
+            let new = InstrumentSlot {
+                instrument,
+                patch: swap.patch,
+            };
+            if let Some(old) = self.instruments[track].replace(new) {
+                self.garbage.retire(
+                    Garbage::Instrument(Retire::new(old.instrument)),
+                    &self.shared,
+                );
+            }
+        }
+        self.garbage
+            .retire(Garbage::InstrumentSwap(Retire::new(swap)), &self.shared);
+    }
+
+    pub(super) fn add_strip(&mut self, mut swap: Box<StripSwap>) {
+        if let Some(strip) = swap.strip.take() {
+            match self.mixer.install(swap.target, strip) {
+                Ok(Some(mut old)) => {
+                    Mixer::publish_retired(swap.target, &mut old, &self.shared.meters);
+                    self.garbage
+                        .retire(Garbage::Strip(Retire::new(old)), &self.shared);
+                }
+                Ok(None) => {}
+                Err(rejected) => swap.strip = Some(rejected),
+            }
+        }
+        self.garbage
+            .retire(Garbage::StripSwap(Retire::new(swap)), &self.shared);
+    }
+
+    /// Removes a track or return strip; a track's instrument goes with it.
+    pub(super) fn remove_strip(&mut self, target: StripRef) {
+        if let Some(mut old) = self.mixer.remove(target) {
+            Mixer::publish_retired(target, &mut old, &self.shared.meters);
+            self.garbage
+                .retire(Garbage::Strip(Retire::new(old)), &self.shared);
+        }
+        if let StripRef::Track(t) = target {
+            self.retire_instrument(t);
+        }
+    }
+
+    fn retire_instrument(&mut self, track: u8) {
+        let old = self
+            .instruments
+            .get_mut(usize::from(track))
+            .and_then(Option::take);
+        if let Some(old) = old {
+            self.garbage.retire(
+                Garbage::Instrument(Retire::new(old.instrument)),
+                &self.shared,
+            );
+        }
+    }
+
+    /// Rejected whole (effect retired inside the shell) when the strip is
+    /// missing or full.
+    pub(super) fn insert_effect(&mut self, mut swap: Box<InsertSwap>) {
+        let sr = self.sample_rate as f32;
+        if let Some(strip) = self.mixer.strip_mut(swap.strip) {
+            place_insert(strip, &mut swap, sr);
+        }
+        self.garbage
+            .retire(Garbage::InsertSwap(Retire::new(swap)), &self.shared);
+    }
+
+    pub(super) fn remove_insert(&mut self, target: StripRef, slot: u8) {
+        let removed = self
+            .mixer
+            .strip_mut(target)
+            .and_then(|s| s.remove_insert(usize::from(slot)));
+        if let Some(old) = removed {
+            self.garbage.retire(
+                Garbage::Effect(Retire::new(old.into_effect())),
+                &self.shared,
+            );
+        }
+    }
+
+    pub(super) fn move_insert(&mut self, target: StripRef, from: u8, to: u8) {
+        if let Some(strip) = self.mixer.strip_mut(target) {
+            strip.move_insert(usize::from(from), usize::from(to));
+        }
+    }
+
+    /// A strip knob (`insert == NO_INSERT`) or a parameter of one insert.
+    /// `value` is not NaN.
+    pub(super) fn set_strip_param(&mut self, target: StripRef, id: ParamId, value: f32) {
+        let Some(strip) = self.mixer.strip_mut(target) else {
+            return;
+        };
+        if id.insert() == NO_INSERT {
+            strip.set_param(id.param(), value);
+        } else if let Some(slot) = strip.insert_mut(usize::from(id.insert())) {
+            if id.param() == project::ids::insert::BYPASS {
+                slot.set_bypass(value != 0.0);
+            } else {
+                slot.set_param(id.param(), value);
+            }
+        }
+    }
+
+    pub(super) fn set_solo(&mut self, target: StripRef, on: bool) {
+        self.set_flag(target, |s| s.set_solo(on));
+        self.mixer.mark_solo_dirty();
+    }
+
+    pub(super) fn set_mute(&mut self, target: StripRef, on: bool) {
+        self.set_flag(target, |s| s.set_mute(on));
+    }
+
+    pub(super) fn set_solo_safe(&mut self, target: StripRef, on: bool) {
+        self.set_flag(target, |s| s.set_solo_safe(on));
+    }
+
+    /// Flags live on tracks and returns; the master ignores them.
+    fn set_flag(&mut self, target: StripRef, f: impl FnOnce(&mut crate::mixer::Strip)) {
+        if target == StripRef::Master {
+            return;
+        }
+        if let Some(strip) = self.mixer.strip_mut(target) {
+            f(strip);
+        }
+    }
+}
+
+/// Moves the effect of `swap` into the strip, unless the strip is full or the
+/// effect is already gone (then `swap` stays whole for retirement).
+fn place_insert(strip: &mut Strip, swap: &mut InsertSwap, sample_rate: f32) {
+    if strip.insert_count() >= MAX_INSERTS {
+        return;
+    }
+    let Some(effect) = swap.effect.take() else {
+        return;
+    };
+    debug_assert_eq!(
+        effect.0.latency(),
+        0,
+        "effects with latency need delay compensation"
+    );
+    let config = InsertConfig {
+        kind: swap.kind,
+        bypass: swap.bypass,
+        params: swap.params,
+    };
+    let slot = InsertSlot::new(effect, config, sample_rate);
+    let placed = strip.add_insert(usize::from(swap.slot), slot);
+    debug_assert!(placed.is_ok());
+}

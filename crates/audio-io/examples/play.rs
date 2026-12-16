@@ -16,8 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use audio_io::{OutputOptions, list_devices, open};
-use engine::offline::slot0_patch;
-use engine::{Command, Event, PatchSwap, TransportCmd};
+use engine::{Command, Event, TransportCmd};
 use project::compile::compile_all;
 use project::timing::{PPQ, Tick, bar_ticks};
 
@@ -86,18 +85,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         score.loop_region = None;
     }
 
-    let mut send = |cmd: Command| {
-        handle
-            .send(cmd)
-            .map_err(|_| "the engine command queue is full")
-    };
-    send(Command::SetPatch(Box::new(PatchSwap {
-        track: engine::INSTRUMENT_TRACK,
-        patch: slot0_patch(&project),
-    })))?;
-    send(Command::SetScore(Arc::new(score)))?;
-    send(Command::Transport(TransportCmd::Seek(start_tick)))?;
-    send(Command::Transport(TransportCmd::Play))?;
+    let mut batch = vec![Command::BatchBegin];
+    batch.extend(engine::build::mixer_commands(&project, rate));
+    batch.push(Command::SetScore(Arc::new(score)));
+    batch.push(Command::Transport(TransportCmd::Seek(start_tick)));
+    batch.push(Command::Transport(TransportCmd::Play));
+    batch.push(Command::BatchEnd);
+    handle
+        .send_batch(batch)
+        .map_err(|_| "the engine command queue is full")?;
 
     let title = if project.meta.title.is_empty() {
         "untitled"

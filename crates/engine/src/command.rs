@@ -2,8 +2,11 @@ use std::sync::Arc;
 
 use project::compile::Score;
 use project::ids::ParamId;
+use project::model::PanLaw;
+use project::routing::RoutingTable;
 use project::timing::Tick;
 
+use crate::mixer::{InsertSwap, InstrumentSwap, StripRef, StripSwap};
 use crate::synth::SynthPatch;
 
 /// A whole compiled patch for one track, boxed so [`Command`] stays small.
@@ -46,12 +49,15 @@ pub enum Event {
     LoopWrapped,
 }
 
-/// UI-to-engine messages (PLAN.md 2.5). So far: live notes, panic,
-/// parameters (synth and master fader), patch swaps, scores, transport and
-/// batch brackets;
-/// later milestones add strip commands. Anything larger than a few words is
-/// boxed so this stays <= 32 bytes.
-#[derive(Debug, Clone, PartialEq)]
+/// UI-to-engine messages (PLAN.md 2.5): live notes, panic, parameters (synth,
+/// strip, insert and master), patch and instrument swaps, strips, inserts,
+/// solo and mute, scores, transport, routing tables and batch brackets.
+/// Anything larger
+/// than a few words is boxed so this stays <= 32 bytes.
+///
+/// Not `Clone`: boxed live objects (strips, effects, instruments) cannot be
+/// copied. Build a fresh command where a copy is needed.
+#[derive(Debug, PartialEq)]
 pub enum Command {
     NoteOn {
         track: u8,
@@ -69,14 +75,55 @@ pub enum Command {
         value: f32,
     },
     /// Replaces a track's whole patch (structural change or preset load). In
-    /// order with the notes around it. Only `INSTRUMENT_TRACK` has an
-    /// instrument until M8; the box is retired either way.
+    /// order with the notes around it. Ignored when the track has no
+    /// instrument; the box is retired either way.
     SetPatch(Box<PatchSwap>),
     /// Installs a compiled score. The previous one is retired through the
     /// garbage queue. A score with no tempo or another sample rate than the
     /// engine's is retired and counted in `EngineShared::rejected_scores`.
     SetScore(Arc<Score>),
     Transport(TransportCmd),
+    /// Installs a routing table (track outputs); the previous one is retired
+    /// through the garbage queue.
+    SetRouting(Box<RoutingTable>),
+    /// Installs or replaces a track instrument. The replaced one and the
+    /// emptied shell are retired.
+    SetInstrument(Box<InstrumentSwap>),
+    /// Installs or replaces a strip (its inserts and sends are inside).
+    AddStrip(Box<StripSwap>),
+    /// Removes a track or return strip (a track's instrument goes with it).
+    /// The master cannot be removed; a missing strip is ignored.
+    RemoveStrip(StripRef),
+    /// Inserts an effect at `slot` of a strip. Rejected whole when the strip
+    /// is missing or has eight inserts.
+    InsertEffect(Box<InsertSwap>),
+    RemoveInsert {
+        strip: StripRef,
+        slot: u8,
+    },
+    MoveInsert {
+        strip: StripRef,
+        from: u8,
+        to: u8,
+    },
+    SetSolo {
+        strip: StripRef,
+        on: bool,
+    },
+    SetMute {
+        strip: StripRef,
+        on: bool,
+    },
+    SetSoloSafe {
+        strip: StripRef,
+        on: bool,
+    },
+    SetPanLaw(PanLaw),
+    /// Ends a mixer setup batch: every strip's mute and pan ramps jump to
+    /// the end state of solo, mute, routing and pan law, so a project with a
+    /// soloed track starts without the other strips' opening audio. Live
+    /// edits never send it (their solo and mute changes ramp).
+    SettleMixer,
     /// Opens a batch: the engine applies everything up to the matching
     /// `BatchEnd` in one block, even past `MAX_COMMANDS_PER_BLOCK` (PLAN.md
     /// 2.5). A `BatchBegin` inside a batch does nothing.

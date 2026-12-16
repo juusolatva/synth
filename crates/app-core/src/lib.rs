@@ -15,6 +15,7 @@ mod keymap;
 mod outbox;
 mod snapshot;
 mod song;
+mod translate;
 mod ui_model;
 mod view;
 

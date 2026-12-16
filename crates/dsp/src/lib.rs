@@ -5,6 +5,7 @@
 //! See PLAN.md section 3 (synth) and section 5 (mixer).
 
 pub mod adsr;
+pub mod biquad;
 pub mod buf;
 pub mod db;
 pub mod denormal;
@@ -12,7 +13,9 @@ pub mod lfo;
 pub mod limiter;
 pub mod noise;
 pub mod osc;
+pub mod pan;
 pub mod pitch;
+pub mod ramp;
 pub mod smoothed;
 pub mod svf;
 

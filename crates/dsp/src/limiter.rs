@@ -37,21 +37,36 @@ pub struct Limiter {
     env: f32,
     release_coeff: f32,
     rounding_clamps: u32,
+    sample_rate: f32,
+    // After the ceiling is lowered, the lookahead window still holds gains
+    // computed for the old ceiling; clamp hits are not counted while it drains.
+    ceiling_grace_samples: usize,
+}
+
+/// What a [`Limiter`] is built from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LimiterConfig {
+    pub sample_rate: f32,
+    /// About 3 ms in practice.
+    pub lookahead_s: f32,
+    pub release_s: f32,
+    /// Typically -1.
+    pub ceiling_db: f32,
 }
 
 impl Limiter {
-    /// `lookahead_s` is about 3 ms in practice; `ceiling_db` is typically -1.
     #[must_use]
-    pub fn new(sample_rate: f32, lookahead_s: f32, release_s: f32, ceiling_db: f32) -> Self {
+    pub fn new(config: LimiterConfig) -> Self {
+        let LimiterConfig {
+            sample_rate,
+            lookahead_s,
+            release_s,
+            ceiling_db,
+        } = config;
         let window = ((lookahead_s * sample_rate).round() as usize).max(1);
         let delay = window - 1;
-        let release_coeff = if release_s > 0.0 {
-            1.0 - (-1.0 / (release_s * sample_rate)).exp()
-        } else {
-            1.0
-        };
         Self {
-            ceiling: crate::db::db_to_gain(ceiling_db).clamp(1e-6, 1.0),
+            ceiling: ceiling_gain(ceiling_db),
             window,
             delay_l: vec![0.0; delay].into_boxed_slice(),
             delay_r: vec![0.0; delay].into_boxed_slice(),
@@ -65,9 +80,27 @@ impl Limiter {
             avg_pos: 0,
             avg_sum: window as f64,
             env: 1.0,
-            release_coeff,
+            release_coeff: release_coeff(release_s, sample_rate),
             rounding_clamps: 0,
+            sample_rate,
+            ceiling_grace_samples: 0,
         }
+    }
+
+    /// Sets the ceiling. Lowering it starts a grace window of one lookahead
+    /// length in which clamp hits are not counted as overshoots; the ceiling
+    /// itself is never exceeded. Allocation-free.
+    pub fn set_ceiling_db(&mut self, db: f32) {
+        let ceiling = ceiling_gain(db);
+        if ceiling < self.ceiling {
+            self.ceiling_grace_samples = self.window;
+        }
+        self.ceiling = ceiling;
+    }
+
+    /// Sets the release time constant. Allocation-free.
+    pub fn set_release_s(&mut self, release_s: f32) {
+        self.release_coeff = release_coeff(release_s, self.sample_rate);
     }
 
     /// Latency in frames (the output is delayed by this much).
@@ -119,6 +152,7 @@ impl Limiter {
             let (dl, dr) = self.delay(*xl, *xr);
             *xl = self.clamp(dl * self.env);
             *xr = self.clamp(dr * self.env);
+            self.ceiling_grace_samples = self.ceiling_grace_samples.saturating_sub(1);
         }
     }
 
@@ -162,13 +196,25 @@ impl Limiter {
     #[inline]
     fn clamp(&mut self, y: f32) -> f32 {
         if y.abs() > self.ceiling {
-            if y.abs() > self.ceiling * (1.0 + 1e-5) {
+            if self.ceiling_grace_samples == 0 && y.abs() > self.ceiling * (1.0 + 1e-5) {
                 self.rounding_clamps += 1;
             }
             self.ceiling.copysign(y)
         } else {
             y
         }
+    }
+}
+
+fn ceiling_gain(ceiling_db: f32) -> f32 {
+    crate::db::db_to_gain(ceiling_db).clamp(1e-6, 1.0)
+}
+
+fn release_coeff(release_s: f32, sample_rate: f32) -> f32 {
+    if release_s > 0.0 {
+        1.0 - (-1.0 / (release_s * sample_rate)).exp()
+    } else {
+        1.0
     }
 }
 
@@ -179,7 +225,12 @@ mod tests {
     const SR: f32 = 48_000.0;
 
     fn limiter() -> Limiter {
-        Limiter::new(SR, 0.003, 0.08, -1.0)
+        Limiter::new(LimiterConfig {
+            sample_rate: SR,
+            lookahead_s: 0.003,
+            release_s: 0.08,
+            ceiling_db: -1.0,
+        })
     }
 
     /// Deterministic xorshift noise in -1..1.
@@ -281,7 +332,12 @@ mod tests {
 
     #[test]
     fn sliding_minimum_matches_brute_force() {
-        let mut lim = Limiter::new(SR, 0.0002, 0.05, -1.0); // window of 10
+        let mut lim = Limiter::new(LimiterConfig {
+            sample_rate: SR,
+            lookahead_s: 0.0002,
+            release_s: 0.05,
+            ceiling_db: -1.0,
+        }); // window of 10
         let w = lim.window;
         let mut seed = 99;
         let gains: Vec<f32> = (0..5_000).map(|_| noise(&mut seed).abs()).collect();
@@ -372,10 +428,63 @@ mod tests {
 
     #[test]
     fn tiny_window_still_limits() {
-        let mut lim = Limiter::new(SR, 0.0, 0.01, -6.0);
+        let mut lim = Limiter::new(LimiterConfig {
+            sample_rate: SR,
+            lookahead_s: 0.0,
+            release_s: 0.01,
+            ceiling_db: -6.0,
+        });
         assert_eq!(lim.latency(), 0);
         let (mut l, mut r) = ([2.0f32, -3.0, 0.1], [0.0f32; 3]);
         lim.process(&mut l, &mut r);
         assert!(l.iter().all(|x| x.abs() <= lim.ceiling()));
+    }
+
+    #[test]
+    fn setters_change_ceiling_and_release() {
+        let mut lim = limiter();
+        lim.set_ceiling_db(-6.0);
+        assert!((lim.ceiling() - 0.501_187).abs() < 1e-4);
+        lim.set_ceiling_db(0.0);
+        assert_eq!(lim.ceiling(), 1.0);
+        lim.set_release_s(0.0);
+        assert_eq!(lim.release_coeff, 1.0);
+        lim.set_release_s(0.2);
+        let want = 1.0 - (-1.0 / (0.2 * SR)).exp();
+        assert!((lim.release_coeff - want).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ceiling_still_holds_on_a_sweep_after_a_change() {
+        let mut lim = limiter();
+        lim.set_ceiling_db(-6.0);
+        let n = SR as usize;
+        let mut l: Vec<f32> = (0..n).map(|i| 3.0 * (i as f32 * 0.02).sin()).collect();
+        let mut r = l.clone();
+        run(&mut lim, &mut l, &mut r);
+        assert!(l.iter().chain(&r).all(|x| x.abs() <= lim.ceiling()));
+    }
+
+    #[test]
+    fn lowering_the_ceiling_mid_signal_never_exceeds_it() {
+        let mut lim = limiter();
+        let mut seed = 7;
+        let mut block = |lim: &mut Limiter| {
+            let mut l: Vec<f32> = (0..4_800).map(|_| noise(&mut seed) * 8.0).collect();
+            let mut r: Vec<f32> = (0..4_800).map(|_| noise(&mut seed) * 8.0).collect();
+            run(lim, &mut l, &mut r);
+            (l, r)
+        };
+        block(&mut lim);
+        let before = lim.take_rounding_clamps();
+        lim.set_ceiling_db(-12.0);
+        let (l, r) = block(&mut lim);
+        assert!(
+            l.iter()
+                .chain(&r)
+                .all(|x| x.is_finite() && x.abs() <= lim.ceiling())
+        );
+        assert_eq!((before, lim.take_rounding_clamps()), (0, 0));
+        assert!(lim.ceiling() < 0.26);
     }
 }

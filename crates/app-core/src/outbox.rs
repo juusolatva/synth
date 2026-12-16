@@ -8,7 +8,11 @@
 //!   batch keeps its place and its `SetScore` is replaced by the newer score
 //!   instead (a batch is never broken), and nothing is appended. A score
 //!   queued at or before a transport command (a seek converts ticks with the
-//!   score installed before it) is never moved or replaced.
+//!   score installed before it) is never moved or replaced. `SetRouting`
+//!   follows the same rule (without the transport exception).
+//! * Coalescing barrier: a `SetParam` never replaces an older one with the
+//!   same id if a structural command (see `is_structural`) lies after the
+//!   older one, because positional ids may then point at something else.
 //! * A batch (`BatchBegin` .. `BatchEnd`) is pushed only when the engine queue
 //!   has room for all of it, so the engine never sees half of one.
 //! * Nothing structural or discrete is ever dropped, so no resync protocol is
@@ -17,6 +21,7 @@
 use std::collections::VecDeque;
 
 use engine::{Command, EngineHandle};
+use project::ids::ParamId;
 
 /// Where an [`Outbox`] sends commands: the engine's queue, or a recorder in tests.
 pub trait CommandSink {
@@ -86,9 +91,13 @@ impl Outbox {
         let mut kept: Vec<Command> = Vec::with_capacity(cmds.len());
         for cmd in cmds {
             // The same rules apply between the commands of one batch.
-            match kept.iter_mut().find(|k| same_slot(k, &cmd)) {
-                Some(prev) => *prev = cmd,
-                None => kept.extend(self.absorb(cmd)),
+            let Some(cmd) = merge_into_kept(&mut kept, cmd) else {
+                continue;
+            };
+            if self.may_absorb_into_queue(&kept, &cmd) {
+                kept.extend(self.absorb(cmd));
+            } else {
+                kept.push(cmd);
             }
         }
         match kept.len() {
@@ -102,51 +111,86 @@ impl Outbox {
         }
     }
 
+    /// A `SetParam` must not merge into an older queued one when a structural
+    /// command already sits in the batch ahead of it (the barrier rule).
+    fn may_absorb_into_queue(&self, kept: &[Command], cmd: &Command) -> bool {
+        !(matches!(cmd, Command::SetParam { .. }) && kept.iter().any(is_structural))
+    }
+
     /// Applies the coalescing rules for `cmd`. Returns the command if it must
     /// be appended, `None` if it was merged into a queued one.
     fn absorb(&mut self, cmd: Command) -> Option<Command> {
         match &cmd {
             Command::SetParam { id, value } => {
-                let slot = self
-                    .queue
-                    .iter_mut()
-                    .find(|c| matches!(c, Command::SetParam { id: other, .. } if other == id));
-                if let Some(Command::SetParam { value: old, .. }) = slot {
-                    *old = *value;
+                let (value, id) = (*value, *id);
+                let slice: &[Command] = self.queue.make_contiguous();
+                if let Some(i) = find_mergeable_set_param(slice, id)
+                    && let Some(Command::SetParam { value: old, .. }) = self.queue.get_mut(i)
+                {
+                    *old = value;
                     return None;
                 }
                 Some(cmd)
             }
-            Command::SetScore(_) => self.absorb_score(cmd),
+            Command::SetScore(_) => {
+                // A queued transport command converts ticks to frames with the
+                // score installed before it, so scores at or before the last
+                // one stay.
+                let first = self
+                    .queue
+                    .iter()
+                    .rposition(|c| matches!(c, Command::Transport(_)))
+                    .map_or(0, |i| i + 1);
+                self.absorb_replaceable(cmd, first, |c| matches!(c, Command::SetScore(_)))
+            }
+            Command::SetRouting(_) => {
+                self.absorb_replaceable(cmd, 0, |c| matches!(c, Command::SetRouting(_)))
+            }
             _ => Some(cmd),
         }
     }
 
-    fn absorb_score(&mut self, cmd: Command) -> Option<Command> {
-        // A queued transport command converts ticks to frames with the score
-        // installed before it, so scores at or before the last one stay.
-        let first = self
-            .queue
-            .iter()
-            .rposition(|c| matches!(c, Command::Transport(_)))
-            .map_or(0, |i| i + 1);
+    /// Replaces the older unsent command of the same kind (`is_kind`), looking
+    /// only at queue positions from `first` on. Outside a batch the older one
+    /// is removed and `cmd` is appended at the tail; inside an unsent batch
+    /// the batch keeps its place and the last such command is replaced by
+    /// `cmd` (moved in, nothing is appended; a batch is never broken).
+    fn absorb_replaceable(
+        &mut self,
+        cmd: Command,
+        first: usize,
+        is_kind: fn(&Command) -> bool,
+    ) -> Option<Command> {
         let mut depth = 0usize;
-        let mut replaced = false;
+        let mut in_batch = None;
         let mut keep = Vec::with_capacity(self.queue.len());
-        for (i, old) in self.queue.iter_mut().enumerate() {
+        for (i, old) in self.queue.iter().enumerate() {
             depth = batch_depth(old, depth);
-            let coalesce = i >= first && matches!(old, Command::SetScore(_));
+            let coalesce = i >= first && is_kind(old);
             if coalesce && depth > 0 {
-                *old = cmd.clone();
-                replaced = true;
+                in_batch = Some(i);
             }
             keep.push(!(coalesce && depth == 0));
         }
         if keep.iter().any(|k| !k) {
-            let mut flags = keep.into_iter();
+            let mut flags = keep.iter().copied();
+            // Index of the in-batch slot after the removals.
+            let target = in_batch.map(|i| keep[..i].iter().filter(|k| **k).count());
             self.queue.retain(|_| flags.next().unwrap_or(true));
+            return self.place_in_batch(cmd, target);
         }
-        (!replaced).then_some(cmd)
+        self.place_in_batch(cmd, in_batch)
+    }
+
+    /// Moves `cmd` into queue slot `at`, or hands it back if there is none.
+    fn place_in_batch(&mut self, cmd: Command, at: Option<usize>) -> Option<Command> {
+        match at.and_then(|i| self.queue.get_mut(i)) {
+            Some(slot) => {
+                *slot = cmd;
+                None
+            }
+            None => Some(cmd),
+        }
     }
 
     /// Sends as much as fits, in order. A batch goes only if all of it fits.
@@ -210,12 +254,60 @@ impl Outbox {
     }
 }
 
-/// Whether `b` supersedes `a`: the same parameter, or both scores.
+/// Whether `b` supersedes `a`: the same parameter, or both scores or both
+/// routing tables.
 fn same_slot(a: &Command, b: &Command) -> bool {
     match (a, b) {
         (Command::SetParam { id: x, .. }, Command::SetParam { id: y, .. }) => x == y,
         (Command::SetScore(_), Command::SetScore(_)) => true,
+        (Command::SetRouting(_), Command::SetRouting(_)) => true,
         _ => false,
+    }
+}
+
+/// Commands that change what a positional `SetParam` id points at: a later
+/// `SetParam` must not be merged into one queued before them. Insert params
+/// are addressed by position and strips by slot, so every structural mixer
+/// command belongs here (extend this when new ones are added).
+fn is_structural(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::SetRouting(_)
+            | Command::InsertEffect(_)
+            | Command::RemoveInsert { .. }
+            | Command::MoveInsert { .. }
+            | Command::AddStrip(_)
+            | Command::RemoveStrip(_)
+            | Command::SetInstrument(_)
+    )
+}
+
+/// The newest `SetParam` with this id that a new one may replace: scans from
+/// the back and stops at the first structural command.
+fn find_mergeable_set_param(cmds: &[Command], id: ParamId) -> Option<usize> {
+    for (i, c) in cmds.iter().enumerate().rev() {
+        match c {
+            Command::SetParam { id: other, .. } if *other == id => return Some(i),
+            c if is_structural(c) => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Merges `cmd` into the commands of the batch being built. Returns it back
+/// when there is nothing to merge into.
+fn merge_into_kept(kept: &mut [Command], cmd: Command) -> Option<Command> {
+    let at = match &cmd {
+        Command::SetParam { id, .. } => find_mergeable_set_param(kept, *id),
+        _ => kept.iter().position(|k| same_slot(k, &cmd)),
+    };
+    match at.and_then(|i| kept.get_mut(i)) {
+        Some(prev) => {
+            *prev = cmd;
+            None
+        }
+        None => Some(cmd),
     }
 }
 
@@ -238,10 +330,27 @@ fn unwrap_front_batch(queue: &mut VecDeque<Command>) {
     }
 }
 
+/// A real engine fed by a [`Recorder`] next to the record (the mirror test).
+#[cfg(test)]
+pub(crate) struct MirrorEngine {
+    pub engine: engine::Engine,
+    pub handle: EngineHandle,
+}
+
+#[cfg(test)]
+impl std::fmt::Debug for MirrorEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MirrorEngine").finish_non_exhaustive()
+    }
+}
+
 /// A sink that records what it is sent, with a settable capacity (tests).
+/// With a mirror, commands also reach a real engine, and its queue limits
+/// what the sink accepts.
 #[cfg(test)]
 #[derive(Debug, Default)]
 pub(crate) struct Recorder {
+    pub mirror: Option<Box<MirrorEngine>>,
     pub sent: Vec<Command>,
     /// Commands accepted before it reports full; `usize::MAX` for no limit.
     pub room: usize,
@@ -258,6 +367,20 @@ impl Recorder {
             room: usize::MAX,
             cap: usize::MAX,
             batches: 0,
+            mirror: None,
+        }
+    }
+
+    /// Unlimited, and feeding a bare 48 kHz engine.
+    pub fn mirrored() -> Self {
+        let config = engine::EngineConfig {
+            sample_rate: 48_000,
+        };
+        let (engine, handle) = engine::Engine::bare(config);
+        Self {
+            mirror: Some(Box::new(MirrorEngine { engine, handle })),
+            cap: engine::COMMAND_QUEUE_CAPACITY,
+            ..Self::unlimited()
         }
     }
 }
@@ -265,7 +388,9 @@ impl Recorder {
 #[cfg(test)]
 impl CommandSink for Recorder {
     fn free_slots(&self) -> usize {
-        self.room
+        self.mirror
+            .as_ref()
+            .map_or(self.room, |m| self.room.min(m.handle.free_slots()))
     }
 
     fn capacity(&self) -> usize {
@@ -276,8 +401,11 @@ impl CommandSink for Recorder {
         if self.room == 0 {
             return Err(cmd);
         }
+        match &mut self.mirror {
+            Some(m) => m.handle.send(cmd)?,
+            None => self.sent.push(cmd),
+        }
         self.room = self.room.saturating_sub(1);
-        self.sent.push(cmd);
         Ok(())
     }
 
@@ -285,9 +413,13 @@ impl CommandSink for Recorder {
         if self.room < cmds.len() {
             return Err(cmds);
         }
-        self.room = self.room.saturating_sub(cmds.len());
+        let n = cmds.len();
+        match &mut self.mirror {
+            Some(m) => m.handle.send_batch(cmds)?,
+            None => self.sent.extend(cmds),
+        }
+        self.room = self.room.saturating_sub(n);
         self.batches += 1;
-        self.sent.extend(cmds);
         Ok(())
     }
 }
@@ -326,6 +458,22 @@ mod tests {
         }
     }
 
+    /// An outbox with `cmds` pushed one by one.
+    fn outbox_of(cmds: Vec<Command>) -> Outbox {
+        let mut ob = Outbox::new();
+        for cmd in cmds {
+            ob.push(cmd);
+        }
+        ob
+    }
+
+    /// Everything the outbox sends into an unlimited sink.
+    fn flushed(mut ob: Outbox) -> Vec<Command> {
+        let mut sink = Recorder::unlimited();
+        ob.flush(&mut sink);
+        sink.sent
+    }
+
     fn play() -> Command {
         Command::Transport(TransportCmd::Play)
     }
@@ -336,6 +484,7 @@ mod tests {
             room,
             cap: 4096,
             batches: 0,
+            mirror: None,
         }
     }
 
@@ -432,10 +581,8 @@ mod tests {
         let mut ob = Outbox::new();
         ob.push_batch(vec![param(1, 1.0), play()]);
         ob.push(param(1, 9.0));
-        let mut sink = Recorder::unlimited();
-        ob.flush(&mut sink);
         assert_eq!(
-            sink.sent,
+            flushed(ob),
             [
                 Command::BatchBegin,
                 param(1, 9.0),
@@ -447,15 +594,10 @@ mod tests {
 
     #[test]
     fn a_new_score_replaces_the_old_one_at_the_tail() {
-        let mut ob = Outbox::new();
-        ob.push(score(1));
-        ob.push(Command::Panic);
-        ob.push(score(2));
-        let mut sink = Recorder::unlimited();
-        ob.flush(&mut sink);
-        assert_eq!(sink.sent.len(), 2);
-        assert_eq!(sink.sent[0], Command::Panic);
-        assert_eq!(version(&sink.sent[1]), 2);
+        let sent = flushed(outbox_of(vec![score(1), Command::Panic, score(2)]));
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0], Command::Panic);
+        assert_eq!(version(&sent[1]), 2);
     }
 
     #[test]
@@ -538,14 +680,12 @@ mod tests {
 
     #[test]
     fn a_batch_with_a_score_replaces_older_scores() {
-        let mut ob = Outbox::new();
-        ob.push(score(1));
+        let mut ob = outbox_of(vec![score(1)]);
         ob.push_batch(vec![play(), score(2)]);
-        let mut sink = Recorder::unlimited();
-        ob.flush(&mut sink);
-        assert_eq!(sink.sent.len(), 4);
-        assert_eq!(sink.sent[0], Command::BatchBegin);
-        assert_eq!(version(&sink.sent[2]), 2);
+        let sent = flushed(ob);
+        assert_eq!(sent.len(), 4);
+        assert_eq!(sent[0], Command::BatchBegin);
+        assert_eq!(version(&sent[2]), 2);
     }
 
     #[test]
@@ -718,6 +858,7 @@ mod tests {
             room: 4,
             cap: 4,
             batches: 0,
+            mirror: None,
         };
         assert_eq!(ob.flush(&mut sink), 4);
         assert_eq!(sink.sent.first(), Some(&Command::BatchBegin));
@@ -730,6 +871,7 @@ mod tests {
             room: 4,
             cap: 4,
             batches: 0,
+            mirror: None,
         };
         assert_eq!(ob.flush(&mut sink), 3);
         assert_eq!(sink.sent, [play(), Command::Panic, play()]);
@@ -744,6 +886,7 @@ mod tests {
             room: 2,
             cap: 2,
             batches: 0,
+            mirror: None,
         };
         assert_eq!(ob.flush(&mut sink), 2);
         sink.room = 2;
@@ -774,6 +917,201 @@ mod tests {
             "(flushed, left queued, in the engine queue, dropped): \
              a full queue is never probed with a failing push"
         );
+    }
+
+    fn routing() -> Command {
+        Command::SetRouting(Box::default())
+    }
+
+    fn marked_routing(mark: u8) -> Command {
+        Command::SetRouting(Box::new(project::routing::RoutingTable {
+            order_len: mark,
+            ..Default::default()
+        }))
+    }
+
+    fn mark(cmd: &Command) -> u8 {
+        match cmd {
+            Command::SetRouting(t) => t.order_len,
+            other => panic!("not a routing table: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn set_param_does_not_merge_across_a_structural_command() {
+        let mut ob = Outbox::new();
+        ob.push(param(1, 1.0));
+        ob.push(routing());
+        ob.push(param(1, 2.0));
+        ob.push(param(1, 3.0)); // merges with the newer one only
+        let mut sink = Recorder::unlimited();
+        ob.flush(&mut sink);
+        assert_eq!(sink.sent, [param(1, 1.0), routing(), param(1, 3.0)]);
+    }
+
+    #[test]
+    fn every_structural_mixer_command_is_a_barrier() {
+        use engine::mixer::{InsertSwap, InstrumentSwap, StripRef, StripSwap};
+        let strip = StripRef::Track(0);
+        let barriers = [
+            Command::AddStrip(Box::new(StripSwap {
+                target: strip,
+                strip: None,
+            })),
+            Command::RemoveStrip(strip),
+            Command::InsertEffect(Box::new(InsertSwap {
+                strip,
+                slot: 0,
+                kind: project::model::EffectKind::Eq,
+                bypass: false,
+                params: [0.0; 16],
+                effect: None,
+            })),
+            Command::RemoveInsert { strip, slot: 0 },
+            Command::MoveInsert {
+                strip,
+                from: 0,
+                to: 1,
+            },
+            Command::SetInstrument(Box::new(InstrumentSwap {
+                track: 0,
+                patch: None,
+                instrument: None,
+            })),
+        ];
+        for barrier in barriers {
+            let mut ob = Outbox::new();
+            ob.push(param(1, 1.0));
+            ob.push(barrier);
+            ob.push(param(1, 2.0));
+            assert_eq!(ob.len(), 3, "{:?}", ob.queue[1]);
+        }
+    }
+
+    #[test]
+    fn set_param_does_not_merge_across_a_structural_command_in_a_queued_batch() {
+        let mut ob = Outbox::new();
+        ob.push_batch(vec![param(1, 1.0), routing()]);
+        ob.push(param(1, 2.0));
+        let mut sink = limited(0); // blocked: everything stays queued
+        assert_eq!(ob.flush(&mut sink), 0);
+        assert_eq!(ob.len(), 5);
+        let mut sink = Recorder::unlimited();
+        ob.flush(&mut sink);
+        assert_eq!(
+            sink.sent,
+            [
+                Command::BatchBegin,
+                param(1, 1.0),
+                routing(),
+                Command::BatchEnd,
+                param(1, 2.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn set_param_does_not_merge_across_a_structural_command_inside_one_batch() {
+        let mut ob = Outbox::new();
+        ob.push_batch(vec![param(1, 1.0), routing(), param(1, 2.0), param(1, 3.0)]);
+        assert_eq!(
+            flushed(ob),
+            [
+                Command::BatchBegin,
+                param(1, 1.0),
+                routing(),
+                param(1, 3.0),
+                Command::BatchEnd
+            ]
+        );
+    }
+
+    #[test]
+    fn a_batch_with_a_structural_command_does_not_merge_into_older_queued_params() {
+        let mut ob = Outbox::new();
+        ob.push(param(1, 1.0));
+        ob.push_batch(vec![routing(), param(1, 2.0)]);
+        let mut sink = Recorder::unlimited();
+        ob.flush(&mut sink);
+        assert_eq!(
+            sink.sent,
+            [
+                param(1, 1.0),
+                Command::BatchBegin,
+                routing(),
+                param(1, 2.0),
+                Command::BatchEnd
+            ]
+        );
+    }
+
+    #[test]
+    fn set_param_still_merges_when_the_structural_command_is_older() {
+        let mut ob = Outbox::new();
+        ob.push(routing());
+        ob.push(param(1, 1.0));
+        ob.push(param(1, 2.0));
+        assert_eq!(ob.len(), 2);
+    }
+
+    #[test]
+    fn a_new_routing_table_replaces_the_old_one_at_the_tail() {
+        let sent = flushed(outbox_of(vec![
+            marked_routing(1),
+            Command::Panic,
+            marked_routing(2),
+        ]));
+        assert_eq!(sent.len(), 2);
+        assert_eq!((&sent[0], mark(&sent[1])), (&Command::Panic, 2));
+    }
+
+    #[test]
+    fn a_routing_table_inside_a_queued_batch_is_replaced_there() {
+        let mut ob = Outbox::new();
+        ob.push_batch(vec![marked_routing(1), play()]);
+        ob.push(Command::Panic);
+        ob.push(marked_routing(2));
+        assert_eq!(ob.len(), 5, "no new table is appended");
+        let mut sink = Recorder::unlimited();
+        ob.flush(&mut sink);
+        assert_eq!(mark(&sink.sent[1]), 2);
+        assert_eq!(sink.sent[4], Command::Panic);
+    }
+
+    #[test]
+    fn routing_tables_in_one_batch_collapse_to_the_last() {
+        let mut ob = Outbox::new();
+        ob.push_batch(vec![marked_routing(1), play(), marked_routing(2)]);
+        let sent = flushed(ob);
+        assert_eq!(sent.len(), 4);
+        assert_eq!(mark(&sent[1]), 2);
+    }
+
+    #[test]
+    fn a_routing_table_ignores_the_transport_exception_of_scores() {
+        let sent = flushed(outbox_of(vec![
+            marked_routing(1),
+            seek(0),
+            marked_routing(2),
+        ]));
+        assert_eq!(sent.len(), 2);
+        assert_eq!(mark(&sent[1]), 2);
+    }
+
+    #[test]
+    fn absorbing_a_score_does_not_clone_the_command() {
+        // The replaced batch score is moved in: the new Arc is not shared.
+        let mut ob = Outbox::new();
+        ob.push_batch(vec![score(1), param(1, 1.0)]);
+        let new = Arc::new(Score {
+            tracks: Vec::new(),
+            tempo: Vec::new(),
+            loop_region: None,
+            song_end: 0,
+            version: 2,
+        });
+        ob.push(Command::SetScore(Arc::clone(&new)));
+        assert_eq!(Arc::strong_count(&new), 2, "one here, one in the queue");
     }
 
     #[test]

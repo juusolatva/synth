@@ -2,7 +2,138 @@
 
 use std::collections::BTreeSet;
 
-use crate::ids::{PatchId, TrackId};
+use crate::ids::{PatchId, ReturnId, Slot, StripId, TrackId};
+use crate::model::{
+    EffectKind, InsertModel, InstrumentRef, LimiterModel, MasterModel, PanLaw, SendModel,
+    StripModel,
+};
+use crate::patch::PatchSpec;
+
+/// A numeric strip parameter that edits address directly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StripParam {
+    TrimDb,
+    FaderDb,
+    Pan,
+}
+
+/// A boolean strip flag that edits address directly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StripFlag {
+    Mute,
+    Solo,
+}
+
+/// A strip as it was when an op ran: model (inserts, sends, flags), id, slot,
+/// instrument and its resolved patch (`None` for returns), and the
+/// `(ReturnId, Slot)` map needed to turn `SendModel.to` into return slots.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StripSnapshot {
+    pub id: StripId,
+    pub slot: Slot,
+    pub strip: StripModel,
+    pub instrument: Option<(InstrumentRef, Option<PatchSpec>)>,
+    pub return_slots: Vec<(ReturnId, Slot)>,
+}
+
+/// The whole mixer as it was when an op ran: pan law, master, every return
+/// and every track as a [`StripSnapshot`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct MixerSnapshot {
+    pub pan_law: PanLaw,
+    pub master: MasterModel,
+    pub returns: Vec<StripSnapshot>,
+    pub tracks: Vec<StripSnapshot>,
+}
+
+/// What a mixer edit did, in order. Self-contained: every op carries the
+/// values or the model snapshot it needs, so translation never reads the
+/// end-state project for anything an op can invalidate (a `Group`, or an undo
+/// of one, applies several ops and the end state is not the state at the time
+/// of one op).
+#[derive(Debug, Clone, PartialEq)]
+pub enum MixerOp {
+    Param {
+        target: StripId,
+        param: StripParam,
+        value: f32,
+    },
+    Flag {
+        target: StripId,
+        flag: StripFlag,
+        value: bool,
+    },
+    /// The effective value.
+    SoloSafe {
+        target: StripId,
+        value: bool,
+    },
+    /// Routing only.
+    Output {
+        track: TrackId,
+    },
+    InsertAdded {
+        target: StripId,
+        index: u8,
+        insert: InsertModel,
+    },
+    InsertRemoved {
+        target: StripId,
+        index: u8,
+    },
+    InsertMoved {
+        target: StripId,
+        from: u8,
+        to: u8,
+    },
+    /// `kind` is the insert's kind at the time of the op (positions move
+    /// later in a group). `None` = key removed (default).
+    InsertParam {
+        target: StripId,
+        index: u8,
+        kind: EffectKind,
+        key: String,
+        value: Option<f32>,
+    },
+    /// The wire id is `insert::BYPASS`, so no kind is needed.
+    InsertBypass {
+        target: StripId,
+        index: u8,
+        value: bool,
+    },
+    /// Routing only.
+    InsertSidechain {
+        target: StripId,
+        index: u8,
+    },
+    /// `slot` = the return's slot at the time of the op; `None` = send removed.
+    SendSet {
+        track: TrackId,
+        to: ReturnId,
+        slot: Slot,
+        send: Option<SendModel>,
+    },
+    ReturnAdded(Box<StripSnapshot>),
+    ReturnRemoved {
+        slot: Slot,
+    },
+    TrackAdded(Box<StripSnapshot>),
+    TrackRemoved {
+        slot: Slot,
+    },
+    /// `patch` is resolved at the time of the op.
+    InstrumentChanged {
+        track: TrackId,
+        slot: Slot,
+        patch: Option<PatchSpec>,
+    },
+    PanLaw(PanLaw),
+    Limiter(LimiterModel),
+    /// From `SetStrip`.
+    ResyncStrip(Box<StripSnapshot>),
+    /// From `SetMixer`.
+    ResyncMixer(Box<MixerSnapshot>),
+}
 
 /// The parts of a project an edit (or a batch of edits) touched.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -17,6 +148,8 @@ pub struct Dirty {
     pub track_list: bool,
     /// Any mixer data.
     pub mixer: bool,
+    /// What the mixer edits did, in order (`merge` appends).
+    pub mixer_ops: Vec<MixerOp>,
     /// The loop region.
     pub loop_region: bool,
 }
@@ -29,7 +162,18 @@ impl Dirty {
         self.all_tracks |= other.all_tracks;
         self.track_list |= other.track_list;
         self.mixer |= other.mixer;
+        self.mixer_ops.extend(other.mixer_ops);
         self.loop_region |= other.loop_region;
+    }
+
+    /// A `Dirty` for one mixer op.
+    #[must_use]
+    pub fn op(op: MixerOp) -> Self {
+        Self {
+            mixer: true,
+            mixer_ops: vec![op],
+            ..Self::default()
+        }
     }
 
     /// True if the compiled score must be rebuilt (some track, all tracks,

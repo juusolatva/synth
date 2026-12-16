@@ -8,21 +8,28 @@
 //! free, lock or block (see AGENTS.md). The `tests/realtime.rs` allocation
 //! guard enforces this using [`rt::in_audio_scope`].
 
+pub mod build;
 mod command;
+pub mod effects;
 mod engine;
 mod garbage;
 mod instrument;
 mod master;
+mod meter;
+pub mod mixer;
 pub mod offline;
 pub mod rt;
 pub mod sequencer;
 mod shared;
+pub mod state;
 pub mod synth;
 
 pub use command::{Command, Event, PatchSwap, TransportCmd};
+pub use effects::{Effect, ProcessCtx};
 pub use engine::{Engine, EngineHandle, INSTRUMENT_TRACK};
 pub use garbage::{GARBAGE_PENDING, GARBAGE_QUEUE_CAPACITY};
 pub use instrument::{Instrument, NoteEvent, TimedEvent};
+pub use meter::{MeterBank, MeterReading, MeterSlot};
 pub use shared::{EngineShared, StreamErrorCode};
 
 /// Frames per internal control block. Commands are drained only at these

@@ -33,7 +33,13 @@ pub struct ParamId(pub u32);
 impl ParamId {
     /// `insert` must be `0..=7` or [`NO_INSERT`].
     #[must_use]
-    pub const fn new(kind: ParamKind, slot: u8, insert: u8, param: u16) -> Self {
+    pub fn new(
+        kind: ParamKind,
+        slot: impl Into<Slot>,
+        insert: impl Into<InsertIdx>,
+        param: impl Into<ParamIndex>,
+    ) -> Self {
+        let (slot, insert, param) = (slot.into().0, insert.into().0, param.into().0);
         assert!(
             insert <= 7 || insert == NO_INSERT,
             "insert slot out of range"
@@ -43,14 +49,52 @@ impl ParamId {
 
     /// A parameter of the synth instrument on track `slot`.
     #[must_use]
-    pub const fn synth(slot: u8, param: u16) -> Self {
-        Self::new(ParamKind::Synth, slot, NO_INSERT, param)
+    pub fn synth(slot: impl Into<Slot>, param: impl Into<ParamIndex>) -> Self {
+        Self::new(ParamKind::Synth, slot, InsertIdx(NO_INSERT), param)
     }
 
     /// A parameter of the master strip itself.
     #[must_use]
-    pub const fn master(param: u16) -> Self {
-        Self::new(ParamKind::Master, 0, NO_INSERT, param)
+    pub fn master(param: impl Into<ParamIndex>) -> Self {
+        Self::new(ParamKind::Master, Slot(0), InsertIdx(NO_INSERT), param)
+    }
+
+    /// A parameter of the strip of track `slot` itself.
+    #[must_use]
+    pub fn track_strip(slot: impl Into<Slot>, param: impl Into<ParamIndex>) -> Self {
+        Self::new(ParamKind::TrackStrip, slot, InsertIdx(NO_INSERT), param)
+    }
+
+    /// A parameter of the return strip in `slot` itself.
+    #[must_use]
+    pub fn return_strip(slot: impl Into<Slot>, param: impl Into<ParamIndex>) -> Self {
+        Self::new(ParamKind::ReturnStrip, slot, InsertIdx(NO_INSERT), param)
+    }
+
+    /// A parameter of insert `insert` (`0..MAX_INSERTS`) on track `slot`.
+    #[must_use]
+    pub fn track_insert(
+        slot: impl Into<Slot>,
+        insert: impl Into<InsertIdx>,
+        param: impl Into<ParamIndex>,
+    ) -> Self {
+        Self::new(ParamKind::TrackStrip, slot, insert, param)
+    }
+
+    /// A parameter of insert `insert` (`0..MAX_INSERTS`) on the return in `slot`.
+    #[must_use]
+    pub fn return_insert(
+        slot: impl Into<Slot>,
+        insert: impl Into<InsertIdx>,
+        param: impl Into<ParamIndex>,
+    ) -> Self {
+        Self::new(ParamKind::ReturnStrip, slot, insert, param)
+    }
+
+    /// A parameter of insert `insert` (`0..MAX_INSERTS`) on the master strip.
+    #[must_use]
+    pub fn master_insert(insert: impl Into<InsertIdx>, param: impl Into<ParamIndex>) -> Self {
+        Self::new(ParamKind::Master, Slot(0), insert, param)
     }
 
     #[must_use]
@@ -74,10 +118,35 @@ impl ParamId {
     }
 }
 
+/// The most returns (send buses) a project can have.
+pub const MAX_RETURNS: usize = 8;
+
+/// The most insert effects on one strip (fits the 4-bit `insert` field below [`NO_INSERT`]).
+pub const MAX_INSERTS: usize = 8;
+
 /// Parameter indexes of a strip itself (`insert == NO_INSERT`).
 pub mod strip {
-    /// Fader level in dB.
+    /// Fader level in dB; valid on tracks, returns and master.
     pub const FADER_DB: u16 = 0;
+    /// Trim in dB; tracks and returns.
+    pub const TRIM_DB: u16 = 1;
+    /// Pan -1..=1; tracks and returns.
+    pub const PAN: u16 = 2;
+    /// Send level in dB to return slot `0..8` (add the slot); at or below -90 means off. Tracks only.
+    pub const SEND_LEVEL_DB_BASE: u16 = 0x10;
+    /// Send position to return slot `0..8` (add the slot): 0.0 = post-fader, else pre-fader. Tracks only.
+    pub const SEND_PRE_BASE: u16 = 0x20;
+    /// Master only: limiter ceiling in dB, -24..=0.
+    pub const LIMITER_CEILING_DB: u16 = 0x30;
+    /// Master only: limiter release in ms, 1..=2000.
+    pub const LIMITER_RELEASE_MS: u16 = 0x31;
+}
+
+/// Parameter indexes of an insert (`insert` is its position). Effect parameters
+/// use the effect's own index (`0..0x100`); this holds the ones every insert has.
+pub mod insert {
+    /// 0.0 = active, anything else = bypassed (a ramped crossfade).
+    pub const BYPASS: u16 = 0x8000;
 }
 
 /// Parameter indexes of a synth patch (`kind == Synth`, `insert == NO_INSERT`).
@@ -245,6 +314,14 @@ pub struct PatternId(pub u32);
 #[serde(transparent)]
 pub struct ReturnId(pub u32);
 
+/// Project-level address of a strip (stable ids, not slots).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum StripId {
+    Track(TrackId),
+    Return(ReturnId),
+    Master,
+}
+
 /// Identifies a note within a session. Not saved: reassigned on load.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NoteId(pub u64);
@@ -260,6 +337,32 @@ pub const MAX_TRACKS: usize = 64;
 /// assigned on load in track order. Display order is the `Vec` order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Slot(pub u8);
+
+impl From<u8> for Slot {
+    fn from(slot: u8) -> Self {
+        Self(slot)
+    }
+}
+
+/// The position of an insert on a strip (`0..MAX_INSERTS`), or [`NO_INSERT`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct InsertIdx(pub u8);
+
+impl From<u8> for InsertIdx {
+    fn from(insert: u8) -> Self {
+        Self(insert)
+    }
+}
+
+/// A parameter's index within its strip, insert or synth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ParamIndex(pub u16);
+
+impl From<u16> for ParamIndex {
+    fn from(param: u16) -> Self {
+        Self(param)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -377,6 +480,45 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), n, "duplicate synth param id");
+    }
+
+    #[test]
+    fn strip_and_insert_constructors_pack_the_fields() {
+        let all = [
+            ParamId::track_strip(3, strip::TRIM_DB),
+            ParamId::return_strip(2, strip::PAN),
+            ParamId::track_insert(63, 7, 0x12),
+            ParamId::return_insert(7, 0, insert::BYPASS),
+            ParamId::master_insert(4, 1),
+        ];
+        let fields = all.map(|id| (id.kind(), id.slot(), id.insert(), id.param()));
+        assert_eq!(
+            fields,
+            [
+                (Some(ParamKind::TrackStrip), 3, NO_INSERT, 1),
+                (Some(ParamKind::ReturnStrip), 2, NO_INSERT, 2),
+                (Some(ParamKind::TrackStrip), 63, 7, 0x12),
+                (Some(ParamKind::ReturnStrip), 7, 0, 0x8000),
+                (Some(ParamKind::Master), 0, 4, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn strip_param_ids_are_pinned_and_send_ranges_fit() {
+        let table = [
+            strip::FADER_DB,
+            strip::TRIM_DB,
+            strip::PAN,
+            strip::SEND_LEVEL_DB_BASE,
+            strip::SEND_PRE_BASE,
+            strip::LIMITER_CEILING_DB,
+            strip::LIMITER_RELEASE_MS,
+        ];
+        assert_eq!(table, [0, 1, 2, 0x10, 0x20, 0x30, 0x31]);
+        let sends = u16::try_from(MAX_RETURNS).unwrap();
+        assert!(strip::SEND_LEVEL_DB_BASE + sends <= strip::SEND_PRE_BASE);
+        assert!(strip::SEND_PRE_BASE + sends <= strip::LIMITER_CEILING_DB);
     }
 
     #[test]

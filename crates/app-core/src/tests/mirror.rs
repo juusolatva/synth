@@ -1,16 +1,21 @@
-//! Engine-mirror property test (PLAN.md 10): after any sequence of edits the
-//! last score and patch the engine was sent equal a from-scratch compile of
-//! the project, with the outbox in between (also while the engine queue is
-//! blocked and commands pile up).
+//! Engine-mirror property test (PLAN.md 10): after any sequence of edits a
+//! real engine fed through the outbox has the mixer, score and patches of a
+//! from-scratch build of the project (also while the engine queue is blocked
+//! and commands pile up).
 
+use engine::build::mixer_commands;
+use engine::state::MixerState;
 use engine::synth::compile_patch;
+use engine::{Engine, EngineConfig};
 use project::compile::{Score, compile_all};
 use project::edit::Edit;
 use project::ids::PatternId;
 use project::model::Clip;
 use proptest::prelude::*;
 
-use super::{last_patch, last_score, press, type_command};
+use super::mixer_actions::{MixerAction, action, resolve, resolve_group};
+use super::{press, type_command};
+use crate::outbox::MirrorEngine;
 use crate::{App, default_song};
 
 #[derive(Debug, Clone)]
@@ -24,6 +29,9 @@ enum Op {
     /// The engine queue stops accepting commands, or accepts them again.
     Block,
     Unblock,
+    /// One mixer edit, or a group of two or three.
+    Mixer(MixerAction),
+    Group(Vec<MixerAction>),
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -50,6 +58,8 @@ fn op() -> impl Strategy<Value = Op> {
         2 => (0u16..800).prop_map(Op::Wait),
         1 => Just(Op::Block),
         1 => Just(Op::Unblock),
+        8 => action().prop_map(Op::Mixer),
+        3 => prop::collection::vec(action(), 2..4).prop_map(Op::Group),
         // The picker: open, move, confirm.
         2 => Just(Op::Key("p")),
         2 => Just(Op::Key("down")),
@@ -59,7 +69,7 @@ fn op() -> impl Strategy<Value = Op> {
 
 /// The default song plus a second pattern with its own clip.
 fn start_app() -> App {
-    let mut app = App::recording(default_song());
+    let mut app = App::mirrored(default_song());
     let track = app.project.tracks[0].id;
     let mut second = app.project.patterns[0].clone();
     second.id = PatternId(app.project.alloc_id());
@@ -84,22 +94,107 @@ fn same_content(a: &Score, b: &Score) -> bool {
         && a.song_end == b.song_end
 }
 
-fn check(app: &App) {
+pub(super) fn mirror(app: &mut App) -> &mut MirrorEngine {
+    app.recorder.as_mut().unwrap().mirror.as_mut().unwrap()
+}
+
+/// Runs the engine until it has taken everything the outbox can give it
+/// (an unblock may release more than the queue holds), then one more block.
+pub(super) fn settle(app: &mut App) {
+    for _ in 0..200 {
+        app.flush();
+        let m = mirror(app);
+        m.engine.process(&mut [0.0; 128]);
+        m.handle.collect_garbage();
+        if m.handle.queued() == 0 && app.outbox.is_empty() {
+            break;
+        }
+    }
+    let m = mirror(app);
+    m.engine.process(&mut [0.0; 128]);
+    m.handle.collect_garbage();
+}
+
+/// The mixer of a bare engine built from `app.project` alone.
+fn fresh_state(app: &App) -> MixerState {
+    let (mut engine, mut handle) = Engine::bare(EngineConfig {
+        sample_rate: 48_000,
+    });
+    let cmds = mixer_commands(&app.project, 48_000);
+    handle.send_batch(cmds).expect("the mixer fits the queue");
+    engine.process(&mut [0.0; 128]);
+    engine.mixer_state()
+}
+
+pub(super) fn check(app: &mut App) {
+    settle(app);
+    let want_mixer = fresh_state(app);
     let expected = compile_all(&app.project, 48_000);
-    let got = last_score(app).expect("a score was sent");
+    let patches: Vec<_> = app
+        .project
+        .tracks
+        .iter()
+        .map(|t| {
+            let project::model::InstrumentRef::Synth(id) = t.instrument;
+            let spec = app.project.patches.iter().find(|p| p.id == id).unwrap();
+            (usize::from(t.slot.0), compile_patch(spec))
+        })
+        .collect();
+    let engine = &mirror(app).engine;
+    let state = engine.mixer_state();
+    assert_eq!(state.tracks, want_mixer.tracks, "track strips");
+    assert_eq!(state.returns, want_mixer.returns, "return strips");
+    assert_eq!(state.master, want_mixer.master, "master");
+    assert_eq!(state.pan_law, want_mixer.pan_law, "pan law");
+    assert_eq!(state.routing, want_mixer.routing, "routing");
+    assert_eq!(state.instruments, want_mixer.instruments, "instruments");
+    let got = engine.score().expect("a score was sent");
     assert!(
         same_content(got, &expected),
-        "last SetScore differs from a full compile:\n got {got:?}\n want {expected:?}"
+        "the score differs from a full compile:\n got {got:?}\n want {expected:?}"
     );
-    let patch = last_patch(app).expect("a patch was sent");
-    let spec = app.slot0_patch_spec().expect("slot 0 has a patch");
-    assert_eq!(patch.patch, compile_patch(spec));
-    assert_eq!(patch.track, 0);
+    for (slot, patch) in patches {
+        let held = state.instruments[slot].as_ref().and_then(|i| i.patch);
+        assert_eq!(held, Some(patch), "track slot {slot}");
+    }
 }
 
 fn unblock(app: &mut App) {
     app.recorder.as_mut().unwrap().room = usize::MAX;
     app.flush();
+}
+
+fn run_action(app: &mut App, edit: Option<Edit>) -> bool {
+    edit.is_some_and(|edit| app.edit("Mixer", edit, None))
+}
+
+fn step(app: &mut App, op: Op, now: &mut u64) {
+    match op {
+        Op::Key(k) => press(app, k),
+        Op::Bpm(n) => {
+            // A picker left open would swallow the command line's `:`.
+            press(app, "esc");
+            type_command(app, &format!("bpm {n}"));
+        }
+        Op::Bars(n) => {
+            press(app, "esc");
+            type_command(app, &format!("bars {n}"));
+        }
+        Op::Wait(ms) => {
+            *now += u64::from(ms);
+            app.tick(*now);
+        }
+        Op::Block => app.recorder.as_mut().unwrap().room = 0,
+        Op::Unblock => unblock(app),
+        Op::Mixer(a) => {
+            let edit = resolve(&app.project, &a);
+            run_action(app, edit);
+        }
+        Op::Group(g) => {
+            let edit = resolve_group(&app.project, &g);
+            run_action(app, edit);
+        }
+    }
 }
 
 proptest! {
@@ -112,35 +207,198 @@ proptest! {
         let mut blocked = false;
         for op in ops {
             match op {
-                Op::Key(k) => press(&mut app, k),
-                Op::Bpm(n) => {
-                    // A picker left open would swallow the command line's `:`.
-                    press(&mut app, "esc");
-                    type_command(&mut app, &format!("bpm {n}"));
-                }
-                Op::Bars(n) => {
-                    press(&mut app, "esc");
-                    type_command(&mut app, &format!("bars {n}"));
-                }
-                Op::Wait(ms) => {
-                    now += u64::from(ms);
-                    app.tick(now);
-                }
-                Op::Block => {
-                    app.recorder.as_mut().unwrap().room = 0;
-                    blocked = true;
-                }
-                Op::Unblock => {
-                    unblock(&mut app);
-                    blocked = false;
-                }
+                Op::Block => blocked = true,
+                Op::Unblock => blocked = false,
+                _ => {}
             }
+            step(&mut app, op, &mut now);
             if !blocked {
-                check(&app);
+                check(&mut app);
             }
         }
         unblock(&mut app);
-        check(&app);
+        check(&mut app);
         prop_assert!(app.outbox.is_empty());
+        prop_assert_eq!(mirror(&mut app).handle.shared.leaked_garbage(), 0);
+    }
+}
+
+/// A mirrored app with a second track, a return, an insert on each strip
+/// kind and a send, so every mixer action has something to act on.
+fn rich_app() -> App {
+    use MixerAction as M;
+    let mut app = start_app();
+    let setup = [
+        M::AddTrack,
+        M::AddReturn,
+        M::AddReturn,
+        M::AddInsert {
+            t: 0,
+            filter: false,
+            at: 0,
+        },
+        M::AddInsert {
+            t: 0,
+            filter: true,
+            at: 1,
+        },
+        M::AddInsert {
+            t: 2,
+            filter: false,
+            at: 0,
+        },
+        M::AddInsert {
+            t: 3,
+            filter: true,
+            at: 0,
+        },
+        M::AddSend {
+            track: 0,
+            ret: 0,
+            level: -6.0,
+            pre: false,
+        },
+    ];
+    for a in &setup {
+        let edit = resolve(&app.project, a);
+        assert!(run_action(&mut app, edit), "{a:?}");
+    }
+    app
+}
+
+/// Level, pan and flag edits.
+fn strip_actions() -> Vec<MixerAction> {
+    use MixerAction as M;
+    vec![
+        M::Param {
+            t: 0,
+            which: 0,
+            v: -6.0,
+        },
+        M::Param {
+            t: 1,
+            which: 1,
+            v: 3.0,
+        },
+        M::Param {
+            t: 2,
+            which: 2,
+            v: 20.0,
+        },
+        M::Param {
+            t: 3,
+            which: 0,
+            v: -3.0,
+        },
+        M::Flag {
+            t: 0,
+            solo: false,
+            on: true,
+        },
+        M::Flag {
+            t: 1,
+            solo: true,
+            on: true,
+        },
+        M::SoloSafe { t: 0, v: 2 },
+    ]
+}
+
+/// Insert edits.
+fn insert_actions() -> Vec<MixerAction> {
+    use MixerAction as M;
+    vec![
+        M::AddInsert {
+            t: 1,
+            filter: true,
+            at: 0,
+        },
+        M::RemoveInsert { t: 0, at: 0 },
+        M::MoveInsert {
+            t: 0,
+            from: 0,
+            to: 1,
+        },
+        M::InsertParam {
+            t: 0,
+            at: 0,
+            key: 3,
+            v: Some(0.7),
+        },
+        M::InsertParam {
+            t: 0,
+            at: 1,
+            key: 2,
+            v: None,
+        },
+        M::Bypass {
+            t: 0,
+            at: 1,
+            on: true,
+        },
+    ]
+}
+
+/// Sends, returns, tracks, routing and whole-mixer edits.
+fn structure_actions() -> Vec<MixerAction> {
+    use MixerAction as M;
+    vec![
+        M::AddSend {
+            track: 1,
+            ret: 0,
+            level: -12.0,
+            pre: true,
+        },
+        M::RemoveSend { track: 0, at: 0 },
+        M::AddReturn,
+        M::RemoveReturn(1),
+        M::RenameReturn(0),
+        M::PanLaw(3),
+        M::Limiter {
+            ceiling: -3.0,
+            release: 40.0,
+        },
+        M::Output {
+            track: 1,
+            none: true,
+        },
+        M::AddTrack,
+        M::RemoveTrack(1),
+        M::SetStrip {
+            track: 0,
+            fader: -9.0,
+        },
+        M::SetMixer {
+            fader: -4.0,
+            law: 0,
+            drop_return: true,
+        },
+    ]
+}
+
+#[test]
+fn every_mixer_action_is_mirrored() {
+    let actions = [strip_actions(), insert_actions(), structure_actions()].concat();
+    for a in &actions {
+        let mut app = rich_app();
+        let edit = resolve(&app.project, a);
+        let ok = run_action(&mut app, edit);
+        assert!(
+            ok,
+            "{a:?} was refused: {:?} {:?}",
+            app.ui.status,
+            app.project
+                .mixer
+                .returns
+                .iter()
+                .map(|r| r.id)
+                .collect::<Vec<_>>()
+        );
+        check(&mut app);
+        press(&mut app, "u");
+        check(&mut app);
+        press(&mut app, "ctrl-r");
+        check(&mut app);
+        assert_eq!(mirror(&mut app).handle.shared.leaked_garbage(), 0, "{a:?}");
     }
 }
