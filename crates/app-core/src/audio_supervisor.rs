@@ -60,6 +60,9 @@ pub struct RecoveryPolicy {
     pub stable_ms: u64,
     /// A larger gap between two polls (a stalled UI) resets the stall timer.
     pub max_poll_gap_ms: u64,
+    /// The user chose the output explicitly (`--device` or `--host`): recovery
+    /// only ever retries it and never falls back to a default output.
+    pub pinned: bool,
 }
 
 impl Default for RecoveryPolicy {
@@ -69,6 +72,7 @@ impl Default for RecoveryPolicy {
             startup_grace_ms: 5000,
             stable_ms: 10_000,
             max_poll_gap_ms: 250,
+            pinned: false,
         }
     }
 }
@@ -94,8 +98,12 @@ impl RecoveryPolicy {
     /// The output to try once `failures` attempts have failed: the requested
     /// one four times, then the default device, then the system default, and
     /// from the 6th failure on the requested one again every 4th attempt.
+    /// A pinned output is the only one ever tried.
     #[must_use]
-    pub fn fallback_for(failures: u32) -> Fallback {
+    pub fn fallback_for(&self, failures: u32) -> Fallback {
+        if self.pinned {
+            return Fallback::Requested;
+        }
         match failures {
             0..=3 => Fallback::Requested,
             4 | 5 => Fallback::DefaultDevice,
@@ -398,7 +406,7 @@ impl App {
         if self.now_ms < r.next_try_ms {
             return;
         }
-        let fallback = RecoveryPolicy::fallback_for(r.failures);
+        let fallback = self.policy.fallback_for(r.failures);
         match backend.open(fallback) {
             Ok(opened) => {
                 let reattach = r.attach(fallback);

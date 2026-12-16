@@ -59,6 +59,9 @@ fn main() -> std::io::Result<()> {
             Err(e) => App::with_audio_error(song, args.song, e),
         }
     };
+    if args.output.device.is_some() || args.output.host.is_some() {
+        app.pin_output();
+    }
     let mut term = terminal::TerminalGuard::new();
     run(&mut app, backend.as_mut(), &mut term)
 }

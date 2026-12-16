@@ -22,6 +22,8 @@ Notes:
     `default` device is held by PipeWire: use --host pipewire (the default when
     PipeWire is running) or pass an explicit --device id.
   If the device disappears, synth reconnects by itself; :audio-restart forces it.
+    With --device or --host it only ever reconnects to that output; otherwise
+    it may fall back to the default output after a few failed tries.
 ";
 
 /// Smallest and largest `--buffer` value.

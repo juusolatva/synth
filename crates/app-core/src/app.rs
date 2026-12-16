@@ -194,6 +194,12 @@ impl App {
         app
     }
 
+    /// Keeps recovery on the requested output: an output the user chose
+    /// explicitly is never swapped for a default one (PLAN.md 2.6).
+    pub fn pin_output(&mut self) {
+        self.policy.pinned = true;
+    }
+
     /// Connects (or reconnects) an engine and brings it up to date: the
     /// mixer and the whole score.
     pub fn attach_audio(&mut self, handle: EngineHandle, device: String) {

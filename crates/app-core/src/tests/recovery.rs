@@ -167,13 +167,29 @@ fn rebuild_while_device_still_gone_backs_off() {
 fn fallback_ladder() {
     use Fallback::{DefaultDevice as D, Requested as R, SystemDefault as S};
     let table = [R, R, R, R, D, D, S, S, R, S, S, S, R];
-    let got: Vec<_> = (0..=12).map(RecoveryPolicy::fallback_for).collect();
+    let policy = RecoveryPolicy::default();
+    let got: Vec<_> = (0..=12).map(|n| policy.fallback_for(n)).collect();
     assert_eq!(got, table);
     let mut rig = Rig::start(three_tracks(), []);
     rig.fake.script.extend(fails(12));
     rig.unplug();
     rig.run_until_rebuilt(14);
     assert_eq!(rig.fake.fallbacks()[1..], table);
+}
+
+#[test]
+fn a_pinned_output_never_falls_back() {
+    let mut rig = Rig::start(three_tracks(), []);
+    rig.app.pin_output();
+    rig.fake.script.extend(fails(12));
+    rig.unplug();
+    rig.run_until_rebuilt(14);
+    assert!(
+        rig.fake
+            .fallbacks()
+            .iter()
+            .all(|f| *f == Fallback::Requested)
+    );
 }
 
 #[test]
