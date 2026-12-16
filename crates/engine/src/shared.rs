@@ -1,5 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed};
 
+use crate::meter::MeterBank;
+
 /// Why the device stream stopped or misbehaved. Stored as a `u32` so the cpal
 /// error callback can report it without allocating.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,12 +31,14 @@ impl StreamErrorCode {
 
 /// Engine-to-UI state published through atomics only (PLAN.md 2.2, 5.5).
 ///
-/// Peaks and CPU load use `fetch_max` on the audio side and `swap(0)` on the UI
-/// side, so the UI sees the true maximum since its last read even at 60 fps.
-/// Peaks are non-negative floats, whose bit patterns order like integers.
+/// Peaks (in [`MeterBank`]) and CPU load use `fetch_max` on the audio side and
+/// `swap(0)` on the UI side, so the UI sees the true maximum since its last
+/// read even at 60 fps. Peaks are non-negative floats, whose bit patterns order
+/// like integers.
 #[derive(Debug, Default)]
 pub struct EngineShared {
-    master_peak_bits: AtomicU32,
+    /// Level meters published once per callback.
+    pub meters: MeterBank,
     cpu_load_x1000: AtomicU32,
     frames_rendered: AtomicU64,
     xruns: AtomicU32,
@@ -52,12 +56,6 @@ pub struct EngineShared {
 
 impl EngineShared {
     // ----- audio side -----
-
-    pub fn publish_master_peak(&self, peak: f32) {
-        if peak > 0.0 {
-            self.master_peak_bits.fetch_max(peak.to_bits(), Relaxed);
-        }
-    }
 
     /// `load` is callback wall time divided by the buffer's duration.
     pub fn publish_cpu_load(&self, load: f32) {
@@ -120,7 +118,8 @@ impl EngineShared {
 
     /// Highest master sample peak since the last call (linear, 0..=1).
     pub fn take_master_peak(&self) -> f32 {
-        f32::from_bits(self.master_peak_bits.swap(0, Relaxed))
+        let r = self.meters.master().take();
+        r.peak_l.max(r.peak_r)
     }
 
     /// Highest callback load since the last call (1.0 = the whole buffer duration).
@@ -207,18 +206,26 @@ impl EngineShared {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::meter::MeterAcc;
+
+    fn publish(s: &EngineShared, l: f32, r: f32) {
+        let mut acc = MeterAcc::default();
+        acc.add_block(&[l; dsp::BLOCK], &[r; dsp::BLOCK]);
+        s.meters.master().publish(&mut acc);
+    }
 
     #[test]
     fn peak_is_max_since_last_take() {
         let s = EngineShared::default();
         for p in [0.2, 0.9, 0.1, 0.5] {
-            s.publish_master_peak(p);
+            publish(&s, p, p / 2.0);
         }
         assert_eq!(s.take_master_peak(), 0.9);
         assert_eq!(s.take_master_peak(), 0.0);
-        s.publish_master_peak(f32::NAN); // NaN > 0.0 is false: ignored
-        s.publish_master_peak(-1.0);
+        publish(&s, f32::NAN, 0.0); // NaN never becomes a peak
         assert_eq!(s.take_master_peak(), 0.0);
+        publish(&s, 0.1, 0.7); // the larger channel wins
+        assert_eq!(s.take_master_peak(), 0.7);
     }
 
     #[test]

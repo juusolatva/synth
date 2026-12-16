@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use project::compile::Score;
+use project::routing::RoutingTable;
 use rtrb::Producer;
 
 use crate::command::PatchSwap;
@@ -30,6 +31,9 @@ pub enum Garbage {
     /// A replaced or rejected score. The last owner of its tracks frees them.
     #[allow(dead_code)]
     Score(Retire<Arc<Score>>),
+    /// A replaced or rejected routing table.
+    #[allow(dead_code)]
+    Routing(Retire<Box<RoutingTable>>),
 }
 
 /// Marks a value that must be freed off the audio thread. Its `Drop` asserts
@@ -148,6 +152,38 @@ mod tests {
             pop_all(rx, into);
         }
         assert_eq!(sink.len, 0, "everything parked came back");
+    }
+
+    #[test]
+    fn mixed_variants_round_trip_through_the_pending_ring_in_order() {
+        let (mut sink, mut rx, shared) = setup();
+        let make = |i: usize| match i % 3 {
+            0 => Garbage::Routing(Retire::new(Box::default())),
+            1 => Garbage::Score(Retire::new(Arc::new(Score {
+                tracks: Vec::new(),
+                tempo: Vec::new(),
+                loop_region: None,
+                song_end: 0,
+                version: i as u64,
+            }))),
+            _ => item(i as u8),
+        };
+        for i in 0..CAP + 6 {
+            sink.retire(make(i), &shared);
+        }
+        let mut kinds = Vec::new();
+        for _ in 0..(GARBAGE_PENDING + 2) {
+            sink.retry_pending();
+            while let Ok(g) = rx.pop() {
+                kinds.push(match g {
+                    Garbage::Routing(_) => 0,
+                    Garbage::Score(_) => 1,
+                    Garbage::Patch(_) => 2,
+                });
+            }
+        }
+        let expected: Vec<usize> = (0..CAP + 6).map(|i| i % 3).collect();
+        assert_eq!((kinds, shared.leaked_garbage()), (expected, 0));
     }
 
     #[test]

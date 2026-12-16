@@ -286,8 +286,6 @@ fn live_patch_swaps_never_allocate_or_free() {
     let (mut engine, mut handle) = Engine::new(EngineConfig {
         sample_rate: 44_100,
     });
-    // Compile everything off the guard, outside the audio scope.
-    let swaps: Vec<Command> = (0..3).map(factory_swap).collect();
     let mut buf = vec![0.0f32; 2 * 1021];
     let before = violations();
     let mut freed = 0;
@@ -304,7 +302,9 @@ fn live_patch_swaps_never_allocate_or_free() {
             }
         }
         if i % 3 == 1 {
-            handle.send(swaps[(i / 3) % 3].clone()).unwrap(); // mid-note
+            // A fresh command each time (`Command` is not `Clone`); built outside
+            // the audio scope, so the guard only sees the engine.
+            handle.send(factory_swap((i / 3) % 3)).unwrap(); // mid-note
         }
         if i % 10 == 7 {
             handle.send(Command::Panic).unwrap();
@@ -322,11 +322,10 @@ fn a_full_garbage_queue_parks_then_leaks_and_never_frees_on_the_audio_thread() {
     let (mut engine, mut handle) = Engine::new(EngineConfig {
         sample_rate: 48_000,
     });
-    let swap = factory_swap(2);
     let capacity = GARBAGE_QUEUE_CAPACITY + GARBAGE_PENDING;
     let sent = capacity + 60;
     for _ in 0..sent {
-        handle.send(swap.clone()).unwrap();
+        handle.send(factory_swap(2)).unwrap();
     }
     let mut buf = vec![0.0f32; 2 * 64];
     let before = violations();

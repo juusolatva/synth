@@ -972,13 +972,13 @@ mod tests {
         // A reference engine that starts with the preset must sound the same,
         // which it only does if the swap reached the instrument track.
         let (mut reference, mut rh) = Engine::with_patch(config, b.presets[1].1);
-        let note = Command::NoteOn {
+        let note = || Command::NoteOn {
             track: 0,
             pitch: 60,
             vel: 100,
         };
-        h.send(note.clone()).unwrap();
-        rh.send(note).unwrap();
+        h.send(note()).unwrap();
+        rh.send(note()).unwrap();
         let a = engine::offline::render(&mut engine, 48_000, 256);
         let r = engine::offline::render(&mut reference, 48_000, 256);
         assert!(a.iter().any(|&x| x != 0.0));

@@ -14,6 +14,7 @@ mod engine;
 mod garbage;
 mod instrument;
 mod master;
+mod meter;
 pub mod offline;
 pub mod rt;
 pub mod sequencer;
@@ -25,6 +26,7 @@ pub use effects::{Effect, ProcessCtx};
 pub use engine::{Engine, EngineHandle, INSTRUMENT_TRACK};
 pub use garbage::{GARBAGE_PENDING, GARBAGE_QUEUE_CAPACITY};
 pub use instrument::{Instrument, NoteEvent, TimedEvent};
+pub use meter::{MeterBank, MeterReading, MeterSlot};
 pub use shared::{EngineShared, StreamErrorCode};
 
 /// Frames per internal control block. Commands are drained only at these

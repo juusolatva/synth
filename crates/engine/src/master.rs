@@ -10,6 +10,10 @@ const RELEASE_S: f32 = 0.080;
 const CEILING_DB: f32 = -1.0;
 const FADER_SMOOTH_S: f32 = 0.010;
 const FADER_MAX_DB: f32 = 6.0;
+const CEILING_MIN_DB: f32 = -24.0;
+const CEILING_MAX_DB: f32 = 0.0;
+const RELEASE_MIN_MS: f32 = 1.0;
+const RELEASE_MAX_MS: f32 = 2000.0;
 /// Samples are bounded to this after the fader (+80 dBFS). Far above anything
 /// legitimate, it stops finite-but-huge input from overflowing to infinity in
 /// the fader multiply and keeps the limiter in its exact range.
@@ -19,12 +23,23 @@ const PRE_LIMITER_BOUND: f32 = 1.0e4;
 pub(crate) struct MasterChain {
     fader: Smoothed,
     limiter: Limiter,
+    fader_db: f32,
+    ceiling_db: f32,
+    release_ms: f32,
 }
 
-/// What one block of master processing observed.
+/// What one block of master processing observed. Levels are measured on the
+/// final output (after the safety clamp), per channel.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub(crate) struct MasterStats {
-    pub(crate) peak: f32,
+    pub(crate) peak_l: f32,
+    pub(crate) peak_r: f32,
+    pub(crate) sum_sq_l: f64,
+    pub(crate) sum_sq_r: f64,
+    /// Output samples at or beyond full scale.
+    pub(crate) clips: u32,
+    /// Limiter gain reduction at the end of the block, in dB (>= 0).
+    pub(crate) gr_db: f32,
     pub(crate) non_finite: u32,
     pub(crate) limiter_overshoots: u32,
 }
@@ -34,6 +49,9 @@ impl MasterChain {
         Self {
             fader: Smoothed::new(1.0, FADER_SMOOTH_S, sample_rate),
             limiter: Limiter::new(sample_rate, LOOKAHEAD_S, RELEASE_S, CEILING_DB),
+            fader_db: 0.0,
+            ceiling_db: CEILING_DB,
+            release_ms: RELEASE_S * 1000.0,
         }
     }
 
@@ -42,13 +60,47 @@ impl MasterChain {
     }
 
     /// Fader in dB, clamped to `-inf..=+6`; at or below -90 dB is silence.
+    /// NaN is ignored (the single NaN rule, PLAN.md 5.3).
     pub(crate) fn set_fader_db(&mut self, db: f32) {
-        let db = if db.is_nan() {
-            dsp::db::SILENCE_DB
-        } else {
-            db.min(FADER_MAX_DB)
-        };
-        self.fader.set_target(dsp::db::db_to_gain(db));
+        if db.is_nan() {
+            return;
+        }
+        self.fader_db = db.min(FADER_MAX_DB);
+        self.fader.set_target(dsp::db::db_to_gain(self.fader_db));
+    }
+
+    /// Limiter ceiling in dB, clamped to -24..=0. NaN is ignored.
+    pub(crate) fn set_limiter_ceiling_db(&mut self, db: f32) {
+        if db.is_nan() {
+            return;
+        }
+        self.ceiling_db = db.clamp(CEILING_MIN_DB, CEILING_MAX_DB);
+        self.limiter.set_ceiling_db(self.ceiling_db);
+    }
+
+    /// Limiter release in ms, clamped to 1..=2000. NaN is ignored.
+    pub(crate) fn set_limiter_release_ms(&mut self, ms: f32) {
+        if ms.is_nan() {
+            return;
+        }
+        self.release_ms = ms.clamp(RELEASE_MIN_MS, RELEASE_MAX_MS);
+        self.limiter.set_release_s(self.release_ms * 0.001);
+    }
+
+    /// The fader target as last set (after the clamp).
+    #[allow(dead_code)] // read by `Engine::mixer_state` (stage 3b)
+    pub(crate) fn fader_db(&self) -> f32 {
+        self.fader_db
+    }
+
+    #[allow(dead_code)] // read by `Engine::mixer_state` (stage 3b)
+    pub(crate) fn ceiling_db(&self) -> f32 {
+        self.ceiling_db
+    }
+
+    #[allow(dead_code)] // read by `Engine::mixer_state` (stage 3b)
+    pub(crate) fn release_ms(&self) -> f32 {
+        self.release_ms
     }
 
     pub(crate) fn process(&mut self, buf: &mut StereoBuf) -> MasterStats {
@@ -65,11 +117,26 @@ impl MasterChain {
         }
         self.limiter.process(&mut buf.l, &mut buf.r);
         stats.limiter_overshoots = self.limiter.take_rounding_clamps();
+        stats.gr_db = (-dsp::db::gain_to_db(self.limiter.gain())).max(0.0);
         for x in buf.l.iter_mut().chain(buf.r.iter_mut()) {
             *x = output_guard(*x);
-            stats.peak = stats.peak.max(x.abs());
         }
+        measure_output(buf, &mut stats);
         stats
+    }
+}
+
+/// Fills the level fields of `stats` from the final output block.
+fn measure_output(buf: &StereoBuf, stats: &mut MasterStats) {
+    for (ch, peak, sum_sq) in [
+        (&buf.l, &mut stats.peak_l, &mut stats.sum_sq_l),
+        (&buf.r, &mut stats.peak_r, &mut stats.sum_sq_r),
+    ] {
+        for &x in ch {
+            *peak = peak.max(x.abs());
+            *sum_sq += f64::from(x) * f64::from(x);
+            stats.clips += u32::from(x.abs() >= 1.0);
+        }
     }
 }
 
@@ -190,24 +257,108 @@ mod tests {
                 b.r[i] = -s;
             }
             let stats = m.process(&mut b);
-            assert!(stats.peak <= ceiling, "block {k}: {}", stats.peak);
+            let peak = stats.peak_l.max(stats.peak_r);
+            assert!(peak <= ceiling, "block {k}: {peak}");
             assert_eq!(stats.limiter_overshoots, 0);
         }
     }
 
     #[test]
-    fn nan_fader_means_silence() {
+    fn nan_setters_are_ignored_and_infinities_clamp() {
+        let mut m = MasterChain::new(48_000.0);
+        m.set_fader_db(-3.0);
+        m.set_limiter_ceiling_db(-6.0);
+        m.set_limiter_release_ms(200.0);
+        m.set_fader_db(f32::NAN);
+        m.set_limiter_ceiling_db(f32::NAN);
+        m.set_limiter_release_ms(f32::NAN);
+        assert_eq!(
+            (m.fader_db(), m.ceiling_db(), m.release_ms()),
+            (-3.0, -6.0, 200.0)
+        );
+        m.set_fader_db(f32::INFINITY);
+        m.set_limiter_ceiling_db(f32::INFINITY);
+        m.set_limiter_release_ms(f32::NEG_INFINITY);
+        assert_eq!(
+            (m.fader_db(), m.ceiling_db(), m.release_ms()),
+            (6.0, 0.0, 1.0)
+        );
+        m.set_fader_db(f32::NEG_INFINITY);
+        m.set_limiter_ceiling_db(-100.0);
+        m.set_limiter_release_ms(1.0e9);
+        assert_eq!(
+            (
+                m.fader_db() == f32::NEG_INFINITY,
+                m.ceiling_db(),
+                m.release_ms()
+            ),
+            (true, -24.0, 2000.0)
+        );
+    }
+
+    #[test]
+    fn nan_fader_is_ignored() {
         let mut m = MasterChain::new(48_000.0);
         m.set_fader_db(f32::NAN);
         let mut last = StereoBuf::SILENT;
-        for _ in 0..400 {
-            // 400 blocks = 25600 frames = 53 fader time constants: fully settled.
+        for _ in 0..50 {
             last = StereoBuf {
                 l: [0.5; BLOCK],
                 r: [0.5; BLOCK],
             };
             m.process(&mut last);
         }
-        assert!(last.l.iter().all(|&x| x == 0.0));
+        assert!(last.l.iter().all(|&x| x > 0.4), "unity gain stays");
+    }
+
+    #[test]
+    fn stats_measure_the_final_output_per_channel() {
+        let mut m = MasterChain::new(48_000.0);
+        let mut stats = MasterStats::default();
+        for _ in 0..10 {
+            let mut b = StereoBuf {
+                l: [0.5; BLOCK],
+                r: [0.25; BLOCK],
+            };
+            stats = m.process(&mut b);
+        }
+        assert_eq!((stats.peak_l, stats.peak_r, stats.clips), (0.5, 0.25, 0));
+        let rms_l = (stats.sum_sq_l / BLOCK as f64).sqrt();
+        assert!((rms_l - 0.5).abs() < 1e-6, "{rms_l}");
+        assert_eq!(stats.gr_db, 0.0);
+    }
+
+    #[test]
+    fn gain_reduction_and_clips_are_reported() {
+        let mut m = MasterChain::new(48_000.0);
+        m.set_limiter_ceiling_db(-6.0);
+        let mut stats = MasterStats::default();
+        for _ in 0..50 {
+            let mut b = StereoBuf {
+                l: [0.9; BLOCK],
+                r: [0.9; BLOCK],
+            };
+            stats = m.process(&mut b);
+        }
+        assert!(stats.gr_db > 2.0, "{}", stats.gr_db);
+        assert_eq!(stats.clips, 0);
+    }
+
+    #[test]
+    fn limiter_setters_move_the_ceiling_and_release() {
+        let mut m = MasterChain::new(48_000.0);
+        m.set_limiter_ceiling_db(-12.0);
+        m.set_limiter_release_ms(10.0);
+        let ceiling = dsp::db::db_to_gain(-12.0);
+        for k in 0..100 {
+            let mut b = StereoBuf {
+                l: [0.9; BLOCK],
+                r: [-0.9; BLOCK],
+            };
+            let stats = m.process(&mut b);
+            if k > 20 {
+                assert!(stats.peak_l <= ceiling + 1e-6, "block {k}");
+            }
+        }
     }
 }

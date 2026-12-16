@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use project::compile::Score;
 use project::ids::ParamId;
+use project::routing::RoutingTable;
 use project::timing::Tick;
 
 use crate::synth::SynthPatch;
@@ -47,11 +48,13 @@ pub enum Event {
 }
 
 /// UI-to-engine messages (PLAN.md 2.5). So far: live notes, panic,
-/// parameters (synth and master fader), patch swaps, scores, transport and
-/// batch brackets;
-/// later milestones add strip commands. Anything larger than a few words is
-/// boxed so this stays <= 32 bytes.
-#[derive(Debug, Clone, PartialEq)]
+/// parameters (synth and master), patch swaps, scores, transport, routing
+/// tables and batch brackets; later stages add strip commands. Anything larger
+/// than a few words is boxed so this stays <= 32 bytes.
+///
+/// Not `Clone`: boxed live objects (strips, effects, instruments) cannot be
+/// copied. Build a fresh command where a copy is needed.
+#[derive(Debug, PartialEq)]
 pub enum Command {
     NoteOn {
         track: u8,
@@ -77,6 +80,10 @@ pub enum Command {
     /// engine's is retired and counted in `EngineShared::rejected_scores`.
     SetScore(Arc<Score>),
     Transport(TransportCmd),
+    /// Installs a routing table. Until the mixer arrives (stage 3b) the table
+    /// is only retired; the previous one is retired through the garbage queue
+    /// once there is one.
+    SetRouting(Box<RoutingTable>),
     /// Opens a batch: the engine applies everything up to the matching
     /// `BatchEnd` in one block, even past `MAX_COMMANDS_PER_BLOCK` (PLAN.md
     /// 2.5). A `BatchBegin` inside a batch does nothing.
