@@ -9,11 +9,23 @@ usage: synth [SONG.song.ron] [options]
 
   --host NAME        audio host: pipewire (default when available), alsa, jack
   --device ID        output device id (see --list-devices)
-  --buffer FRAMES    requested device buffer size (default 256)
+  --buffer FRAMES    requested device buffer size, 16 to 8192 (default buffer 256)
   --no-audio         run without opening an audio device
   --list-devices     list audio hosts and output devices, then exit
   -h, --help         show this help
+
+Notes:
+  PipeWire: the buffer is a request (node.latency = frames / rate); the
+    callback size is not guaranteed.
+  ALSA: the buffer is the period size (the device buffer is twice that); a
+    value the device rejects falls back to its default. On Fedora the ALSA
+    `default` device is held by PipeWire: use --host pipewire (the default when
+    PipeWire is running) or pass an explicit --device id.
+  If the device disappears, synth reconnects by itself; :audio-restart forces it.
 ";
+
+/// Smallest and largest `--buffer` value.
+pub const BUFFER_RANGE: std::ops::RangeInclusive<u32> = 16..=8192;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct RunArgs {
@@ -30,24 +42,52 @@ pub enum Command {
     Help,
 }
 
-pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
+/// Parses `--buffer`; the range is checked here, the device decides the rest.
+fn parse_buffer(v: &str) -> Result<u32, String> {
+    let n: u32 = v
+        .parse()
+        .map_err(|_| format!("--buffer: not a number: {v}"))?;
+    if BUFFER_RANGE.contains(&n) {
+        Ok(n)
+    } else {
+        Err(format!(
+            "--buffer must be between {} and {} frames, got {n}",
+            BUFFER_RANGE.start(),
+            BUFFER_RANGE.end()
+        ))
+    }
+}
+
+/// Rejects a host name that no available host answers to (case-insensitive).
+fn check_host(name: &str, hosts: &[String]) -> Result<(), String> {
+    if hosts.iter().any(|h| h.eq_ignore_ascii_case(name)) {
+        Ok(())
+    } else {
+        Err(format!(
+            "--host: unknown host {name:?} (available: {})",
+            hosts.join(", ")
+        ))
+    }
+}
+
+/// `hosts` supplies the available host names (injected so tests need no audio
+/// system); it is called only when `--host` is given.
+pub fn parse(
+    args: impl IntoIterator<Item = String>,
+    hosts: fn() -> Vec<String>,
+) -> Result<Command, String> {
     let mut run = RunArgs::default();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
-            "--host" => run.output.host = Some(value()?),
-            "--device" => run.output.device = Some(value()?),
-            "--buffer" => {
-                let v = value()?;
-                let n: u32 = v
-                    .parse()
-                    .map_err(|_| format!("--buffer: not a number: {v}"))?;
-                if n == 0 {
-                    return Err("--buffer must be at least 1".into());
-                }
-                run.output.buffer_frames = Some(n);
+            "--host" => {
+                let name = value()?;
+                check_host(&name, &hosts())?;
+                run.output.host = Some(name);
             }
+            "--device" => run.output.device = Some(value()?),
+            "--buffer" => run.output.buffer_frames = Some(parse_buffer(&value()?)?),
             "--no-audio" => run.no_audio = true,
             "--list-devices" => return Ok(Command::ListDevices),
             "-h" | "--help" => return Ok(Command::Help),
@@ -63,8 +103,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
 mod tests {
     use super::*;
 
+    fn fake_hosts() -> Vec<String> {
+        vec!["pipewire".to_owned(), "alsa".to_owned()]
+    }
+
     fn parse_strs(a: &[&str]) -> Result<Command, String> {
-        parse(a.iter().map(|s| (*s).to_owned()))
+        parse(a.iter().map(|s| (*s).to_owned()), fake_hosts)
     }
 
     #[test]
@@ -100,7 +144,6 @@ mod tests {
                 .contains("needs a value")
         );
         assert!(parse_strs(&["--buffer", "abc"]).is_err());
-        assert!(parse_strs(&["--buffer", "0"]).is_err());
         assert!(parse_strs(&["--bogus"]).unwrap_err().contains("unknown"));
         assert!(parse_strs(&["a.song.ron", "b.song.ron"]).is_err());
     }
@@ -112,5 +155,34 @@ mod tests {
         };
         assert_eq!(r.song.as_deref(), Some(std::path::Path::new("a.song.ron")));
         assert!(r.no_audio);
+    }
+
+    #[test]
+    fn buffer_bounds() {
+        let accepted = |n: &str| matches!(parse_strs(&["--buffer", n]), Ok(Command::Run(_)));
+        let all = ["0", "15", "16", "8192", "8193", "9000"].map(accepted);
+        assert_eq!(all, [false, false, true, true, false, false]);
+        let msg = parse_strs(&["--buffer", "15"]).unwrap_err();
+        assert!(msg.contains("16") && msg.contains("8192"), "{msg}");
+    }
+
+    #[test]
+    fn buffer_defaults_to_the_audio_io_default() {
+        let Ok(Command::Run(r)) = parse_strs(&[]) else {
+            panic!()
+        };
+        assert_eq!(r.output.buffer_frames, None);
+        assert_eq!(audio_io::DEFAULT_BUFFER_FRAMES, 256);
+        assert!(USAGE.contains("default buffer 256"));
+    }
+
+    #[test]
+    fn unknown_host_lists_the_available_ones() {
+        let msg = parse_strs(&["--host", "oss"]).unwrap_err();
+        assert!(
+            msg.contains("oss") && msg.contains("pipewire, alsa"),
+            "{msg}"
+        );
+        assert!(parse_strs(&["--host", "ALSA"]).is_ok());
     }
 }

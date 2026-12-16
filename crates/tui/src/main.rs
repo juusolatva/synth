@@ -1,13 +1,15 @@
 //! `synth` terminal frontend.
 
 mod args;
+mod audio;
+mod devices;
 mod input;
 mod terminal;
 mod ui;
 
 use std::time::{Duration, Instant};
 
-use app_core::App;
+use app_core::{App, AudioBackend, Fallback};
 use ratatui::crossterm::event;
 use ratatui::layout::Rect;
 
@@ -15,12 +17,10 @@ use ratatui::layout::Rect;
 const FRAME: Duration = Duration::from_millis(16);
 
 fn main() -> std::io::Result<()> {
-    let args = match args::parse(std::env::args().skip(1)) {
+    let args = match args::parse(std::env::args().skip(1), audio_io::available_hosts) {
         Ok(args::Command::Run(args)) => args,
         Ok(args::Command::ListDevices) => {
-            audio_io::list_devices()
-                .iter()
-                .for_each(|l| println!("{l}"));
+            devices::print_devices();
             return Ok(());
         }
         Ok(args::Command::Help) => {
@@ -45,27 +45,27 @@ fn main() -> std::io::Result<()> {
         None => app_core::default_song(),
     };
 
-    // The stream is created before the terminal and declared first, so it is
-    // dropped last: the terminal is restored before audio shuts down (PLAN.md 2.3).
-    let (_audio, mut app) = if args.no_audio {
-        (None, App::with_project(song, args.song))
+    // The backend owns the stream. It is created before the terminal and
+    // declared first, so it is dropped last: the terminal is restored before
+    // audio shuts down (PLAN.md 2.3). `--no-audio` keeps it unopened.
+    let mut backend = audio::CpalBackend::new(args.output.clone());
+    let mut app = if args.no_audio {
+        App::with_project(song, args.song)
     } else {
-        match audio_io::open(&args.output) {
-            Ok((output, handle)) => {
-                let device = output.info().to_string();
-                (
-                    Some(output),
-                    App::with_audio(song, args.song, handle, device),
-                )
-            }
-            Err(e) => (None, App::with_audio_error(song, args.song, e.to_string())),
+        match backend.open(Fallback::Requested) {
+            Ok(opened) => App::with_audio(song, args.song, opened.handle, opened.label),
+            Err(e) => App::with_audio_error(song, args.song, e),
         }
     };
     let mut term = terminal::TerminalGuard::new();
-    run(&mut app, &mut term)
+    run(&mut app, &mut backend, &mut term)
 }
 
-fn run(app: &mut App, term: &mut terminal::TerminalGuard) -> std::io::Result<()> {
+fn run(
+    app: &mut App,
+    backend: &mut dyn AudioBackend,
+    term: &mut terminal::TerminalGuard,
+) -> std::io::Result<()> {
     // Debug builds only: lets scripts/smoke-tui.py check that a panic still
     // restores the terminal. Release builds ignore the variable.
     let smoke_panic = cfg!(debug_assertions) && std::env::var_os("SYNTH_SMOKE_PANIC").is_some();
@@ -100,6 +100,7 @@ fn run(app: &mut App, term: &mut terminal::TerminalGuard) -> std::io::Result<()>
         // After a stall, don't try to catch up on missed frames.
         next_frame = next_frame.max(Instant::now());
         app.tick(elapsed_ms());
+        app.supervise_audio(backend);
     }
     Ok(())
 }

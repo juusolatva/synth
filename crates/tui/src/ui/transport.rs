@@ -24,7 +24,7 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
         title,
     );
     frame.render_widget(transport_line(&view.transport, &view.patch_name), transport);
-    frame.render_widget(audio_line(view), audio);
+    frame.render_widget(audio_line(view, usize::from(area.width)), audio);
 }
 
 fn transport_line(t: &TransportView, patch: &str) -> Line<'static> {
@@ -46,7 +46,7 @@ fn transport_line(t: &TransportView, patch: &str) -> Line<'static> {
     ])
 }
 
-fn audio_line(view: &ViewSnapshot) -> Line<'static> {
+fn audio_line(view: &ViewSnapshot, width: usize) -> Line<'static> {
     match &view.audio {
         AudioView::Disabled => {
             Line::styled(" audio off (--no-audio)", Style::new().fg(Color::DarkGray))
@@ -54,10 +54,19 @@ fn audio_line(view: &ViewSnapshot) -> Line<'static> {
         AudioView::Failed(msg) => {
             Line::styled(format!(" NO AUDIO: {msg}"), Style::new().fg(Color::Red))
         }
-        // Minimal until the transport bar learns the recovery banner (M9 S4).
-        AudioView::Recovering { reason, .. } => Line::styled(
-            format!(" AUDIO LOST: {reason}"),
-            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+        AudioView::Recovering {
+            reason,
+            failures,
+            retry_in_ms,
+            last_error,
+        } => recovery_line(
+            &Recovery {
+                reason,
+                failures: *failures,
+                retry_in_ms: *retry_in_ms,
+            },
+            last_error.as_deref(),
+            width,
         ),
         AudioView::Running {
             device,
@@ -93,6 +102,42 @@ fn audio_line(view: &ViewSnapshot) -> Line<'static> {
             Line::from(spans)
         }
     }
+}
+
+/// The recovery banner's numbers.
+struct Recovery<'a> {
+    reason: &'a str,
+    failures: u32,
+    retry_in_ms: u64,
+}
+
+/// ` AUDIO LOST: <reason>, retry in 2s (attempt 3) ` first on the line, then
+/// the last error cut to the width that is left.
+fn recovery_line(r: &Recovery, last_error: Option<&str>, width: usize) -> Line<'static> {
+    let banner = format!(
+        " AUDIO LOST: {}, retry in {}s (attempt {}) ",
+        r.reason,
+        r.retry_in_ms.div_ceil(1000),
+        r.failures + 1
+    );
+    let room = width.saturating_sub(banner.chars().count() + 1);
+    let mut spans = vec![Span::styled(
+        banner,
+        Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+    )];
+    if let Some(err) = last_error.filter(|_| room > 0) {
+        spans.push(Span::raw(truncate(err, room)));
+    }
+    Line::from(spans)
+}
+
+/// At most `max` characters, ending in `~` when cut.
+fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(max.saturating_sub(1)).collect();
+    format!("{kept}~")
 }
 
 /// Peak meter: green below -12 dBFS, yellow up to -3, red above (PLAN.md 6.4).
@@ -139,5 +184,12 @@ mod tests {
         assert_eq!(meter(0.0)[0].style.fg, Some(Color::Red));
         assert_eq!(meter(10.0)[0].content.chars().count(), METER_CELLS);
         assert_eq!(meter(-200.0)[0].content.chars().count(), 0);
+    }
+
+    #[test]
+    fn truncate_marks_the_cut() {
+        assert_eq!(truncate("abcdef", 4), "abc~");
+        assert_eq!(truncate("abcd", 4), "abcd");
+        assert_eq!(truncate("abc", 0), "~");
     }
 }

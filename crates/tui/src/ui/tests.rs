@@ -333,6 +333,28 @@ fn a_stream_error_is_visible_at_the_minimum_width_with_a_long_device_name() {
 }
 
 #[test]
+fn the_recovery_banner_fits_the_minimum_width_and_keeps_the_clock() {
+    let mut v = running_view(-20.0, 0.0);
+    v.audio = AudioView::Recovering {
+        reason: "DeviceNotAvailable".into(),
+        failures: 11,
+        retry_in_ms: 4_200,
+        last_error: Some("open device: no device with id alsa:pipewire-very-long".into()),
+    };
+    let buffer = render_buffer(&v, MIN_WIDTH, MIN_HEIGHT);
+    let all = rows(&buffer);
+    assert!(
+        all[2].contains("AUDIO LOST: DeviceNotAvailable, retry in 5s (attempt 12)"),
+        "{}",
+        all[2]
+    );
+    assert!(all[2].contains("open device"), "{}", all[2]);
+    assert!(all[1].contains("BPM"), "{}", all[1]);
+    assert_eq!(buffer[(1, 2)].fg, Color::Red);
+    assert_eq!(all[2].chars().count(), usize::from(MIN_WIDTH));
+}
+
+#[test]
 fn silent_meter_and_bottom_fader_show_minus_inf() {
     let out = render_view(&running_view(-60.0, app_core::FADER_MIN_DB), 120, 36);
     assert!(out.contains("fader   -inf dB"), "{out}");

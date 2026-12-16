@@ -2226,6 +2226,7 @@ dependencies = [
  "app-core",
  "audio-io",
  "dsp",
+ "engine",
  "ratatui",
 ]
 
