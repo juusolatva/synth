@@ -61,6 +61,9 @@ jobs:
       - name: TUI smoke test
         run: cargo build --locked -p tui && scripts/smoke-tui.py
 
+      - name: TUI unplug and recover smoke test
+        run: cargo build --locked -p tui && scripts/smoke-tui.py --unplug
+
       - name: Keyboard example smoke test
         run: cargo build --locked -p audio-io --example keyboard && scripts/smoke-keyboard.py
 
@@ -115,6 +118,7 @@ jobs:
           cargo build --locked -p tui
           cargo build --locked -p audio-io --example keyboard
           scripts/smoke-tui.py "$CARGO_LLVM_COV_TARGET_DIR/debug/synth"
+          scripts/smoke-tui.py --unplug "$CARGO_LLVM_COV_TARGET_DIR/debug/synth"
           scripts/smoke-keyboard.py "$CARGO_LLVM_COV_TARGET_DIR/debug/examples/keyboard"
           cargo llvm-cov report --lcov --output-path lcov.info
 
