@@ -12,11 +12,12 @@
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use audio_io::{OutputOptions, list_devices, open};
-use engine::{Command, Event, TransportCmd};
+use engine::{Command, Event, StreamErrorCode, TransportCmd};
 use project::compile::compile_all;
 use project::timing::{PPQ, Tick, bar_ticks};
 
@@ -40,7 +41,7 @@ fn bar_beat_tick(ticks: Tick, signature: (u8, u8)) -> String {
     )
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let mut opts = OutputOptions::default();
     let mut song_path: Option<PathBuf> = None;
     let mut looping = false;
@@ -54,7 +55,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "--buffer" => opts.buffer_frames = Some(value()?.parse()?),
             "--list" => {
                 list_devices().iter().for_each(|l| println!("{l}"));
-                return Ok(());
+                return Ok(ExitCode::SUCCESS);
             }
             other if other.starts_with('-') => {
                 return Err(format!("unknown argument {other}").into());
@@ -130,6 +131,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             loops
         );
         std::io::stdout().flush()?;
+        if let Some(code) = fatal_stream_error(s.stream_error()) {
+            println!();
+            eprintln!("stream lost: {code:?}");
+            return Ok(ExitCode::from(3));
+        }
         if !looping && ticks >= song_end {
             let since = *ended.get_or_insert_with(Instant::now);
             if since.elapsed() >= TAIL {
@@ -141,12 +147,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     handle.send(Command::Transport(TransportCmd::Stop)).ok();
     std::thread::sleep(TICK);
     drop(output);
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
-fn main() {
-    if let Err(e) = run() {
-        eprintln!("error: {e}");
-        std::process::exit(1);
+/// `play` does not rebuild a lost stream (the tui does); it reports and exits.
+fn fatal_stream_error(code: StreamErrorCode) -> Option<StreamErrorCode> {
+    code.is_fatal().then_some(code)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
     }
 }
