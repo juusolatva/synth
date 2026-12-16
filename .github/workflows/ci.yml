@@ -67,6 +67,15 @@ jobs:
       - name: Keyboard example smoke test
         run: cargo build --locked -p audio-io --example keyboard && scripts/smoke-keyboard.py
 
+      # The M9 CPU budget gate (PLAN.md section 10): min of 5 window medians.
+      # The local Done-when budget is 0.25; the shared runner is slower, so CI
+      # gates at 0.35 to catch regressions. The p99 check is local only.
+      - name: CPU budget gate
+        run: cargo test --locked -p engine --release --test cpu_budget -- --ignored
+        env:
+          SYNTH_CPU_BUDGET: "0.35"
+          SYNTH_CPU_P99: skip
+
   # SonarQube CI analysis with coverage. Also runs the tests, and the two smoke
   # tests, against instrumented builds, so the terminal code that only the smoke
   # tests reach (main loop, terminal setup) is covered.
