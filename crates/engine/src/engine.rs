@@ -178,12 +178,7 @@ impl Engine {
         );
         self.event_count = 0;
         self.garbage.retry_pending();
-        for _ in 0..MAX_COMMANDS_PER_BLOCK {
-            match self.commands.pop() {
-                Ok(cmd) => self.apply(cmd),
-                Err(_) => break,
-            }
-        }
+        self.drain_commands();
         if self.playing {
             self.advance_sequencer();
         }
@@ -195,6 +190,33 @@ impl Engine {
         self.shared.add_non_finite(stats.non_finite);
         self.shared.add_limiter_overshoots(stats.limiter_overshoots);
         stats.peak
+    }
+
+    /// Applies queued commands: at most `MAX_COMMANDS_PER_BLOCK`, except that
+    /// a batch that has begun is finished first, so it is never split across
+    /// blocks (PLAN.md 2.5). The extra drain is capped at the queue capacity
+    /// and ends at an empty queue, so a `BatchEnd` that never arrives cannot
+    /// stall the block.
+    fn drain_commands(&mut self) {
+        let mut popped = 0;
+        let mut in_batch = false;
+        loop {
+            let limit = if in_batch {
+                MAX_COMMANDS_PER_BLOCK + COMMAND_QUEUE_CAPACITY
+            } else {
+                MAX_COMMANDS_PER_BLOCK
+            };
+            if popped >= limit {
+                break;
+            }
+            let Ok(cmd) = self.commands.pop() else { break };
+            popped += 1;
+            match cmd {
+                Command::BatchBegin => in_batch = true,
+                Command::BatchEnd => in_batch = false,
+                cmd => self.apply(cmd),
+            }
+        }
     }
 
     /// Live events go to frame 0 of this block, in arrival order, so a
@@ -350,6 +372,8 @@ impl Engine {
             Command::Panic => self.push_event(NoteEvent::AllOff),
             Command::SetScore(score) => self.set_score(score),
             Command::Transport(cmd) => self.transport(cmd),
+            // Handled by `drain_commands`.
+            Command::BatchBegin | Command::BatchEnd => {}
             Command::SetParam { id, value } => match id.kind() {
                 Some(ParamKind::Synth) if id.slot() == INSTRUMENT_TRACK => {
                     self.push_event(NoteEvent::Param { id, value });
@@ -376,6 +400,27 @@ impl EngineHandle {
             })
     }
 
+    /// Queues several commands so that the engine sees all of them or none:
+    /// they are published with one store, so a block can never start between
+    /// them. Used for `BatchBegin .. BatchEnd` (PLAN.md 2.5). If they do not
+    /// all fit, nothing is queued, the drop is counted and they are handed
+    /// back.
+    pub fn send_batch(&mut self, cmds: Vec<Command>) -> Result<(), Vec<Command>> {
+        if cmds.is_empty() {
+            return Ok(());
+        }
+        match self.commands.write_chunk_uninit(cmds.len()) {
+            Ok(chunk) => {
+                chunk.fill_from_iter(cmds);
+                Ok(())
+            }
+            Err(_) => {
+                self.shared.note_dropped_command();
+                Err(cmds)
+            }
+        }
+    }
+
     /// Frees what the audio thread retired (replaced patches and so on) and
     /// returns how many values it freed. Call it regularly from the UI thread
     /// (every tick): if the queue fills up the audio thread leaks values
@@ -398,6 +443,13 @@ impl EngineHandle {
     #[must_use]
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
+    }
+
+    /// Free places in the command queue: a batch of at most this many commands
+    /// can be sent without any of it being refused.
+    #[must_use]
+    pub fn free_slots(&self) -> usize {
+        self.commands.slots()
     }
 
     /// Commands sent but not yet applied by the engine.
@@ -594,6 +646,126 @@ mod tests {
         assert_eq!(h.queued(), 600 - crate::MAX_COMMANDS_PER_BLOCK);
         e.process(&mut out);
         assert_eq!(h.queued(), 0);
+    }
+
+    fn batch_note() -> Command {
+        Command::NoteOn {
+            track: 0,
+            pitch: 60,
+            vel: 1,
+        }
+    }
+
+    #[test]
+    fn a_batch_straddling_the_block_limit_lands_in_one_block() {
+        let (mut e, mut h) = engine();
+        let max = crate::MAX_COMMANDS_PER_BLOCK;
+        for _ in 0..max - 3 {
+            h.send(batch_note()).unwrap();
+        }
+        h.send(Command::BatchBegin).unwrap();
+        for _ in 0..10 {
+            h.send(batch_note()).unwrap();
+        }
+        h.send(Command::BatchEnd).unwrap();
+        for _ in 0..20 {
+            h.send(batch_note()).unwrap();
+        }
+        let mut out = vec![0.0; 2 * BLOCK];
+        e.process(&mut out);
+        assert_eq!(h.queued(), 20, "the batch finished, then draining stopped");
+        e.process(&mut out);
+        assert_eq!(h.queued(), 0);
+    }
+
+    #[test]
+    fn free_slots_counts_the_room_exactly() {
+        let (mut e, mut h) = engine();
+        let cap = crate::COMMAND_QUEUE_CAPACITY;
+        assert_eq!(h.free_slots(), cap);
+        for n in 1..=5 {
+            h.send(batch_note()).unwrap();
+            assert_eq!(h.free_slots(), cap - n);
+            assert_eq!(h.free_slots() + h.queued(), cap);
+        }
+        while h.send(batch_note()).is_ok() {}
+        assert_eq!(h.free_slots(), 0);
+        let mut out = vec![0.0; 2 * BLOCK];
+        e.process(&mut out);
+        assert_eq!(h.free_slots(), cap - h.queued());
+        assert!(h.free_slots() >= crate::MAX_COMMANDS_PER_BLOCK);
+        for _ in 0..8 {
+            e.process(&mut out);
+        }
+        assert_eq!(h.free_slots(), cap);
+    }
+
+    #[test]
+    fn send_batch_queues_all_or_nothing() {
+        let (mut e, mut h) = engine();
+        let cap = crate::COMMAND_QUEUE_CAPACITY;
+        let batch = |n: usize| -> Vec<Command> {
+            let mut v = vec![Command::BatchBegin];
+            v.extend((0..n).map(|_| batch_note()));
+            v.push(Command::BatchEnd);
+            v
+        };
+        for _ in 0..cap - 4 {
+            h.send(batch_note()).unwrap();
+        }
+        // Four places left: a batch of 5 does not fit, and none of it is queued.
+        let back = h.send_batch(batch(3)).unwrap_err();
+        assert_eq!(back.len(), 5);
+        assert_eq!(h.free_slots(), 4);
+        // A batch of exactly the free room goes in whole.
+        h.send_batch(batch(2)).unwrap();
+        assert_eq!(h.free_slots(), 0);
+        assert_eq!(h.queued(), cap);
+        let mut out = vec![0.0; 2 * BLOCK];
+        for _ in 0..9 {
+            e.process(&mut out);
+        }
+        assert_eq!(h.queued(), 0);
+        assert!(h.send_batch(Vec::new()).is_ok());
+    }
+
+    #[test]
+    fn a_batch_that_starts_after_the_limit_waits_whole() {
+        let (mut e, mut h) = engine();
+        let max = crate::MAX_COMMANDS_PER_BLOCK;
+        for _ in 0..max {
+            h.send(batch_note()).unwrap();
+        }
+        h.send(Command::BatchBegin).unwrap();
+        h.send(batch_note()).unwrap();
+        h.send(Command::BatchEnd).unwrap();
+        let mut out = vec![0.0; 2 * BLOCK];
+        e.process(&mut out);
+        assert_eq!(h.queued(), 3);
+    }
+
+    #[test]
+    fn a_batch_without_an_end_drains_to_the_empty_queue() {
+        let (mut e, mut h) = engine();
+        h.send(Command::BatchBegin).unwrap();
+        for _ in 0..1000 {
+            h.send(batch_note()).unwrap();
+        }
+        h.send(Command::BatchBegin).unwrap(); // nested: no-op
+        let mut out = vec![0.0; 2 * BLOCK];
+        e.process(&mut out);
+        assert_eq!(h.queued(), 0);
+        // A stray end changes nothing and the normal limit applies again.
+        h.send(Command::BatchEnd).unwrap();
+        for _ in 0..600 {
+            h.send(batch_note()).unwrap();
+        }
+        e.process(&mut out);
+        assert_eq!(
+            h.queued(),
+            601 - crate::MAX_COMMANDS_PER_BLOCK,
+            "the stray end counts as one"
+        );
     }
 
     #[test]

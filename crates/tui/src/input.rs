@@ -1,38 +1,42 @@
-//! Native input to [`Action`] translation. M7 replaces this with the
-//! data-driven keymap (PLAN.md 6.1, 6.5).
+//! Native input to [`KeyChord`] translation. The keymap (app-core) maps the
+//! chord to an action.
 
-use app_core::{Action, Screen};
+use app_core::{Key, KeyChord, Modifiers};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-pub fn map_event(event: &Event) -> Option<Action> {
+/// The chord of a key press or repeat; releases and other events give `None`.
+pub fn map_event(event: &Event) -> Option<KeyChord> {
     match event {
         Event::Key(key) if key.kind != KeyEventKind::Release => map_key(*key),
         _ => None,
     }
 }
 
-fn map_key(key: KeyEvent) -> Option<Action> {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    Some(match key.code {
-        KeyCode::Char('c') if ctrl => Action::Quit,
-        _ if ctrl => return None,
-        KeyCode::Char('q') => Action::Quit,
-        KeyCode::Char('1') => Action::ShowScreen(Screen::Arrangement),
-        KeyCode::Char('2') => Action::ShowScreen(Screen::Pattern),
-        KeyCode::Char('3') => Action::ShowScreen(Screen::Instrument),
-        KeyCode::Char('4') => Action::ShowScreen(Screen::Mixer),
-        KeyCode::Tab => Action::NextScreen,
-        KeyCode::BackTab => Action::PrevScreen,
-        // M1 test-tone bindings; the data-driven keymap replaces these in M7.
-        KeyCode::Char(' ') => Action::ToggleTone,
-        KeyCode::Char('[') => Action::TransposeTone(-1),
-        KeyCode::Char(']') => Action::TransposeTone(1),
-        KeyCode::Char('{') => Action::TransposeTone(-12),
-        KeyCode::Char('}') => Action::TransposeTone(12),
-        KeyCode::Char('-') => Action::NudgeMasterFader(-1.0),
-        KeyCode::Char('+' | '=') => Action::NudgeMasterFader(1.0),
+fn map_key(key: KeyEvent) -> Option<KeyChord> {
+    let code = match key.code {
+        KeyCode::Char(c) => Key::Char(c),
+        KeyCode::Enter => Key::Enter,
+        KeyCode::Esc => Key::Esc,
+        KeyCode::Tab => Key::Tab,
+        KeyCode::BackTab => Key::BackTab,
+        KeyCode::Backspace => Key::Backspace,
+        KeyCode::Left => Key::Left,
+        KeyCode::Right => Key::Right,
+        KeyCode::Up => Key::Up,
+        KeyCode::Down => Key::Down,
+        KeyCode::Home => Key::Home,
+        KeyCode::End => Key::End,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
+        KeyCode::F(n) if (1..=12).contains(&n) => Key::F(n),
         _ => return None,
-    })
+    };
+    let mods = Modifiers {
+        ctrl: key.modifiers.contains(KeyModifiers::CONTROL),
+        alt: key.modifiers.contains(KeyModifiers::ALT),
+        shift: key.modifiers.contains(KeyModifiers::SHIFT),
+    };
+    Some(KeyChord::new(code, mods))
 }
 
 #[cfg(test)]
@@ -43,54 +47,73 @@ mod tests {
         Event::Key(KeyEvent::new(code, modifiers))
     }
 
-    #[test]
-    fn quit_keys() {
-        assert_eq!(
-            map_event(&key(KeyCode::Char('q'), KeyModifiers::NONE)),
-            Some(Action::Quit)
-        );
-        assert_eq!(
-            map_event(&key(KeyCode::Char('c'), KeyModifiers::CONTROL)),
-            Some(Action::Quit)
-        );
+    fn chord(code: KeyCode, modifiers: KeyModifiers) -> Option<String> {
+        map_event(&key(code, modifiers)).map(|c| c.to_string())
     }
 
     #[test]
-    fn ctrl_does_not_leak_into_plain_keys() {
+    fn keys_become_chords() {
         assert_eq!(
-            map_event(&key(KeyCode::Char('q'), KeyModifiers::CONTROL)),
-            None
+            chord(KeyCode::Char('q'), KeyModifiers::NONE).as_deref(),
+            Some("q")
         );
         assert_eq!(
-            map_event(&key(KeyCode::Char('1'), KeyModifiers::CONTROL)),
-            None
+            chord(KeyCode::Char('c'), KeyModifiers::CONTROL).as_deref(),
+            Some("ctrl-c")
         );
+        assert_eq!(
+            chord(KeyCode::Char('L'), KeyModifiers::SHIFT).as_deref(),
+            Some("L")
+        );
+        assert_eq!(
+            chord(KeyCode::Char(' '), KeyModifiers::NONE).as_deref(),
+            Some("space")
+        );
+        assert_eq!(
+            chord(KeyCode::BackTab, KeyModifiers::SHIFT).as_deref(),
+            Some("shift-tab")
+        );
+        assert_eq!(
+            chord(KeyCode::Tab, KeyModifiers::SHIFT).as_deref(),
+            Some("shift-tab")
+        );
+        assert_eq!(
+            chord(KeyCode::Enter, KeyModifiers::NONE).as_deref(),
+            Some("enter")
+        );
+        assert_eq!(
+            chord(KeyCode::F(5), KeyModifiers::ALT).as_deref(),
+            Some("alt-f5")
+        );
+        assert_eq!(chord(KeyCode::F(13), KeyModifiers::NONE), None);
+        assert_eq!(chord(KeyCode::Null, KeyModifiers::NONE), None);
     }
 
     #[test]
-    fn screens() {
-        assert_eq!(
-            map_event(&key(KeyCode::Char('4'), KeyModifiers::NONE)),
-            Some(Action::ShowScreen(Screen::Mixer))
-        );
-        assert_eq!(
-            map_event(&key(KeyCode::Tab, KeyModifiers::NONE)),
-            Some(Action::NextScreen)
-        );
-        assert_eq!(
-            map_event(&key(KeyCode::BackTab, KeyModifiers::SHIFT)),
-            Some(Action::PrevScreen)
-        );
-    }
-
-    #[test]
-    fn tone_keys() {
-        let plain = |c| map_event(&key(KeyCode::Char(c), KeyModifiers::NONE));
-        assert_eq!(plain(' '), Some(Action::ToggleTone));
-        assert_eq!(plain(']'), Some(Action::TransposeTone(1)));
-        assert_eq!(plain('{'), Some(Action::TransposeTone(-12)));
-        assert_eq!(plain('='), Some(Action::NudgeMasterFader(1.0)));
-        assert_eq!(plain('-'), Some(Action::NudgeMasterFader(-1.0)));
+    fn every_named_key_maps_to_its_own_chord() {
+        for (code, name) in [
+            (KeyCode::Home, "home"),
+            (KeyCode::End, "end"),
+            (KeyCode::PageUp, "pageup"),
+            (KeyCode::PageDown, "pagedown"),
+            (KeyCode::Left, "left"),
+            (KeyCode::Right, "right"),
+            (KeyCode::Up, "up"),
+            (KeyCode::Down, "down"),
+            (KeyCode::Backspace, "backspace"),
+            (KeyCode::Esc, "esc"),
+            (KeyCode::Tab, "tab"),
+            (KeyCode::Enter, "enter"),
+            (KeyCode::F(1), "f1"),
+            (KeyCode::F(12), "f12"),
+        ] {
+            assert_eq!(
+                chord(code, KeyModifiers::NONE).as_deref(),
+                Some(name),
+                "{code:?}"
+            );
+        }
+        assert_eq!(chord(KeyCode::F(0), KeyModifiers::NONE), None);
     }
 
     #[test]
@@ -98,5 +121,12 @@ mod tests {
         let mut release = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE);
         release.kind = KeyEventKind::Release;
         assert_eq!(map_event(&Event::Key(release)), None);
+    }
+
+    #[test]
+    fn repeat_counts_as_a_press() {
+        let mut repeat = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
+        repeat.kind = KeyEventKind::Repeat;
+        assert!(map_event(&Event::Key(repeat)).is_some());
     }
 }

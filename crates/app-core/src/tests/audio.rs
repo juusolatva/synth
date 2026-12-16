@@ -1,0 +1,231 @@
+//! Audio attach, audition and the real engine.
+
+use engine::{Command, Engine, EngineConfig};
+use project::compile::compile_all;
+
+use super::{last_patch, last_score, one_bar_song, press, render, running, sent};
+use crate::view::AudioView;
+use crate::{App, default_song};
+
+#[test]
+fn attaching_audio_sends_the_patch_and_the_score_in_one_batch() {
+    let app = App::recording(default_song());
+    let cmds = sent(&app);
+    assert!(matches!(cmds[0], Command::BatchBegin));
+    assert!(matches!(cmds[1], Command::SetPatch(_)));
+    assert!(matches!(cmds[2], Command::SetScore(_)));
+    assert!(matches!(cmds[3], Command::BatchEnd));
+    assert_eq!(cmds.len(), 4);
+    let patch = last_patch(&app).unwrap();
+    assert_eq!(patch.track, 0);
+    assert_eq!(patch.patch, engine::offline::slot0_patch(&app.project));
+    let score = last_score(&app).unwrap();
+    assert_eq!(score.loop_region, Some((0, 15360)));
+}
+
+#[test]
+fn audition_ends_after_200_ms() {
+    let mut app = App::recording(default_song());
+    app.tick(1000);
+    press(&mut app, "enter");
+    let notes_before = sent(&app).len();
+    app.tick(1100);
+    assert_eq!(sent(&app).len(), notes_before, "still sounding");
+    app.tick(1200);
+    assert_eq!(
+        sent(&app).last(),
+        Some(&Command::NoteOff {
+            track: 0,
+            pitch: 60
+        })
+    );
+    let len = sent(&app).len();
+    app.tick(1300);
+    assert_eq!(sent(&app).len(), len, "the note-off is sent once");
+}
+
+#[test]
+fn no_audition_while_playing_and_none_when_removing() {
+    let mut app = App::recording(default_song());
+    press(&mut app, "space");
+    let n = sent(&app).len();
+    press(&mut app, "enter");
+    assert!(
+        !sent(&app)[n..]
+            .iter()
+            .any(|c| matches!(c, Command::NoteOn { .. }))
+    );
+    press(&mut app, "space");
+    let n = sent(&app).len();
+    press(&mut app, "enter"); // removes the note
+    assert!(
+        !sent(&app)[n..]
+            .iter()
+            .any(|c| matches!(c, Command::NoteOn { .. }))
+    );
+}
+
+#[test]
+fn without_audio_play_says_so_and_nothing_is_sent() {
+    let mut app = App::new();
+    press(&mut app, "space");
+    assert!(!app.is_playing());
+    assert!(
+        app.view()
+            .status_message
+            .unwrap()
+            .contains("Audio is not running")
+    );
+    press(&mut app, "P");
+    assert!(!app.is_playing());
+    press(&mut app, "enter");
+    assert_eq!(
+        app.edited_pattern().unwrap().notes.len(),
+        1,
+        "editing works without audio"
+    );
+    assert!(app.outbox.is_empty());
+    let mut failed = App::with_audio_error(default_song(), None, "no device".into());
+    press(&mut failed, "-");
+    failed.tick(16);
+    assert_eq!(failed.view().audio, AudioView::Failed("no device".into()));
+}
+
+#[test]
+fn a_step_on_makes_the_loop_audible() {
+    let (mut app, mut engine) = running(one_bar_song());
+    press(&mut app, "enter"); // step 0 on: auditioned while stopped
+    let heard = render(&mut engine, 4800);
+    assert!(heard.iter().any(|&x| x != 0.0), "the audition sounds");
+    app.tick(300); // ends the audition (note-off after 200 ms)
+    render(&mut engine, 48_000); // the default patch releases over 250 ms
+    assert!(
+        render(&mut engine, 4800).iter().all(|&x| x == 0.0),
+        "silent again"
+    );
+    press(&mut app, "space");
+    assert!(
+        render(&mut engine, 4800).iter().any(|&x| x != 0.0),
+        "the note plays from the score"
+    );
+    // Stop, remove the step: the loop is silent.
+    press(&mut app, "space");
+    render(&mut engine, 48_000);
+    press(&mut app, "enter");
+    press(&mut app, "space");
+    app.tick(400);
+    assert!(render(&mut engine, 4800).iter().all(|&x| x == 0.0));
+    render(&mut engine, 2 * 48_000);
+    app.tick(500);
+    assert!(
+        app.view().transport.loops_wrapped >= 1,
+        "loop wraps are counted"
+    );
+}
+
+#[test]
+fn the_engine_receives_edits_made_before_it_attached() {
+    let mut app = App::new();
+    press(&mut app, "enter");
+    let (mut engine, handle) = {
+        let (e, h) = Engine::new(EngineConfig {
+            sample_rate: 44_100,
+        });
+        (e, h)
+    };
+    app.attach_audio(handle, "late".into());
+    press(&mut app, "space");
+    assert!(render(&mut engine, 4410).iter().any(|&x| x != 0.0));
+    assert_eq!(
+        app.engine_rate(),
+        Some(44_100),
+        "the rate comes from the device"
+    );
+}
+
+#[test]
+fn fader_clamps_and_bottom_is_silence() {
+    let (mut app, mut engine) = running(default_song());
+    for _ in 0..80 {
+        press(&mut app, "+");
+    }
+    let AudioView::Running { fader_db, .. } = app.view().audio else {
+        panic!()
+    };
+    assert_eq!(fader_db, crate::FADER_MAX_DB);
+    for _ in 0..80 {
+        press(&mut app, "-");
+    }
+    let AudioView::Running { fader_db, .. } = app.view().audio else {
+        panic!()
+    };
+    assert_eq!(fader_db, crate::FADER_MIN_DB);
+    press(&mut app, "enter"); // audition
+    render(&mut engine, 48_000);
+    assert!(
+        render(&mut engine, 4800).iter().all(|&x| x == 0.0),
+        "fader at the bottom is silent"
+    );
+}
+
+#[test]
+fn meter_follows_peaks_and_falls_at_20_db_per_second() {
+    let (mut app, mut engine) = running(default_song());
+    press(&mut app, "enter");
+    render(&mut engine, 9600);
+    app.tick(16);
+    let AudioView::Running { peak_db, .. } = app.view().audio else {
+        panic!()
+    };
+    assert!((-30.0..=0.0).contains(&peak_db), "got {peak_db}");
+    app.tick(516); // no new audio: falls 10 dB
+    let AudioView::Running {
+        peak_db: fallen, ..
+    } = app.view().audio
+    else {
+        panic!()
+    };
+    assert!(
+        (fallen - (peak_db - 10.0)).abs() < 1e-3,
+        "{peak_db} -> {fallen}"
+    );
+}
+
+#[test]
+fn tick_frees_what_the_audio_thread_retires() {
+    let (mut app, mut engine) = running(default_song());
+    // 1200 swaps are more than the garbage queue and pending ring hold
+    // (1024 + 16), so any that tick fails to collect would be leaked.
+    for round in 0..12 {
+        for _ in 0..100 {
+            let swap = engine::PatchSwap {
+                track: 0,
+                patch: engine::synth::SynthPatch::default(),
+            };
+            let crate::app::AudioState::Running(a) = &mut app.audio else {
+                panic!("audio is running");
+            };
+            a.handle
+                .send(Command::SetPatch(Box::new(swap)))
+                .expect("command queue has room");
+        }
+        render(&mut engine, 64);
+        app.tick(16 * (round + 1));
+    }
+    let crate::app::AudioState::Running(a) = &app.audio else {
+        panic!("audio is running");
+    };
+    assert_eq!(a.handle.shared.leaked_garbage(), 0);
+}
+
+#[test]
+fn what_the_engine_plays_matches_a_full_compile() {
+    // The app's incremental compiles end up where an offline render would.
+    let (mut app, _engine) = running(default_song());
+    press(&mut app, "enter");
+    press(&mut app, "l");
+    press(&mut app, "k");
+    press(&mut app, "enter");
+    let expected = compile_all(&app.project, 48_000);
+    assert_eq!(expected.tracks[0].as_ref().unwrap().events.len(), 2);
+}

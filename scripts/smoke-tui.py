@@ -53,7 +53,7 @@ def wait_or_kill(pid, label, timeout=5):
     sys.exit(f"[{label}] app did not exit within {timeout}s")
 
 
-def spawn(env=None):
+def spawn(env=None, extra_args=()):
     """Starts the app in a fresh pty and returns (pid, fd)."""
     pid, fd = pty.fork()
     if pid == 0:
@@ -62,7 +62,7 @@ def spawn(env=None):
             # A fresh pty is 0x0 cells; give it a real size (rows, cols).
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
             os.environ["TERM"] = "xterm-256color"
-            os.execv(BIN, [BIN, *APP_ARGS])
+            os.execv(BIN, [BIN, *APP_ARGS, *extra_args])
         finally:
             os._exit(127)  # only reached if execv failed: never run the parent's code
     return pid, fd
@@ -83,25 +83,61 @@ def read_through(fd, out, needle, timeout=5):
     return out
 
 
-def run_quit(keys, label):
-    """Starts the app, sends `keys`, and checks it exits 0 with the terminal restored."""
-    pid, fd = spawn()
-    out = read_until(fd, READY, 10)
-    if ENTER_ALT not in out or READY not in out:
+def check(ok, label, message, pid=None):
+    """Fails the smoke test with `message` unless `ok`, killing `pid` first."""
+    if ok:
+        return
+    if pid is not None:
         os.kill(pid, 9)
-        sys.exit(f"[{label}] UI did not start; got {out[-300:]!r}")
-    os.write(fd, keys)
-    out += read_until(fd, LEAVE_ALT, 5)
+    sys.exit(f"[{label}] {message}")
+
+
+def expect_on_screen(app, out, text):
+    """Reads until `text` is on screen; fails (and kills the app) otherwise.
+    `app` is the (pid, fd, label) of a running app."""
+    pid, fd, label = app
+    out += read_until(fd, text, 5)
+    check(text in out, label, f"expected {text!r} on screen; got {out[-300:]!r}", pid)
+    return out
+
+
+def start_ui(label, extra_args):
+    """Starts the app and waits until its UI is up. Returns (pid, fd, output)."""
+    pid, fd = spawn(extra_args=extra_args)
+    out = read_until(fd, READY, 10)
+    check(ENTER_ALT in out and READY in out, label, f"UI did not start; got {out[-300:]!r}", pid)
+    return pid, fd, out
+
+
+def finish(pid, fd, label):
+    """Waits for the app to exit and returns its exit code."""
     status = wait_or_kill(pid, label)
     os.close(fd)
-    code = os.waitstatus_to_exitcode(status)
-    if code != 0:
-        sys.exit(f"[{label}] exit code {code}")
-    if LEAVE_ALT not in out:
-        sys.exit(f"[{label}] terminal not restored (no leave-alternate-screen)")
-    if WITH_AUDIO and b"Output:" not in out:
-        sys.exit(f"[{label}] audio did not open (no 'Output:' line on screen)")
+    return os.waitstatus_to_exitcode(status)
+
+
+def run_quit(keys, label, extra_args=(), refusal=None):
+    """Starts the app, sends `keys`, and checks it exits 0 with the terminal restored.
+
+    With `refusal=(text, more_keys)` the first `keys` must not quit: `text` has to
+    appear on screen, and `more_keys` are sent afterwards to quit."""
+    pid, fd, out = start_ui(label, extra_args)
+    os.write(fd, keys)
+    if refusal is not None:
+        text, more_keys = refusal
+        out = expect_on_screen((pid, fd, label), out, text)
+        os.write(fd, more_keys)
+    out += read_until(fd, LEAVE_ALT, 5)
+    code = finish(pid, fd, label)
+    check(code == 0, label, f"exit code {code}")
+    check(LEAVE_ALT in out, label, "terminal not restored (no leave-alternate-screen)")
+    check(not WITH_AUDIO or b"Output:" in out, label, "audio did not open (no 'Output:' line on screen)")
     print(f"[{label}] started{' with audio' if WITH_AUDIO else ''}, quit with exit 0, terminal restored")
+
+
+def restored_before(out, msg):
+    """True if the terminal was restored and `msg` was printed after that."""
+    return LEAVE_ALT in out and msg in out and out.index(LEAVE_ALT) < out.index(msg)
 
 
 def run_panic(label):
@@ -113,13 +149,31 @@ def run_panic(label):
     out = read_through(fd, read_until(fd, READY, 10), msg)
     status = wait_or_kill(pid, label)
     os.close(fd)
-    if not os.WIFSIGNALED(status) or os.WTERMSIG(status) != 6:
-        sys.exit(f"[{label}] expected SIGABRT (panic = abort), got status {status}")
-    if LEAVE_ALT not in out or msg not in out or out.index(LEAVE_ALT) > out.index(msg):
-        sys.exit(f"[{label}] terminal not restored before the panic message")
+    aborted = os.WIFSIGNALED(status) and os.WTERMSIG(status) == 6
+    check(aborted, label, f"expected SIGABRT (panic = abort), got status {status}")
+    check(restored_before(out, msg), label, "terminal not restored before the panic message")
     print(f"[{label}] panic aborted the process and the terminal was restored first")
+
+
+def run_refuses_bad_song(label):
+    """A song that cannot be loaded is reported on stderr before the terminal is set up."""
+    pid, fd = spawn(extra_args=["/nonexistent/none.song.ron"])
+    out = read_through(fd, b"", b"cannot read", 5)
+    code = finish(pid, fd, label)
+    reported = b"cannot read" in out and ENTER_ALT not in out
+    check(code == 1 and reported, label, f"expected exit 1 with a message and no UI; got {code}, {out[-200:]!r}")
+    print(f"[{label}] a missing song exits 1 before the UI starts")
 
 
 run_quit(b"2\t4q", "q")
 run_quit(b"\x03", "ctrl-c")
+# Toggle a step, open and close the help, the picker and the command line, then
+# force-quit with :q! (a plain :q would refuse: the song has unsaved changes).
+run_quit(b"2\r??pj\x03", "edit-ctrl-c")
+run_quit(b"\r:q!\r", "edit-:q!")
+run_quit(b":q\r", "clean-:q")
+# `q` refuses with unsaved changes (and says so); Ctrl-c then quits at once.
+run_quit(b"\rq", "edit-q-refuses", refusal=(b"Unsaved changes", b"\x03"))
+run_quit(b"q", "demo-song", ["songs/demo.song.ron"])
+run_refuses_bad_song("bad-song")
 run_panic("panic")

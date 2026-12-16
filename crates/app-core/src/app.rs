@@ -1,51 +1,24 @@
-use engine::{Command, EngineHandle, StreamErrorCode};
+//! The application: project, undo history, compiler, outbox and UI state
+//! (PLAN.md 6.1). Frontends feed it key chords or [`Action`]s, call
+//! [`App::tick`] once per frame and draw from [`App::view`].
+
+use std::path::{Path, PathBuf};
+
+use engine::{Command, EngineHandle, Event, INSTRUMENT_TRACK, TransportCmd};
+use project::compile::Compiler;
+use project::dirty::Dirty;
+use project::history::History;
 use project::ids::{ParamId, strip};
+use project::model::Project;
 
-/// The top-level screens (PLAN.md 6.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Screen {
-    #[default]
-    Arrangement,
-    Pattern,
-    Instrument,
-    Mixer,
-}
-
-impl Screen {
-    /// All screens in tab order.
-    pub const ALL: [Self; 4] = [
-        Self::Arrangement,
-        Self::Pattern,
-        Self::Instrument,
-        Self::Mixer,
-    ];
-
-    /// Short label for tabs and the status line.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Arrangement => "Arr",
-            Self::Pattern => "Pat",
-            Self::Instrument => "Inst",
-            Self::Mixer => "Mix",
-        }
-    }
-}
-
-/// Semantic user intents. Frontends map keys and mouse events to these.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Action {
-    Quit,
-    ShowScreen(Screen),
-    NextScreen,
-    PrevScreen,
-    /// M1 test tone: start or stop it.
-    ToggleTone,
-    /// M1 test tone: change pitch by this many semitones.
-    TransposeTone(i8),
-    /// Change the master fader by this many dB.
-    NudgeMasterFader(f32),
-}
+use crate::action::Action;
+use crate::grid::{self, STEP_TICKS};
+use crate::key::{Key, KeyChord};
+use crate::keymap::{Keymap, Mode, Scope};
+use crate::outbox::Outbox;
+use crate::song::default_song;
+use crate::ui_model::{STATUS_MS, UiModel};
+use crate::view::Screen;
 
 /// Master fader range in dB (PLAN.md 5.2). The bottom of the range is silence.
 pub const FADER_MIN_DB: f32 = -60.0;
@@ -53,164 +26,388 @@ pub const FADER_MAX_DB: f32 = 6.0;
 
 /// Peak meter fall rate in dB per second (PLAN.md 5.5: the UI owns ballistics).
 const METER_FALL_DB_PER_S: f32 = 20.0;
-const METER_FLOOR_DB: f32 = -60.0;
+pub(crate) const METER_FLOOR_DB: f32 = -60.0;
 
-/// Audio state as the UI sees it.
-#[derive(Debug, Clone, PartialEq)]
-pub enum AudioView {
-    Disabled,
-    Failed(String),
-    Running {
-        device: String,
-        tone_on: bool,
-        tone_pitch: u8,
-        fader_db: f32,
-        /// Displayed peak in dBFS after ballistics, `METER_FLOOR_DB` when silent.
-        peak_db: f32,
-        cpu: f32,
-        xruns: u32,
-        stream_error: Option<StreamErrorCode>,
-    },
-}
-
-/// Read-only data a frontend needs to draw one frame.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ViewSnapshot {
-    pub title: String,
-    pub screen: Screen,
-    pub status: String,
-    pub audio: AudioView,
-}
+/// How long a step auditioned while stopped sounds.
+pub(crate) const AUDITION_MS: u64 = 200;
 
 #[derive(Debug)]
-struct Audio {
-    handle: EngineHandle,
-    device: String,
-    tone_on: bool,
-    tone_pitch: u8,
-    fader_db: f32,
-    peak_db: f32,
-    cpu: f32,
+pub(crate) struct Audio {
+    pub handle: EngineHandle,
+    pub device: String,
+    pub fader_db: f32,
+    pub peak_db: f32,
+    pub cpu: f32,
 }
 
 #[derive(Debug, Default)]
-enum AudioState {
+pub(crate) enum AudioState {
     #[default]
     Disabled,
     Failed(String),
     Running(Box<Audio>),
 }
 
-/// Application state. Later milestones add the project, undo history and outbox.
-#[derive(Debug, Default)]
+/// A note sounding for a step toggled on while stopped.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Audition {
+    pub pitch: u8,
+    pub off_at_ms: u64,
+}
+
+/// Application state.
+#[derive(Debug)]
 pub struct App {
-    screen: Screen,
-    should_quit: bool,
-    audio: AudioState,
+    pub(crate) project: Project,
+    pub(crate) history: History,
+    pub(crate) compiler: Compiler,
+    pub(crate) outbox: Outbox,
+    pub(crate) keymap: Keymap,
+    pub(crate) audio: AudioState,
+    pub(crate) ui: UiModel,
+    pub(crate) song_path: Option<PathBuf>,
+    /// Changed since load or save.
+    pub(crate) dirty: bool,
+    pub(crate) should_quit: bool,
+    /// The latest monotonic time seen, in ms (from `tick` or `set_now_ms`;
+    /// the model has no clock). Used for input times and expiry.
+    pub(crate) now_ms: u64,
+    /// The time of the last `tick`: meter ballistics measure from it, so key
+    /// presses (which move `now_ms`) do not shorten the elapsed time.
+    pub(crate) last_tick_ms: u64,
+    pub(crate) loops_wrapped: u32,
+    /// What the app last told the engine (only `App` sends transport commands).
+    pub(crate) playing: bool,
+    pub(crate) auditions: Vec<Audition>,
+    /// Test hook: stands in for a running engine and records what is sent.
+    #[cfg(test)]
+    pub(crate) recorder: Option<crate::outbox::Recorder>,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl App {
-    /// An app without audio.
+    /// A new default song without audio (see [`default_song`]).
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        Self::new_song()
     }
 
-    /// An app driving a running engine. `device` describes the stream for the UI.
+    /// The default song ("Untitled") without audio.
     #[must_use]
-    pub fn with_audio(handle: EngineHandle, device: String) -> Self {
-        Self {
-            audio: AudioState::Running(Box::new(Audio {
-                handle,
-                device,
-                tone_on: false,
-                tone_pitch: 69,
-                fader_db: 0.0,
-                peak_db: METER_FLOOR_DB,
-                cpu: 0.0,
-            })),
-            ..Self::default()
+    pub fn new_song() -> Self {
+        Self::with_project(default_song(), None)
+    }
+
+    /// An existing project (for example one loaded from `path`) without audio.
+    #[must_use]
+    pub fn with_project(project: Project, path: Option<PathBuf>) -> Self {
+        let mut app = Self {
+            project,
+            history: History::new(),
+            compiler: Compiler::new(),
+            outbox: Outbox::new(),
+            keymap: Keymap::default_keymap(),
+            audio: AudioState::Disabled,
+            ui: UiModel::new(),
+            song_path: path,
+            dirty: false,
+            should_quit: false,
+            now_ms: 0,
+            last_tick_ms: 0,
+            loops_wrapped: 0,
+            playing: false,
+            auditions: Vec::new(),
+            #[cfg(test)]
+            recorder: None,
+        };
+        app.ui.pattern = app.default_pattern();
+        app.reset_cursor();
+        app
+    }
+
+    /// A project driving a running engine. `device` describes the stream for the UI.
+    #[must_use]
+    pub fn with_audio(
+        project: Project,
+        path: Option<PathBuf>,
+        handle: EngineHandle,
+        device: String,
+    ) -> Self {
+        let mut app = Self::with_project(project, path);
+        app.attach_audio(handle, device);
+        app
+    }
+
+    /// A project whose audio device could not be opened.
+    #[must_use]
+    pub fn with_audio_error(project: Project, path: Option<PathBuf>, message: String) -> Self {
+        let mut app = Self::with_project(project, path);
+        app.audio = AudioState::Failed(message);
+        app
+    }
+
+    /// Connects (or reconnects) an engine and brings it up to date: the
+    /// slot-0 patch and the whole score.
+    pub fn attach_audio(&mut self, handle: EngineHandle, device: String) {
+        self.audio = AudioState::Running(Box::new(Audio {
+            handle,
+            device,
+            fader_db: 0.0,
+            peak_db: METER_FLOOR_DB,
+            cpu: 0.0,
+        }));
+        self.playing = false;
+        self.auditions.clear();
+        self.outbox.discard();
+        self.sync_engine();
+        self.flush();
+    }
+
+    /// A test app whose commands are recorded instead of sent.
+    #[cfg(test)]
+    pub(crate) fn recording(project: Project) -> Self {
+        let mut app = Self::with_project(project, None);
+        app.recorder = Some(crate::outbox::Recorder::unlimited());
+        app.sync_engine();
+        app.flush();
+        app
+    }
+
+    /// The sample rate of the connected engine, if there is one.
+    pub(crate) fn engine_rate(&self) -> Option<u32> {
+        #[cfg(test)]
+        if self.recorder.is_some() {
+            return Some(48_000);
+        }
+        match &self.audio {
+            AudioState::Running(a) => Some(a.handle.sample_rate()),
+            _ => None,
         }
     }
 
-    /// An app whose audio device could not be opened.
-    #[must_use]
-    pub fn with_audio_error(message: String) -> Self {
-        Self {
-            audio: AudioState::Failed(message),
-            ..Self::default()
+    /// Sends the engine everything it mirrors: slot-0 patch and score.
+    fn sync_engine(&mut self) {
+        let dirty = Dirty {
+            all_tracks: true,
+            patches: self.slot0_patch_id().into_iter().collect(),
+            ..Dirty::default()
+        };
+        self.translate(&dirty);
+    }
+
+    // ---- input -----------------------------------------------------------
+
+    /// Sets the time used for undo coalescing, expiry and auditions. `tick`
+    /// does this too; a frontend may call it before dispatching input.
+    pub fn set_now_ms(&mut self, now_ms: u64) {
+        self.now_ms = self.now_ms.max(now_ms);
+    }
+
+    /// The keymap scopes that apply to a key press right now.
+    fn key_scopes(&self) -> Vec<Scope> {
+        if self.ui.picker.is_some() {
+            vec![Scope::Picker]
+        } else if self.ui.help {
+            vec![Scope::Help]
+        } else {
+            vec![self.ui.screen.scope(), Scope::Global]
         }
     }
 
-    /// The single entry point for user input.
+    /// Handles a key: command-line editing in command mode, otherwise the
+    /// keymap. Unbound keys do nothing.
+    pub fn dispatch_key(&mut self, chord: KeyChord) {
+        if self.ui.mode == Mode::Command {
+            self.command_key(chord);
+            self.flush();
+            return;
+        }
+        let scopes = self.key_scopes();
+        if let Some(action) = self.keymap.lookup(self.ui.mode, &scopes, chord) {
+            self.dispatch(action);
+        }
+    }
+
+    fn command_key(&mut self, chord: KeyChord) {
+        let mods = chord.mods();
+        let plain = !mods.ctrl && !mods.alt;
+        match chord.key() {
+            Key::Enter => self.run_command_line(),
+            Key::Esc => self.close_command_line(),
+            Key::Char('c') if mods.ctrl => self.close_command_line(),
+            Key::Backspace => {
+                if self.ui.command_line.pop().is_none() {
+                    self.close_command_line();
+                }
+            }
+            Key::Space if plain => self.ui.command_line.push(' '),
+            Key::Char(c) if plain => self.ui.command_line.push(c),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn close_command_line(&mut self) {
+        self.ui.mode = Mode::Normal;
+        self.ui.command_line.clear();
+    }
+
+    /// The single entry point for user intents.
     pub fn dispatch(&mut self, action: Action) {
         match action {
-            Action::Quit => {
-                if let AudioState::Running(a) = &mut self.audio {
-                    let _ = a.handle.send(Command::Panic);
-                }
+            Action::Quit if self.dirty => {
+                self.set_status("Unsaved changes: :w to save, :q! to quit without saving");
+            }
+            Action::Quit | Action::QuitForce => {
+                self.outbox.push(Command::Panic);
                 self.should_quit = true;
             }
-            Action::ShowScreen(screen) => self.screen = screen,
-            Action::NextScreen => self.screen = self.cycle(1),
-            Action::PrevScreen => self.screen = self.cycle(Screen::ALL.len() - 1),
-            Action::ToggleTone => {
-                if let AudioState::Running(a) = &mut self.audio {
-                    a.tone_on = !a.tone_on;
-                    let cmd = if a.tone_on {
-                        Command::NoteOn {
-                            track: 0,
-                            pitch: a.tone_pitch,
-                            vel: 110,
-                        }
-                    } else {
-                        Command::NoteOff {
-                            track: 0,
-                            pitch: a.tone_pitch,
-                        }
-                    };
-                    let _ = a.handle.send(cmd);
-                }
+            Action::ScreenNext => self.ui.screen = self.cycle(1),
+            Action::ScreenPrev => self.ui.screen = self.cycle(Screen::ALL.len() - 1),
+            Action::ScreenArrangement => self.ui.screen = Screen::Arrangement,
+            Action::ScreenPattern => self.ui.screen = Screen::Pattern,
+            Action::ScreenInstrument => self.ui.screen = Screen::Instrument,
+            Action::ScreenMixer => self.ui.screen = Screen::Mixer,
+            Action::TransportPlayStop => self.play_stop(),
+            Action::TransportPlayFromCursor => self.play_from_cursor(),
+            Action::TransportToStart => self.transport_to_start(),
+            Action::TransportToggleLoop => self.toggle_loop(),
+            Action::CursorLeft => self.move_cursor(-1, 0),
+            Action::CursorRight => self.move_cursor(1, 0),
+            Action::CursorUp => self.move_cursor(0, 1),
+            Action::CursorDown => self.move_cursor(0, -1),
+            Action::CursorPageLeft => self.move_cursor(-self.steps_per_bar(), 0),
+            Action::CursorPageRight => self.move_cursor(self.steps_per_bar(), 0),
+            Action::CursorOctaveUp => self.move_cursor(0, 12),
+            Action::CursorOctaveDown => self.move_cursor(0, -12),
+            Action::StepToggle => self.step_toggle(),
+            Action::StepDelete => self.step_delete(),
+            Action::StepVelocityUp => self.step_velocity(i16::from(grid::VELOCITY_STEP)),
+            Action::StepVelocityDown => self.step_velocity(-i16::from(grid::VELOCITY_STEP)),
+            Action::PatternNext => self.cycle_pattern(1),
+            Action::PatternPrev => self.cycle_pattern(-1),
+            Action::PickerOpen => self.picker_open(),
+            Action::PickerUp => self.picker_move(-1),
+            Action::PickerDown => self.picker_move(1),
+            Action::PickerConfirm => self.picker_confirm(),
+            Action::PickerCancel => self.ui.picker = None,
+            Action::HelpToggle => self.ui.help = !self.ui.help,
+            Action::CommandOpen => {
+                self.ui.mode = Mode::Command;
+                self.ui.command_line.clear();
             }
-            Action::TransposeTone(semis) => {
-                if let AudioState::Running(a) = &mut self.audio {
-                    a.tone_pitch =
-                        (i16::from(a.tone_pitch) + i16::from(semis)).clamp(21, 108) as u8;
-                    if a.tone_on {
-                        let _ = a.handle.send(Command::NoteOn {
-                            track: 0,
-                            pitch: a.tone_pitch,
-                            vel: 110,
-                        });
-                    }
-                }
-            }
-            Action::NudgeMasterFader(db) => {
-                if let AudioState::Running(a) = &mut self.audio {
-                    a.fader_db = (a.fader_db + db).clamp(FADER_MIN_DB, FADER_MAX_DB);
-                    // The bottom of the fader is silence, not just -60 dB.
-                    let value = if a.fader_db <= FADER_MIN_DB {
-                        dsp::db::SILENCE_DB
-                    } else {
-                        a.fader_db
-                    };
-                    let _ = a.handle.send(Command::SetParam {
-                        id: ParamId::master(strip::FADER_DB),
-                        value,
-                    });
-                }
-            }
+            Action::EditUndo => self.undo(),
+            Action::EditRedo => self.redo(),
+            Action::MasterFaderDown => self.nudge_master_fader(-1.0),
+            Action::MasterFaderUp => self.nudge_master_fader(1.0),
+        }
+        self.flush();
+    }
+
+    fn cycle(&self, step: usize) -> Screen {
+        let len = Screen::ALL.len();
+        let current = Screen::ALL
+            .iter()
+            .position(|s| *s == self.ui.screen)
+            .unwrap_or(0);
+        Screen::ALL[(current + step) % len]
+    }
+
+    /// Temporary until the mixer arrives (M8).
+    fn nudge_master_fader(&mut self, db: f32) {
+        let AudioState::Running(a) = &mut self.audio else {
+            return;
+        };
+        a.fader_db = (a.fader_db + db).clamp(FADER_MIN_DB, FADER_MAX_DB);
+        // The bottom of the fader is silence, not just -60 dB.
+        let value = if a.fader_db <= FADER_MIN_DB {
+            dsp::db::SILENCE_DB
+        } else {
+            a.fader_db
+        };
+        self.outbox.push(Command::SetParam {
+            id: ParamId::master(strip::FADER_DB),
+            value,
+        });
+    }
+
+    // ---- transport -------------------------------------------------------
+
+    fn play_stop(&mut self) {
+        if self.engine_rate().is_none() {
+            self.set_status("Audio is not running: nothing to play");
+        } else if self.playing {
+            self.playing = false;
+            self.outbox.push(Command::Transport(TransportCmd::Stop));
+        } else {
+            self.start_playing();
+            self.outbox.push(Command::Transport(TransportCmd::Play));
         }
     }
 
-    /// Called once per frame with the time since the previous call. Reads the
-    /// engine's published state and applies meter ballistics.
-    pub fn tick(&mut self, dt_s: f32) {
+    /// Also ends auditions now: their note-offs would otherwise land during
+    /// playback and cut sequencer notes of the same pitch short.
+    fn start_playing(&mut self) {
+        self.playing = true;
+        self.loops_wrapped = 0;
+        self.end_auditions(u64::MAX);
+    }
+
+    /// Sends the note-off of every audition due at `now` and forgets it.
+    fn end_auditions(&mut self, now: u64) {
+        let (due, kept): (Vec<Audition>, Vec<Audition>) =
+            self.auditions.drain(..).partition(|a| a.off_at_ms <= now);
+        self.auditions = kept;
+        for audition in due {
+            self.outbox.push(Command::NoteOff {
+                track: INSTRUMENT_TRACK,
+                pitch: audition.pitch,
+            });
+        }
+    }
+
+    fn play_from_cursor(&mut self) {
+        if self.engine_rate().is_none() {
+            self.set_status("Audio is not running: nothing to play");
+            return;
+        }
+        let tick = self.cursor_song_tick();
+        let mut cmds = vec![Command::Transport(TransportCmd::Seek(tick))];
+        if !self.playing {
+            self.start_playing();
+            cmds.push(Command::Transport(TransportCmd::Play));
+        }
+        self.outbox.push_batch(cmds);
+    }
+
+    fn transport_to_start(&mut self) {
+        self.outbox.push(Command::Transport(TransportCmd::Seek(0)));
+    }
+
+    // ---- frame update ----------------------------------------------------
+
+    /// Called once per frame with a monotonic time in milliseconds. Polls the
+    /// engine's events, frees what it retired, ends auditions, applies meter
+    /// ballistics and flushes the outbox. Cheap.
+    pub fn tick(&mut self, now_ms: u64) {
+        let dt_s = now_ms.saturating_sub(self.last_tick_ms) as f32 / 1000.0;
+        self.last_tick_ms = self.last_tick_ms.max(now_ms);
+        self.now_ms = self.now_ms.max(now_ms);
+        self.end_auditions(self.now_ms);
         if let AudioState::Running(a) = &mut self.audio {
+            while let Some(event) = a.handle.poll_event() {
+                if event == Event::LoopWrapped {
+                    self.loops_wrapped = self.loops_wrapped.saturating_add(1);
+                }
+            }
             a.handle.collect_garbage(); // frees what the audio thread retired
             let shared = &a.handle.shared;
             let new_peak = dsp::db::gain_to_db(shared.take_master_peak()).max(METER_FLOOR_DB);
-            let fallen = (a.peak_db - METER_FALL_DB_PER_S * dt_s.max(0.0)).max(METER_FLOOR_DB);
+            let fallen = (a.peak_db - METER_FALL_DB_PER_S * dt_s).max(METER_FLOOR_DB);
             a.peak_db = new_peak.max(fallen);
             let cpu = shared.take_cpu_load();
             a.cpu = if cpu > a.cpu {
@@ -219,6 +416,22 @@ impl App {
                 a.cpu + (cpu - a.cpu) * (dt_s * 4.0).min(1.0)
             };
         }
+        self.flush();
+    }
+
+    /// Sends what the engine queue has room for; without audio, discards.
+    pub(crate) fn flush(&mut self) {
+        #[cfg(test)]
+        if let Some(recorder) = &mut self.recorder {
+            self.outbox.flush(recorder);
+            return;
+        }
+        match &mut self.audio {
+            AudioState::Running(a) => {
+                self.outbox.flush(&mut a.handle);
+            }
+            _ => self.outbox.discard(),
+        }
     }
 
     #[must_use]
@@ -226,227 +439,36 @@ impl App {
         self.should_quit
     }
 
+    // ---- status ----------------------------------------------------------
+
+    /// Shows a message in the status line for a few seconds.
+    pub(crate) fn set_status(&mut self, message: impl Into<String>) {
+        self.ui.status = Some((message.into(), self.now_ms + STATUS_MS));
+    }
+
+    // ---- small queries ----------------------------------------------------
+
+    /// Tells the app how many pitch rows the grid shows, so it can scroll.
+    pub fn set_grid_rows(&mut self, rows: u8) {
+        self.ui.grid_rows = rows.max(1);
+        self.ui.ensure_cursor_visible();
+    }
+
+    /// Where the song was loaded from or saved to.
     #[must_use]
-    pub fn view(&self) -> ViewSnapshot {
-        let audio = match &self.audio {
-            AudioState::Disabled => AudioView::Disabled,
-            AudioState::Failed(msg) => AudioView::Failed(msg.clone()),
-            AudioState::Running(a) => {
-                let err = a.handle.shared.stream_error();
-                AudioView::Running {
-                    device: a.device.clone(),
-                    tone_on: a.tone_on,
-                    tone_pitch: a.tone_pitch,
-                    fader_db: a.fader_db,
-                    peak_db: a.peak_db,
-                    cpu: a.cpu,
-                    xruns: a.handle.shared.xruns(),
-                    stream_error: (err != StreamErrorCode::None).then_some(err),
-                }
-            }
-        };
-        let keys = if matches!(audio, AudioView::Running { .. }) {
-            "Space:tone  [ ]:semitone  { }:octave  - +:fader  1-4/Tab:screens  q:quit"
-        } else {
-            "1-4/Tab:screens  q:quit"
-        };
-        ViewSnapshot {
-            title: "synth".to_owned(),
-            screen: self.screen,
-            status: format!("NORMAL  {}    {keys}", self.screen.label()),
-            audio,
-        }
+    pub fn song_path(&self) -> Option<&Path> {
+        self.song_path.as_deref()
     }
 
-    fn cycle(&self, step: usize) -> Screen {
-        let len = Screen::ALL.len();
-        let current = Screen::ALL
-            .iter()
-            .position(|s| *s == self.screen)
-            .unwrap_or(0);
-        Screen::ALL[(current + step) % len]
-    }
-}
-
-/// Scientific pitch name, e.g. 69 -> "A4", 61 -> "C#4".
-#[must_use]
-pub fn note_name(pitch: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    format!(
-        "{}{}",
-        NAMES[usize::from(pitch % 12)],
-        i32::from(pitch / 12) - 1
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use engine::{Engine, EngineConfig};
-
-    fn running() -> (App, Engine) {
-        let (engine, handle) = Engine::new(EngineConfig {
-            sample_rate: 48_000,
-        });
-        (App::with_audio(handle, "test device".into()), engine)
+    /// Whether the song changed since it was loaded or saved.
+    #[must_use]
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
     }
 
-    fn render(engine: &mut Engine, frames: usize) -> Vec<f32> {
-        engine::offline::render(engine, frames, 256)
-    }
-
-    #[test]
-    fn tick_frees_what_the_audio_thread_retires() {
-        let (mut app, mut engine) = running();
-        // 1200 swaps are more than the garbage queue and pending ring hold
-        // (1024 + 16), so any that tick fails to collect would be leaked.
-        for _ in 0..12 {
-            let AudioState::Running(a) = &mut app.audio else {
-                panic!("audio is running");
-            };
-            for _ in 0..100 {
-                let swap = engine::PatchSwap {
-                    track: 0,
-                    patch: engine::synth::SynthPatch::default(),
-                };
-                a.handle
-                    .send(Command::SetPatch(Box::new(swap)))
-                    .expect("command queue has room");
-            }
-            render(&mut engine, 64);
-            app.tick(0.016);
-        }
-        let AudioState::Running(a) = &app.audio else {
-            panic!("audio is running");
-        };
-        assert_eq!(a.handle.shared.leaked_garbage(), 0);
-    }
-
-    #[test]
-    fn starts_on_arrangement_and_running() {
-        let app = App::new();
-        assert!(!app.should_quit());
-        assert_eq!(app.view().screen, Screen::Arrangement);
-        assert_eq!(app.view().audio, AudioView::Disabled);
-    }
-
-    #[test]
-    fn quit_sets_flag() {
-        let mut app = App::new();
-        app.dispatch(Action::Quit);
-        assert!(app.should_quit());
-    }
-
-    #[test]
-    fn screen_navigation_wraps() {
-        let mut app = App::new();
-        app.dispatch(Action::PrevScreen);
-        assert_eq!(app.view().screen, Screen::Mixer);
-        app.dispatch(Action::NextScreen);
-        assert_eq!(app.view().screen, Screen::Arrangement);
-        app.dispatch(Action::ShowScreen(Screen::Instrument));
-        assert_eq!(app.view().screen, Screen::Instrument);
-        for _ in 0..4 {
-            app.dispatch(Action::NextScreen);
-        }
-        assert_eq!(app.view().screen, Screen::Instrument);
-    }
-
-    #[test]
-    fn audio_actions_without_audio_are_ignored() {
-        let mut app = App::with_audio_error("no device".into());
-        app.dispatch(Action::ToggleTone);
-        app.dispatch(Action::NudgeMasterFader(3.0));
-        app.tick(0.016);
-        assert_eq!(app.view().audio, AudioView::Failed("no device".into()));
-    }
-
-    #[test]
-    fn tone_toggle_reaches_the_engine() {
-        let (mut app, mut engine) = running();
-        assert!(
-            app.view().status.contains("Space:tone"),
-            "key hints include the tone keys"
-        );
-        assert!(
-            !App::new().view().status.contains("Space:tone"),
-            "but not without audio"
-        );
-        app.dispatch(Action::ToggleTone);
-        assert!(render(&mut engine, 4800).iter().any(|&x| x != 0.0));
-        app.dispatch(Action::ToggleTone);
-        render(&mut engine, 24_000); // the default patch releases over 250 ms
-        assert!(render(&mut engine, 4800).iter().all(|&x| x == 0.0));
-    }
-
-    #[test]
-    fn transpose_clamps_to_piano_range_and_retunes() {
-        let (mut app, _engine) = running();
-        app.dispatch(Action::TransposeTone(100));
-        let AudioView::Running { tone_pitch, .. } = app.view().audio else {
-            panic!()
-        };
-        assert_eq!(tone_pitch, 108);
-        for _ in 0..20 {
-            app.dispatch(Action::TransposeTone(-12));
-        }
-        let AudioView::Running { tone_pitch, .. } = app.view().audio else {
-            panic!()
-        };
-        assert_eq!(tone_pitch, 21);
-    }
-
-    #[test]
-    fn fader_clamps_and_bottom_is_silence() {
-        let (mut app, mut engine) = running();
-        app.dispatch(Action::NudgeMasterFader(50.0));
-        let AudioView::Running { fader_db, .. } = app.view().audio else {
-            panic!()
-        };
-        assert_eq!(fader_db, FADER_MAX_DB);
-        app.dispatch(Action::NudgeMasterFader(-500.0));
-        app.dispatch(Action::ToggleTone);
-        render(&mut engine, 48_000);
-        assert!(
-            render(&mut engine, 4800).iter().all(|&x| x == 0.0),
-            "fader at the bottom is silent"
-        );
-    }
-
-    #[test]
-    fn meter_follows_peaks_and_falls_at_20_db_per_second() {
-        let (mut app, mut engine) = running();
-        app.dispatch(Action::ToggleTone);
-        render(&mut engine, 9600);
-        app.tick(0.016);
-        let AudioView::Running { peak_db, .. } = app.view().audio else {
-            panic!()
-        };
-        assert!(
-            (-14.0..=-11.0).contains(&peak_db),
-            "tone peaks near -12 dBFS, got {peak_db}"
-        );
-        app.tick(0.5); // no new audio: falls 10 dB
-        let AudioView::Running {
-            peak_db: fallen, ..
-        } = app.view().audio
-        else {
-            panic!()
-        };
-        assert!(
-            (fallen - (peak_db - 10.0)).abs() < 1e-3,
-            "{peak_db} -> {fallen}"
-        );
-    }
-
-    #[test]
-    fn note_names() {
-        assert_eq!(note_name(69), "A4");
-        assert_eq!(note_name(60), "C4");
-        assert_eq!(note_name(61), "C#4");
-        assert_eq!(note_name(21), "A0");
-        assert_eq!(note_name(0), "C-1");
+    fn steps_per_bar(&self) -> i32 {
+        let (num, den) = self.project.timing.time_signature;
+        let bar = project::timing::bar_ticks(num, den);
+        i32::try_from((bar / STEP_TICKS).max(1)).unwrap_or(i32::MAX)
     }
 }

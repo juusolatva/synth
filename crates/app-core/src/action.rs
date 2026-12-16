@@ -1,0 +1,250 @@
+//! Semantic user intents (PLAN.md 6.1). Frontends map native input to a
+//! [`KeyChord`](crate::KeyChord), the [`Keymap`](crate::Keymap) maps that to an
+//! [`Action`], and `App::dispatch` carries it out.
+
+use std::fmt;
+use std::str::FromStr;
+
+/// What the user wants to do. The TOML name of each action (its `Display`
+/// form) is what keymap files and the help overlay use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Action {
+    /// Quit, unless the song has unsaved changes (then a status message says so).
+    Quit,
+    /// Quit at once, even with unsaved changes.
+    QuitForce,
+    ScreenNext,
+    ScreenPrev,
+    ScreenArrangement,
+    ScreenPattern,
+    ScreenInstrument,
+    ScreenMixer,
+    TransportPlayStop,
+    TransportPlayFromCursor,
+    TransportToStart,
+    TransportToggleLoop,
+    CursorLeft,
+    CursorRight,
+    CursorUp,
+    CursorDown,
+    CursorPageLeft,
+    CursorPageRight,
+    CursorOctaveUp,
+    CursorOctaveDown,
+    StepToggle,
+    StepDelete,
+    StepVelocityUp,
+    StepVelocityDown,
+    PatternNext,
+    PatternPrev,
+    PickerOpen,
+    PickerUp,
+    PickerDown,
+    PickerConfirm,
+    PickerCancel,
+    HelpToggle,
+    CommandOpen,
+    EditUndo,
+    EditRedo,
+    /// Temporary: the -1 dB master fader step, until the mixer arrives (M8).
+    MasterFaderDown,
+    /// Temporary: the +1 dB master fader step, until the mixer arrives (M8).
+    MasterFaderUp,
+}
+
+/// `(action, TOML name, description for the help overlay)`, in declaration order.
+const TABLE: [(Action, &str, &str); 37] = [
+    (Action::Quit, "quit", "Quit (not with unsaved changes)"),
+    (
+        Action::QuitForce,
+        "quit.force",
+        "Quit at once, losing unsaved changes",
+    ),
+    (Action::ScreenNext, "screen.next", "Next screen"),
+    (Action::ScreenPrev, "screen.prev", "Previous screen"),
+    (
+        Action::ScreenArrangement,
+        "screen.arrangement",
+        "Arrangement screen",
+    ),
+    (Action::ScreenPattern, "screen.pattern", "Pattern screen"),
+    (
+        Action::ScreenInstrument,
+        "screen.instrument",
+        "Instrument screen",
+    ),
+    (Action::ScreenMixer, "screen.mixer", "Mixer screen"),
+    (
+        Action::TransportPlayStop,
+        "transport.play_stop",
+        "Play / stop",
+    ),
+    (
+        Action::TransportPlayFromCursor,
+        "transport.play_from_cursor",
+        "Play from the cursor",
+    ),
+    (
+        Action::TransportToStart,
+        "transport.to_start",
+        "Go to the start",
+    ),
+    (
+        Action::TransportToggleLoop,
+        "transport.toggle_loop",
+        "Loop on / off",
+    ),
+    (Action::CursorLeft, "cursor.left", "Cursor left"),
+    (Action::CursorRight, "cursor.right", "Cursor right"),
+    (Action::CursorUp, "cursor.up", "Cursor up one semitone"),
+    (
+        Action::CursorDown,
+        "cursor.down",
+        "Cursor down one semitone",
+    ),
+    (
+        Action::CursorPageLeft,
+        "cursor.page_left",
+        "Cursor back one bar",
+    ),
+    (
+        Action::CursorPageRight,
+        "cursor.page_right",
+        "Cursor forward one bar",
+    ),
+    (
+        Action::CursorOctaveUp,
+        "cursor.octave_up",
+        "Cursor up one octave",
+    ),
+    (
+        Action::CursorOctaveDown,
+        "cursor.octave_down",
+        "Cursor down one octave",
+    ),
+    (Action::StepToggle, "step.toggle", "Toggle the step"),
+    (Action::StepDelete, "step.delete", "Delete the note"),
+    (Action::StepVelocityUp, "step.velocity_up", "Velocity up"),
+    (
+        Action::StepVelocityDown,
+        "step.velocity_down",
+        "Velocity down",
+    ),
+    (Action::PatternNext, "pattern.next", "Next pattern"),
+    (Action::PatternPrev, "pattern.prev", "Previous pattern"),
+    (
+        Action::PickerOpen,
+        "picker.open",
+        "Choose the track's patch",
+    ),
+    (Action::PickerUp, "picker.up", "Picker: up"),
+    (Action::PickerDown, "picker.down", "Picker: down"),
+    (Action::PickerConfirm, "picker.confirm", "Picker: choose"),
+    (Action::PickerCancel, "picker.cancel", "Picker: close"),
+    (Action::HelpToggle, "help.toggle", "Show / hide this help"),
+    (Action::CommandOpen, "command.open", "Command line"),
+    (Action::EditUndo, "edit.undo", "Undo"),
+    (Action::EditRedo, "edit.redo", "Redo"),
+    (
+        Action::MasterFaderDown,
+        "master.fader_down",
+        "Master fader -1 dB",
+    ),
+    (
+        Action::MasterFaderUp,
+        "master.fader_up",
+        "Master fader +1 dB",
+    ),
+];
+
+impl Action {
+    /// Every action, in declaration order.
+    pub const ALL: [Self; 37] = {
+        let mut all = [Self::Quit; 37];
+        let mut i = 0;
+        while i < TABLE.len() {
+            all[i] = TABLE[i].0;
+            i += 1;
+        }
+        all
+    };
+
+    fn row(self) -> &'static (Self, &'static str, &'static str) {
+        // `TABLE` is in declaration order (a test checks it), so the index is the discriminant.
+        &TABLE[self as usize]
+    }
+
+    /// The TOML name, e.g. `transport.play_stop`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        self.row().1
+    }
+
+    /// A short human description for the help overlay.
+    #[must_use]
+    pub fn description(self) -> &'static str {
+        self.row().2
+    }
+}
+
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// An action name that no [`Action`] has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownAction(pub String);
+
+impl fmt::Display for UnknownAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unknown action '{}'", self.0)
+    }
+}
+
+impl std::error::Error for UnknownAction {}
+
+impl FromStr for Action {
+    type Err = UnknownAction;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        TABLE
+            .iter()
+            .find(|row| row.1 == s)
+            .map(|row| row.0)
+            .ok_or_else(|| UnknownAction(s.to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn table_is_in_declaration_order_and_names_are_unique() {
+        for (i, row) in TABLE.iter().enumerate() {
+            assert_eq!(row.0 as usize, i, "{} is out of order", row.1);
+        }
+        let names: HashSet<_> = TABLE.iter().map(|r| r.1).collect();
+        assert_eq!(names.len(), TABLE.len());
+        assert_eq!(Action::ALL.len(), TABLE.len());
+        assert_eq!(Action::StepToggle as usize, 20, "ALL covers every variant");
+        assert_eq!(Action::MasterFaderUp as usize, TABLE.len() - 1);
+    }
+
+    #[test]
+    fn names_round_trip() {
+        for a in Action::ALL {
+            assert_eq!(a.to_string().parse::<Action>(), Ok(a));
+            assert!(!a.description().is_empty());
+        }
+        assert_eq!("transport.play_stop".parse(), Ok(Action::TransportPlayStop));
+        assert_eq!(
+            "nope".parse::<Action>(),
+            Err(UnknownAction("nope".to_owned()))
+        );
+        assert_eq!(UnknownAction("x".into()).to_string(), "unknown action 'x'");
+    }
+}
