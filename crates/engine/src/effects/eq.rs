@@ -83,16 +83,11 @@ impl Stage {
         self.r.reset();
     }
 
-    fn process(&mut self, buf: &mut StereoBuf, n: usize) {
-        if !self.on {
-            return;
-        }
-        for x in &mut buf.l[..n] {
-            *x = self.l.process(*x);
-        }
-        for x in &mut buf.r[..n] {
-            *x = self.r.process(*x);
-        }
+    /// One stereo sample through the stage. The two channels are independent
+    /// recurrences, so they overlap in the CPU pipeline.
+    #[inline]
+    fn tick(&mut self, l: f32, r: f32) -> (f32, f32) {
+        (self.l.process(l), self.r.process(r))
     }
 }
 
@@ -234,8 +229,17 @@ impl Effect for Eq {
 
     fn process(&mut self, buf: &mut StereoBuf, _ctx: &ProcessCtx, n: usize) {
         let n = n.min(buf.l.len());
-        for s in &mut self.stages {
-            s.process(buf, n);
+        // Sample-major: every sample goes through all active stages before
+        // the next one starts, so the per-stage recurrences of consecutive
+        // samples overlap instead of running one long dependency chain each.
+        // Each channel and stage sees the same inputs in the same order as a
+        // stage-major pass, so the result is bit-identical.
+        for (l, r) in buf.l[..n].iter_mut().zip(&mut buf.r[..n]) {
+            let mut frame = (*l, *r);
+            for s in self.stages.iter_mut().filter(|s| s.on) {
+                frame = s.tick(frame.0, frame.1);
+            }
+            (*l, *r) = frame;
         }
     }
 }
@@ -510,5 +514,34 @@ mod tests {
         }
         let (_, out) = run_noise(&mut eq, Duration::from_secs(10));
         assert!(out.iter().all(|x| x.is_finite()));
+    }
+
+    /// The sample-major `process` equals running each stage over the whole
+    /// block in turn (the order the audio went through before the change).
+    #[test]
+    fn sample_major_matches_stage_major_bit_for_bit() {
+        let mut eq = Eq::new(SR);
+        for (id, v) in [(0, 120.0), (1, 12_000.0), (3, 3.0), (6, -3.0), (9, 2.0)] {
+            eq.set_param(id, v);
+        }
+        let mut reference = Eq::new(SR);
+        for (id, v) in [(0, 120.0), (1, 12_000.0), (3, 3.0), (6, -3.0), (9, 2.0)] {
+            reference.set_param(id, v);
+        }
+        let mut n = Noise(7);
+        for _ in 0..20 {
+            let mut a = noise_block(&mut n);
+            let mut b = a;
+            eq.process(&mut a, &ctx(), 64);
+            for s in reference.stages.iter_mut().filter(|s| s.on) {
+                for x in &mut b.l[..64] {
+                    *x = s.l.process(*x);
+                }
+                for x in &mut b.r[..64] {
+                    *x = s.r.process(*x);
+                }
+            }
+            assert_eq!((a.l, a.r), (b.l, b.r));
+        }
     }
 }

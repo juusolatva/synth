@@ -74,6 +74,11 @@ impl MasterChain {
         self.fader.set_target(dsp::db::db_to_gain(self.fader_db));
     }
 
+    /// Jumps the fader to its target (a fresh build settles instead of ramping).
+    pub(crate) fn snap_fader(&mut self) {
+        self.fader.snap(self.fader.target());
+    }
+
     /// Limiter ceiling in dB, clamped to -24..=0. NaN is ignored.
     pub(crate) fn set_limiter_ceiling_db(&mut self, db: f32) {
         if db.is_nan() {

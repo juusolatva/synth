@@ -27,6 +27,13 @@ impl StreamErrorCode {
             _ => Self::Other,
         }
     }
+
+    /// True when the stream is dead and must be rebuilt. `Other` and the
+    /// remaining codes are informational.
+    #[must_use]
+    pub fn is_fatal(self) -> bool {
+        matches!(self, Self::DeviceNotAvailable | Self::StreamInvalidated)
+    }
 }
 
 /// Engine-to-UI state published through atomics only (PLAN.md 2.2, 5.5).
@@ -71,8 +78,14 @@ impl EngineShared {
         self.xruns.fetch_add(1, Relaxed);
     }
 
+    /// Once a fatal code is stored nothing overwrites it, not even another
+    /// fatal one, so the first cause survives until the UI rebuilds the stream
+    /// with a fresh `EngineShared`. Informational codes overwrite each other.
+    /// Lock-free and allocation-free.
     pub fn set_stream_error(&self, code: StreamErrorCode) {
-        self.stream_error.store(code as u32, Relaxed);
+        let _ = self.stream_error.try_update(Relaxed, Relaxed, |cur| {
+            (!StreamErrorCode::from_u32(cur).is_fatal()).then_some(code as u32)
+        });
     }
 
     pub(crate) fn add_non_finite(&self, n: u32) {
@@ -140,6 +153,14 @@ impl EngineShared {
     #[must_use]
     pub fn stream_error(&self) -> StreamErrorCode {
         StreamErrorCode::from_u32(self.stream_error.load(Relaxed))
+    }
+
+    /// Clears `code` if it is still the current value. Used by the UI for
+    /// informational codes, so a newer code is never lost.
+    pub fn acknowledge_stream_error(&self, code: StreamErrorCode) {
+        let _ = self
+            .stream_error
+            .compare_exchange(code as u32, 0, Relaxed, Relaxed);
     }
 
     /// NaN or infinite samples replaced by silence before the master limiter.
@@ -212,6 +233,60 @@ mod tests {
         let mut acc = MeterAcc::default();
         acc.add_block(&[l; dsp::BLOCK], &[r; dsp::BLOCK]);
         s.meters.master().publish(&mut acc);
+    }
+
+    use StreamErrorCode as C;
+
+    fn error_after(codes: &[C]) -> C {
+        let s = EngineShared::default();
+        for &c in codes {
+            s.set_stream_error(c);
+        }
+        s.stream_error()
+    }
+
+    #[test]
+    fn fatal_codes_are_sticky() {
+        assert_eq!(
+            [
+                error_after(&[C::DeviceNotAvailable, C::RealtimeDenied]),
+                error_after(&[C::DeviceNotAvailable, C::StreamInvalidated]),
+                error_after(&[C::DeviceChanged, C::StreamInvalidated]),
+                error_after(&[C::DeviceChanged, C::RealtimeDenied]),
+            ],
+            [
+                C::DeviceNotAvailable,
+                C::DeviceNotAvailable,
+                C::StreamInvalidated,
+                C::RealtimeDenied,
+            ]
+        );
+    }
+
+    #[test]
+    fn acknowledge_clears_only_matching_code() {
+        let s = EngineShared::default();
+        s.set_stream_error(C::DeviceChanged);
+        s.acknowledge_stream_error(C::RealtimeDenied);
+        assert_eq!(s.stream_error(), C::DeviceChanged);
+        s.acknowledge_stream_error(C::DeviceChanged);
+        assert_eq!(s.stream_error(), C::None);
+    }
+
+    #[test]
+    fn is_fatal_table() {
+        let all = [
+            C::None,
+            C::DeviceChanged,
+            C::DeviceNotAvailable,
+            C::StreamInvalidated,
+            C::RealtimeDenied,
+            C::Other,
+        ];
+        assert_eq!(
+            all.map(C::is_fatal),
+            [false, false, true, true, false, false]
+        );
     }
 
     #[test]

@@ -2,11 +2,15 @@
 """Smoke test: start the TUI in a pseudo-terminal, quit it, and check that it
 exits cleanly and restores the terminal (PLAN.md M0 "done when").
 
-usage: scripts/smoke-tui.py [--with-audio] [path/to/synth]   (default: target/debug/synth)
+usage: scripts/smoke-tui.py [--with-audio] [--unplug] [path/to/synth]   (default: target/debug/synth)
 
 By default the app runs with --no-audio so the test works without a sound
 device (CI). --with-audio opens the real default device (nothing is played).
-Needs a debug build: the panic check uses SYNTH_SMOKE_PANIC, which release builds ignore.
+--unplug runs only the "unplug and recover" check: a scripted null audio device
+(SYNTH_SMOKE_AUDIO_LOSS_MS) dies 500 ms in, the app rebuilds it, and the status
+line must say "Audio restored".
+Needs a debug build: the panic check uses SYNTH_SMOKE_PANIC and the unplug check
+SYNTH_SMOKE_AUDIO_LOSS_MS, which release builds ignore.
 """
 import fcntl
 import os
@@ -19,7 +23,8 @@ import time
 
 ARGS = sys.argv[1:]
 WITH_AUDIO = "--with-audio" in ARGS
-ARGS = [a for a in ARGS if a != "--with-audio"]
+UNPLUG = "--unplug" in ARGS
+ARGS = [a for a in ARGS if a not in ("--with-audio", "--unplug")]
 BIN = ARGS[0] if ARGS else "target/debug/synth"
 APP_ARGS = [] if WITH_AUDIO else ["--no-audio"]
 ENTER_ALT, LEAVE_ALT = b"\x1b[?1049h", b"\x1b[?1049l"
@@ -53,7 +58,7 @@ def wait_or_kill(pid, label, timeout=5):
     sys.exit(f"[{label}] app did not exit within {timeout}s")
 
 
-def spawn(env=None, extra_args=()):
+def spawn(env=None, extra_args=(), app_args=None):
     """Starts the app in a fresh pty and returns (pid, fd)."""
     pid, fd = pty.fork()
     if pid == 0:
@@ -62,7 +67,7 @@ def spawn(env=None, extra_args=()):
             # A fresh pty is 0x0 cells; give it a real size (rows, cols).
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
             os.environ["TERM"] = "xterm-256color"
-            os.execv(BIN, [BIN, *APP_ARGS, *extra_args])
+            os.execv(BIN, [BIN, *(APP_ARGS if app_args is None else app_args), *extra_args])
         finally:
             os._exit(127)  # only reached if execv failed: never run the parent's code
     return pid, fd
@@ -165,6 +170,45 @@ def run_refuses_bad_song(label):
     print(f"[{label}] a missing song exits 1 before the UI starts")
 
 
+def run_unplug(label):
+    """The null device dies 500 ms in and comes back about 1.75 s later; the real
+    run loop must rebuild it, say so, and still quit cleanly with the terminal restored."""
+    pid, fd = spawn({"SYNTH_SMOKE_AUDIO_LOSS_MS": "500"}, app_args=[])
+    out = read_until(fd, READY, 10)
+    check(ENTER_ALT in out and READY in out, label, f"UI did not start; got {out[-300:]!r}", pid)
+    # The screen is drawn as a diff against the previous frame, so "Audio restored"
+    # arrives split ("Audio " is already on screen from "Audio lost"). The tail of
+    # the status line is sent in one piece and names the fifth (successful) open.
+    restored = b"on null device (open #5)"
+    out = read_through(fd, out, restored, 10)
+    check(restored in out, label, f"audio was not restored within 10s; got {out[-300:]!r}", pid)
+    lost = b"AUDIO LOST" in out  # best effort: the banner lasts ~1.75 s and a frame may skip it
+    os.write(fd, b"q")
+    out = read_through(fd, out, LEAVE_ALT, 5)
+    code = finish(pid, fd, label)
+    check(code == 0, label, f"exit code {code}")
+    check(LEAVE_ALT in out, label, "terminal not restored (no leave-alternate-screen)")
+    print(f"[{label}] device lost and rebuilt (banner seen: {lost}), quit with exit 0, terminal restored")
+
+
+def run_no_device(label):
+    """Startup with an output that cannot be opened reaches the UI in the failed
+    state (what a runner without a sound device sees) and still quits cleanly."""
+    pid, fd = spawn(app_args=["--device", "smoke-no-such-device"])
+    out = read_until(fd, READY, 10)
+    check(ENTER_ALT in out and READY in out, label, f"UI did not start; got {out[-300:]!r}", pid)
+    out = expect_on_screen((pid, fd, label), out, b"NO AUDIO:")
+    os.write(fd, b"q")
+    out += read_until(fd, LEAVE_ALT, 5)
+    code = finish(pid, fd, label)
+    check(code == 0 and LEAVE_ALT in out, label, f"exit code {code}, restored: {LEAVE_ALT in out}")
+    print(f"[{label}] an unopenable device shows NO AUDIO, quit with exit 0, terminal restored")
+
+
+if UNPLUG:
+    run_unplug("unplug")
+    sys.exit(0)
+
 run_quit(b"2\t4q", "q")
 run_quit(b"\x03", "ctrl-c")
 # Toggle a step, open and close the help, the picker and the command line, then
@@ -176,4 +220,5 @@ run_quit(b":q\r", "clean-:q")
 run_quit(b"\rq", "edit-q-refuses", refusal=(b"Unsaved changes", b"\x03"))
 run_quit(b"q", "demo-song", ["songs/demo.song.ron"])
 run_refuses_bad_song("bad-song")
+run_no_device("no-device")
 run_panic("panic")

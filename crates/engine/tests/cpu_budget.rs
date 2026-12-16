@@ -1,0 +1,275 @@
+//! The M9 CPU budget gate (PLAN.md section 10).
+//!
+//! `reference_load_is_not_silent` and `reference_inserts_are_applied` run
+//! everywhere. The timing tests are `#[ignore]` and need `--release`:
+//!
+//! ```text
+//! cargo test -p engine --release --test cpu_budget -- --ignored --nocapture
+//! ```
+//!
+//! The gate is the minimum over 5 windows of the per-window median of the
+//! per-call load (`elapsed / (frames / sample_rate)`). `SYNTH_CPU_BUDGET`
+//! overrides the budget (default 0.25); `SYNTH_CPU_P99` set disables the local
+//! p99 check (CI). Only `Engine::process` is timed: the UI's CPU figure is a
+//! per-callback peak that also includes `write_frames` and the clock reads.
+
+#[path = "../benches/common/mod.rs"]
+mod load;
+
+use std::time::Instant;
+
+use engine::{Engine, EngineHandle, Event};
+use load::{Load, REFERENCE};
+
+const SR: u32 = 48_000;
+const BLOCK: usize = 64;
+const WARMUP_BLOCKS: usize = 500;
+const WINDOWS: usize = 5;
+const WINDOW_BLOCKS: usize = 1000;
+const DEFAULT_BUDGET: f64 = 0.25;
+const P99_LIMIT: f64 = 0.60;
+const SOUNDING_PEAK: f32 = 0.01;
+
+fn render_all_finite(engine: &mut Engine, handle: &mut EngineHandle, blocks: usize) -> bool {
+    let mut buf = [0.0f32; BLOCK * 2];
+    let mut finite = true;
+    for _ in 0..blocks {
+        engine.process(&mut buf);
+        handle.collect_garbage();
+        while handle.poll_event().is_some() {}
+        finite &= buf.iter().all(|x| x.is_finite());
+    }
+    finite
+}
+
+#[test]
+fn reference_load_is_not_silent() {
+    let project = load::reference_project(REFERENCE);
+    let (mut engine, mut handle) = load::rig(&project, SR);
+    assert!(render_all_finite(&mut engine, &mut handle, 200));
+    let master = handle.shared.meters.master().take();
+    assert!(
+        master.peak_l.max(master.peak_r) > SOUNDING_PEAK,
+        "{master:?}"
+    );
+    let silent: Vec<usize> = (0..REFERENCE.tracks)
+        .filter(|&t| {
+            let m = handle.shared.meters.track(t).take();
+            m.peak_l.max(m.peak_r) <= 0.0
+        })
+        .collect();
+    assert!(silent.is_empty(), "silent tracks: {silent:?}");
+}
+
+fn render_stereo(project: &project::Project, blocks: usize) -> Vec<f32> {
+    let (mut engine, mut handle) = load::rig(project, SR);
+    let out = engine::offline::render(&mut engine, blocks * BLOCK, BLOCK);
+    handle.collect_garbage();
+    out
+}
+
+#[test]
+fn reference_inserts_are_applied() {
+    let small = Load {
+        tracks: 2,
+        ..REFERENCE
+    };
+    let reference = render_stereo(&load::reference_project(small), 200);
+    let defaults = render_stereo(&load::default_insert_project(small), 200);
+    let diff = reference
+        .iter()
+        .zip(&defaults)
+        .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(
+        diff > 0.01,
+        "the reference inserts change the output: {diff}"
+    );
+}
+
+/// Per-window, per-call load figures.
+struct Run {
+    windows: Vec<Vec<f64>>,
+    last_peak: f32,
+    loop_wraps: usize,
+    finite: bool,
+}
+
+/// Renders `blocks` blocks in calls of `call_frames` frames; returns each
+/// call's load and whether the output stayed finite.
+fn timed_calls(
+    (engine, handle): (&mut Engine, &mut EngineHandle),
+    call_frames: usize,
+    calls: usize,
+    wraps: &mut usize,
+) -> (Vec<f64>, bool) {
+    let mut buf = vec![0.0f32; call_frames * 2];
+    let budget_s = call_frames as f64 / f64::from(SR);
+    let mut loads = Vec::with_capacity(calls);
+    let mut finite = true;
+    for _ in 0..calls {
+        let t0 = Instant::now();
+        engine.process(&mut buf[..]);
+        loads.push(t0.elapsed().as_secs_f64() / budget_s);
+        handle.collect_garbage();
+        while let Some(event) = handle.poll_event() {
+            *wraps += usize::from(event == Event::LoopWrapped);
+        }
+        finite &= buf.iter().all(|x| x.is_finite());
+    }
+    (loads, finite)
+}
+
+fn measure(load: Load, call_frames: usize) -> Run {
+    if cfg!(debug_assertions) {
+        panic!("timing tests need `cargo test --release`");
+    }
+    let project = load::reference_project(load);
+    let (mut engine, mut handle) = load::rig(&project, SR);
+    let per_call = call_frames / BLOCK;
+    let mut wraps = 0;
+    let (_, mut finite) = timed_calls(
+        (&mut engine, &mut handle),
+        call_frames,
+        WARMUP_BLOCKS / per_call,
+        &mut wraps,
+    );
+    let mut windows = Vec::new();
+    for _ in 0..WINDOWS {
+        let (loads, ok) = timed_calls(
+            (&mut engine, &mut handle),
+            call_frames,
+            WINDOW_BLOCKS / per_call,
+            &mut wraps,
+        );
+        finite &= ok;
+        windows.push(loads);
+    }
+    handle.shared.meters.master().take();
+    finite &= render_all_finite(&mut engine, &mut handle, 1);
+    let m = handle.shared.meters.master().take();
+    Run {
+        windows,
+        last_peak: m.peak_l.max(m.peak_r),
+        loop_wraps: wraps,
+        finite,
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Stats {
+    mean: f64,
+    median: f64,
+    p99: f64,
+    max: f64,
+}
+
+impl std::fmt::Display for Stats {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "mean {:.4} median {:.4} p99 {:.4} max {:.4}",
+            self.mean, self.median, self.p99, self.max
+        )
+    }
+}
+
+fn stats(values: &[f64]) -> Stats {
+    let mut v = values.to_vec();
+    v.sort_by(f64::total_cmp);
+    let at = |q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
+    Stats {
+        mean: v.iter().sum::<f64>() / v.len() as f64,
+        median: at(0.5),
+        p99: at(0.99),
+        max: v[v.len() - 1],
+    }
+}
+
+fn report(name: &str, run: &Run) -> (Stats, f64) {
+    for (i, w) in run.windows.iter().enumerate() {
+        println!("{name} window {i}: {}", stats(w));
+    }
+    let all: Vec<f64> = run.windows.concat();
+    let overall = stats(&all);
+    let best = run
+        .windows
+        .iter()
+        .map(|w| stats(w).median)
+        .fold(f64::INFINITY, f64::min);
+    println!("{name} overall: {overall}; min window median {best:.4}");
+    (overall, best)
+}
+
+fn budget() -> f64 {
+    std::env::var("SYNTH_CPU_BUDGET").map_or(DEFAULT_BUDGET, |s| {
+        s.parse()
+            .unwrap_or_else(|e| panic!("SYNTH_CPU_BUDGET {s:?}: {e}"))
+    })
+}
+
+fn assert_still_sounding(run: &Run) {
+    assert!(run.finite, "non-finite output");
+    assert!(
+        run.last_peak > SOUNDING_PEAK,
+        "voices died: {}",
+        run.last_peak
+    );
+    assert_eq!(run.loop_wraps, 0, "the playhead looped");
+}
+
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_load_under_budget() {
+    let run = measure(REFERENCE, BLOCK);
+    let (overall, best) = report("reference/64", &run);
+    assert_still_sounding(&run);
+    assert!(
+        best < budget(),
+        "min window median {best:.4} >= {}",
+        budget()
+    );
+    if std::env::var_os("SYNTH_CPU_P99").is_none() {
+        assert!(overall.p99 < P99_LIMIT, "p99 {:.4}", overall.p99);
+    }
+}
+
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_load_under_budget_callback_256() {
+    let run = measure(REFERENCE, 256);
+    let (_, best) = report("reference/256", &run);
+    assert_still_sounding(&run);
+    assert!(
+        best < budget(),
+        "min window median {best:.4} >= {}",
+        budget()
+    );
+}
+
+/// Measures and prints `load`; asserts only finite output.
+fn report_only(name: &str, load: Load) {
+    let run = measure(load, BLOCK);
+    report(name, &run);
+    assert!(run.finite);
+}
+
+#[test]
+#[ignore = "reported, not gated: run with --release"]
+fn stress_64_tracks_reported() {
+    let load = Load {
+        tracks: 64,
+        ..REFERENCE
+    };
+    report_only("stress 64 tracks x 4 voices x 4 inserts", load);
+}
+
+#[test]
+#[ignore = "reported, not gated: run with --release"]
+fn tracks16_voices16_reported() {
+    let load = Load {
+        voices: 16,
+        inserts: 0,
+        ..REFERENCE
+    };
+    report_only("16 tracks x 16 voices, no inserts", load);
+}

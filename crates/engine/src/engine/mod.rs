@@ -122,6 +122,8 @@ impl Engine {
 
     /// An engine with no strips and no instruments (pan law `Zero`, the
     /// default routing table): everything arrives through commands. Allocates.
+    /// This is also the stream-rebuild entry point: the UI builds a fresh
+    /// engine and `EngineShared`, then resyncs it from the `Project`.
     #[must_use]
     pub fn bare(config: EngineConfig) -> (Self, EngineHandle) {
         let sr = config.sample_rate as f32;

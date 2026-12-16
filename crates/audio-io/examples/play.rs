@@ -12,11 +12,12 @@
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use audio_io::{OutputOptions, list_devices, open};
-use engine::{Command, Event, TransportCmd};
+use engine::{Command, Event, StreamErrorCode, TransportCmd};
 use project::compile::compile_all;
 use project::timing::{PPQ, Tick, bar_ticks};
 
@@ -40,30 +41,47 @@ fn bar_beat_tick(ticks: Tick, signature: (u8, u8)) -> String {
     )
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let mut opts = OutputOptions::default();
-    let mut song_path: Option<PathBuf> = None;
-    let mut looping = false;
+/// Command line: `None` for `--list`, which has already printed and is done.
+struct Cli {
+    opts: OutputOptions,
+    song_path: Option<PathBuf>,
+    looping: bool,
+}
+
+fn parse_args() -> Result<Option<Cli>, Box<dyn std::error::Error>> {
+    let mut cli = Cli {
+        opts: OutputOptions::default(),
+        song_path: None,
+        looping: false,
+    };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
-            "--loop" => looping = true,
-            "--host" => opts.host = Some(value()?),
-            "--device" => opts.device = Some(value()?),
-            "--buffer" => opts.buffer_frames = Some(value()?.parse()?),
+            "--loop" => cli.looping = true,
+            "--host" => cli.opts.host = Some(value()?),
+            "--device" => cli.opts.device = Some(value()?),
+            "--buffer" => cli.opts.buffer_frames = Some(value()?.parse()?),
             "--list" => {
                 list_devices().iter().for_each(|l| println!("{l}"));
-                return Ok(());
+                return Ok(None);
             }
             other if other.starts_with('-') => {
                 return Err(format!("unknown argument {other}").into());
             }
-            _ if song_path.is_none() => song_path = Some(PathBuf::from(arg)),
+            _ if cli.song_path.is_none() => cli.song_path = Some(PathBuf::from(arg)),
             _ => return Err("only one song file can be played".into()),
         }
     }
-    let project = match &song_path {
+    Ok(Some(cli))
+}
+
+fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let Some(cli) = parse_args()? else {
+        return Ok(ExitCode::SUCCESS);
+    };
+    let looping = cli.looping;
+    let project = match &cli.song_path {
         Some(path) => project::load_project(path)?,
         None => project::demo::demo_song(),
     };
@@ -71,7 +89,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("--loop needs a song with a loop region".into());
     }
 
-    let (output, mut handle) = open(&opts).map_err(|e| format!("cannot open audio output: {e}"))?;
+    let (output, mut handle) =
+        open(&cli.opts).map_err(|e| format!("cannot open audio output: {e}"))?;
     println!("stream: {}", output.info());
     let rate = handle.sample_rate();
     let mut score = compile_all(&project, rate);
@@ -108,6 +127,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             ""
         }
     );
+    let signature = project.timing.time_signature;
+    let code = monitor(&mut handle, looping, song_end, signature)?;
+    if code == ExitCode::SUCCESS {
+        handle.send(Command::Transport(TransportCmd::Stop)).ok();
+        std::thread::sleep(TICK);
+    }
+    drop(output);
+    Ok(code)
+}
+
+/// Shows the status line until the song ends (or forever when looping) or the
+/// stream is lost.
+fn monitor(
+    handle: &mut engine::EngineHandle,
+    looping: bool,
+    song_end: Tick,
+    signature: (u8, u8),
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let _ = handle.shared.take_cpu_load();
     let (mut max_cpu, mut loops) = (0.0f32, 0u32);
     let mut ended: Option<Instant> = None;
@@ -124,29 +161,38 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let ticks = s.playhead_ticks();
         print!(
             "\r{}  cpu {:4.1}%  xruns {}  loops {}   ",
-            bar_beat_tick(ticks, project.timing.time_signature),
+            bar_beat_tick(ticks, signature),
             max_cpu * 100.0,
             s.xruns(),
             loops
         );
         std::io::stdout().flush()?;
+        if let Some(code) = fatal_stream_error(s.stream_error()) {
+            println!();
+            eprintln!("stream lost: {code:?}");
+            return Ok(ExitCode::from(3));
+        }
         if !looping && ticks >= song_end {
             let since = *ended.get_or_insert_with(Instant::now);
             if since.elapsed() >= TAIL {
-                break;
+                println!();
+                return Ok(ExitCode::SUCCESS);
             }
         }
     }
-    println!();
-    handle.send(Command::Transport(TransportCmd::Stop)).ok();
-    std::thread::sleep(TICK);
-    drop(output);
-    Ok(())
 }
 
-fn main() {
-    if let Err(e) = run() {
-        eprintln!("error: {e}");
-        std::process::exit(1);
+/// `play` does not rebuild a lost stream (the tui does); it reports and exits.
+fn fatal_stream_error(code: StreamErrorCode) -> Option<StreamErrorCode> {
+    code.is_fatal().then_some(code)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
     }
 }

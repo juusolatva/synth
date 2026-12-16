@@ -64,6 +64,16 @@ pub enum AudioView {
         xruns: u32,
         stream_error: Option<StreamErrorCode>,
     },
+    /// The stream was lost and is being reopened.
+    Recovering {
+        /// Why, for example `DeviceNotAvailable` or `stalled`.
+        reason: String,
+        /// Failed attempts so far in this recovery.
+        failures: u32,
+        retry_in_ms: u64,
+        /// The error of the last failed attempt, bounded in length.
+        last_error: Option<String>,
+    },
 }
 
 /// `(bar, beat, tick within the beat)`, all counted from 1, 1 and 0, for `tick`

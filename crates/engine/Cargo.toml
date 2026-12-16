@@ -14,3 +14,10 @@ dsp.workspace = true
 project.workspace = true
 rtrb = "0.4"
 hound = "3.5"
+
+[dev-dependencies]
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "engine_load"
+harness = false

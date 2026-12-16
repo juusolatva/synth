@@ -13,6 +13,7 @@ use project::ids::{ParamId, strip};
 use project::model::Project;
 
 use crate::action::Action;
+use crate::audio_supervisor::{Rebuilt, Recovery, RecoveryPolicy, Watchdog};
 use crate::grid::{self, STEP_TICKS};
 use crate::key::{Key, KeyChord};
 use crate::keymap::{Keymap, Mode, Scope};
@@ -39,6 +40,26 @@ pub(crate) struct Audio {
     pub fader_db: f32,
     pub peak_db: f32,
     pub cpu: f32,
+    /// Xruns of the streams this one replaced (the shown total is cumulative).
+    pub xruns_base: u32,
+    pub watchdog: Watchdog,
+    /// Set when a rebuild opened this stream.
+    pub rebuilt: Option<Rebuilt>,
+}
+
+impl Audio {
+    fn new(handle: EngineHandle, device: String, now_ms: u64) -> Self {
+        Self {
+            handle,
+            device,
+            fader_db: 0.0,
+            peak_db: METER_FLOOR_DB,
+            cpu: 0.0,
+            xruns_base: 0,
+            watchdog: Watchdog::new(now_ms),
+            rebuilt: None,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -47,6 +68,21 @@ pub(crate) enum AudioState {
     Disabled,
     Failed(String),
     Running(Box<Audio>),
+    /// The stream was lost; the supervisor is reopening it.
+    Recovering(Box<Recovery>),
+}
+
+/// Sets the master fader. The bottom of the fader is silence, not just -60 dB.
+pub(crate) fn master_fader_command(fader_db: f32) -> Command {
+    let value = if fader_db <= FADER_MIN_DB {
+        dsp::db::SILENCE_DB
+    } else {
+        fader_db
+    };
+    Command::SetParam {
+        id: ParamId::master(strip::FADER_DB),
+        value,
+    }
 }
 
 /// A note sounding for a step toggled on while stopped.
@@ -81,6 +117,9 @@ pub struct App {
     /// What the app last told the engine (only `App` sends transport commands).
     pub(crate) playing: bool,
     pub(crate) auditions: Vec<Audition>,
+    pub(crate) policy: RecoveryPolicy,
+    /// `:audio-restart` was asked for; the next `supervise_audio` runs it.
+    pub(crate) restart_requested: bool,
     /// Test hook: stands in for a running engine and records what is sent.
     #[cfg(test)]
     pub(crate) recorder: Option<crate::outbox::Recorder>,
@@ -124,6 +163,8 @@ impl App {
             loops_wrapped: 0,
             playing: false,
             auditions: Vec::new(),
+            policy: RecoveryPolicy::default(),
+            restart_requested: false,
             #[cfg(test)]
             recorder: None,
         };
@@ -153,16 +194,16 @@ impl App {
         app
     }
 
+    /// Keeps recovery on the requested output: an output the user chose
+    /// explicitly is never swapped for a default one (PLAN.md 2.6).
+    pub fn pin_output(&mut self) {
+        self.policy.pinned = true;
+    }
+
     /// Connects (or reconnects) an engine and brings it up to date: the
     /// mixer and the whole score.
     pub fn attach_audio(&mut self, handle: EngineHandle, device: String) {
-        self.audio = AudioState::Running(Box::new(Audio {
-            handle,
-            device,
-            fader_db: 0.0,
-            peak_db: METER_FLOOR_DB,
-            cpu: 0.0,
-        }));
+        self.audio = AudioState::Running(Box::new(Audio::new(handle, device, self.now_ms)));
         self.playing = false;
         self.auditions.clear();
         self.outbox.discard();
@@ -322,6 +363,7 @@ impl App {
             Action::EditRedo => self.redo(),
             Action::MasterFaderDown => self.nudge_master_fader(-1.0),
             Action::MasterFaderUp => self.nudge_master_fader(1.0),
+            Action::AudioRestart => self.request_audio_restart(),
         }
         self.flush();
     }
@@ -341,16 +383,7 @@ impl App {
             return;
         };
         a.fader_db = (a.fader_db + db).clamp(FADER_MIN_DB, FADER_MAX_DB);
-        // The bottom of the fader is silence, not just -60 dB.
-        let value = if a.fader_db <= FADER_MIN_DB {
-            dsp::db::SILENCE_DB
-        } else {
-            a.fader_db
-        };
-        self.outbox.push(Command::SetParam {
-            id: ParamId::master(strip::FADER_DB),
-            value,
-        });
+        self.outbox.push(master_fader_command(a.fader_db));
     }
 
     // ---- transport -------------------------------------------------------

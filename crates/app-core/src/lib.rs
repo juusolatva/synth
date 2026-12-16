@@ -7,6 +7,8 @@
 
 mod action;
 mod app;
+mod audio_backend;
+mod audio_supervisor;
 mod command_line;
 mod edits;
 mod grid;
@@ -24,6 +26,8 @@ mod tests;
 
 pub use action::{Action, UnknownAction};
 pub use app::{App, FADER_MAX_DB, FADER_MIN_DB};
+pub use audio_backend::{AudioBackend, Fallback, OpenedAudio};
+pub use audio_supervisor::{LossReason, RecoveryPolicy, Resume};
 pub use engine::StreamErrorCode;
 pub use grid::{DEFAULT_PITCH, STEP_TICKS};
 pub use key::{ChordError, Key, KeyChord, Modifiers};
