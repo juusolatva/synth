@@ -23,8 +23,7 @@ fn the_picker_sends_the_chosen_preset() {
     assert!(app.view().picker.is_none());
     let presets = project::patch::presets::factory();
     let swap = last_patch(&app).unwrap();
-    assert_eq!(swap.track, 0);
-    assert_eq!(swap.patch, engine::synth::compile_patch(&presets[1]));
+    assert_eq!(swap, (0, engine::synth::compile_patch(&presets[1])));
     assert_eq!(app.view().patch_name, presets[1].name);
     assert_eq!(
         app.project.patches[0].id,
@@ -35,7 +34,7 @@ fn the_picker_sends_the_chosen_preset() {
     press(&mut app, "u");
     assert_eq!(app.view().patch_name, "Init");
     assert_eq!(
-        last_patch(&app).unwrap().patch,
+        last_patch(&app).unwrap().1,
         engine::offline::slot0_patch(&app.project)
     );
     // Reopening starts on the current patch name.

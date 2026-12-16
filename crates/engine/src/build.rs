@@ -5,18 +5,18 @@
 //! These constructors take snapshots, never a `&Project`, except
 //! [`routing_command`], which needs the whole project.
 
-use project::dirty::StripSnapshot;
-use project::ids::{Slot, StripId};
-use project::model::{InsertModel, InstrumentRef, Project};
+use project::dirty::{MixerSnapshot, StripSnapshot};
+use project::ids::{MAX_RETURNS, MAX_TRACKS, ParamId, Slot, StripId, strip};
+use project::model::{InsertModel, InstrumentRef, Project, StripModel};
 use project::routing::{RoutingError, build_routing};
 
-use crate::Command;
 use crate::effects::create_configured;
 use crate::mixer::{
     EffectBox, InsertSlot, InsertSwap, InstrumentBox, InstrumentSwap, Strip, StripInit, StripKind,
     StripRef, StripSwap,
 };
 use crate::synth::{SynthInstrument, SynthPatch, compile_patch};
+use crate::{Command, INSTRUMENT_TRACK};
 
 /// The engine address of a strip.
 #[must_use]
@@ -147,6 +147,95 @@ pub fn routing_command(project: &Project) -> Result<Command, RoutingError> {
     build_routing(project).map(Command::SetRouting)
 }
 
+fn master_snapshot(snap: &MixerSnapshot) -> StripSnapshot {
+    StripSnapshot {
+        id: StripId::Master,
+        slot: Slot(0),
+        strip: StripModel {
+            inserts: snap.master.inserts.clone(),
+            ..StripModel::default()
+        },
+        instrument: None,
+        return_slots: Vec::new(),
+    }
+}
+
+fn master_commands(snap: &MixerSnapshot, sample_rate: u32) -> [Command; 4] {
+    let set = |param, value| Command::SetParam {
+        id: ParamId::master(param),
+        value,
+    };
+    [
+        Command::AddStrip(strip_swap(&master_snapshot(snap), sample_rate)),
+        set(strip::FADER_DB, snap.master.fader_db),
+        set(strip::LIMITER_CEILING_DB, snap.master.limiter.ceiling_db),
+        set(strip::LIMITER_RELEASE_MS, snap.master.limiter.release_ms),
+    ]
+}
+
+/// `RemoveStrip` for the slots the snapshot does not use. `all` covers every
+/// return and track slot (a live engine), otherwise only the convenience slot
+/// of `Engine::new`, so a fresh engine ends up identical to a bare one.
+fn removals(snap: &MixerSnapshot, all: bool) -> Vec<Command> {
+    let used = |list: &[StripSnapshot], slot: u8| list.iter().any(|s| s.slot.0 == slot);
+    let mut cmds = Vec::new();
+    if !used(&snap.tracks, INSTRUMENT_TRACK) {
+        cmds.push(Command::RemoveStrip(StripRef::Track(INSTRUMENT_TRACK)));
+    }
+    if all {
+        for slot in (0..MAX_TRACKS as u8).filter(|&s| s != INSTRUMENT_TRACK) {
+            if !used(&snap.tracks, slot) {
+                cmds.push(Command::RemoveStrip(StripRef::Track(slot)));
+            }
+        }
+        for slot in 0..MAX_RETURNS as u8 {
+            if !used(&snap.returns, slot) {
+                cmds.push(Command::RemoveStrip(StripRef::Return(slot)));
+            }
+        }
+    }
+    cmds
+}
+
+fn strips_from(snap: &MixerSnapshot, sample_rate: u32, remove_all: bool) -> Vec<Command> {
+    let mut cmds = removals(snap, remove_all);
+    cmds.push(Command::SetPanLaw(snap.pan_law));
+    for ret in &snap.returns {
+        cmds.push(Command::AddStrip(strip_swap(ret, sample_rate)));
+    }
+    cmds.extend(master_commands(snap, sample_rate));
+    for track in &snap.tracks {
+        cmds.extend(track_commands(track, sample_rate));
+    }
+    cmds
+}
+
+/// Every strip, instrument, master setting and the pan law of `snap`, in the
+/// order of PLAN.md 7.3 (no routing, score or transport). The caller wraps
+/// the list in a batch.
+#[must_use]
+pub fn mixer_commands_from(snap: &MixerSnapshot, sample_rate: u32) -> Vec<Command> {
+    strips_from(snap, sample_rate, false)
+}
+
+/// For a live engine: [`mixer_commands_from`] plus `RemoveStrip` for every
+/// return and track slot the snapshot does not use, so no ghost strip
+/// survives (`RemoveStrip` on a missing strip is a no-op).
+#[must_use]
+pub fn resync_commands(snap: &MixerSnapshot, sample_rate: u32) -> Vec<Command> {
+    strips_from(snap, sample_rate, true)
+}
+
+/// The whole mixer of `project` (see [`mixer_commands_from`]) followed by
+/// `SetRouting`. A project whose routing fails (impossible once validated)
+/// yields no routing command.
+#[must_use]
+pub fn mixer_commands(project: &Project, sample_rate: u32) -> Vec<Command> {
+    let mut cmds = mixer_commands_from(&project.mixer_snapshot(), sample_rate);
+    cmds.extend(routing_command(project).ok());
+    cmds
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -262,5 +351,150 @@ mod tests {
             .filter(|t| t.is_some())
             .count();
         assert_eq!(live, p.tracks.len());
+    }
+
+    fn project_with(tracks: usize, returns: usize, inserts: usize) -> Project {
+        use project::ids::TrackId;
+        use project::model::{ReturnModel, Track};
+        let eq = InsertModel {
+            kind: EffectKind::Eq,
+            ..InsertModel::default()
+        };
+        let mut p = Project::default();
+        for r in 0..returns {
+            p.mixer.returns.push(ReturnModel {
+                id: ReturnId(r as u32 + 1),
+                slot: Slot(r as u8),
+                ..ReturnModel::default()
+            });
+        }
+        for t in 0..tracks {
+            let sends = (0..returns)
+                .map(|r| SendModel {
+                    to: ReturnId(r as u32 + 1),
+                    level_db: -12.0,
+                    pre_fader: r % 2 == 0,
+                })
+                .collect();
+            p.tracks.push(Track {
+                id: TrackId(t as u32 + 1),
+                slot: Slot(t as u8),
+                strip: StripModel {
+                    inserts: vec![eq.clone(); inserts],
+                    sends,
+                    ..StripModel::default()
+                },
+                ..Track::default()
+            });
+        }
+        p.mixer.master.inserts = vec![eq; inserts];
+        p
+    }
+
+    fn run(cmds: Vec<Command>, e: &mut Engine, h: &mut crate::EngineHandle) {
+        let mut batch = vec![Command::BatchBegin];
+        batch.extend(cmds);
+        batch.push(Command::BatchEnd);
+        h.send_batch(batch).unwrap();
+        crate::offline::render(e, 64, 64);
+    }
+
+    #[test]
+    fn mixer_commands_for_a_maximal_project_fit_the_queue() {
+        let p = project_with(64, 8, 8);
+        let cmds = mixer_commands(&p, 48_000);
+        assert!(cmds.len() <= crate::COMMAND_QUEUE_CAPACITY);
+        assert_eq!(
+            cmds.len(),
+            1 + 8 + 4 + 2 * 64 + 1,
+            "pan law, returns, master, tracks, routing"
+        );
+        let snap = p.mixer_snapshot();
+        assert!(resync_commands(&snap, 48_000).len() <= crate::COMMAND_QUEUE_CAPACITY);
+    }
+
+    #[test]
+    fn the_whole_mixer_builds_deterministically() {
+        let p = project_with(3, 2, 2);
+        let state = |p: &Project| {
+            let (mut e, mut h) = Engine::bare(EngineConfig {
+                sample_rate: 48_000,
+            });
+            run(mixer_commands(p, 48_000), &mut e, &mut h);
+            e.mixer_state()
+        };
+        let (a, b) = (state(&p), state(&p));
+        assert_eq!(a, b);
+        assert_eq!(
+            (
+                a.tracks.iter().flatten().count(),
+                a.returns.iter().flatten().count()
+            ),
+            (3, 2)
+        );
+        assert_eq!(a.master.inserts.len(), 2);
+    }
+
+    #[test]
+    fn rebuilding_over_new_matches_bare() {
+        let p = project_with(2, 1, 1);
+        let (mut bare, mut bh) = Engine::bare(EngineConfig {
+            sample_rate: 48_000,
+        });
+        run(mixer_commands(&p, 48_000), &mut bare, &mut bh);
+        let (mut new, mut nh) = Engine::new(EngineConfig {
+            sample_rate: 48_000,
+        });
+        run(mixer_commands(&p, 48_000), &mut new, &mut nh);
+        assert_eq!(bare.mixer_state(), new.mixer_state());
+        // A project without slot 0 loses the convenience strip too.
+        let mut q = project_with(2, 1, 1);
+        q.tracks.remove(0);
+        let (mut new, mut nh) = Engine::new(EngineConfig {
+            sample_rate: 48_000,
+        });
+        run(mixer_commands(&q, 48_000), &mut new, &mut nh);
+        assert!(new.mixer_state().tracks[0].is_none());
+    }
+
+    #[test]
+    fn resync_removes_every_unused_slot() {
+        let big = project_with(5, 3, 0);
+        let small = project_with(2, 1, 0);
+        let (mut e, mut h) = Engine::bare(EngineConfig {
+            sample_rate: 48_000,
+        });
+        run(mixer_commands(&big, 48_000), &mut e, &mut h);
+        run(
+            resync_commands(&small.mixer_snapshot(), 48_000),
+            &mut e,
+            &mut h,
+        );
+        let (mut fresh, mut fh) = Engine::bare(EngineConfig {
+            sample_rate: 48_000,
+        });
+        run(mixer_commands(&small, 48_000), &mut fresh, &mut fh);
+        let (mut got, want) = (e.mixer_state(), fresh.mixer_state());
+        got.routing = want.routing.clone(); // resync carries no routing
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn routing_error_becomes_none() {
+        use project::model::{SidechainModel, Tap};
+        let mut p = project_with(2, 0, 0);
+        let comp = |source: u32| InsertModel {
+            kind: EffectKind::Compressor,
+            sidechain: Some(SidechainModel {
+                track: project::ids::TrackId(source),
+                tap: Tap::PostFader,
+            }),
+            ..InsertModel::default()
+        };
+        p.tracks[0].strip.inserts = vec![comp(2)];
+        p.tracks[1].strip.inserts = vec![comp(1)];
+        assert!(routing_command(&p).is_err());
+        let cmds = mixer_commands(&p, 48_000);
+        assert!(!cmds.iter().any(|c| matches!(c, Command::SetRouting(_))));
     }
 }

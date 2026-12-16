@@ -14,8 +14,8 @@
 //! collection, event polling and sink writes happen between them, on the
 //! "UI" side, so a sink may allocate and do I/O freely.
 //!
-//! Until M8 gives every track a mixer strip only the track in slot 0 sounds
-//! (see PLAN.md 4.3), so that is the only track an export contains.
+//! An export builds the same mixer as live playback ([`crate::build::mixer_commands`]),
+//! so every track, return and master insert is in the file.
 
 use std::fmt;
 use std::fs::File;
@@ -340,9 +340,8 @@ const TAIL_SILENCE_PEAK: f32 = 1e-4;
 /// ... for this many seconds.
 const TAIL_SILENCE_S: f32 = 0.5;
 
-/// The compiled patch of the track in slot 0 (the only audible one until M8),
-/// or the default patch when there is no such track or patch. Live playback
-/// sends it with `SetPatch` before the score.
+/// The compiled patch of the track in slot 0, or the default patch when there
+/// is no such track or patch (a fallback for tools that use `Engine::new`).
 pub fn slot0_patch(project: &Project) -> SynthPatch {
     project
         .tracks
@@ -414,8 +413,8 @@ impl Tail {
 
 /// Renders `project` into `sink` (PLAN.md 7.3).
 ///
-/// Compiles the project at `options.sample_rate`, builds a fresh [`Engine`]
-/// with the patch of the track in slot 0, removes the loop from the score so
+/// Compiles the project at `options.sample_rate`, builds a fresh [`Engine::bare`]
+/// with the mixer of the project (`build::mixer_commands`), removes the loop from the score so
 /// the render never wraps, and queues `SetScore`, `Play` (and a `Seek` to the
 /// loop start for [`RenderRange::Loop`]) before the first `process` call. It
 /// then calls `process` with 512 frames at a time until the range end, and
@@ -463,22 +462,25 @@ pub fn render_project(
     };
     let range_frames = u64::try_from(range_frames).unwrap_or(0);
 
-    let (mut engine, mut handle) = Engine::with_patch(
-        EngineConfig {
-            sample_rate: options.sample_rate,
-        },
-        slot0_patch(project),
-    );
-    let mut setup = vec![Command::SetScore(Arc::new(score))];
+    let routing = crate::build::routing_command(project)
+        .map_err(|_| RenderError::BadOptions("invalid routing"))?;
+    let (mut engine, mut handle) = Engine::bare(EngineConfig {
+        sample_rate: options.sample_rate,
+    });
+    let mut setup = vec![Command::BatchBegin];
+    setup.extend(crate::build::mixer_commands_from(
+        &project.mixer_snapshot(),
+        options.sample_rate,
+    ));
+    setup.push(routing);
+    setup.push(Command::SetScore(Arc::new(score)));
     if let Some(tick) = seek_to {
         setup.push(Command::Transport(TransportCmd::Seek(tick)));
     }
     setup.push(Command::Transport(TransportCmd::Play));
-    for cmd in setup {
-        // A fresh queue has room for these few commands.
-        if handle.send(cmd).is_err() {
-            return Err(RenderError::BadOptions("the command queue is full"));
-        }
+    setup.push(Command::BatchEnd);
+    if handle.send_batch(setup).is_err() {
+        return Err(RenderError::BadOptions("the command queue is full"));
     }
 
     let mut buf = vec![0.0f32; RENDER_CHUNK_FRAMES * 2];

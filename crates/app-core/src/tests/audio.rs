@@ -3,24 +3,96 @@
 use engine::{Command, Engine, EngineConfig};
 use project::compile::compile_all;
 
-use super::{last_patch, last_score, one_bar_song, press, render, running, sent};
+use super::{
+    last_instrument_patch, last_patch, last_score, one_bar_song, press, render, running, sent,
+};
 use crate::view::AudioView;
 use crate::{App, default_song};
 
+fn count(cmds: &[Command], is: fn(&Command) -> bool) -> usize {
+    cmds.iter().filter(|c| is(c)).count()
+}
+
+/// The default song with tracks in the given slots (all on the one pattern).
+fn song_with_slots(slots: &[u8]) -> project::Project {
+    let mut p = default_song();
+    let first = p.tracks[0].clone();
+    p.tracks.clear();
+    for (i, &slot) in slots.iter().enumerate() {
+        let mut t = first.clone();
+        t.id = project::ids::TrackId(u32::try_from(i).unwrap() + 1);
+        t.slot = project::ids::Slot(slot);
+        p.tracks.push(t);
+    }
+    p
+}
+
 #[test]
-fn attaching_audio_sends_the_patch_and_the_score_in_one_batch() {
+fn attaching_audio_sends_the_mixer_and_the_score_in_one_batch() {
     let app = App::recording(default_song());
     let cmds = sent(&app);
     assert!(matches!(cmds[0], Command::BatchBegin));
-    assert!(matches!(cmds[1], Command::SetPatch(_)));
-    assert!(matches!(cmds[2], Command::SetScore(_)));
-    assert!(matches!(cmds[3], Command::BatchEnd));
-    assert_eq!(cmds.len(), 4);
-    let patch = last_patch(&app).unwrap();
-    assert_eq!(patch.track, 0);
-    assert_eq!(patch.patch, engine::offline::slot0_patch(&app.project));
+    assert!(matches!(cmds[cmds.len() - 1], Command::BatchEnd));
+    assert_eq!(
+        (
+            count(cmds, |c| matches!(c, Command::AddStrip(_))),
+            count(cmds, |c| matches!(c, Command::SetInstrument(_))),
+            count(cmds, |c| matches!(c, Command::SetRouting(_))),
+            count(cmds, |c| matches!(c, Command::SetScore(_))),
+        ),
+        (2, 1, 1, 1),
+        "the track strip and the master strip"
+    );
+    let (track, patch) = last_patch(&app).unwrap();
+    assert_eq!(track, 0);
+    assert_eq!(patch, engine::offline::slot0_patch(&app.project));
     let score = last_score(&app).unwrap();
     assert_eq!(score.loop_region, Some((0, 15360)));
+}
+
+#[test]
+fn startup_sends_one_batch_with_every_track() {
+    let app = App::recording(song_with_slots(&[0, 1, 2]));
+    let cmds = sent(&app);
+    assert_eq!(
+        (
+            count(cmds, |c| matches!(c, Command::BatchBegin)),
+            count(cmds, |c| matches!(c, Command::BatchEnd)),
+            count(cmds, |c| matches!(c, Command::AddStrip(_))),
+            count(cmds, |c| matches!(c, Command::SetInstrument(_))),
+            count(cmds, |c| matches!(c, Command::SetRouting(_))),
+            count(cmds, |c| matches!(c, Command::SetScore(_))),
+        ),
+        (1, 1, 4, 3, 1, 1)
+    );
+    for slot in 0..3 {
+        assert!(last_instrument_patch(&app, slot).is_some(), "slot {slot}");
+    }
+}
+
+#[test]
+fn a_song_without_a_slot_0_track_removes_the_default_strip() {
+    let app = App::recording(song_with_slots(&[2]));
+    assert!(sent(&app).contains(&Command::RemoveStrip(engine::mixer::StripRef::Track(0))));
+}
+
+#[test]
+fn audition_goes_to_the_track_that_owns_the_pattern() {
+    let mut app = App::recording(song_with_slots(&[2]));
+    app.tick(1000);
+    press(&mut app, "enter");
+    assert!(matches!(
+        sent(&app).last(),
+        Some(Command::NoteOn { track: 2, .. })
+    ));
+    app.tick(1200);
+    assert_eq!(
+        sent(&app).last(),
+        Some(&Command::NoteOff {
+            track: 2,
+            pitch: 60
+        })
+    );
 }
 
 #[test]

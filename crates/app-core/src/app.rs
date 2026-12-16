@@ -3,8 +3,9 @@
 //! [`App::tick`] once per frame and draw from [`App::view`].
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use engine::{Command, EngineHandle, Event, INSTRUMENT_TRACK, TransportCmd};
+use engine::{Command, EngineHandle, Event, TransportCmd};
 use project::compile::Compiler;
 use project::dirty::Dirty;
 use project::history::History;
@@ -52,6 +53,7 @@ pub(crate) enum AudioState {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Audition {
     pub pitch: u8,
+    pub track: u8,
     pub off_at_ms: u64,
 }
 
@@ -152,7 +154,7 @@ impl App {
     }
 
     /// Connects (or reconnects) an engine and brings it up to date: the
-    /// slot-0 patch and the whole score.
+    /// mixer and the whole score.
     pub fn attach_audio(&mut self, handle: EngineHandle, device: String) {
         self.audio = AudioState::Running(Box::new(Audio {
             handle,
@@ -190,14 +192,20 @@ impl App {
         }
     }
 
-    /// Sends the engine everything it mirrors: slot-0 patch and score.
+    /// Sends the engine everything it mirrors, as one batch: the mixer (every
+    /// strip, instrument and the routing) and the whole score.
     fn sync_engine(&mut self) {
+        let Some(sample_rate) = self.engine_rate() else {
+            return;
+        };
+        let mut cmds = engine::build::mixer_commands(&self.project, sample_rate);
         let dirty = Dirty {
             all_tracks: true,
-            patches: self.slot0_patch_id().into_iter().collect(),
             ..Dirty::default()
         };
-        self.translate(&dirty);
+        let score = self.compiler.compile(&self.project, &dirty, sample_rate);
+        cmds.push(Command::SetScore(Arc::new(score)));
+        self.outbox.push_batch(cmds);
     }
 
     // ---- input -----------------------------------------------------------
@@ -364,7 +372,7 @@ impl App {
         self.auditions = kept;
         for audition in due {
             self.outbox.push(Command::NoteOff {
-                track: INSTRUMENT_TRACK,
+                track: audition.track,
                 pitch: audition.pitch,
             });
         }

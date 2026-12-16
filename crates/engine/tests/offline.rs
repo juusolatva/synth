@@ -10,7 +10,9 @@ use engine::offline::{
     AudioSink, BitDepth, RenderError, RenderOptions, RenderRange, VecSink, WavSink, render,
     render_project, render_project_to_wav,
 };
-use engine::{Command, Engine, EngineConfig, TransportCmd};
+use std::sync::Arc;
+
+use engine::{Command, Engine, EngineConfig, TransportCmd, build};
 use project::compile::compile_all;
 use project::demo::demo_song;
 use project::model::Project;
@@ -79,21 +81,125 @@ fn repeated_renders_are_bit_identical() {
     assert!(a.samples == b.samples, "two renders differ");
 }
 
+/// A bare engine with the project's mixer and score, playing; the output is
+/// the raw engine output (before the latency is cut), `frames` long.
+fn live_setup(p: &Project, frames: usize) -> (Vec<f32>, usize) {
+    let (mut engine, mut handle) = Engine::bare(EngineConfig { sample_rate: SR });
+    let latency = engine.latency_frames();
+    let mut batch = vec![Command::BatchBegin];
+    batch.extend(build::mixer_commands(p, SR));
+    batch.push(Command::SetScore(Arc::new(compile_all(p, SR))));
+    batch.push(Command::Transport(TransportCmd::Play));
+    batch.push(Command::BatchEnd);
+    handle.send_batch(batch).unwrap();
+    (render(&mut engine, frames, 512), latency)
+}
+
 #[test]
 fn the_first_frames_are_the_engine_output_after_the_latency() {
+    // The default pan law is -3 dB centre, so the comparison is against a
+    // bare engine fed the same mixer, not against `Engine::new`.
     let p = one_note_project(None);
     let (sink, _) = render_vec(&p, &opts());
-
-    let (mut engine, mut handle) = Engine::new(EngineConfig { sample_rate: SR });
-    let latency = engine.latency_frames();
+    let (raw, latency) = live_setup(&p, 2048);
     assert!(latency > 0);
-    handle
-        .send(Command::SetScore(std::sync::Arc::new(compile_all(&p, SR))))
-        .unwrap();
-    handle.send(Command::Transport(TransportCmd::Play)).unwrap();
-    let raw = render(&mut engine, 2048, 512);
     let n = 1024 * 2;
     assert!(raw[latency * 2..latency * 2 + n] == sink.samples[..n]);
+}
+
+/// A project with one track per `(slot, pitch)`, each playing its own pattern.
+fn tracks_project(voices: &[(u8, u8)]) -> Project {
+    let patterns = voices
+        .iter()
+        .zip(1u32..)
+        .map(|(&(_, pitch), id)| pattern(id, BAR, 0.0, vec![note(0, 1920, pitch, 60)]))
+        .collect();
+    let tracks = voices
+        .iter()
+        .zip(1u32..)
+        .map(|(&(slot, _), id)| track(id, slot, vec![clip(id, 0, BAR, 0)]))
+        .collect();
+    let mut p = project(&[(0, 120.0)], patterns, tracks, None);
+    p.mixer.pan_law = project::model::PanLaw::Zero;
+    p
+}
+
+#[test]
+fn render_project_sounds_every_track() {
+    let voices = [(0, 60), (1, 67), (2, 76)];
+    let (all, _) = render_vec(&tracks_project(&voices), &opts());
+    let singles: Vec<Vec<f32>> = voices
+        .iter()
+        .map(|&v| render_vec(&tracks_project(&[v]), &opts()).0.samples)
+        .collect();
+    let energy = |x: &[f32]| x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>();
+    assert!(singles.iter().all(|s| energy(s) > 0.0));
+    // The limiter is idle at these levels, so the mix is the sum of the parts.
+    let n = singles
+        .iter()
+        .map(Vec::len)
+        .min()
+        .unwrap()
+        .min(all.samples.len());
+    let worst = (0..n)
+        .map(|i| {
+            let sum: f32 = singles.iter().map(|s| s[i]).sum();
+            (sum - all.samples[i]).abs()
+        })
+        .fold(0.0f32, f32::max);
+    assert!(worst < 1e-4, "the mix differs from the sum by {worst}");
+    assert!(energy(&all.samples) > 2.0 * energy(&singles[0]));
+}
+
+#[test]
+fn render_project_matches_live_setup() {
+    let mut p = tracks_project(&[(0, 60), (3, 67)]);
+    add_return_with_eq(&mut p);
+    let (sink, _) = render_vec(&p, &opts());
+    let (raw, latency) = live_setup(&p, 12_000);
+    let n = (12_000 - latency) * 2;
+    assert!(raw[latency * 2..latency * 2 + n] == sink.samples[..n]);
+}
+
+/// Return 1 (slot 0) with a flat EQ, fed by a post-fader send from every track.
+fn add_return_with_eq(p: &mut Project) {
+    use project::ids::{ReturnId, Slot};
+    use project::model::{EffectKind, InsertModel, ReturnModel, SendModel, StripModel};
+    p.mixer.returns.push(ReturnModel {
+        id: ReturnId(1),
+        name: "Verb".into(),
+        strip: StripModel {
+            inserts: vec![InsertModel {
+                kind: EffectKind::Eq,
+                ..InsertModel::default()
+            }],
+            ..StripModel::default()
+        },
+        slot: Slot(0),
+    });
+    for t in &mut p.tracks {
+        t.strip.sends.push(SendModel {
+            to: ReturnId(1),
+            level_db: -6.0,
+            pre_fader: false,
+        });
+    }
+}
+
+#[test]
+fn render_with_return_eq_and_sends_has_normal_latency_and_tail() {
+    let plain = tracks_project(&[(0, 60)]);
+    let mut with_return = plain.clone();
+    add_return_with_eq(&mut with_return);
+    let (a, sa) = render_vec(&plain, &opts());
+    let (b, sb) = render_vec(&with_return, &opts());
+    let first = |x: &VecSink| x.samples.iter().position(|v| v.abs() > 1e-6).unwrap();
+    assert_eq!(first(&a), first(&b), "the return adds no latency");
+    assert_eq!(sa.frames - sa.tail_frames, sb.frames - sb.tail_frames);
+    assert!(
+        sb.tail_frames < 10 * u64::from(SR),
+        "the tail stays below the cap"
+    );
 }
 
 #[test]

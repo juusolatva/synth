@@ -36,7 +36,7 @@ impl App {
             audio: self.audio_view(),
             grid,
             patch_name: self
-                .slot0_patch_spec()
+                .edited_patch_spec()
                 .map_or_else(String::new, |p| p.name.clone()),
             picker: self.ui.picker.as_ref().map(|p| PickerView {
                 items: p.items.iter().map(|i| i.name.clone()).collect(),

@@ -10,7 +10,7 @@ use project::ids::PatternId;
 use project::model::Clip;
 use proptest::prelude::*;
 
-use super::{last_patch, last_score, press, type_command};
+use super::{last_instrument_patch, last_score, press, type_command};
 use crate::{App, default_song};
 
 #[derive(Debug, Clone)]
@@ -91,10 +91,16 @@ fn check(app: &App) {
         same_content(got, &expected),
         "last SetScore differs from a full compile:\n got {got:?}\n want {expected:?}"
     );
-    let patch = last_patch(app).expect("a patch was sent");
-    let spec = app.slot0_patch_spec().expect("slot 0 has a patch");
-    assert_eq!(patch.patch, compile_patch(spec));
-    assert_eq!(patch.track, 0);
+    for track in &app.project.tracks {
+        let project::model::InstrumentRef::Synth(id) = track.instrument;
+        let spec = app.project.patches.iter().find(|p| p.id == id).unwrap();
+        assert_eq!(
+            last_instrument_patch(app, track.slot.0),
+            Some(compile_patch(spec)),
+            "track slot {}",
+            track.slot.0
+        );
+    }
 }
 
 fn unblock(app: &mut App) {
