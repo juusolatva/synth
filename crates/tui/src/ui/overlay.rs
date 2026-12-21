@@ -51,7 +51,13 @@ pub fn picker(frame: &mut Frame, area: Rect, picker: &PickerView) {
     );
 }
 
-/// The help overlay: the bindings of each scope, flowing over two columns.
+/// The longest chord column of the help overlay.
+const MAX_CHORD_WIDTH: usize = 14;
+/// The terminal width from which the help overlay uses three columns.
+const WIDE_HELP: u16 = 100;
+
+/// The help overlay: the bindings of each scope and mode, flowing over two
+/// columns, or three from 100 terminal columns.
 pub fn help(frame: &mut Frame, area: Rect, groups: &[HelpGroup]) {
     let rect = centered(
         area,
@@ -63,25 +69,60 @@ pub fn help(frame: &mut Frame, area: Rect, groups: &[HelpGroup]) {
     frame.render_widget(Clear, rect);
     frame.render_widget(block, rect);
 
-    let lines = help_lines(groups);
+    let columns: u16 = if area.width >= WIDE_HELP { 3 } else { 2 };
+    let lines = help_lines(groups, usize::from(inner.width / columns));
     let height = usize::from(inner.height).max(1);
-    let [left, right] = Layout::horizontal([Constraint::Percentage(50); 2]).areas(inner);
-    for (column, area) in lines.chunks(height).take(2).zip([left, right]) {
-        frame.render_widget(Paragraph::new(column.to_vec()), area);
+    let areas = Layout::horizontal(vec![
+        Constraint::Ratio(1, u32::from(columns));
+        usize::from(columns)
+    ])
+    .split(inner);
+    for (column, area) in lines
+        .chunks(height)
+        .take(usize::from(columns))
+        .zip(areas.iter())
+    {
+        frame.render_widget(Paragraph::new(column.to_vec()), *area);
     }
 }
 
-fn help_lines(groups: &[HelpGroup]) -> Vec<Line<'static>> {
+/// `shift-left` as `S-\u{2190}`: the long names of the shifted arrows would not fit.
+fn short_chord(chord: &str) -> String {
+    chord
+        .replace("shift-left", "S-\u{2190}")
+        .replace("shift-right", "S-\u{2192}")
+        .replace("shift-up", "S-\u{2191}")
+        .replace("shift-down", "S-\u{2193}")
+}
+
+fn help_lines(groups: &[HelpGroup], column_width: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     for group in groups {
         lines.push(Line::styled(
-            group.scope.name().to_owned(),
+            group.title(),
             Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
         ));
-        for e in &group.entries {
+        let chords: Vec<String> = group
+            .entries
+            .iter()
+            .map(|e| short_chord(&e.chords))
+            .collect();
+        let chord_width = chords
+            .iter()
+            .map(|c| c.chars().count())
+            .max()
+            .unwrap_or(0)
+            .min(MAX_CHORD_WIDTH);
+        let description_width = column_width.saturating_sub(chord_width + 2);
+        for (e, chord) in group.entries.iter().zip(chords) {
+            let chord: String = chord.chars().take(MAX_CHORD_WIDTH).collect();
+            let description: String = e.description.chars().take(description_width).collect();
             lines.push(Line::from(vec![
-                Span::styled(format!(" {:<14}", e.chords), Style::new().fg(Color::Cyan)),
-                Span::raw(e.description),
+                Span::styled(
+                    format!(" {chord:<chord_width$}"),
+                    Style::new().fg(Color::Cyan),
+                ),
+                Span::raw(format!(" {description}")),
             ]));
         }
     }

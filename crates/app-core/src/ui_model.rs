@@ -33,6 +33,8 @@ pub(crate) struct UiModel {
     pub screen: Screen,
     pub mode: Mode,
     pub roll: RollUi,
+    /// Page-flip the view to the playhead while the transport plays.
+    pub follow: bool,
     /// What the frontend can show, as it last reported.
     pub viewport: Viewport,
     /// The pattern the roll edits.
@@ -53,6 +55,7 @@ impl UiModel {
             screen: Screen::Pattern,
             mode: Mode::Normal,
             roll: RollUi::default(),
+            follow: true,
             viewport: Viewport::default(),
             pattern: None,
             track: None,

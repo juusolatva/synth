@@ -6,6 +6,7 @@ use project::ids::PatternId;
 use project::model::{Clip, TempoPoint};
 
 use super::{note_pitches, one_bar_song, press, running, sent, temp_path, type_command};
+use crate::RulerKind;
 use crate::view::AudioView;
 use crate::{Action, App, Mode, Screen, default_song};
 
@@ -108,7 +109,7 @@ fn help_wins_over_nothing_and_the_picker_over_help() {
 fn a_screen_binding_wins_over_a_global_one() {
     let mut app = App::recording(default_song());
     app.keymap = crate::Keymap::from_toml(
-        "[normal.global]\n\"x\" = \"quit.force\"\n[normal.pattern]\n\"x\" = \"step.toggle\"",
+        "[normal.global]\n\"x\" = \"quit.force\"\n[normal.pattern]\n\"x\" = \"note.toggle\"",
     )
     .unwrap();
     press(&mut app, "x");
@@ -359,9 +360,12 @@ fn steps_per_bar_follows_the_time_signature() {
         let mut p = default_song();
         p.timing.time_signature = (num, den);
         let g = App::with_project(p, None).view().roll;
+        let first = |kind| g.ruler.iter().find(|m| m.kind == kind && m.col > 0);
+        let steps =
+            |m: Option<&crate::RulerMark>| m.map(|m| i64::from(m.col) * g.ticks_per_col / 240);
         assert_eq!(
-            (g.beat_ticks / 240, g.bar_ticks / 240),
-            (beat, bar),
+            (steps(first(RulerKind::Beat)), steps(first(RulerKind::Bar))),
+            (Some(beat), Some(bar)),
             "{num}/{den}"
         );
     }
@@ -405,10 +409,18 @@ fn the_playhead_maps_through_the_clip_start_and_offset() {
         let v = app.view();
         let tick = v.transport.playhead_tick;
         if (4800..end).contains(&tick) {
-            assert_eq!(v.roll.playhead, Some(tick - 4800 + 480), "tick {tick}");
+            assert_eq!(
+                app.roll_playhead_tick(),
+                Some(tick - 4800 + 480),
+                "tick {tick}"
+            );
             seen_inside += 1;
         } else {
-            assert_eq!(v.roll.playhead, None, "tick {tick} is outside the clip");
+            assert_eq!(
+                app.roll_playhead_tick(),
+                None,
+                "tick {tick} is outside the clip"
+            );
             seen_end |= tick == end;
         }
         if tick > end {
@@ -420,7 +432,7 @@ fn the_playhead_maps_through_the_clip_start_and_offset() {
     // Before the clip.
     press(&mut app, "home");
     render_block(&mut engine, &mut app);
-    assert_eq!(app.view().roll.playhead, None);
+    assert_eq!(app.roll_playhead_tick(), None);
 }
 
 #[test]

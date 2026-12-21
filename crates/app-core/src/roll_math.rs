@@ -33,6 +33,77 @@ pub fn note_under(pattern: &Pattern, tick: Tick, pitch: u8) -> Option<&Note> {
         .max_by_key(|n| n.start)
 }
 
+/// Ticks from `start` until the next note at `pitch` begins or the pattern
+/// ends: how long a note starting at `start` may be without overlapping the
+/// next one of its pitch. Zero at or past the pattern end.
+#[must_use]
+pub fn room_after(pattern: &Pattern, start: Tick, pitch: u8) -> Tick {
+    let next = pattern
+        .notes
+        .iter()
+        .filter(|n| n.pitch == pitch && n.start > start)
+        .map(|n| n.start)
+        .min();
+    (next.unwrap_or(pattern.length).min(pattern.length) - start).max(0)
+}
+
+/// `note` moved by `dt` ticks and `dpitch` semitones, or `None` when that
+/// would put its start outside `[0, pattern_length)` or its pitch outside
+/// 0..=127.
+#[must_use]
+pub fn moved(note: &Note, dt: Tick, dpitch: i32, pattern_length: Tick) -> Option<Note> {
+    let start = note.start + dt;
+    let pitch = u8::try_from(i32::from(note.pitch) + dpitch)
+        .ok()
+        .filter(|p| *p <= 127)?;
+    (0..pattern_length).contains(&start).then(|| Note {
+        start,
+        pitch,
+        ..note.clone()
+    })
+}
+
+/// A selection: whole snap cells in time, inclusive pitches. A note is in it
+/// when it starts inside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelRect {
+    pub tick_lo: Tick,
+    /// Exclusive.
+    pub tick_hi: Tick,
+    pub pitch_lo: u8,
+    pub pitch_hi: u8,
+}
+
+impl SelRect {
+    /// The rectangle between the anchor and the cursor, both cells of
+    /// `snap` ticks.
+    #[must_use]
+    pub fn new(anchor: (Tick, u8), cursor: (Tick, u8), snap: Tick) -> Self {
+        Self {
+            tick_lo: anchor.0.min(cursor.0),
+            tick_hi: anchor.0.max(cursor.0) + snap.max(1),
+            pitch_lo: anchor.1.min(cursor.1),
+            pitch_hi: anchor.1.max(cursor.1),
+        }
+    }
+
+    /// Whether `note` starts inside the rectangle.
+    #[must_use]
+    pub fn contains(&self, note: &Note) -> bool {
+        (self.tick_lo..self.tick_hi).contains(&note.start)
+            && (self.pitch_lo..=self.pitch_hi).contains(&note.pitch)
+    }
+}
+
+/// The notes of `pattern` inside `rect`; notes at or past the pattern end
+/// never count.
+pub fn notes_in(pattern: &Pattern, rect: SelRect) -> impl Iterator<Item = &Note> {
+    pattern
+        .notes
+        .iter()
+        .filter(move |n| n.start < pattern.length && rect.contains(n))
+}
+
 /// The ticks the window shows from `scroll_tick`.
 #[must_use]
 pub fn visible_range(scroll_tick: Tick, window: Window) -> Range<Tick> {
@@ -129,6 +200,56 @@ mod tests {
         let p = pattern(vec![note(3840, 240, 60), note(4000, 240, 61)]);
         assert!(note_under(&p, 3840, 60).is_none());
         assert!(note_under(&p, 4000, 61).is_none());
+    }
+
+    #[test]
+    fn room_stops_at_the_next_same_pitch_note_and_the_pattern_end() {
+        let p = pattern(vec![note(960, 240, 60), note(480, 240, 61)]);
+        // (start, pitch, room): its own start does not count as the next note.
+        for (start, pitch, room) in [(0, 60, 960), (0, 62, 3840), (960, 60, 2880), (4000, 62, 0)] {
+            assert_eq!(room_after(&p, start, pitch), room, "{start} {pitch}");
+        }
+    }
+
+    #[test]
+    fn moved_refuses_what_leaves_the_pattern_or_the_pitch_range() {
+        // (note start, pitch, dt, dpitch, result): the end is exclusive.
+        let cases = [
+            (0, 0, -240, 0, None),
+            (0, 0, 0, -1, None),
+            (0, 0, 240, 1, Some((240, 1))),
+            (0, 0, 3840, 0, None),
+            (0, 127, 0, 1, None),
+        ];
+        for (start, pitch, dt, dp, want) in cases {
+            let got = moved(&note(start, 240, pitch), dt, dp, 3840).map(|m| (m.start, m.pitch));
+            assert_eq!(got, want, "{start} {pitch} {dt} {dp}");
+        }
+    }
+
+    #[test]
+    fn the_selection_covers_whole_cells_between_anchor_and_cursor() {
+        let p = pattern(vec![
+            note(240, 240, 60),
+            note(480, 240, 60),
+            note(240, 240, 70),
+        ]);
+        let rect = SelRect::new((480, 62), (240, 58), 240);
+        assert_eq!(
+            rect,
+            SelRect {
+                tick_lo: 240,
+                tick_hi: 720,
+                pitch_lo: 58,
+                pitch_hi: 62
+            }
+        );
+        assert_eq!(notes_in(&p, rect).count(), 2);
+        let past = pattern(vec![note(3840, 240, 60)]);
+        assert_eq!(
+            notes_in(&past, SelRect::new((3840, 60), (3840, 60), 240)).count(),
+            0
+        );
     }
 
     #[test]

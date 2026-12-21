@@ -117,6 +117,32 @@ mod tests {
     }
 
     #[test]
+    fn shift_arrows_map_to_chords() {
+        for (code, name) in [
+            (KeyCode::Left, "shift-left"),
+            (KeyCode::Right, "shift-right"),
+            (KeyCode::Up, "shift-up"),
+            (KeyCode::Down, "shift-down"),
+        ] {
+            let chord = chord(code, KeyModifiers::SHIFT);
+            assert_eq!(chord.as_deref(), Some(name));
+            assert_eq!(
+                name.parse::<KeyChord>()
+                    .ok()
+                    .map(|c| c.to_string())
+                    .as_deref(),
+                chord.as_deref(),
+                "the keymap spelling matches"
+            );
+        }
+        assert_eq!(
+            chord(KeyCode::Left, KeyModifiers::NONE).as_deref(),
+            Some("left"),
+            "plain arrows are unchanged"
+        );
+    }
+
+    #[test]
     fn key_release_is_ignored() {
         let mut release = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE);
         release.kind = KeyEventKind::Release;

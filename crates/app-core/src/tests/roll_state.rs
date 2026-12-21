@@ -1,32 +1,10 @@
 //! The piano roll's windowed view model and the explicit edited track.
 
-use project::ids::{NoteId, PatternId, Slot, TrackId};
-use project::model::{Note, Pattern};
+use project::ids::{PatternId, Slot, TrackId};
+use project::model::Pattern;
 
-use super::press;
-use crate::{App, Viewport, default_song};
-
-fn note(id: u64, start: i64, length: i64, pitch: u8) -> Note {
-    Note {
-        id: NoteId(id),
-        start,
-        length,
-        pitch,
-        velocity: 90,
-    }
-}
-
-/// The default song with a 4-bar pattern holding `notes`.
-fn app_with_notes(notes: Vec<Note>, roll_cols: u16) -> App {
-    let mut p = default_song();
-    p.patterns[0].notes = notes;
-    let mut app = App::with_project(p, None);
-    app.set_viewport(Viewport {
-        roll_cols,
-        ..Viewport::default()
-    });
-    app
-}
+use super::{app_with_notes, note, press};
+use crate::{App, default_song};
 
 #[test]
 fn roll_view_windows_notes_to_visible_range() {
@@ -45,15 +23,19 @@ fn roll_view_windows_notes_to_visible_range() {
         (view.scroll_tick, view.cols, view.ticks_per_col),
         (0, 20, 120)
     );
-    let starts: Vec<i64> = view.notes.iter().map(|n| n.start).collect();
-    assert_eq!(starts, [0, 2160], "the notes at 2400 and 3600 are outside");
+    let cols: Vec<u16> = view.notes.iter().map(|n| n.col).collect();
+    assert_eq!(cols, [0, 18], "the notes at 2400 and 3600 are outside");
+    assert_eq!(
+        view.notes[0].width_cols, 2,
+        "a 1/16 note is two columns wide"
+    );
 }
 
 #[test]
 fn roll_view_ignores_notes_past_the_pattern_end() {
     let app = app_with_notes(vec![note(1, 15_360, 240, 60), note(2, 0, 240, 60)], 255);
     let view = app.view().roll;
-    assert_eq!(view.length, 15_360);
+    assert_eq!(view.length_ticks, 15_360);
     assert_eq!(view.notes.len(), 1, "a note at the pattern end never plays");
 }
 
@@ -67,16 +49,16 @@ fn roll_view_marks_cut_notes() {
         ],
         20,
     );
-    let flags = |app: &App| -> Vec<(i64, bool, bool)> {
+    let flags = |app: &App| -> Vec<(u16, bool, bool)> {
         let view = app.view().roll;
         view.notes
             .iter()
-            .map(|n| (n.start, n.cut_left, n.cut_right))
+            .map(|n| (n.col, n.cut_left, n.cut_right))
             .collect()
     };
     assert_eq!(
         flags(&app),
-        [(0, false, true), (1200, false, false), (2000, false, true)]
+        [(0, false, true), (10, false, false), (16, false, true)]
     );
     // Moving the cursor far right scrolls the window: the long note now
     // starts before its left edge.
@@ -86,10 +68,18 @@ fn roll_view_marks_cut_notes() {
     let view = app.view().roll;
     assert!(view.scroll_tick > 0, "the view followed the cursor");
     assert!(
-        view.notes
-            .iter()
-            .all(|n| n.start + n.length > view.scroll_tick)
+        view.notes.iter().all(|n| n.col + n.width_cols > 0),
+        "every note shown touches the window"
     );
+    // Scrolled into the middle of the long note, it starts before the edge.
+    app.ui.roll.scroll_tick = 1200;
+    let view = app.view().roll;
+    let long = view
+        .notes
+        .iter()
+        .find(|n| n.pitch == 60)
+        .expect("the long note");
+    assert!(long.cut_left && long.cut_right, "{long:?}");
 }
 
 /// Two tracks: slot 0 plays pattern 1, slot 1 plays pattern 9. Returns the

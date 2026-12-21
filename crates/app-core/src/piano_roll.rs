@@ -1,0 +1,318 @@
+//! The piano roll: cursor, snap, zoom, follow and note edits at the cursor
+//! (PLAN.md 6.4, 6.5). Selection edits live in `roll_select.rs`.
+
+use project::edit::Edit;
+use project::ids::NoteId;
+use project::model::Note;
+use project::timing::Tick;
+
+use crate::action::Action;
+use crate::app::{AUDITION_MS, App, AuditionReq};
+use crate::coalesce::{note_len_key, velocity_key};
+use crate::grid::{DEFAULT_PITCH, NEW_NOTE_VELOCITY, VELOCITY_STEP, highest_pitch};
+use crate::keymap::Mode;
+use crate::roll_math::{
+    Window, ensure_visible, note_under, page_scroll, room_after, visible_range,
+};
+use crate::view::Screen;
+
+impl App {
+    /// Carries out the Pattern screen's actions.
+    pub(crate) fn dispatch_pattern(&mut self, action: Action) {
+        let snap = self.ui.roll.snap_ticks();
+        match action {
+            Action::CursorLeft => self.move_cursor(-snap, 0),
+            Action::CursorRight => self.move_cursor(snap, 0),
+            Action::CursorUp => self.move_cursor(0, 1),
+            Action::CursorDown => self.move_cursor(0, -1),
+            Action::CursorPageLeft => self.move_cursor(-self.bar_ticks(), 0),
+            Action::CursorPageRight => self.move_cursor(self.bar_ticks(), 0),
+            Action::CursorOctaveUp => self.move_cursor(0, 12),
+            Action::CursorOctaveDown => self.move_cursor(0, -12),
+            Action::NoteToggle => self.note_toggle(),
+            Action::StepDelete => self.note_delete(),
+            Action::StepVelocityUp => self.note_velocity(i16::from(VELOCITY_STEP)),
+            Action::StepVelocityDown => self.note_velocity(-i16::from(VELOCITY_STEP)),
+            Action::RollSnapNext => self.change_snap(true),
+            Action::RollSnapPrev => self.change_snap(false),
+            Action::RollZoomIn => self.change_zoom(true),
+            Action::RollZoomOut => self.change_zoom(false),
+            Action::NoteLonger => self.note_length(true),
+            Action::NoteShorter => self.note_length(false),
+            Action::NoteMoveLeft => self.note_move(-snap, 0),
+            Action::NoteMoveRight => self.note_move(snap, 0),
+            Action::NoteMoveUp => self.note_move(0, 1),
+            Action::NoteMoveDown => self.note_move(0, -1),
+            Action::SelectToggle => self.select_toggle(),
+            Action::SelectCancel => self.leave_visual(),
+            Action::SelectDelete => self.select_delete(),
+            Action::Yank => self.yank(),
+            Action::Paste => self.paste(),
+            _ => {}
+        }
+    }
+
+    // ---- cursor ----------------------------------------------------------
+
+    /// The last tick the cursor can stand on: the start of the pattern's last
+    /// snap cell.
+    pub(crate) fn last_cursor_tick(&self) -> Tick {
+        let snap = self.ui.roll.snap_ticks();
+        let length = self.edited_pattern().map_or(1, |p| p.length.max(1));
+        (length + snap - 1) / snap * snap - snap
+    }
+
+    /// The roll's horizontal extent as the frontend reported it.
+    pub(crate) fn roll_window(&self) -> Window {
+        Window {
+            cols: self.ui.viewport.roll_cols.max(1),
+            ticks_per_col: self.ui.roll.ticks_per_col(),
+        }
+    }
+
+    /// Scrolls the least that keeps the cursor inside the window.
+    pub(crate) fn ensure_cursor_visible(&mut self) {
+        let roll = &self.ui.roll;
+        // The cursor cell is as wide as the snap.
+        let margin = u16::try_from(roll.snap_ticks() / roll.ticks_per_col()).unwrap_or(1);
+        self.ui.roll.scroll_tick = ensure_visible(
+            roll.scroll_tick,
+            roll.cursor_tick,
+            self.roll_window(),
+            margin,
+        );
+        self.ui.ensure_pitch_visible();
+    }
+
+    /// Puts the cursor on tick 0 at the default pitch (the highest note of a
+    /// pattern that has notes) and scrolls to it.
+    pub(crate) fn reset_cursor(&mut self) {
+        self.ui.roll.cursor_tick = 0;
+        self.ui.roll.scroll_tick = 0;
+        self.ui.roll.cursor_pitch = self
+            .edited_pattern()
+            .and_then(highest_pitch)
+            .unwrap_or(DEFAULT_PITCH);
+        self.ui.center_pitch();
+    }
+
+    pub(crate) fn move_cursor(&mut self, dt_ticks: Tick, semitones: i32) {
+        let last = self.last_cursor_tick().max(0);
+        self.ui.roll.cursor_tick = (self.ui.roll.cursor_tick + dt_ticks).clamp(0, last);
+        let pitch = (i32::from(self.ui.roll.cursor_pitch) + semitones).clamp(0, 127);
+        self.ui.roll.cursor_pitch = u8::try_from(pitch).unwrap_or(DEFAULT_PITCH);
+        self.ensure_cursor_visible();
+    }
+
+    // ---- snap, zoom, follow ----------------------------------------------
+
+    fn change_snap(&mut self, finer: bool) {
+        self.ui.roll.step_snap(finer);
+        self.set_status(format!(
+            "Snap {}",
+            crate::snap::SNAPS[self.ui.roll.snap_index].label
+        ));
+        self.ensure_cursor_visible();
+    }
+
+    fn change_zoom(&mut self, zoom_in: bool) {
+        self.ui.roll.step_zoom(zoom_in);
+        self.set_status(format!("Zoom {} ticks/col", self.ui.roll.ticks_per_col()));
+        self.ensure_cursor_visible();
+    }
+
+    pub(crate) fn follow_toggle(&mut self) {
+        self.ui.follow = !self.ui.follow;
+        self.set_status(if self.ui.follow {
+            "Follow on"
+        } else {
+            "Follow off"
+        });
+    }
+
+    /// The playhead in pattern ticks, while it is inside a clip of the edited
+    /// pattern on the edited track.
+    pub(crate) fn roll_playhead_tick(&self) -> Option<Tick> {
+        let pattern = self.edited_pattern()?;
+        let at = self.playhead_tick();
+        let clip = self
+            .edited_track()?
+            .clips
+            .iter()
+            .find(|c| c.pattern == pattern.id && (c.start..c.start + c.length).contains(&at))?;
+        Some((at - clip.start + clip.offset).rem_euclid(pattern.length.max(1)))
+    }
+
+    fn following_roll(&self) -> bool {
+        let on_roll = self.ui.screen == Screen::Pattern;
+        self.ui.follow && self.playing && on_roll
+    }
+
+    /// Page-flips the roll to the playhead while following (once per frame).
+    pub(crate) fn follow_playhead(&mut self) {
+        if !self.following_roll() {
+            return;
+        }
+        let Some(tick) = self.roll_playhead_tick() else {
+            return;
+        };
+        let window = self.roll_window();
+        if !visible_range(self.ui.roll.scroll_tick, window).contains(&tick) {
+            self.ui.roll.scroll_tick = page_scroll(tick, window);
+        }
+    }
+
+    // ---- notes at the cursor ---------------------------------------------
+
+    /// The note under the roll's cursor.
+    fn note_under_cursor(&self) -> Option<&Note> {
+        let roll = &self.ui.roll;
+        note_under(self.edited_pattern()?, roll.cursor_tick, roll.cursor_pitch)
+    }
+
+    fn note_toggle(&mut self) {
+        let Some(pattern) = self.ui.pattern else {
+            self.set_status("No pattern to edit");
+            return;
+        };
+        let (start, pitch) = (self.ui.roll.cursor_tick, self.ui.roll.cursor_pitch);
+        if let Some(id) = self.note_under_cursor().map(|n| n.id) {
+            self.edit("Remove note", Edit::RemoveNote { pattern, id }, None);
+            return;
+        }
+        let Some(length) = self.new_note_length() else {
+            self.set_status("Note blocked");
+            return;
+        };
+        let note = Note {
+            id: NoteId(self.project.alloc_session_id()),
+            start,
+            length,
+            pitch,
+            velocity: NEW_NOTE_VELOCITY,
+        };
+        if self.edit("Add note", Edit::AddNote { pattern, note }, None) {
+            self.audition(AuditionReq {
+                pitch,
+                vel: NEW_NOTE_VELOCITY,
+                gate_ms: AUDITION_MS as u32,
+                retrigger: true,
+            });
+        }
+    }
+
+    /// The length of a note added at the cursor: one snap, or what fits
+    /// before the pattern end (and the next note of the pitch). `None` when
+    /// the next note leaves less than that.
+    fn new_note_length(&self) -> Option<Tick> {
+        let roll = &self.ui.roll;
+        let pattern = self.edited_pattern()?;
+        let want = roll.snap_ticks().min(pattern.length - roll.cursor_tick);
+        let room = room_after(pattern, roll.cursor_tick, roll.cursor_pitch);
+        (want > 0 && room >= want).then_some(want)
+    }
+
+    fn note_delete(&mut self) {
+        let Some(pattern) = self.ui.pattern else {
+            return;
+        };
+        match self.note_under_cursor().map(|n| n.id) {
+            Some(id) => {
+                self.edit("Delete note", Edit::RemoveNote { pattern, id }, None);
+            }
+            None => self.set_status("No note here"),
+        }
+    }
+
+    fn note_velocity(&mut self, delta: i16) {
+        let targets = self.edit_targets();
+        if targets.is_empty() {
+            self.set_status("No note here");
+            return;
+        }
+        let changed: Vec<Note> = targets
+            .into_iter()
+            .filter_map(|note| {
+                let velocity = (i16::from(note.velocity) + delta).clamp(1, 127);
+                let velocity = u8::try_from(velocity).ok()?;
+                (velocity != note.velocity).then_some(Note { velocity, ..note })
+            })
+            .collect();
+        self.apply_note_edits("Note velocity", changed, velocity_key);
+    }
+
+    /// Lengthens or shortens the note under the cursor or the selected notes
+    /// by one snap: at most to the next note of the pitch or the pattern end,
+    /// at least one snap.
+    fn note_length(&mut self, longer: bool) {
+        let snap = self.ui.roll.snap_ticks();
+        let targets = self.edit_targets();
+        if targets.is_empty() {
+            self.set_status("No note here");
+            return;
+        }
+        let Some(pattern) = self.edited_pattern() else {
+            return;
+        };
+        let changed: Vec<Note> = targets
+            .into_iter()
+            .filter_map(|note| {
+                let length = if longer {
+                    (note.length + snap).min(room_after(pattern, note.start, note.pitch))
+                } else {
+                    (note.length - snap).max(snap)
+                };
+                let grew = longer && length > note.length;
+                let shrank = !longer && length < note.length;
+                (grew || shrank).then_some(Note { length, ..note })
+            })
+            .collect();
+        if !self.apply_note_edits("Note length", changed, note_len_key) {
+            self.set_status("Note blocked");
+        }
+    }
+
+    /// The notes a note edit acts on: the selection while selecting, else the
+    /// note under the cursor.
+    pub(crate) fn edit_targets(&self) -> Vec<Note> {
+        if self.ui.roll.anchor.is_some() {
+            return self.selected_notes();
+        }
+        self.note_under_cursor().cloned().into_iter().collect()
+    }
+
+    /// Replaces `notes` in the edited pattern: one `SetNote`, or one group for
+    /// several, with the key of the lowest note id so a held key is one undo
+    /// step. Returns whether an edit was applied.
+    pub(crate) fn apply_note_edits(
+        &mut self,
+        label: &str,
+        notes: Vec<Note>,
+        key: fn(NoteId) -> u64,
+    ) -> bool {
+        let (Some(pattern), Some(lowest)) = (self.ui.pattern, notes.iter().map(|n| n.id).min())
+        else {
+            return false;
+        };
+        let mut edits: Vec<Edit> = notes
+            .into_iter()
+            .map(|note| Edit::SetNote { pattern, note })
+            .collect();
+        let edit = if edits.len() == 1 {
+            edits.remove(0)
+        } else {
+            Edit::Group(edits)
+        };
+        self.edit(label, edit, Some(key(lowest)))
+    }
+
+    /// The mode a key press is read in after `Esc`, a screen change or
+    /// anything else that drops the selection.
+    pub(crate) fn leave_visual(&mut self) {
+        if self.ui.mode == Mode::Visual {
+            self.ui.mode = Mode::Normal;
+        }
+        self.ui.roll.anchor = None;
+        self.ui.roll.lane_focus = false;
+    }
+}

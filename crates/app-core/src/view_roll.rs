@@ -1,19 +1,64 @@
-//! The piano roll's view model: the visible window of the edited pattern.
+//! The piano roll's view model: the visible window of the edited pattern, in
+//! columns and pitch rows (no ticks to convert in the frontend).
 
-use project::timing::Tick;
+use project::model::Pattern;
+use project::timing::{Tick, bar_len_ticks, beat_len_ticks};
 
-/// One note of the visible window. `start` and `length` are the note's own
-/// (pattern ticks), not clipped to the window.
+use crate::app::App;
+use crate::roll_math::{SelRect, Window, note_under, visible_range};
+use crate::snap::SNAPS;
+
+/// What a ruler mark stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RulerKind {
+    Bar,
+    Beat,
+}
+
+/// A bar or beat line inside the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RulerMark {
+    pub col: u16,
+    pub kind: RulerKind,
+    /// The bar number (from 1) or the beat number inside the bar (from 2).
+    pub label: String,
+}
+
+/// One note of the visible window, in window columns and pitch rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RollNote {
-    pub start: Tick,
-    pub length: Tick,
+    pub col: u16,
+    /// At least 1, and never past the right edge.
+    pub width_cols: u16,
+    /// Rows below the top row.
+    pub row: u8,
     pub pitch: u8,
     pub velocity: u8,
+    pub selected: bool,
     /// The note starts before the window's left edge.
     pub cut_left: bool,
     /// The note ends after the window's right edge.
     pub cut_right: bool,
+}
+
+/// The cursor cell: `width_cols` wide (one snap, at least one column).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CursorView {
+    pub col: u16,
+    pub width_cols: u16,
+    pub pitch: u8,
+    /// Velocity of the note under the cursor.
+    pub note_velocity: Option<u8>,
+}
+
+/// The selection rectangle, clipped to the window: columns
+/// `col_start..col_end` (exclusive) and the pitches `pitch_lo..=pitch_hi`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelectionView {
+    pub col_start: u16,
+    pub col_end: u16,
+    pub pitch_lo: u8,
+    pub pitch_hi: u8,
 }
 
 /// The piano roll of the Pattern screen.
@@ -21,35 +66,189 @@ pub struct RollNote {
 pub struct RollView {
     /// `None` when the project has no pattern.
     pub pattern_name: Option<String>,
-    pub length: Tick,
+    pub length_ticks: Tick,
     /// Grid size of the cursor, in ticks, and its label (`1/16`).
     pub snap_ticks: Tick,
     pub snap_label: &'static str,
-    pub beat_ticks: Tick,
-    pub bar_ticks: Tick,
     /// Left edge of the window and its size: `cols` columns of
     /// `ticks_per_col` ticks.
     pub scroll_tick: Tick,
     pub cols: u16,
     pub ticks_per_col: Tick,
-    pub cursor_tick: Tick,
-    pub cursor_pitch: u8,
-    /// Velocity of the note under the cursor.
-    pub cursor_velocity: Option<u8>,
-    /// The highest pitch the view shows; the view scrolls with the cursor.
+    /// The highest pitch the view shows and how many rows it has.
     pub pitch_top: u8,
+    pub rows: u8,
+    /// Bar and beat lines before the pattern end, by column.
+    pub ruler: Vec<RulerMark>,
+    /// The column where the pattern ends, if that is inside the window.
+    pub end_col: Option<u16>,
     /// The notes that touch the window, in pattern order.
     pub notes: Vec<RollNote>,
-    /// The playhead inside the pattern (when it is inside a clip of it on the
-    /// slot-0 track), in ticks from the pattern start.
-    pub playhead: Option<Tick>,
+    pub cursor: CursorView,
+    pub selection: Option<SelectionView>,
+    /// The playhead's column, when it is inside a clip of the edited pattern
+    /// on the edited track and inside the window.
+    pub playhead_col: Option<u16>,
+    pub follow: bool,
 }
 
-impl RollView {
-    /// Snap cells in the pattern (rounded up, at least 1).
-    #[must_use]
-    pub fn steps(&self) -> u32 {
-        let cells = (self.length.max(1) + self.snap_ticks - 1) / self.snap_ticks.max(1);
-        u32::try_from(cells).unwrap_or(u32::MAX)
+/// How a window maps ticks to columns.
+#[derive(Clone, Copy)]
+struct Columns {
+    scroll_tick: Tick,
+    ticks_per_col: Tick,
+    cols: u16,
+}
+
+impl Columns {
+    /// The column that holds `tick`, clamped to the window.
+    fn col(self, tick: Tick) -> u16 {
+        let col = (tick - self.scroll_tick).div_euclid(self.ticks_per_col);
+        u16::try_from(col.clamp(0, i64::from(self.cols.max(1)) - 1)).unwrap_or(0)
+    }
+
+    /// The first column at or after `tick`'s end, clamped to `0..=cols`.
+    fn end_col(self, tick: Tick) -> u16 {
+        let col = (tick - self.scroll_tick + self.ticks_per_col - 1).div_euclid(self.ticks_per_col);
+        u16::try_from(col.clamp(0, i64::from(self.cols))).unwrap_or(self.cols)
+    }
+}
+
+impl App {
+    pub(crate) fn roll_view(&self) -> RollView {
+        let ui = &self.ui.roll;
+        let pattern = self.edited_pattern();
+        let window = Window {
+            cols: self.ui.viewport.roll_cols.max(1),
+            ticks_per_col: ui.ticks_per_col(),
+        };
+        let columns = Columns {
+            scroll_tick: ui.scroll_tick,
+            ticks_per_col: window.ticks_per_col,
+            cols: window.cols,
+        };
+        let rows = self.ui.viewport.roll_rows.max(1);
+        let length = pattern.map_or(0, |p| p.length);
+        let selection = self.selection_rect();
+        let mut notes = pattern.map_or_else(Vec::new, |p| {
+            roll_notes(p, columns, (ui.pitch_top, rows), selection)
+        });
+        notes.sort_by_key(|n| (n.col, n.pitch));
+        RollView {
+            pattern_name: pattern.map(|p| p.name.clone()),
+            length_ticks: length,
+            snap_ticks: ui.snap_ticks(),
+            snap_label: SNAPS[ui.snap_index.min(SNAPS.len() - 1)].label,
+            scroll_tick: ui.scroll_tick,
+            cols: window.cols,
+            ticks_per_col: window.ticks_per_col,
+            pitch_top: ui.pitch_top,
+            rows,
+            ruler: self.ruler_marks(columns, length),
+            end_col: (length > ui.scroll_tick && columns.end_col(length) < window.cols)
+                .then(|| columns.end_col(length)),
+            notes,
+            cursor: CursorView {
+                col: columns.col(ui.cursor_tick),
+                width_cols: u16::try_from(ui.snap_ticks() / window.ticks_per_col)
+                    .unwrap_or(1)
+                    .clamp(1, window.cols),
+                pitch: ui.cursor_pitch,
+                note_velocity: pattern
+                    .and_then(|p| note_under(p, ui.cursor_tick, ui.cursor_pitch))
+                    .map(|n| n.velocity),
+            },
+            selection: selection.map(|rect| selection_view(rect, columns)),
+            playhead_col: self.roll_playhead_tick().and_then(|tick| {
+                let shown = visible_range(ui.scroll_tick, window);
+                shown.contains(&tick).then(|| columns.col(tick))
+            }),
+            follow: self.ui.follow,
+        }
+    }
+
+    /// Bar and beat marks between the window's edges and the pattern end.
+    fn ruler_marks(&self, columns: Columns, pattern_length: Tick) -> Vec<RulerMark> {
+        let ts = self.project.timing.time_signature;
+        let (bar, beat) = (bar_len_ticks(ts), beat_len_ticks(ts));
+        let shown = visible_range(
+            columns.scroll_tick,
+            Window {
+                cols: columns.cols,
+                ticks_per_col: columns.ticks_per_col,
+            },
+        );
+        let end = shown.end.min(pattern_length);
+        let first = shown.start.div_euclid(beat) + i64::from(shown.start.rem_euclid(beat) != 0);
+        (first..)
+            .map(|i| i * beat)
+            .take_while(|tick| *tick < end)
+            .map(|tick| {
+                let on_bar = tick % bar == 0;
+                RulerMark {
+                    col: columns.col(tick),
+                    kind: if on_bar {
+                        RulerKind::Bar
+                    } else {
+                        RulerKind::Beat
+                    },
+                    label: if on_bar {
+                        (tick / bar + 1).to_string()
+                    } else {
+                        (tick % bar / beat + 1).to_string()
+                    },
+                }
+            })
+            .collect()
+    }
+}
+
+/// The notes of `pattern` that touch the window and the `rows` pitch rows
+/// below `top`. Notes starting at or after the pattern end never play and are
+/// left out.
+fn roll_notes(
+    pattern: &Pattern,
+    columns: Columns,
+    (top, rows): (u8, u8),
+    selection: Option<SelRect>,
+) -> Vec<RollNote> {
+    let shown = visible_range(
+        columns.scroll_tick,
+        Window {
+            cols: columns.cols,
+            ticks_per_col: columns.ticks_per_col,
+        },
+    );
+    pattern
+        .notes
+        .iter()
+        .filter(|n| n.start < pattern.length)
+        .filter(|n| n.start < shown.end && n.start + n.length > shown.start)
+        .filter_map(|n| {
+            let row = top.checked_sub(n.pitch).filter(|r| *r < rows)?;
+            let col = columns.col(n.start);
+            let end = columns.end_col(n.start + n.length).max(col + 1);
+            Some(RollNote {
+                col,
+                width_cols: end - col,
+                row,
+                pitch: n.pitch,
+                velocity: n.velocity,
+                selected: selection.is_some_and(|r| r.contains(n)),
+                cut_left: n.start < shown.start,
+                cut_right: n.start + n.length > shown.end,
+            })
+        })
+        .collect()
+}
+
+fn selection_view(rect: SelRect, columns: Columns) -> SelectionView {
+    SelectionView {
+        col_start: columns.col(rect.tick_lo),
+        col_end: columns
+            .end_col(rect.tick_hi)
+            .max(columns.col(rect.tick_lo) + 1),
+        pitch_lo: rect.pitch_lo,
+        pitch_hi: rect.pitch_hi,
     }
 }

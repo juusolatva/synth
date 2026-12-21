@@ -28,14 +28,14 @@ pub(super) fn render_view(view: &ViewSnapshot, w: u16, h: u16) -> String {
 }
 
 /// An app on the Pattern screen with steps 1 and 5 on at C4, cursor on step 5.
-fn app_with_steps() -> App {
+pub(super) fn app_with_steps() -> App {
     let mut app = App::new();
     app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
-    app.dispatch(Action::StepToggle);
+    app.dispatch(Action::NoteToggle);
     for _ in 0..4 {
         app.dispatch(Action::CursorRight);
     }
-    app.dispatch(Action::StepToggle);
+    app.dispatch(Action::NoteToggle);
     app
 }
 
@@ -51,11 +51,6 @@ pub(super) fn running_view(peak_db: f32, fader_db: f32) -> ViewSnapshot {
         stream_error: None,
     };
     v
-}
-
-/// The text row of the grid for C4 and the x of a step's first cell.
-fn c4_row(rows: &[String]) -> usize {
-    rows.iter().position(|r| r.contains("C4 ")).expect("C4 row")
 }
 
 /// Asserts that no cell uses an indexed or RGB colour (theme-dependent).
@@ -77,10 +72,6 @@ pub(super) fn assert_named_colours(buffer: &Buffer) {
 pub(super) fn assert_shows(out: &str, needles: &[&str]) {
     let missing: Vec<&&str> = needles.iter().filter(|n| !out.contains(**n)).collect();
     assert!(missing.is_empty(), "missing {missing:?} in:\n{out}");
-}
-
-fn step_x(step: u16) -> u16 {
-    1 + 5 + step * 2 + step / 4 + 1
 }
 
 #[test]
@@ -127,116 +118,6 @@ fn tabs_and_status_line() {
 }
 
 #[test]
-fn grid_shows_notes_cursor_and_separators() {
-    let view = app_with_steps().view();
-    let rows = rows(&render_buffer(&view, 120, 36));
-    let c4 = &rows[c4_row(&rows)];
-    let cells: Vec<char> = c4.chars().collect();
-    let cell = |step: u16| -> String {
-        let x = usize::from(step_x(step));
-        cells[x..x + 2].iter().collect()
-    };
-    // A note, the cursor on a note (brackets), and an empty step.
-    assert_eq!(
-        [cell(0), cell(4), cell(1)],
-        ["\u{2588}\u{2588}", "[]", "\u{b7} "],
-        "steps 1, 5 and 2 in: {c4}"
-    );
-    // Bar separator before step 0 and beat separators before steps 4 and 12.
-    let before = |step: u16| cells[usize::from(step_x(step)) - 1];
-    assert_eq!(
-        [before(0), before(4), before(12)],
-        ['\u{2503}', '\u{2502}', '\u{2502}'],
-        "separators in: {c4}"
-    );
-    // Header, ruler with bar and beat numbers, and the piano column.
-    let out = rows.join("\n");
-    assert_shows(
-        &out,
-        &[
-            "Pattern 1  64 steps, 15360 ticks",
-            "C#4",
-            "B4 ",
-            "C3 ",
-            "C4 step 5/64 vel 100",
-        ],
-    );
-    assert!(rows.iter().any(|r| r.contains("1  2") || r.contains("1 ")));
-}
-
-#[test]
-fn cursor_on_an_empty_cell_is_visible_in_text() {
-    let mut app = App::new();
-    app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
-    let rows = rows(&render_buffer(&app.view(), 120, 36));
-    let c4 = &rows[c4_row(&rows)];
-    let x = usize::from(step_x(0));
-    let cells: Vec<char> = c4.chars().collect();
-    assert_eq!(cells[x..x + 2].iter().collect::<String>(), "[]", "{c4}");
-}
-
-#[test]
-fn playhead_column_is_highlighted() {
-    let mut v = app_with_steps().view();
-    v.transport.playing = true;
-    v.roll.playhead = Some(2 * 240 + 10);
-    let buffer = render_buffer(&v, 120, 36);
-    let y = u16::try_from(c4_row(&rows(&buffer))).unwrap();
-    let bg = |step: u16| buffer[(step_x(step), y - 1)].bg;
-    assert_ne!(
-        bg(2),
-        bg(1),
-        "the playhead step differs from its neighbours"
-    );
-    assert_eq!(bg(1), bg(3));
-}
-
-#[test]
-fn the_grid_scrolls_to_the_cursor() {
-    let mut app = App::new();
-    app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
-    for _ in 0..4 {
-        app.dispatch(Action::CursorOctaveUp);
-    }
-    let out = render_view(&app.view(), 120, 36);
-    assert!(out.contains("C8 "), "cursor at C8 is visible\n{out}");
-    assert!(!out.contains("C3 "), "C3 scrolled away\n{out}");
-}
-
-#[test]
-fn long_patterns_scroll_with_the_cursor() {
-    let mut app = App::new();
-    app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
-    // The default pattern has four bars (64 steps); 120 columns show about
-    // three. The cursor is drawn wherever it goes, and the view creeps right
-    // once it nears the edge.
-    let cursor_cells = |app: &App| {
-        let out = render_view(&app.view(), 120, 36);
-        out.matches("[]").count()
-    };
-    for _ in 0..40 {
-        app.dispatch(Action::CursorRight);
-    }
-    assert!(render_view(&app.view(), 120, 36).contains("step 41/64"));
-    assert_eq!(cursor_cells(&app), 1);
-    assert_eq!(app.view().roll.scroll_tick, 0, "still on the first page");
-    for _ in 0..10 {
-        app.dispatch(Action::CursorRight);
-    }
-    assert!(render_view(&app.view(), 120, 36).contains("step 51/64"));
-    assert_eq!(cursor_cells(&app), 1);
-    assert!(app.view().roll.scroll_tick > 0, "the window moved");
-    for _ in 0..40 {
-        app.dispatch(Action::CursorRight);
-    }
-    assert!(
-        render_view(&app.view(), 120, 36).contains("step 64/64"),
-        "clamped to the end"
-    );
-    assert_eq!(cursor_cells(&app), 1);
-}
-
-#[test]
 fn placeholders_name_their_milestone() {
     for (action, text) in [
         (Action::ScreenArrangement, "arrives in M11"),
@@ -258,14 +139,6 @@ fn mixer_placeholder_label_is_m12() {
         out.contains("arrives in M12") && !out.contains("M8"),
         "{out}"
     );
-}
-
-#[test]
-fn the_pattern_screen_and_transport_use_only_named_colours() {
-    let mut app = app_with_steps();
-    app.dispatch(Action::StepToggle);
-    assert_named_colours(&render_buffer(&app.view(), 120, 36));
-    assert_named_colours(&render_buffer(&running_view(-3.0, 0.0), 120, 36));
 }
 
 #[test]
@@ -293,7 +166,7 @@ fn help_overlay_groups_the_bindings() {
     let out = render_view(&app.view(), 120, 36);
     assert_shows(
         &out,
-        &["Help", "global", "pattern", "space", "Toggle the step"],
+        &["Help", "global", "pattern", "space", "Toggle the note"],
     );
 }
 
@@ -444,11 +317,10 @@ fn every_screen_and_overlay_fits_the_minimum_size() {
 }
 
 #[test]
-fn set_viewport_replaces_the_row_setter() {
-    assert_eq!(
-        usize::from(viewport(Rect::new(0, 0, 120, 36)).roll_rows),
-        36 - 3 - 1 - 1 - 3
-    );
+fn set_viewport_replaces_grid_rows() {
+    let v = viewport(Rect::new(0, 0, 120, 36));
+    assert_eq!(usize::from(v.roll_rows), 36 - 3 - 1 - 1 - 3);
+    assert_eq!(usize::from(v.roll_cols), 120 - 2 - 5);
     assert_eq!(
         usize::from(viewport(Rect::new(0, 0, 100, 30)).roll_rows),
         30 - 3 - 1 - 1 - 3
@@ -461,5 +333,5 @@ fn set_viewport_replaces_the_row_setter() {
         app.dispatch(Action::CursorOctaveDown);
     }
     let view = app.view().roll;
-    assert!(view.pitch_top - view.cursor_pitch < 22, "{view:?}");
+    assert!(view.pitch_top - view.cursor.pitch < 22, "{view:?}");
 }

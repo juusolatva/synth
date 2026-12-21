@@ -109,6 +109,10 @@ pub struct TransportView {
     pub loop_region: Option<(Tick, Tick)>,
     /// Loop wraps since playback last started.
     pub loops_wrapped: u32,
+    /// The snap of the screen being edited, e.g. `1/16`.
+    pub snap_label: &'static str,
+    /// Whether the view pages to the playhead while playing.
+    pub follow: bool,
 }
 
 impl TransportView {
@@ -208,11 +212,24 @@ pub struct HelpEntry {
     pub description: &'static str,
 }
 
-/// The help overlay's bindings of one scope.
+/// The help overlay's bindings of one scope in one mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelpGroup {
     pub scope: Scope,
+    /// `Normal` or `Visual`.
+    pub mode: Mode,
     pub entries: Vec<HelpEntry>,
+}
+
+impl HelpGroup {
+    /// The heading: the scope, and the mode unless it is Normal.
+    #[must_use]
+    pub fn title(&self) -> String {
+        match self.mode {
+            Mode::Normal => self.scope.name().to_owned(),
+            mode => format!("{} ({})", self.scope.name(), mode.name()),
+        }
+    }
 }
 
 /// Read-only data a frontend needs to draw one frame.
@@ -252,6 +269,8 @@ mod tests {
             time_signature: (4, 4),
             loop_region: Some((3840, 7680)),
             loops_wrapped: 0,
+            snap_label: "1/16",
+            follow: true,
         }
     }
 

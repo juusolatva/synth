@@ -12,9 +12,8 @@ use project::history::History;
 use project::ids::{ParamId, strip};
 use project::model::Project;
 
-use crate::action::Action;
+use crate::action::{Action, ActionKind};
 use crate::audio_supervisor::{Rebuilt, Recovery, RecoveryPolicy, Watchdog};
-use crate::grid;
 use crate::key::{Key, KeyChord};
 use crate::keymap::{Keymap, Mode, Scope};
 use crate::meter_ballistics::MeterBallistics;
@@ -318,7 +317,10 @@ impl App {
             _ => {}
         }
         let scopes = self.key_scopes();
-        if let Some(action) = self.keymap.lookup(self.ui.mode, &scopes, chord) {
+        if let Some(action) = self
+            .keymap
+            .lookup_with_fallback(self.ui.mode, &scopes, chord)
+        {
             self.dispatch(action);
         }
     }
@@ -348,11 +350,15 @@ impl App {
 
     /// The single entry point for user intents.
     pub fn dispatch(&mut self, action: Action) {
-        if action.is_instrument() {
-            self.dispatch_instrument(action);
-            self.flush();
-            return;
+        match action.scope_kind() {
+            ActionKind::Instrument => self.dispatch_instrument(action),
+            ActionKind::Pattern => self.dispatch_pattern(action),
+            ActionKind::Global => self.dispatch_global(action),
         }
+        self.flush();
+    }
+
+    fn dispatch_global(&mut self, action: Action) {
         match action {
             Action::Quit if self.dirty => {
                 self.set_status("Unsaved changes: :w to save, :q! to quit without saving");
@@ -361,28 +367,16 @@ impl App {
                 self.outbox.push(Command::Panic);
                 self.should_quit = true;
             }
-            Action::ScreenNext => self.ui.screen = self.cycle(1),
-            Action::ScreenPrev => self.ui.screen = self.cycle(Screen::ALL.len() - 1),
-            Action::ScreenArrangement => self.ui.screen = Screen::Arrangement,
-            Action::ScreenPattern => self.ui.screen = Screen::Pattern,
-            Action::ScreenInstrument => self.ui.screen = Screen::Instrument,
-            Action::ScreenMixer => self.ui.screen = Screen::Mixer,
+            Action::ScreenNext => self.go_to(self.cycle(1)),
+            Action::ScreenPrev => self.go_to(self.cycle(Screen::ALL.len() - 1)),
+            Action::ScreenArrangement => self.go_to(Screen::Arrangement),
+            Action::ScreenPattern => self.go_to(Screen::Pattern),
+            Action::ScreenInstrument => self.go_to(Screen::Instrument),
+            Action::ScreenMixer => self.go_to(Screen::Mixer),
             Action::TransportPlayStop => self.play_stop(),
             Action::TransportPlayFromCursor => self.play_from_cursor(),
             Action::TransportToStart => self.transport_to_start(),
             Action::TransportToggleLoop => self.toggle_loop(),
-            Action::CursorLeft => self.move_cursor(-self.ui.roll.snap_ticks(), 0),
-            Action::CursorRight => self.move_cursor(self.ui.roll.snap_ticks(), 0),
-            Action::CursorUp => self.move_cursor(0, 1),
-            Action::CursorDown => self.move_cursor(0, -1),
-            Action::CursorPageLeft => self.move_cursor(-self.bar_ticks(), 0),
-            Action::CursorPageRight => self.move_cursor(self.bar_ticks(), 0),
-            Action::CursorOctaveUp => self.move_cursor(0, 12),
-            Action::CursorOctaveDown => self.move_cursor(0, -12),
-            Action::StepToggle => self.step_toggle(),
-            Action::StepDelete => self.step_delete(),
-            Action::StepVelocityUp => self.step_velocity(i16::from(grid::VELOCITY_STEP)),
-            Action::StepVelocityDown => self.step_velocity(-i16::from(grid::VELOCITY_STEP)),
             Action::PatternNext => self.cycle_pattern(1),
             Action::PatternPrev => self.cycle_pattern(-1),
             Action::PickerOpen => self.picker_open(),
@@ -392,18 +386,26 @@ impl App {
             Action::PickerCancel => self.ui.picker = None,
             Action::HelpToggle => self.ui.help = !self.ui.help,
             Action::CommandOpen => {
+                self.leave_visual();
                 self.ui.mode = Mode::Command;
                 self.ui.command_line.clear();
             }
+            Action::NormalMode => self.leave_visual(),
+            Action::FollowToggle => self.follow_toggle(),
             Action::EditUndo => self.undo(),
             Action::EditRedo => self.redo(),
             Action::MasterFaderDown => self.nudge_master_fader(-1.0),
             Action::MasterFaderUp => self.nudge_master_fader(1.0),
             Action::AudioRestart => self.request_audio_restart(),
-            // Handled above.
+            // Pattern and Instrument actions go to their own handlers.
             _ => {}
         }
-        self.flush();
+    }
+
+    /// Shows `screen`; a selection does not outlive the Pattern screen.
+    fn go_to(&mut self, screen: Screen) {
+        self.leave_visual();
+        self.ui.screen = screen;
     }
 
     fn cycle(&self, step: usize) -> Screen {
@@ -491,6 +493,7 @@ impl App {
         self.last_tick_ms = self.last_tick_ms.max(now_ms);
         self.now_ms = self.now_ms.max(now_ms);
         self.end_auditions(self.now_ms);
+        self.follow_playhead();
         if let AudioState::Running(a) = &mut self.audio {
             while let Some(event) = a.handle.poll_event() {
                 if event == Event::LoopWrapped {

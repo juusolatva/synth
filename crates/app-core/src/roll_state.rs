@@ -1,7 +1,7 @@
 //! The piano roll's UI-only state (never saved) and the viewport the
 //! frontend reports (PLAN.md 6.4).
 
-use project::timing::Tick;
+use project::timing::{Tick, snap_floor};
 
 use crate::grid::DEFAULT_PITCH;
 use crate::snap::{DEFAULT_ROLL_ZOOM_INDEX, DEFAULT_SNAP_INDEX, ROLL_ZOOMS_TICKS_PER_COL, SNAPS};
@@ -95,6 +95,46 @@ impl RollUi {
     #[must_use]
     pub fn ticks_per_col(&self) -> Tick {
         ROLL_ZOOMS_TICKS_PER_COL[self.zoom_index.min(ROLL_ZOOMS_TICKS_PER_COL.len() - 1)]
+    }
+
+    /// Moves to the next finer (`finer`) or coarser snap and re-floors the
+    /// cursor and the selection anchor to the new grid. Returns whether the
+    /// snap changed (it stops at both ends of [`SNAPS`]).
+    pub fn step_snap(&mut self, finer: bool) -> bool {
+        let last = SNAPS.len() - 1;
+        let index = self.snap_index.min(last);
+        let next = if finer {
+            (index + 1).min(last)
+        } else {
+            index.saturating_sub(1)
+        };
+        let changed = next != self.snap_index;
+        self.snap_index = next;
+        let grid = self.snap_ticks();
+        self.cursor_tick = snap_floor(self.cursor_tick, grid);
+        if let Some((tick, _)) = &mut self.anchor {
+            *tick = snap_floor(*tick, grid);
+        }
+        changed
+    }
+
+    /// Zooms in (fewer ticks per column) or out and keeps the cursor on the
+    /// same column. Returns whether the zoom changed.
+    pub fn step_zoom(&mut self, zoom_in: bool) -> bool {
+        let last = ROLL_ZOOMS_TICKS_PER_COL.len() - 1;
+        let index = self.zoom_index.min(last);
+        let next = if zoom_in {
+            index.saturating_sub(1)
+        } else {
+            (index + 1).min(last)
+        };
+        let changed = next != self.zoom_index;
+        let old = self.ticks_per_col();
+        let column = (self.cursor_tick - self.scroll_tick).div_euclid(old);
+        self.zoom_index = next;
+        let new = self.ticks_per_col();
+        self.scroll_tick = (self.cursor_tick.div_euclid(new) - column).max(0) * new;
+        changed
     }
 
     /// Scrolls so the cursor row is in the middle (used when it jumps).

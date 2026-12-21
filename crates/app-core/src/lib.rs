@@ -19,7 +19,9 @@ mod key;
 mod keymap;
 mod meter_ballistics;
 mod outbox;
+mod piano_roll;
 pub mod roll_math;
+mod roll_select;
 mod roll_state;
 mod snap;
 mod snapshot;
@@ -52,7 +54,7 @@ pub use view::{
     AudioView, Curve, HelpEntry, HelpGroup, InstrumentView, ParamRowView, PickerView, Screen,
     TransportView, ViewSnapshot, bar_beat_tick,
 };
-pub use view_roll::{RollNote, RollView};
+pub use view_roll::{CursorView, RollNote, RollView, RulerKind, RulerMark, SelectionView};
 
 /// Scientific pitch name, e.g. 69 -> "A4", 61 -> "C#4".
 #[must_use]

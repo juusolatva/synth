@@ -68,7 +68,7 @@ fn op() -> impl Strategy<Value = Op> {
 }
 
 /// The default song plus a second pattern with its own clip.
-fn start_app() -> App {
+pub(super) fn start_app() -> App {
     let mut app = App::mirrored(default_song());
     let track = app.project.tracks[0].id;
     let mut second = app.project.patterns[0].clone();
