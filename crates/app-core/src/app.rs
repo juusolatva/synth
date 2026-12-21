@@ -105,6 +105,9 @@ pub(crate) struct Audition {
     pub pitch: u8,
     pub track: u8,
     pub off_at_ms: u64,
+    /// Started or taken over by a held key (`a`), so key repeats extend it;
+    /// a step toggle's preview is not held.
+    pub held: bool,
 }
 
 /// One note to sound briefly while the transport is stopped.

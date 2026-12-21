@@ -270,3 +270,50 @@ fn step_audition_still_200ms_and_retriggers() {
     app.tick(1300);
     assert_eq!(note_offs(&app), 1);
 }
+
+/// A step preview of a pitch a held `a` still sounds restarts the note with
+/// the step's own 200 ms gate, not the held audition's longer one.
+#[test]
+fn step_preview_after_held_audition_keeps_its_own_gate() {
+    let mut app = on_instrument();
+    app.tick(1000);
+    press(&mut app, "a"); // held audition, due at 1700
+    press(&mut app, "2");
+    app.tick(1100);
+    press(&mut app, "enter"); // step on, same pitch: restarted, due at 1300
+    assert_eq!(note_ons(&app).len(), 2, "the step preview retriggers");
+    app.tick(1299);
+    assert_eq!(note_offs(&app), 0);
+    app.tick(1300);
+    assert_eq!(note_offs(&app), 1, "the step's gate, not the hold bridge");
+}
+
+/// A held `a` that takes over a step preview of the same pitch starts its
+/// hold, so it gets the bridge and survives until the first key repeat.
+#[test]
+fn held_audition_over_a_step_preview_gets_the_bridge() {
+    let mut app = App::recording(default_song());
+    app.tick(1000);
+    press(&mut app, "enter"); // step preview, due at 1200
+    press(&mut app, "3");
+    app.tick(1100);
+    press(&mut app, "a"); // held from here: due at 1800
+    app.tick(1600);
+    press(&mut app, "a"); // the first key repeat extends it to 1900
+    assert_eq!(note_ons(&app).len(), 1, "the note keeps sounding");
+    app.tick(1899);
+    assert_eq!(note_offs(&app), 0);
+    app.tick(1900);
+    assert_eq!(note_offs(&app), 1);
+}
+
+/// Two overlapping auditions on one track: the screen shows the newer pitch.
+#[test]
+fn the_newest_audition_pitch_is_shown() {
+    let mut app = on_instrument();
+    press(&mut app, "a");
+    press(&mut app, "K"); // an octave up
+    press(&mut app, "a");
+    assert_eq!(note_ons(&app), [(0, MIDDLE_C), (0, MIDDLE_C + 12)]);
+    assert_eq!(app.view().instrument.unwrap().audition, Some(MIDDLE_C + 12));
+}
