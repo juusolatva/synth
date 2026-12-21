@@ -58,14 +58,14 @@ def wait_or_kill(pid, label, timeout=5):
     sys.exit(f"[{label}] app did not exit within {timeout}s")
 
 
-def spawn(env=None, extra_args=(), app_args=None):
-    """Starts the app in a fresh pty and returns (pid, fd)."""
+def spawn(env=None, extra_args=(), app_args=None, size=(36, 120)):
+    """Starts the app in a fresh pty of `size` (rows, cols) and returns (pid, fd)."""
     pid, fd = pty.fork()
     if pid == 0:
         try:
             os.environ.update(env or {})
             # A fresh pty is 0x0 cells; give it a real size (rows, cols).
-            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", size[0], size[1], 0, 0))
             os.environ["TERM"] = "xterm-256color"
             os.execv(BIN, [BIN, *(APP_ARGS if app_args is None else app_args), *extra_args])
         finally:
@@ -160,6 +160,59 @@ def run_panic(label):
     print(f"[{label}] panic aborted the process and the terminal was restored first")
 
 
+def run_instrument(label):
+    """Opens the Instrument screen, edits a parameter, sets the gate, auditions
+    (no engine here: the app only says so) and quits cleanly."""
+    pid, fd, out = start_ui(label, ())
+    app = (pid, fd, label)
+    os.write(fd, b"3")
+    out = expect_on_screen(app, out, b"FILTER")
+    # The screen has no "Instrument" title; its header line names the track's source.
+    check(b"(from Pattern)" in out, label, f"expected the instrument header on screen; got {out[-300:]!r}", pid)
+    os.write(fd, b"jlh0")
+    os.write(fd, b":gate 400\r")
+    out = expect_on_screen(app, out, b"400 ms")
+    os.write(fd, b"a")
+    time.sleep(0.2)
+    os.write(fd, b"\x03")
+    out += read_until(fd, LEAVE_ALT, 5)
+    code = finish(pid, fd, label)
+    check(code == 0, label, f"exit code {code}")
+    check(LEAVE_ALT in out, label, "terminal not restored (no leave-alternate-screen)")
+    print(f"[{label}] instrument screen edited and auditioned, quit with exit 0, terminal restored")
+
+
+def run_too_small(label):
+    """An 80x24 terminal gets the too-small message and still quits cleanly."""
+    pid, fd = spawn(size=(24, 80))
+    # Each word is positioned separately on screen, so look for the size token.
+    msg = b"80x24,"
+    out = read_until(fd, msg, 10)
+    check(ENTER_ALT in out and msg in out, label, f"no too-small message; got {out[-300:]!r}", pid)
+    os.write(fd, b"\x03")
+    out += read_until(fd, LEAVE_ALT, 5)
+    code = finish(pid, fd, label)
+    check(code == 0 and LEAVE_ALT in out, label, f"exit code {code}, restored: {LEAVE_ALT in out}")
+    print(f"[{label}] 80x24 shows the too-small message, quit with exit 0, terminal restored")
+
+
+def run_instrument_panic(label):
+    """A panic while the Instrument screen is drawn aborts and restores the terminal
+    first. The abort kills the stream; no engine cleanup is claimed."""
+    pid, fd = spawn({"SYNTH_SMOKE_PANIC": "instrument"})
+    out = read_until(fd, READY, 10)
+    check(READY in out, label, f"UI did not start (it must not panic on screen 1); got {out[-300:]!r}", pid)
+    os.write(fd, b"3")
+    msg = b"intentional panic"
+    out = read_through(fd, out, msg)
+    status = wait_or_kill(pid, label)
+    os.close(fd)
+    aborted = os.WIFSIGNALED(status) and os.WTERMSIG(status) == 6
+    check(aborted, label, f"expected SIGABRT (panic = abort), got status {status}")
+    check(restored_before(out, msg), label, "terminal not restored before the panic message")
+    print(f"[{label}] panic on the instrument screen aborted and the terminal was restored first")
+
+
 def run_refuses_bad_song(label):
     """A song that cannot be loaded is reported on stderr before the terminal is set up."""
     pid, fd = spawn(extra_args=["/nonexistent/none.song.ron"])
@@ -222,3 +275,6 @@ run_quit(b"q", "demo-song", ["songs/demo.song.ron"])
 run_refuses_bad_song("bad-song")
 run_no_device("no-device")
 run_panic("panic")
+run_instrument("instrument")
+run_too_small("too-small")
+run_instrument_panic("instrument-panic")
