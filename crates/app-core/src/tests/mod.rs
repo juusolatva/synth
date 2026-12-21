@@ -21,6 +21,7 @@ mod piano_roll;
 mod recovery;
 mod recovery_resume;
 mod recovery_watchdog;
+mod roll_edges;
 mod roll_state;
 mod translate;
 mod translate_patch_param;

@@ -1,7 +1,7 @@
 //! The piano roll's view model: the visible window of the edited pattern, in
 //! columns and pitch rows (no ticks to convert in the frontend).
 
-use project::model::Pattern;
+use project::model::{Note, Pattern};
 use project::timing::{Tick, bar_len_ticks, beat_len_ticks};
 
 use crate::app::App;
@@ -148,7 +148,9 @@ impl App {
         let selection = self.selection_rect();
         let cursor_note = pattern.and_then(|p| note_under(p, ui.cursor_tick, ui.cursor_pitch));
         let mut notes = pattern.map_or_else(Vec::new, |p| {
-            roll_notes(p, columns, (ui.pitch_top, rows), selection)
+            roll_notes(p, columns, (ui.pitch_top, rows), &|n| {
+                self.is_selected(n, selection)
+            })
         });
         notes.sort_by_key(|n| (n.col, n.pitch));
         RollView {
@@ -234,7 +236,7 @@ fn roll_notes(
     pattern: &Pattern,
     columns: Columns,
     (top, rows): (u8, u8),
-    selection: Option<SelRect>,
+    is_selected: &dyn Fn(&Note) -> bool,
 ) -> Vec<RollNote> {
     let shown = visible_range(
         columns.scroll_tick,
@@ -258,7 +260,7 @@ fn roll_notes(
                 row,
                 pitch: n.pitch,
                 velocity: n.velocity,
-                selected: selection.is_some_and(|r| r.contains(n)),
+                selected: is_selected(n),
                 cut_left: n.start < shown.start,
                 cut_right: n.start + n.length > shown.end,
             })

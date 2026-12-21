@@ -215,3 +215,19 @@ fn redo_that_cannot_apply_keeps_the_entry() {
     assert!(h.can_redo());
     assert_eq!(h.redo_label(), Some("rename"));
 }
+
+#[test]
+fn undo_and_redo_stop_the_step_below_from_absorbing_new_edits() {
+    let mut p = base();
+    let mut h = History::new();
+    hist_edit(&mut p, &mut h, Step::new("vel", "a", Some(1), 0));
+    hist_edit(&mut p, &mut h, Step::new("move", "b", Some(2), 100));
+    h.undo(&mut p).unwrap().unwrap();
+    hist_edit(&mut p, &mut h, Step::new("vel", "c", Some(1), 200));
+    assert_eq!(h.undo_len(), 2, "a new step, not merged into the older one");
+    h.undo(&mut p).unwrap().unwrap();
+    assert_eq!(p.tracks[0].name, "a");
+    h.redo(&mut p).unwrap().unwrap();
+    hist_edit(&mut p, &mut h, Step::new("vel", "d", Some(1), 300));
+    assert_eq!(h.undo_len(), 3, "redo does not reopen the step either");
+}

@@ -1,6 +1,9 @@
 //! The piano roll's UI-only state (never saved) and the viewport the
 //! frontend reports (PLAN.md 6.4).
 
+use std::collections::BTreeSet;
+
+use project::ids::NoteId;
 use project::timing::{Tick, snap_floor};
 
 use crate::grid::DEFAULT_PITCH;
@@ -50,7 +53,8 @@ impl Default for Viewport {
 /// The piano roll's cursor, scroll, snap and zoom.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RollUi {
-    /// A multiple of the snap, from the pattern start.
+    /// A multiple of the snap from the pattern start, except right after the
+    /// velocity lane jumped onto a note that starts off the grid.
     pub cursor_tick: Tick,
     pub cursor_pitch: u8,
     /// Index into [`SNAPS`].
@@ -63,6 +67,10 @@ pub struct RollUi {
     pub pitch_top: u8,
     /// `Some` while a selection is being made.
     pub anchor: Option<(Tick, u8)>,
+    /// The notes a selection edit acts on, frozen from the rectangle when an
+    /// edit starts so a moved rectangle does not pick up other notes. `None`
+    /// while the rectangle is still being drawn.
+    pub selected: Option<BTreeSet<NoteId>>,
     /// Whether the velocity lane has the keys.
     pub lane_focus: bool,
     pub clipboard: Vec<ClipNote>,
@@ -78,6 +86,7 @@ impl Default for RollUi {
             scroll_tick: 0,
             pitch_top: 127,
             anchor: None,
+            selected: None,
             lane_focus: false,
             clipboard: Vec::new(),
         }
@@ -110,6 +119,7 @@ impl RollUi {
         };
         let changed = next != self.snap_index;
         self.snap_index = next;
+        self.selected = None;
         let grid = self.snap_ticks();
         self.cursor_tick = snap_floor(self.cursor_tick, grid);
         if let Some((tick, _)) = &mut self.anchor {

@@ -29,7 +29,33 @@ impl App {
         let (Some(rect), Some(pattern)) = (self.selection_rect(), self.edited_pattern()) else {
             return Vec::new();
         };
-        notes_in(pattern, rect).cloned().collect()
+        match &self.ui.roll.selected {
+            Some(ids) => pattern
+                .notes
+                .iter()
+                .filter(|n| ids.contains(&n.id))
+                .cloned()
+                .collect(),
+            None => notes_in(pattern, rect).cloned().collect(),
+        }
+    }
+
+    /// Whether `note` is part of the selection `rect` (the frozen set once an
+    /// edit has started).
+    pub(crate) fn is_selected(&self, note: &Note, rect: Option<SelRect>) -> bool {
+        match &self.ui.roll.selected {
+            Some(ids) => ids.contains(&note.id),
+            None => rect.is_some_and(|r| r.contains(note)),
+        }
+    }
+
+    /// Fixes the selection to the notes in the rectangle now, so moving the
+    /// rectangle with them (`note_move`) never adds notes it passes over.
+    pub(crate) fn freeze_selection(&mut self) {
+        if self.ui.roll.selected.is_none() {
+            let ids = self.selected_notes().iter().map(|n| n.id).collect();
+            self.ui.roll.selected = Some(ids);
+        }
     }
 
     pub(crate) fn select_toggle(&mut self) {

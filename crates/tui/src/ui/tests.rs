@@ -335,3 +335,33 @@ fn set_viewport_replaces_grid_rows() {
     let view = app.view().roll;
     assert!(view.pitch_top - view.cursor.pitch < 22, "{view:?}");
 }
+
+/// The audio row of a render of `view`.
+fn audio_row(view: &ViewSnapshot) -> String {
+    rows(&render_buffer(view, MIN_WIDTH, MIN_HEIGHT))[2].clone()
+}
+
+#[test]
+fn meter_render_differs_between_levels() {
+    let quiet = render_buffer(&running_view(-50.0, 0.0), MIN_WIDTH, MIN_HEIGHT);
+    let loud = render_buffer(&running_view(-10.0, 0.0), MIN_WIDTH, MIN_HEIGHT);
+    assert_ne!(quiet, loud);
+}
+
+#[test]
+fn hold_tick_drawn() {
+    let mut v = running_view(-30.0, 0.0);
+    assert!(
+        !audio_row(&v).contains('|'),
+        "no tick when the hold is the bar"
+    );
+    let AudioView::Running { peak_hold_db, .. } = &mut v.audio else {
+        panic!()
+    };
+    *peak_hold_db = -6.0;
+    let held = audio_row(&v);
+    assert!(held.contains('|'), "{held}");
+    let buffer = render_buffer(&v, MIN_WIDTH, MIN_HEIGHT);
+    let col = u16::try_from(held.chars().position(|c| c == '|').unwrap()).unwrap();
+    assert_eq!(buffer[(col, 2)].fg, Color::Yellow);
+}

@@ -4,7 +4,7 @@
 use project::edit::Edit;
 use project::ids::NoteId;
 use project::model::Note;
-use project::timing::Tick;
+use project::timing::{Tick, snap_floor};
 
 use crate::action::Action;
 use crate::app::{AUDITION_MS, App, AuditionReq};
@@ -38,7 +38,7 @@ impl App {
                 self.note_velocity(-i16::from(VELOCITY_STEP));
             }
             Action::LaneFocusToggle => self.lane_focus_toggle(),
-            Action::LaneExit => self.ui.roll.lane_focus = false,
+            Action::LaneExit => self.lane_exit(),
             Action::LanePrevNote => self.lane_step(false),
             Action::LaneNextNote => self.lane_step(true),
             Action::RollSnapNext => self.change_snap(true),
@@ -104,9 +104,17 @@ impl App {
         self.ui.center_pitch();
     }
 
+    /// Moves the cursor. A horizontal step lands on the snap grid (floored),
+    /// also after the lane put the cursor on an off-grid note or a bar is not
+    /// a whole number of snaps.
     pub(crate) fn move_cursor(&mut self, dt_ticks: Tick, semitones: i32) {
         let last = self.last_cursor_tick().max(0);
-        self.ui.roll.cursor_tick = (self.ui.roll.cursor_tick + dt_ticks).clamp(0, last);
+        let mut tick = self.ui.roll.cursor_tick + dt_ticks;
+        if dt_ticks != 0 {
+            tick = snap_floor(tick, self.ui.roll.snap_ticks());
+        }
+        self.ui.roll.cursor_tick = tick.clamp(0, last);
+        self.ui.roll.selected = None;
         let pitch = (i32::from(self.ui.roll.cursor_pitch) + semitones).clamp(0, 127);
         self.ui.roll.cursor_pitch = u8::try_from(pitch).unwrap_or(DEFAULT_PITCH);
         self.ensure_cursor_visible();
@@ -282,8 +290,9 @@ impl App {
 
     /// The notes a note edit acts on: the selection while selecting, else the
     /// note under the cursor.
-    pub(crate) fn edit_targets(&self) -> Vec<Note> {
+    pub(crate) fn edit_targets(&mut self) -> Vec<Note> {
         if self.ui.roll.anchor.is_some() {
+            self.freeze_selection();
             return self.selected_notes();
         }
         self.note_under_cursor().cloned().into_iter().collect()
@@ -344,6 +353,14 @@ impl App {
         self.ensure_cursor_visible();
     }
 
+    /// Gives the keys back to the grid and puts the cursor back on it.
+    fn lane_exit(&mut self) {
+        let roll = &mut self.ui.roll;
+        roll.lane_focus = false;
+        roll.cursor_tick = snap_floor(roll.cursor_tick, roll.snap_ticks());
+        self.ensure_cursor_visible();
+    }
+
     fn lane_step(&mut self, forward: bool) {
         match self.neighbour_note(forward) {
             Some(key) => self.jump_to_note(key),
@@ -355,7 +372,7 @@ impl App {
     /// to the next note (else the last one) so velocity edits have a target.
     fn lane_focus_toggle(&mut self) {
         if self.ui.roll.lane_focus {
-            self.ui.roll.lane_focus = false;
+            self.lane_exit();
             return;
         }
         if self.ui.pattern.is_none() {
@@ -381,6 +398,7 @@ impl App {
             self.ui.mode = Mode::Normal;
         }
         self.ui.roll.anchor = None;
+        self.ui.roll.selected = None;
         self.ui.roll.lane_focus = false;
     }
 }

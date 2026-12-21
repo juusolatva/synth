@@ -155,8 +155,9 @@ fn roll_fits_100x30() {
     assert_eq!(lines.len(), usize::from(MIN_HEIGHT));
     assert!(lines.last().is_some_and(|l| l.contains("q:quit")), "{out}");
     assert_shows(&out, &["C4 ", "snap 1/16", "SNAP 1/16", "FOLLOW"]);
-    // Eighteen pitch rows, then the lane's separator, three bar rows and the
-    // bottom border.
+    // The 25 body rows hold 3 rows of chrome (ruler and borders), 18 pitch
+    // rows, the lane's separator, 3 bar rows and the bottom border (PLAN.md
+    // 6.4 says 18, not the 15 an early draft assumed).
     let view = app.view();
     let reported = viewport(Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT));
     assert_eq!((reported.roll_rows, reported.lane_rows), (18, 3));
