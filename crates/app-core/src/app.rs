@@ -37,6 +37,12 @@ pub(crate) const AUDITION_MS: u64 = 200;
 pub(crate) const DEFAULT_GATE_MS: u32 = 300;
 /// Bounds of `:gate`, in ms (like the keyboard example).
 pub(crate) const GATE_RANGE_MS: std::ops::RangeInclusive<u32> = 20..=5000;
+/// The shortest first gate of a held-key audition, in ms. Without release
+/// events a held key is only seen through its repeats, and desktops wait
+/// 500-660 ms before the first one (GNOME/Cinnamon 500, KDE 600, X11 660).
+/// A shorter first gate would end the note before the first repeat, which
+/// then starts a new note instead of extending the first.
+pub(crate) const HOLD_BRIDGE_MS: u32 = 700;
 
 #[derive(Debug)]
 pub(crate) struct Audio {

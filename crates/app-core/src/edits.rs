@@ -13,7 +13,7 @@ use project::patch_param::rows_for;
 use project::timing::{Tick, bar_len_ticks, bar_ticks};
 use project::validate::{clamp_bpm, find_pattern};
 
-use crate::app::{App, Audition, AuditionReq, GATE_RANGE_MS};
+use crate::app::{App, Audition, AuditionReq, GATE_RANGE_MS, HOLD_BRIDGE_MS};
 use crate::command_line::{self, CommandLine};
 use crate::keymap::Mode;
 use crate::song::INIT_PATCH_NAME;
@@ -225,7 +225,9 @@ impl App {
             .find(|a| a.pitch == pitch && a.track == track);
         match sounding {
             Some(a) => {
-                a.off_at_ms = off_at_ms;
+                // A repeat never shortens the note (the first gate may be the
+                // longer hold bridge).
+                a.off_at_ms = a.off_at_ms.max(off_at_ms);
                 if req.retrigger {
                     self.outbox.push(Command::NoteOn { track, pitch, vel });
                 }
@@ -235,7 +237,7 @@ impl App {
                 self.auditions.push(Audition {
                     pitch,
                     track,
-                    off_at_ms,
+                    off_at_ms: self.now_ms + u64::from(first_gate_ms(&req)),
                 });
             }
         }
@@ -458,5 +460,16 @@ impl App {
     #[must_use]
     pub fn is_playing(&self) -> bool {
         self.playing
+    }
+}
+
+/// How long a new audition sounds before its first repeat must arrive: a
+/// held-key audition lasts at least [`HOLD_BRIDGE_MS`], so the desktop's key
+/// repeat delay does not end it (a step toggle keeps its own short gate).
+fn first_gate_ms(req: &AuditionReq) -> u32 {
+    if req.retrigger {
+        req.gate_ms
+    } else {
+        req.gate_ms.max(HOLD_BRIDGE_MS)
     }
 }
