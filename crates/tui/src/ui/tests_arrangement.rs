@@ -227,6 +227,8 @@ fn wide_track_names_stay_inside_the_header() {
     let lanes_of = |name: &str| {
         let mut project = app_core::default_song();
         project.tracks[0].name = name.to_owned();
+        // No clip: a spilled name would otherwise hide under the clip block.
+        project.tracks[0].clips.clear();
         let mut app = App::with_project(project, None);
         app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
         app.dispatch(Action::ScreenArrangement);
