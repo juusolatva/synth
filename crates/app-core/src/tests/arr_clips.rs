@@ -7,7 +7,7 @@ use project::ids::ClipId;
 use project::model::{Clip, LoopRegion, Project};
 
 use super::tracks::names_since;
-use super::{note, press, sent, type_command};
+use super::{note, press, sent, status, type_command};
 use crate::{App, Viewport, default_song};
 
 const BAR: i64 = 3840;
@@ -30,10 +30,6 @@ fn presses(app: &mut App, keys: &[&str]) {
     for key in keys {
         press(app, key);
     }
-}
-
-fn status(app: &App) -> String {
-    app.view().status_message.unwrap_or_default()
 }
 
 /// `(start, length)` of the clips of track `row`.

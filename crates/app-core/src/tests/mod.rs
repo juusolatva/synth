@@ -64,6 +64,16 @@ pub(super) fn temp_path(name: &str) -> PathBuf {
     dir.join("song.song.ron")
 }
 
+/// Removes the directory `temp_path` made for `path`.
+pub(super) fn cleanup(path: &std::path::Path) {
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// The status line text, empty when there is none.
+pub(super) fn status(app: &App) -> String {
+    app.view().status_message.unwrap_or_default()
+}
+
 /// `(start, pitch, velocity)` of every note in the edited pattern.
 pub(super) fn note_pitches(app: &App) -> Vec<(i64, u8, u8)> {
     app.edited_pattern()

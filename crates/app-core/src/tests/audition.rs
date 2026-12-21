@@ -6,7 +6,7 @@ use project::Project;
 
 use super::fake_backend::Rig;
 use super::instrument::{on_instrument, select_row};
-use super::{press, sent, type_command};
+use super::{press, sent, status, type_command};
 use crate::view::AudioView;
 use crate::{Action, App, default_song};
 
@@ -27,10 +27,6 @@ fn note_offs(app: &App) -> usize {
         .iter()
         .filter(|c| matches!(c, Command::NoteOff { .. }))
         .count()
-}
-
-fn status(app: &App) -> String {
-    app.view().status_message.unwrap_or_default()
 }
 
 /// The default song with a second track (slot 2) whose clip uses a second pattern.

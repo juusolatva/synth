@@ -347,3 +347,24 @@ fn command_line_parses_new_commands() {
         assert!(parse(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn deltrack_on_the_arrangement_deletes_the_highlighted_row() {
+    let mut app = App::recording(default_song());
+    type_command(&mut app, "track");
+    let (first, second) = (app.project.tracks[0].id, app.project.tracks[1].id);
+    // The edited pattern's only clip is on track 2; row 0 is highlighted.
+    app.project.tracks[0].clips.clear();
+    let clip = default_song().tracks.remove(0).clips.remove(0);
+    app.project.tracks[1].clips.push(clip);
+    app.ui.track = None;
+    app.ui.arr.row = 0;
+    press(&mut app, "1");
+    assert_eq!(app.ui.track, Some(first), "entering syncs to the row");
+    type_command(&mut app, "deltrack");
+    let ids: Vec<_> = app.project.tracks.iter().map(|t| t.id).collect();
+    assert_eq!(ids, [second], "the highlighted track went, not the clip's");
+    assert_eq!(app.ui.track, Some(second), "the row and the track agree");
+    press(&mut app, "u");
+    assert_eq!((app.ui.arr.row, app.ui.track), (0, Some(first)));
+}

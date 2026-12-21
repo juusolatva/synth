@@ -6,6 +6,7 @@ use project::timing::{Tick, snap_floor};
 use crate::action::Action;
 use crate::app::App;
 use crate::roll_math::{Window, ensure_visible, page_scroll, visible_range};
+use crate::view::Screen;
 
 /// The cursor stops at this many bars: the transport shows three digits.
 const MAX_CURSOR_BARS: Tick = 999;
@@ -55,6 +56,13 @@ impl App {
         self.ui.arr.row = row;
         self.ui.track = Some(self.project.tracks[row].id);
         self.ensure_arr_visible();
+    }
+
+    /// On the Arrangement screen the edited track is the highlighted row.
+    pub(crate) fn sync_track_to_row(&mut self) {
+        if self.ui.screen == Screen::Arrangement {
+            self.ui.track = self.project.tracks.get(self.ui.arr.row).map(|t| t.id);
+        }
     }
 
     fn arr_change_snap(&mut self, finer: bool) {

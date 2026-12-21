@@ -6,7 +6,7 @@ use project::ids::{ParamId, PatchId, synth};
 use project::patch::PatchSpec;
 use project::patch_param::{ParamUnit, PatchParamId, desc};
 
-use super::{press, sent, temp_path, type_command};
+use super::{cleanup, press, sent, temp_path, type_command};
 use crate::instrument::{StepSize, parse_choice, parse_entry, parse_number, stepped_value};
 use crate::instrument_view::{format_value, from_display, prompt, to_display};
 use crate::{Action, App, Keymap, Mode, Scope, default_song};
@@ -457,7 +457,7 @@ fn edited_patch_survives_save_and_load() {
     type_command(&mut app, &format!("w {}", path.display()));
     assert!(!app.is_dirty(), "saved");
     let loaded = crate::load_song(&path).unwrap();
-    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    cleanup(&path);
     assert_eq!(loaded.patches[0], edited);
 }
 

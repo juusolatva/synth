@@ -14,7 +14,7 @@ use project::ids::{ClipId, NoteId, PatchId, PatternId, Slot, TrackId};
 use project::model::{Clip, InstrumentRef, LoopRegion, Note, Pattern, Project, Track};
 use project::patch::{PatchSpec, presets};
 
-use super::{press, temp_path, type_command};
+use super::{cleanup, press, temp_path, type_command};
 use crate::{App, default_song};
 
 /// Low, so the debug-build renders stay fast.
@@ -376,10 +376,6 @@ fn render(p: &Project, range: RenderRange) -> Vec<f32> {
 
 fn peak(samples: &[f32]) -> f32 {
     samples.iter().fold(0.0, |m, s| s.abs().max(m))
-}
-
-fn cleanup(path: &Path) {
-    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
 /// A recording app loads `path` with `:e`.

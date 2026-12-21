@@ -3,7 +3,7 @@
 
 use project::timing::Tick;
 
-use super::{app_with_notes, note, note_pitches, press, type_command};
+use super::{app_with_notes, note, note_pitches, press, status, type_command};
 use crate::action::ActionKind;
 use crate::{Action, App, ClipNote, Mode, Scope, Screen, default_song};
 
@@ -15,10 +15,6 @@ fn spans(app: &App) -> Vec<(Tick, Tick)> {
         .iter()
         .map(|n| (n.start, n.length))
         .collect()
-}
-
-fn status(app: &App) -> String {
-    app.view().status_message.unwrap_or_default()
 }
 
 /// Three 1/16 notes on C4 (60), D4 (62) and E4 (64), a step apart; the cursor

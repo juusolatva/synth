@@ -3,6 +3,7 @@
 use project::timing::{Tick, frame_of, tempo_segments};
 
 use crate::app::{App, AudioState};
+use crate::key::KeyChord;
 use crate::keymap::{Mode, Scope};
 use crate::note_name;
 use crate::snap::SNAPS;
@@ -196,10 +197,16 @@ impl App {
             .collect()
     }
 
-    /// The bindings of one table, the chords of one action on one line.
+    /// The bindings of one table, the chords of one action on one line. Global
+    /// chords the screen scope rebinds are left out: they do not work there.
     fn help_entries(&self, mode: Mode, scope: Scope) -> Vec<HelpEntry> {
         let mut entries: Vec<HelpEntry> = Vec::new();
-        for (chord, action) in self.keymap.bindings(mode, scope) {
+        let bindings = self
+            .keymap
+            .bindings(mode, scope)
+            .into_iter()
+            .filter(|(chord, _)| !self.shadowed_by_screen(mode, scope, *chord));
+        for (chord, action) in bindings {
             match entries.last_mut() {
                 Some(last) if last.action == action => {
                     last.chords.push('/');
@@ -213,5 +220,14 @@ impl App {
             }
         }
         entries
+    }
+
+    /// A global chord that the current screen's scope binds too.
+    fn shadowed_by_screen(&self, mode: Mode, scope: Scope, chord: KeyChord) -> bool {
+        scope == Scope::Global
+            && self
+                .keymap
+                .lookup(mode, &[self.ui.screen.scope()], chord)
+                .is_some()
     }
 }

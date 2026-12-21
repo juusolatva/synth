@@ -2,12 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
-use engine::Command;
+use engine::{Command, TransportCmd};
 use project::file::load_project;
 
 use super::mirror::{mirror, settle};
 use super::tracks::names_since;
-use super::{press, sent, temp_path, type_command};
+use super::{cleanup, press, sent, status, temp_path, type_command};
 use crate::{App, default_song};
 
 /// A song file holding the default song plus one more track, and its directory's path.
@@ -18,10 +18,6 @@ fn saved_two_track_song(name: &str) -> PathBuf {
     type_command(&mut app, &format!("w {}", path.display()));
     assert!(!app.is_dirty());
     path
-}
-
-fn cleanup(path: &Path) {
-    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
 /// The status line shows a failure starting with `prefix`.
@@ -54,10 +50,6 @@ fn assert_default_cursor(app: &App) {
     assert_eq!(app.ui.roll.cursor_tick, 0);
 }
 
-fn status(app: &App) -> String {
-    app.view().status_message.unwrap_or_default()
-}
-
 #[test]
 fn write_saves_to_the_path_and_clears_the_dirty_flag() {
     let mut app = App::recording(default_song());
@@ -81,7 +73,7 @@ fn write_saves_to_the_path_and_clears_the_dirty_flag() {
     assert_eq!(load_project(&path).unwrap().patterns[0].notes.len(), 2);
     type_command(&mut app, "q");
     assert!(app.should_quit());
-    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    cleanup(&path);
 }
 
 #[test]
@@ -101,7 +93,7 @@ fn a_failed_save_is_reported() {
             .starts_with("Save failed")
     );
     assert_eq!(app.song_path(), None);
-    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    cleanup(&path);
 }
 
 #[test]
@@ -146,7 +138,7 @@ fn load_project_discards_queued_commands_and_auditions() {
     app.load_project(default_song(), None);
     assert!(app.auditions.is_empty() && app.outbox.is_empty());
     let names = names_since(&app, from);
-    assert_eq!(names[..2], ["Transport", "Panic"]);
+    assert_eq!(names[..3], ["Transport", "Transport", "Panic"]);
     assert!(!names.iter().any(|n| n == "NoteOn" || n == "NoteOff"));
     assert_eq!(names.last().map(String::as_str), Some("SetScore"));
 }
@@ -190,8 +182,8 @@ fn attach_audio_and_load_share_resync() {
     let project = app.project.clone();
     app.load_project(project, None);
     let load = names_since(&app, from);
-    assert_eq!(load[..2], ["Transport", "Panic"]);
-    assert_eq!(load[2..], resync[..]);
+    assert_eq!(load[..3], ["Transport", "Transport", "Panic"]);
+    assert_eq!(load[3..], resync[..]);
     assert!(resync.iter().any(|n| n == "RemoveStrip"));
 }
 
@@ -363,4 +355,20 @@ fn save_is_atomic_no_tmp_left() {
         .collect();
     assert_eq!(names.len(), 1, "{names:?}");
     cleanup(&path);
+}
+
+#[test]
+fn load_project_rewinds_the_engine_to_zero() {
+    let mut app = App::recording(default_song());
+    let from = sent(&app).len();
+    app.load_project(default_song(), None);
+    let transport: Vec<_> = sent(&app)[from..]
+        .iter()
+        .filter_map(|c| match c {
+            Command::Transport(t) => Some(*t),
+            _ => None,
+        })
+        .collect();
+    // Stop alone returns to the old play start; the Seek zeroes it too.
+    assert_eq!(transport, [TransportCmd::Stop, TransportCmd::Seek(0)]);
 }

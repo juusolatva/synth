@@ -107,6 +107,7 @@ impl App {
         let last_row = self.project.tracks.len().saturating_sub(1);
         self.ui.arr.row = self.ui.arr.row.min(last_row);
         self.ui.arr.row_top = self.ui.arr.row_top.min(self.ui.arr.row);
+        self.sync_track_to_row();
         let last = self.cursor_clamp_max();
         self.ui.roll.cursor_tick = self.ui.roll.cursor_tick.clamp(0, last);
         if let Some((tick, _)) = &mut self.ui.roll.anchor {

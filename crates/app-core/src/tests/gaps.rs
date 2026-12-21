@@ -5,7 +5,7 @@ use project::dirty::Dirty;
 use project::ids::PatternId;
 use project::model::{Clip, TempoPoint};
 
-use super::{note_pitches, one_bar_song, press, running, sent, temp_path, type_command};
+use super::{cleanup, note_pitches, one_bar_song, press, running, sent, temp_path, type_command};
 use crate::RulerKind;
 use crate::view::AudioView;
 use crate::{Action, App, Mode, Screen, default_song};
@@ -40,7 +40,7 @@ fn q_quits_once_the_song_is_saved() {
     type_command(&mut app, &format!("w {}", path.display()));
     press(&mut app, "q");
     assert!(app.should_quit());
-    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    cleanup(&path);
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn velocity_stops_at_127_and_at_1_without_new_undo_steps() {
     assert_eq!(note_pitches(&app), [(0, 60, 1)]);
     assert_eq!(app.history.undo_len(), steps);
     assert!(!app.is_dirty(), "a press at the limit changes nothing");
-    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    cleanup(&path);
 }
 
 #[test]

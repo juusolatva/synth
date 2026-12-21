@@ -423,6 +423,7 @@ impl App {
     pub(crate) fn go_to(&mut self, screen: Screen) {
         self.leave_visual();
         self.ui.screen = screen;
+        self.sync_track_to_row();
     }
 
     fn cycle(&self, step: usize) -> Screen {

@@ -12,7 +12,7 @@ use crate::ui_model::UiModel;
 impl App {
     /// Replaces the whole session with `project`: ends auditions, drops the
     /// queued commands of the old project, and sends one batch of `Stop`,
-    /// `Panic`, a mixer resync and the score. History, compiler, ui state
+    /// `Seek(0)`, `Panic`, a mixer resync and the score. History, compiler, ui state
     /// (pattern, track, cursors, selection, mode, overlays) start over; the
     /// song is clean. The screen, follow and the reported viewport stay.
     pub fn load_project(&mut self, project: Project, path: Option<PathBuf>) {
@@ -33,7 +33,13 @@ impl App {
         self.reset_cursor();
         self.song_path = path;
         self.dirty = false;
-        self.sync_engine_after(vec![Command::Transport(TransportCmd::Stop), Command::Panic]);
+        self.sync_track_to_row();
+        // Stop alone returns to the old play start; Seek(0) resets both.
+        self.sync_engine_after(vec![
+            Command::Transport(TransportCmd::Stop),
+            Command::Transport(TransportCmd::Seek(0)),
+            Command::Panic,
+        ]);
         self.flush();
     }
 
