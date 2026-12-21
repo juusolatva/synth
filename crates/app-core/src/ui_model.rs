@@ -3,6 +3,7 @@
 use project::ids::{PatternId, TrackId};
 use project::patch::PatchSpec;
 
+use crate::arr_state::ArrUi;
 use crate::keymap::Mode;
 use crate::roll_state::{RollUi, Viewport};
 use crate::view::Screen;
@@ -33,6 +34,7 @@ pub(crate) struct UiModel {
     pub screen: Screen,
     pub mode: Mode,
     pub roll: RollUi,
+    pub arr: ArrUi,
     /// Page-flip the view to the playhead while the transport plays.
     pub follow: bool,
     /// What the frontend can show, as it last reported.
@@ -55,6 +57,7 @@ impl UiModel {
             screen: Screen::Pattern,
             mode: Mode::Normal,
             roll: RollUi::default(),
+            arr: ArrUi::default(),
             follow: true,
             viewport: Viewport::default(),
             pattern: None,

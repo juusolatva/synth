@@ -114,6 +114,9 @@ impl App {
         if stale_track {
             self.ui.track = None;
         }
+        let last_row = self.project.tracks.len().saturating_sub(1);
+        self.ui.arr.row = self.ui.arr.row.min(last_row);
+        self.ui.arr.row_top = self.ui.arr.row_top.min(self.ui.arr.row);
         let last = self.cursor_clamp_max();
         self.ui.roll.cursor_tick = self.ui.roll.cursor_tick.clamp(0, last);
         if let Some((tick, _)) = &mut self.ui.roll.anchor {
@@ -417,6 +420,12 @@ impl App {
             CommandLine::Write(path) => self.save(path.map(PathBuf::from)),
             CommandLine::Bars(bars) => self.set_pattern_bars(bars),
             CommandLine::Gate(ms) => self.set_gate(ms),
+            CommandLine::Track => self.new_track(),
+            CommandLine::NewPattern(bars) => self.new_pattern(bars),
+            CommandLine::ClonePattern => self.clone_pattern(),
+            CommandLine::DeleteTrack => self.delete_track(),
+            CommandLine::Name(name) => self.rename_pattern(&name),
+            CommandLine::TrackName(name) => self.rename_track(&name),
             CommandLine::AudioRestart => self.dispatch(crate::Action::AudioRestart),
             CommandLine::Bpm(bpm) => {
                 let tempo = vec![TempoPoint {

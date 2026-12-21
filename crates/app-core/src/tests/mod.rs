@@ -24,6 +24,7 @@ mod recovery_watchdog;
 mod roll_edges;
 mod roll_review;
 mod roll_state;
+mod tracks;
 mod translate;
 mod translate_patch_param;
 mod transport;

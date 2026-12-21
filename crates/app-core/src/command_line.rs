@@ -13,6 +13,18 @@ pub enum CommandLine {
     Bars(u32),
     /// `:gate [MS]`: the instrument audition's gate; `None` shows it.
     Gate(Option<u32>),
+    /// `:track`: a new track with its own copy of the Init patch.
+    Track,
+    /// `:newpat [BARS]`: a new pattern and a clip of it at the arrangement cursor.
+    NewPattern(Option<u32>),
+    /// `:clone`: copies the edited pattern.
+    ClonePattern,
+    /// `:deltrack`: deletes the edited track.
+    DeleteTrack,
+    /// `:name TEXT`: renames the edited pattern.
+    Name(String),
+    /// `:trackname TEXT`: renames the edited track.
+    TrackName(String),
     /// `:audio-restart` (or `:ar`): reopen the audio stream.
     AudioRestart,
 }
@@ -40,6 +52,9 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
         "w" | "write" => Ok(Some(CommandLine::Write(
             (!arg.is_empty()).then(|| arg.to_owned()),
         ))),
+        "track" | "clone" | "deltrack" | "newpat" | "name" | "trackname" => {
+            parse_song_command(name, arg)
+        }
         "audio-restart" | "ar" => no_arg(CommandLine::AudioRestart),
         "gate" if arg.is_empty() => Ok(Some(CommandLine::Gate(None))),
         "gate" => arg
@@ -50,11 +65,39 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
             Ok(bpm) if bpm.is_finite() => Ok(Some(CommandLine::Bpm(bpm))),
             _ => Err("usage: bpm NUMBER".to_owned()),
         },
-        "bars" => match arg.parse::<u32>() {
-            Ok(bars) if (1..=MAX_PATTERN_BARS).contains(&bars) => Ok(Some(CommandLine::Bars(bars))),
-            _ => Err(format!("usage: bars N (1 to {MAX_PATTERN_BARS})")),
-        },
+        "bars" => parse_bars(arg, "bars N").map(|bars| Some(CommandLine::Bars(bars))),
         other => Err(format!("Unknown command: {other}")),
+    }
+}
+
+/// The commands that build or rename tracks and patterns.
+fn parse_song_command(name: &str, arg: &str) -> Result<Option<CommandLine>, String> {
+    let text = |make: fn(String) -> CommandLine| match arg {
+        "" => Err(format!("usage: {name} TEXT")),
+        _ => Ok(Some(make(arg.to_owned()))),
+    };
+    let bare = |cmd| match arg {
+        "" => Ok(Some(cmd)),
+        _ => Err(format!("{name} takes no argument")),
+    };
+    match name {
+        "track" => bare(CommandLine::Track),
+        "clone" => bare(CommandLine::ClonePattern),
+        "deltrack" => bare(CommandLine::DeleteTrack),
+        "newpat" if arg.is_empty() => Ok(Some(CommandLine::NewPattern(None))),
+        "newpat" => {
+            parse_bars(arg, "newpat [BARS]").map(|b| Some(CommandLine::NewPattern(Some(b))))
+        }
+        "name" => text(CommandLine::Name),
+        _ => text(CommandLine::TrackName),
+    }
+}
+
+/// A bar count from 1 to [`MAX_PATTERN_BARS`]; `usage` names the command in the error.
+fn parse_bars(arg: &str, usage: &str) -> Result<u32, String> {
+    match arg.parse::<u32>() {
+        Ok(bars) if (1..=MAX_PATTERN_BARS).contains(&bars) => Ok(bars),
+        _ => Err(format!("usage: {usage} (1 to {MAX_PATTERN_BARS})")),
     }
 }
 

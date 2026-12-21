@@ -7,6 +7,7 @@
 
 mod action;
 mod app;
+mod arr_state;
 mod audio_backend;
 mod audio_supervisor;
 mod coalesce;
@@ -26,6 +27,7 @@ mod roll_state;
 mod snap;
 mod snapshot;
 mod song;
+mod track_ops;
 mod translate;
 mod ui_model;
 mod view;
@@ -36,6 +38,7 @@ mod tests;
 
 pub use action::{Action, UnknownAction};
 pub use app::{App, FADER_MAX_DB, FADER_MIN_DB};
+pub use arr_state::ArrUi;
 pub use audio_backend::{AudioBackend, Fallback, OpenedAudio};
 pub use audio_supervisor::{LossReason, RecoveryPolicy, Resume};
 pub use engine::StreamErrorCode;
