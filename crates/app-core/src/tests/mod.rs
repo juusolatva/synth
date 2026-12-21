@@ -1,6 +1,7 @@
 //! App-level tests, by topic, plus the shared helpers they use. `gaps` holds
 //! the corner cases and `mirror` the engine-mirror property test.
 
+mod arrangement;
 mod audio;
 mod audition;
 mod command_line;

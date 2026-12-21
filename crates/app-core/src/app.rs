@@ -355,6 +355,7 @@ impl App {
         match action.scope_kind() {
             ActionKind::Instrument => self.dispatch_instrument(action),
             ActionKind::Pattern => self.dispatch_pattern(action),
+            ActionKind::Arrangement => self.dispatch_arrangement(action),
             ActionKind::Global => self.dispatch_global(action),
         }
         self.flush();
@@ -552,6 +553,8 @@ impl App {
         let viewport = Viewport {
             roll_rows: viewport.roll_rows.max(1),
             roll_cols: viewport.roll_cols.max(1),
+            arr_cols: viewport.arr_cols.max(1),
+            arr_tracks: viewport.arr_tracks.max(1),
             ..viewport
         };
         // Frontends report every frame: only a real change (a resize) may
@@ -559,6 +562,7 @@ impl App {
         if viewport != self.ui.viewport {
             self.ui.viewport = viewport;
             self.ensure_cursor_visible();
+            self.ensure_arr_visible();
         }
     }
 

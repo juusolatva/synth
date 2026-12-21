@@ -172,16 +172,20 @@ impl App {
         Some((at - clip.start + clip.offset).rem_euclid(pattern.length.max(1)))
     }
 
-    fn following_roll(&self) -> bool {
-        let on_roll = self.ui.screen == Screen::Pattern;
-        self.ui.follow && self.playing && on_roll
-    }
-
-    /// Page-flips the roll to the playhead while following (once per frame).
+    /// Page-flips the view of the current screen to the playhead while
+    /// following (once per frame).
     pub(crate) fn follow_playhead(&mut self) {
-        if !self.following_roll() {
+        if !(self.ui.follow && self.playing) {
             return;
         }
+        match self.ui.screen {
+            Screen::Pattern => self.follow_roll(),
+            Screen::Arrangement => self.follow_arrangement(),
+            _ => {}
+        }
+    }
+
+    fn follow_roll(&mut self) {
         let Some(tick) = self.roll_playhead_tick() else {
             return;
         };

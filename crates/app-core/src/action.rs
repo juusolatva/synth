@@ -102,6 +102,19 @@ pub enum Action {
     LaneVelDown,
     /// Gives the keys back to the piano roll.
     LaneExit,
+    /// Arrangement: the cursor one snap earlier.
+    ArrLeft,
+    ArrRight,
+    /// Arrangement: the cursor to the track above.
+    ArrUp,
+    ArrDown,
+    ArrBarLeft,
+    ArrBarRight,
+    /// Arrangement: the next finer snap (the list runs coarse to fine).
+    ArrSnapNext,
+    ArrSnapPrev,
+    ArrZoomIn,
+    ArrZoomOut,
 }
 
 /// Which `App::dispatch_*` handler carries an action out.
@@ -109,11 +122,12 @@ pub enum Action {
 pub(crate) enum ActionKind {
     Global,
     Pattern,
+    Arrangement,
     Instrument,
 }
 
 /// `(action, TOML name, description for the help overlay)`, in declaration order.
-const TABLE: [(Action, &str, &str); 71] = [
+const TABLE: [(Action, &str, &str); 81] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -297,6 +311,20 @@ const TABLE: [(Action, &str, &str); 71] = [
     (Action::LaneVelUp, "lane.vel_up", "Lane: velocity up"),
     (Action::LaneVelDown, "lane.vel_down", "Lane: velocity down"),
     (Action::LaneExit, "lane.exit", "Lane: back to the roll"),
+    (Action::ArrLeft, "arr.left", "Cursor one snap earlier"),
+    (Action::ArrRight, "arr.right", "Cursor one snap later"),
+    (Action::ArrUp, "arr.up", "Cursor to the track above"),
+    (Action::ArrDown, "arr.down", "Cursor to the track below"),
+    (Action::ArrBarLeft, "arr.bar_left", "Cursor back one bar"),
+    (
+        Action::ArrBarRight,
+        "arr.bar_right",
+        "Cursor forward one bar",
+    ),
+    (Action::ArrSnapNext, "arr.snap_next", "Snap finer"),
+    (Action::ArrSnapPrev, "arr.snap_prev", "Snap coarser"),
+    (Action::ArrZoomIn, "arr.zoom_in", "Zoom in"),
+    (Action::ArrZoomOut, "arr.zoom_out", "Zoom out"),
 ];
 
 impl Action {
@@ -356,6 +384,16 @@ impl Action {
             | Self::LaneVelUp
             | Self::LaneVelDown
             | Self::LaneExit => ActionKind::Pattern,
+            Self::ArrLeft
+            | Self::ArrRight
+            | Self::ArrUp
+            | Self::ArrDown
+            | Self::ArrBarLeft
+            | Self::ArrBarRight
+            | Self::ArrSnapNext
+            | Self::ArrSnapPrev
+            | Self::ArrZoomIn
+            | Self::ArrZoomOut => ActionKind::Arrangement,
             _ => ActionKind::Global,
         }
     }
@@ -433,7 +471,7 @@ mod tests {
         assert_eq!(names.len(), TABLE.len());
         assert_eq!(Action::ALL.len(), TABLE.len());
         assert_eq!(Action::NoteToggle as usize, 20, "ALL covers every variant");
-        assert_eq!(Action::LaneExit as usize, TABLE.len() - 1);
+        assert_eq!(Action::ArrZoomOut as usize, TABLE.len() - 1);
     }
 
     #[test]

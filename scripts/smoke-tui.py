@@ -214,6 +214,29 @@ def run_instrument(label):
     print(f"[{label}] instrument screen edited and auditioned, quit with exit 0, terminal restored")
 
 
+def run_arrangement(label):
+    """Opens the Arrangement screen: tab, ruler bar 1, the default song's track
+    and its clip label; quits cleanly."""
+    pid, fd, cap = start_ui(label, ())
+    app = (pid, fd, label)
+    os.write(fd, b"1")
+    expect_on_screen(app, cap, "Arrangement")
+    for text in ("1 Arr", "Track 1", "Pattern 1", "clip: Pattern 1 (bar 1.1, 4 bars)"):
+        expect_on_screen(app, cap, text)
+    # The ruler row is the one under the title: bar 1 at the first clip column
+    # (after the border and the 15-cell header), bar 2 32 columns later.
+    lines = cap.screen.text().splitlines()
+    title = next(i for i, row in enumerate(lines) if "Arrangement" in row and "snap" in row)
+    ruler = lines[title + 1]
+    check(ruler[16:17] == "1" and ruler[48:49] == "2", label, f"unexpected ruler {ruler!r}", pid)
+    expect_on_screen(app, cap, "SNAP bar")
+    os.write(fd, b",")  # a finer snap
+    expect_on_screen(app, cap, "SNAP 1/2 bar")
+    os.write(fd, b"\x03")
+    quit_cleanly(app, cap)
+    print(f"[{label}] arrangement screen shows the default song, quit with exit 0, terminal restored")
+
+
 def run_too_small(label):
     """An 80x24 terminal gets the too-small message and still quits cleanly."""
     size = (24, 80)
@@ -238,6 +261,19 @@ def run_instrument_panic(label):
     cap.pump(fd, raw(PANIC_MSG), 5)
     check_panic_aborted(pid, fd, cap, label)
     print(f"[{label}] panic on the instrument screen aborted and the terminal was restored first")
+
+
+def run_arrangement_panic(label):
+    """A panic while the Arrangement screen is drawn aborts and restores the
+    terminal first."""
+    pid, fd = spawn({"SYNTH_SMOKE_PANIC": "arrangement"})
+    cap = Capture()
+    cap.pump(fd, shown(READY), 10)
+    check(shown(READY)(cap), label, f"UI did not start (it must not panic on screen 2); got {cap.describe()}", pid)
+    os.write(fd, b"1")
+    cap.pump(fd, raw(PANIC_MSG), 5)
+    check_panic_aborted(pid, fd, cap, label)
+    print(f"[{label}] panic on the arrangement screen aborted and the terminal was restored first")
 
 
 def run_refuses_bad_song(label):
@@ -302,3 +338,5 @@ run_panic("panic")
 run_instrument("instrument")
 run_too_small("too-small")
 run_instrument_panic("instrument-panic")
+run_arrangement("arrangement")
+run_arrangement_panic("arrangement-panic")

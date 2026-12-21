@@ -9,6 +9,7 @@ use crate::snap::SNAPS;
 use crate::view::{
     AudioView, HelpEntry, HelpGroup, PickerView, Screen, TransportView, ViewSnapshot,
 };
+use crate::view_arr::ArrangementView;
 use crate::view_roll::RollView;
 use engine::StreamErrorCode;
 
@@ -26,16 +27,18 @@ impl App {
             .filter(|(_, expires)| *expires > self.now_ms)
             .map(|(m, _)| m.clone());
         let roll = self.roll_view();
+        let arrangement = (self.ui.screen == Screen::Arrangement).then(|| self.arrangement_view());
         ViewSnapshot {
             title: self.title(),
             screen: self.ui.screen,
             mode: self.ui.mode,
-            status: self.status_line(&roll, message.as_deref()),
+            status: self.status_line((&roll, arrangement.as_ref()), message.as_deref()),
             status_message: message,
             command_line: (self.ui.mode == Mode::Command).then(|| self.ui.command_line.clone()),
             transport: self.transport_view(),
             audio: self.audio_view(),
             roll,
+            arrangement,
             patch_name: self
                 .edited_patch_spec()
                 .map_or_else(String::new, |p| p.name.clone()),
@@ -62,7 +65,11 @@ impl App {
         title
     }
 
-    fn status_line(&self, roll: &RollView, message: Option<&str>) -> String {
+    fn status_line(
+        &self,
+        (roll, arrangement): (&RollView, Option<&ArrangementView>),
+        message: Option<&str>,
+    ) -> String {
         let mode = match self.ui.mode {
             Mode::Command => "COMMAND",
             Mode::Text => "TEXT",
@@ -85,6 +92,10 @@ impl App {
             if self.ui.mode == Mode::Visual {
                 line.push_str(&format!("  {} notes", self.selected_notes().len()));
             }
+        }
+        if let Some(arrangement) = arrangement {
+            let pattern = self.edited_pattern().map_or("-", |p| p.name.as_str());
+            line.push_str(&format!("  {}  pat: {pattern}", arrangement.clip_status));
         }
         if let Some(m) = message {
             line.push_str(&format!("  | {m}"));
@@ -148,8 +159,16 @@ impl App {
             time_signature: self.project.timing.time_signature,
             loop_region: self.project.loop_region.map(|l| (l.start, l.end)),
             loops_wrapped: self.loops_wrapped,
-            snap_label: SNAPS[self.ui.roll.snap_index.min(SNAPS.len() - 1)].label,
+            snap_label: self.snap_label(),
             follow: self.ui.follow,
+        }
+    }
+
+    /// The snap of the screen being edited.
+    fn snap_label(&self) -> &'static str {
+        match self.ui.screen {
+            Screen::Arrangement => self.ui.arr.snap().label(),
+            _ => SNAPS[self.ui.roll.snap_index.min(SNAPS.len() - 1)].label,
         }
     }
 

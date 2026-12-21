@@ -67,6 +67,28 @@
 "p" = "picker.open"
 "P" = "transport.play_from_cursor"
 
+# Arrangement screen. h/l move the cursor by the snap, H/L by a bar, j/k
+# between tracks, `,` `.` change the snap and z/Z zoom, as in the Pattern
+# screen. Arrangement chords win over [normal.global] (`-`/`=` stay master
+# fader keys until the clip commands need them).
+[normal.arrangement]
+"h" = "arr.left"
+"left" = "arr.left"
+"l" = "arr.right"
+"right" = "arr.right"
+"k" = "arr.up"
+"up" = "arr.up"
+"j" = "arr.down"
+"down" = "arr.down"
+"H" = "arr.bar_left"
+"pageup" = "arr.bar_left"
+"L" = "arr.bar_right"
+"pagedown" = "arr.bar_right"
+"," = "arr.snap_next"
+"." = "arr.snap_prev"
+"z" = "arr.zoom_in"
+"Z" = "arr.zoom_out"
+
 # The velocity lane while it has the keys (`t` in the Pattern screen). Chords
 # not bound here fall back to [normal.pattern]: `[` `]`, `H` `L` and the rest
 # keep working.

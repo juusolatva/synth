@@ -1,5 +1,6 @@
 //! Rendering. Draws only from a [`ViewSnapshot`]; never touches app state.
 
+mod arrangement;
 mod braille;
 mod instrument;
 mod overlay;
@@ -10,6 +11,8 @@ mod velocity_lane;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_arrangement;
 #[cfg(test)]
 mod tests_instrument;
 #[cfg(test)]
@@ -52,11 +55,17 @@ fn areas(area: Rect) -> Areas {
     }
 }
 
-/// What the Pattern screen can show in a terminal of this size, for
-/// `App::set_viewport`.
+/// What the Pattern and Arrangement screens can show in a terminal of this
+/// size, for `App::set_viewport`.
 #[must_use]
 pub fn viewport(area: Rect) -> Viewport {
-    piano_roll::viewport(areas(area).body)
+    let body = areas(area).body;
+    let arr = arrangement::viewport(body);
+    Viewport {
+        arr_cols: arr.arr_cols,
+        arr_tracks: arr.arr_tracks,
+        ..piano_roll::viewport(body)
+    }
 }
 
 /// Whether the terminal is too small for the layout.
@@ -87,7 +96,7 @@ pub fn draw(frame: &mut Frame, view: &ViewSnapshot) {
 
     match view.screen {
         Screen::Pattern => piano_roll::draw(frame, a.body, view),
-        Screen::Arrangement => placeholder(frame, a.body, "Arrangement", "M11"),
+        Screen::Arrangement => arrangement::draw(frame, a.body, view),
         Screen::Instrument => instrument::draw(frame, a.body, view),
         Screen::Mixer => placeholder(frame, a.body, "Mixer", "M12"),
     }

@@ -118,16 +118,15 @@ fn tabs_and_status_line() {
 }
 
 #[test]
-fn placeholders_name_their_milestone() {
-    for (action, text) in [
-        (Action::ScreenArrangement, "arrives in M11"),
-        (Action::ScreenMixer, "arrives in M12"),
-    ] {
-        let mut app = App::new();
-        app.dispatch(action);
-        let out = render_view(&app.view(), 120, 36);
-        assert!(out.contains(text), "{out}");
-    }
+fn only_the_mixer_is_still_a_placeholder() {
+    let mut app = App::new();
+    app.dispatch(Action::ScreenArrangement);
+    let out = render_view(&app.view(), 120, 36);
+    assert!(!out.contains("arrives in"), "{out}");
+    assert_shows(&out, &["Arrangement", "Track 1", "Pattern 1"]);
+    app.dispatch(Action::ScreenMixer);
+    let out = render_view(&app.view(), 120, 36);
+    assert!(out.contains("arrives in M12"), "{out}");
 }
 
 #[test]
@@ -306,14 +305,43 @@ fn every_screen_and_overlay_fits_the_minimum_size() {
         Action::ScreenMixer,
     ] {
         for overlay in [None, Some(Action::PickerOpen), Some(Action::HelpToggle)] {
-            let mut app = app_with_steps();
-            app.dispatch(screen);
-            if let Some(o) = overlay {
-                app.dispatch(o);
-            }
-            render_view(&app.view(), MIN_WIDTH, MIN_HEIGHT);
+            render_screen_with_overlay(screen, overlay);
         }
     }
+}
+
+fn render_screen_with_overlay(screen: Action, overlay: Option<Action>) {
+    let mut app = app_with_steps();
+    app.dispatch(screen);
+    if let Some(o) = overlay {
+        app.dispatch(o);
+    }
+    render_view(&app.view(), MIN_WIDTH, MIN_HEIGHT);
+}
+
+/// The Arrangement with more tracks than rows, optionally with its help.
+fn render_crowded_arrangement(help: bool) -> String {
+    let mut app = App::new();
+    app.set_viewport(viewport(Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT)));
+    app.dispatch(Action::ScreenArrangement);
+    for _ in 0..12 {
+        app.dispatch_key(":".parse().unwrap());
+        for c in "track".chars() {
+            app.dispatch_key(app_core::KeyChord::char(c));
+        }
+        app.dispatch_key("enter".parse().unwrap());
+    }
+    if help {
+        app.dispatch(Action::HelpToggle);
+    }
+    render_view(&app.view(), MIN_WIDTH, MIN_HEIGHT)
+}
+
+#[test]
+fn crowded_arrangement_fits_the_minimum_size() {
+    let out = render_crowded_arrangement(false);
+    assert!(out.contains("13 Track 13"), "{out}");
+    render_crowded_arrangement(true);
 }
 
 #[test]

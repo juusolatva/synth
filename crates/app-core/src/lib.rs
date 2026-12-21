@@ -8,6 +8,7 @@
 mod action;
 mod app;
 mod arr_state;
+mod arrangement;
 mod audio_backend;
 mod audio_supervisor;
 mod coalesce;
@@ -31,6 +32,7 @@ mod track_ops;
 mod translate;
 mod ui_model;
 mod view;
+mod view_arr;
 mod view_roll;
 
 #[cfg(test)]
@@ -57,6 +59,7 @@ pub use view::{
     AudioView, Curve, HelpEntry, HelpGroup, InstrumentView, ParamRowView, PickerView, Screen,
     TransportView, ViewSnapshot, bar_beat_tick,
 };
+pub use view_arr::{ArrangementView, ClipView, TrackRowView};
 pub use view_roll::{
     CursorView, LaneView, RollNote, RollView, RulerKind, RulerMark, SelectionView,
 };

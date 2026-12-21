@@ -123,6 +123,7 @@ impl App {
             *tick = (*tick).clamp(0, last);
         }
         self.ensure_cursor_visible();
+        self.ensure_arr_visible();
         let rows = self.edited_patch_spec().map_or(0, |p| rows_for(p).count());
         self.ui.instrument.row = self.ui.instrument.row.min(rows.saturating_sub(1));
     }
