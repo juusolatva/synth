@@ -8,7 +8,11 @@ By default the app runs with --no-audio so the test works without a sound
 device (CI). --with-audio opens the real default device (nothing is played).
 --unplug runs only the "unplug and recover" check: a scripted null audio device
 (SYNTH_SMOKE_AUDIO_LOSS_MS) dies 500 ms in, the app rebuilds it, and the status
-line must say "Audio restored".
+line must say "Audio restored on null device (open #5)" (no fallback).
+Text checks look at a small screen model (class Screen) fed with the pty output,
+because ratatui redraws only changed cells and moves the cursor over unchanged
+ones, so words are not contiguous in the raw byte stream. Checks about escape
+sequences and their order stay on the raw bytes.
 Needs a debug build: the panic check uses SYNTH_SMOKE_PANIC and the unplug check
 SYNTH_SMOKE_AUDIO_LOSS_MS, which release builds ignore.
 """
@@ -21,6 +25,9 @@ import sys
 import termios
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from smoke_screen import Screen  # noqa: E402
+
 ARGS = sys.argv[1:]
 WITH_AUDIO = "--with-audio" in ARGS
 UNPLUG = "--unplug" in ARGS
@@ -31,30 +38,51 @@ ENTER_ALT, LEAVE_ALT = b"\x1b[?1049h", b"\x1b[?1049l"
 NOT_RESTORED = "terminal not restored (no leave-alternate-screen)"
 NOT_RESTORED_BEFORE_PANIC = "terminal not restored before the panic message"
 PANIC_MSG = b"intentional panic"
-READY = b"q:quit"  # the key hints, drawn once the first frame is on screen
+READY = "q:quit"  # the key hints, drawn once the first frame is on screen
+DEFAULT_SIZE = (36, 120)  # pty size (rows, cols)
+# The debug null device succeeds again on its 5th open (crates/tui/src/null_audio.rs).
+REBUILT_LABEL = "null device (open #5)"
+RESTORED_OK = f"Audio restored on {REBUILT_LABEL}"
 
 
-def exit_code_msg(code):
-    return f"exit code {code}"
+class Capture:
+    """Everything the app wrote to the pty: the raw bytes and the screen they draw."""
 
+    def __init__(self, size=DEFAULT_SIZE):
+        self.raw = b""
+        self.screen = Screen(*size)
 
-def ui_failed_msg(out):
-    return f"UI did not start; got {out[-300:]!r}"
+    def add(self, chunk):
+        self.raw += chunk
+        self.screen.feed(chunk)
 
-
-def read_until(fd, needle, timeout):
-    buf, deadline = b"", time.monotonic() + timeout
-    while needle not in buf and time.monotonic() < deadline:
-        ready, _, _ = select.select([fd], [], [], 0.05)
-        if ready:
+    def pump(self, fd, done, timeout):
+        """Reads until `done(self)`, the child closes the pty, or `timeout` seconds pass."""
+        deadline = time.monotonic() + timeout
+        while not done(self) and time.monotonic() < deadline:
+            ready, _, _ = select.select([fd], [], [], 0.05)
+            if not ready:
+                continue
             try:
                 chunk = os.read(fd, 65536)
             except OSError:  # EIO: child closed the pty
                 break
             if not chunk:
                 break
-            buf += chunk
-    return buf
+            self.add(chunk)
+
+    def describe(self):
+        return f"screen:\n{self.screen.dump()}\nraw tail: {self.raw[-200:]!r}"
+
+
+def raw(needle):
+    """A `done` predicate: `needle` (bytes) is in the raw output."""
+    return lambda cap: needle in cap.raw
+
+
+def shown(text):
+    """A `done` predicate: `text` (str) is on the rendered screen."""
+    return lambda cap: text in cap.screen.text()
 
 
 def wait_or_kill(pid, label, timeout=5):
@@ -69,7 +97,7 @@ def wait_or_kill(pid, label, timeout=5):
     sys.exit(f"[{label}] app did not exit within {timeout}s")
 
 
-def spawn(env=None, extra_args=(), app_args=None, size=(36, 120)):
+def spawn(env=None, extra_args=(), app_args=None, size=DEFAULT_SIZE):
     """Starts the app in a fresh pty of `size` (rows, cols) and returns (pid, fd)."""
     pid, fd = pty.fork()
     if pid == 0:
@@ -84,21 +112,6 @@ def spawn(env=None, extra_args=(), app_args=None, size=(36, 120)):
     return pid, fd
 
 
-def read_through(fd, out, needle, timeout=5):
-    """Keeps reading until `needle` is in `out`, the child closes the pty, or
-    `timeout` seconds pass in total."""
-    deadline = time.monotonic() + timeout
-    while needle not in out:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        chunk = read_until(fd, needle, remaining)
-        if not chunk:
-            break
-        out += chunk
-    return out
-
-
 def check(ok, label, message, pid=None):
     """Fails the smoke test with `message` unless `ok`, killing `pid` first."""
     if ok:
@@ -108,21 +121,21 @@ def check(ok, label, message, pid=None):
     sys.exit(f"[{label}] {message}")
 
 
-def expect_on_screen(app, out, text):
-    """Reads until `text` is on screen; fails (and kills the app) otherwise.
+def expect_on_screen(app, cap, text):
+    """Reads until `text` is on the rendered screen; fails (and kills the app) otherwise.
     `app` is the (pid, fd, label) of a running app."""
     pid, fd, label = app
-    out += read_until(fd, text, 5)
-    check(text in out, label, f"expected {text!r} on screen; got {out[-300:]!r}", pid)
-    return out
+    cap.pump(fd, shown(text), 5)
+    check(shown(text)(cap), label, f"expected {text!r} on screen; got {cap.describe()}", pid)
 
 
-def start_ui(label, extra_args):
-    """Starts the app and waits until its UI is up. Returns (pid, fd, output)."""
-    pid, fd = spawn(extra_args=extra_args)
-    out = read_until(fd, READY, 10)
-    check(ENTER_ALT in out and READY in out, label, ui_failed_msg(out), pid)
-    return pid, fd, out
+def start_ui(label, extra_args, spawn_args=None):
+    """Starts the app and waits until its UI is up. Returns (pid, fd, capture)."""
+    pid, fd = spawn(extra_args=extra_args, **(spawn_args or {}))
+    cap = Capture()
+    cap.pump(fd, shown(READY), 10)
+    check(ENTER_ALT in cap.raw and shown(READY)(cap), label, f"UI did not start; got {cap.describe()}", pid)
+    return pid, fd, cap
 
 
 def finish(pid, fd, label):
@@ -132,78 +145,85 @@ def finish(pid, fd, label):
     return os.waitstatus_to_exitcode(status)
 
 
+def quit_cleanly(app, cap):
+    """Waits for the app to leave the alternate screen and exit 0 with the terminal restored."""
+    pid, fd, label = app
+    cap.pump(fd, raw(LEAVE_ALT), 5)
+    code = finish(pid, fd, label)
+    check(code == 0, label, f"exit code {code}")
+    check(LEAVE_ALT in cap.raw, label, NOT_RESTORED)
+
+
 def run_quit(keys, label, extra_args=(), refusal=None):
     """Starts the app, sends `keys`, and checks it exits 0 with the terminal restored.
 
     With `refusal=(text, more_keys)` the first `keys` must not quit: `text` has to
     appear on screen, and `more_keys` are sent afterwards to quit."""
-    pid, fd, out = start_ui(label, extra_args)
+    pid, fd, cap = start_ui(label, extra_args)
     os.write(fd, keys)
     if refusal is not None:
         text, more_keys = refusal
-        out = expect_on_screen((pid, fd, label), out, text)
+        expect_on_screen((pid, fd, label), cap, text)
         os.write(fd, more_keys)
-    out += read_until(fd, LEAVE_ALT, 5)
-    code = finish(pid, fd, label)
-    check(code == 0, label, exit_code_msg(code))
-    check(LEAVE_ALT in out, label, NOT_RESTORED)
-    check(not WITH_AUDIO or b"Output:" in out, label, "audio did not open (no 'Output:' line on screen)")
+    quit_cleanly((pid, fd, label), cap)
+    check(not WITH_AUDIO or "Output:" in cap.screen.text(), label, "audio did not open (no 'Output:' line on screen)")
     print(f"[{label}] started{' with audio' if WITH_AUDIO else ''}, quit with exit 0, terminal restored")
 
 
 def restored_before(out, msg):
-    """True if the terminal was restored and `msg` was printed after that."""
+    """True if the terminal was restored and `msg` was printed after that (raw bytes)."""
     return LEAVE_ALT in out and msg in out and out.index(LEAVE_ALT) < out.index(msg)
+
+
+def check_panic_aborted(pid, fd, cap, label):
+    """After a panic: the app died of SIGABRT and restored the terminal before its message."""
+    status = wait_or_kill(pid, label)
+    os.close(fd)
+    aborted = os.WIFSIGNALED(status) and os.WTERMSIG(status) == 6
+    check(aborted, label, f"expected SIGABRT (panic = abort), got status {status}")
+    check(restored_before(cap.raw, PANIC_MSG), label, NOT_RESTORED_BEFORE_PANIC)
 
 
 def run_panic(label):
     """Checks that a panic aborts the app and restores the terminal before the message."""
     pid, fd = spawn({"SYNTH_SMOKE_PANIC": "1"})  # aborts on its own after the first frame
-    msg = PANIC_MSG
+    cap = Capture()
     # The message is printed after the terminal is restored, so read until it
     # arrives; stopping at LEAVE_ALT raced with the message (seen in CI).
-    out = read_through(fd, read_until(fd, READY, 10), msg)
-    status = wait_or_kill(pid, label)
-    os.close(fd)
-    aborted = os.WIFSIGNALED(status) and os.WTERMSIG(status) == 6
-    check(aborted, label, f"expected SIGABRT (panic = abort), got status {status}")
-    check(restored_before(out, msg), label, NOT_RESTORED_BEFORE_PANIC)
+    cap.pump(fd, raw(PANIC_MSG), 10)
+    check_panic_aborted(pid, fd, cap, label)
     print(f"[{label}] panic aborted the process and the terminal was restored first")
 
 
 def run_instrument(label):
     """Opens the Instrument screen, edits a parameter, sets the gate, auditions
     (no engine here: the app only says so) and quits cleanly."""
-    pid, fd, out = start_ui(label, ())
+    pid, fd, cap = start_ui(label, ())
     app = (pid, fd, label)
     os.write(fd, b"3")
-    out = expect_on_screen(app, out, b"FILTER")
+    expect_on_screen(app, cap, "FILTER")
     # The screen has no "Instrument" title; its header line names the track's source.
-    check(b"(from Pattern)" in out, label, f"expected the instrument header on screen; got {out[-300:]!r}", pid)
+    expect_on_screen(app, cap, "(from Pattern)")
     os.write(fd, b"jlh0")
     os.write(fd, b":gate 400\r")
-    out = expect_on_screen(app, out, b"400 ms")
+    expect_on_screen(app, cap, "400 ms")
     os.write(fd, b"a")
     time.sleep(0.2)
     os.write(fd, b"\x03")
-    out += read_until(fd, LEAVE_ALT, 5)
-    code = finish(pid, fd, label)
-    check(code == 0, label, exit_code_msg(code))
-    check(LEAVE_ALT in out, label, NOT_RESTORED)
+    quit_cleanly(app, cap)
     print(f"[{label}] instrument screen edited and auditioned, quit with exit 0, terminal restored")
 
 
 def run_too_small(label):
     """An 80x24 terminal gets the too-small message and still quits cleanly."""
-    pid, fd = spawn(size=(24, 80))
-    # Each word is positioned separately on screen, so look for the size token.
-    msg = b"80x24,"
-    out = read_until(fd, msg, 10)
-    check(ENTER_ALT in out and msg in out, label, f"no too-small message; got {out[-300:]!r}", pid)
+    size = (24, 80)
+    pid, fd = spawn(size=size)
+    cap = Capture(size)
+    text = "Terminal too small"
+    cap.pump(fd, shown(text), 10)
+    check(ENTER_ALT in cap.raw and shown(text)(cap), label, f"no too-small message; got {cap.describe()}", pid)
     os.write(fd, b"\x03")
-    out += read_until(fd, LEAVE_ALT, 5)
-    code = finish(pid, fd, label)
-    check(code == 0 and LEAVE_ALT in out, label, f"exit code {code}, restored: {LEAVE_ALT in out}")
+    quit_cleanly((pid, fd, label), cap)
     print(f"[{label}] 80x24 shows the too-small message, quit with exit 0, terminal restored")
 
 
@@ -211,61 +231,54 @@ def run_instrument_panic(label):
     """A panic while the Instrument screen is drawn aborts and restores the terminal
     first. The abort kills the stream; no engine cleanup is claimed."""
     pid, fd = spawn({"SYNTH_SMOKE_PANIC": "instrument"})
-    out = read_until(fd, READY, 10)
-    check(READY in out, label, f"UI did not start (it must not panic on screen 1); got {out[-300:]!r}", pid)
+    cap = Capture()
+    cap.pump(fd, shown(READY), 10)
+    check(shown(READY)(cap), label, f"UI did not start (it must not panic on screen 1); got {cap.describe()}", pid)
     os.write(fd, b"3")
-    msg = PANIC_MSG
-    out = read_through(fd, out, msg)
-    status = wait_or_kill(pid, label)
-    os.close(fd)
-    aborted = os.WIFSIGNALED(status) and os.WTERMSIG(status) == 6
-    check(aborted, label, f"expected SIGABRT (panic = abort), got status {status}")
-    check(restored_before(out, msg), label, NOT_RESTORED_BEFORE_PANIC)
+    cap.pump(fd, raw(PANIC_MSG), 5)
+    check_panic_aborted(pid, fd, cap, label)
     print(f"[{label}] panic on the instrument screen aborted and the terminal was restored first")
 
 
 def run_refuses_bad_song(label):
     """A song that cannot be loaded is reported on stderr before the terminal is set up."""
     pid, fd = spawn(extra_args=["/nonexistent/none.song.ron"])
-    out = read_through(fd, b"", b"cannot read", 5)
+    cap = Capture()
+    cap.pump(fd, raw(b"cannot read"), 5)
     code = finish(pid, fd, label)
-    reported = b"cannot read" in out and ENTER_ALT not in out
-    check(code == 1 and reported, label, f"expected exit 1 with a message and no UI; got {code}, {out[-200:]!r}")
+    reported = b"cannot read" in cap.raw and ENTER_ALT not in cap.raw
+    check(code == 1 and reported, label, f"expected exit 1 with a message and no UI; got {code}, {cap.raw[-200:]!r}")
     print(f"[{label}] a missing song exits 1 before the UI starts")
 
 
 def run_unplug(label):
     """The null device dies 500 ms in and comes back about 1.75 s later; the real
     run loop must rebuild it, say so, and still quit cleanly with the terminal restored."""
-    pid, fd = spawn({"SYNTH_SMOKE_AUDIO_LOSS_MS": "500"}, app_args=[])
-    out = read_until(fd, READY, 10)
-    check(ENTER_ALT in out and READY in out, label, ui_failed_msg(out), pid)
-    # The screen is drawn as a diff against the previous frame, so "Audio restored"
-    # arrives split ("Audio " is already on screen from "Audio lost"). The tail of
-    # the status line is sent in one piece and names the fifth (successful) open.
-    restored = b"on null device (open #5)"
-    out = read_through(fd, out, restored, 10)
-    check(restored in out, label, f"audio was not restored within 10s; got {out[-300:]!r}", pid)
-    lost = b"AUDIO LOST" in out  # best effort: the banner lasts ~1.75 s and a frame may skip it
+    pid, fd, cap = start_ui(label, (), {"env": {"SYNTH_SMOKE_AUDIO_LOSS_MS": "500"}, "app_args": []})
+    banner = []  # best effort: the banner lasts ~1.75 s and a frame may skip it
+
+    def restored_seen(c):
+        if shown("AUDIO LOST")(c):
+            banner.append(True)
+        return shown(RESTORED_OK)(c)
+
+    cap.pump(fd, restored_seen, 10)
+    banner_seen = bool(banner)
+    screen = cap.screen.text()
+    check(RESTORED_OK in screen, label, f"audio was not restored on {REBUILT_LABEL!r} within 10s; got {cap.describe()}", pid)
+    check("(fallback" not in screen, label, f"restored onto a fallback device; got {cap.describe()}", pid)
     os.write(fd, b"q")
-    out = read_through(fd, out, LEAVE_ALT, 5)
-    code = finish(pid, fd, label)
-    check(code == 0, label, exit_code_msg(code))
-    check(LEAVE_ALT in out, label, NOT_RESTORED)
-    print(f"[{label}] device lost and rebuilt (banner seen: {lost}), quit with exit 0, terminal restored")
+    quit_cleanly((pid, fd, label), cap)
+    print(f"[{label}] device lost and rebuilt (banner seen: {banner_seen}), quit with exit 0, terminal restored")
 
 
 def run_no_device(label):
     """Startup with an output that cannot be opened reaches the UI in the failed
     state (what a runner without a sound device sees) and still quits cleanly."""
-    pid, fd = spawn(app_args=["--device", "smoke-no-such-device"])
-    out = read_until(fd, READY, 10)
-    check(ENTER_ALT in out and READY in out, label, ui_failed_msg(out), pid)
-    out = expect_on_screen((pid, fd, label), out, b"NO AUDIO:")
+    pid, fd, cap = start_ui(label, (), {"app_args": ["--device", "smoke-no-such-device"]})
+    expect_on_screen((pid, fd, label), cap, "NO AUDIO:")
     os.write(fd, b"q")
-    out += read_until(fd, LEAVE_ALT, 5)
-    code = finish(pid, fd, label)
-    check(code == 0 and LEAVE_ALT in out, label, f"exit code {code}, restored: {LEAVE_ALT in out}")
+    quit_cleanly((pid, fd, label), cap)
     print(f"[{label}] an unopenable device shows NO AUDIO, quit with exit 0, terminal restored")
 
 
@@ -281,7 +294,7 @@ run_quit(b"2\r??pj\x03", "edit-ctrl-c")
 run_quit(b"\r:q!\r", "edit-:q!")
 run_quit(b":q\r", "clean-:q")
 # `q` refuses with unsaved changes (and says so); Ctrl-c then quits at once.
-run_quit(b"\rq", "edit-q-refuses", refusal=(b"Unsaved changes", b"\x03"))
+run_quit(b"\rq", "edit-q-refuses", refusal=("Unsaved changes", b"\x03"))
 run_quit(b"q", "demo-song", ["songs/demo.song.ron"])
 run_refuses_bad_song("bad-song")
 run_no_device("no-device")

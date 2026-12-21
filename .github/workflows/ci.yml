@@ -58,6 +58,9 @@ jobs:
       - name: Crate boundaries
         run: scripts/check-deps.sh
 
+      - name: Smoke screen model tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
       - name: TUI smoke test
         run: cargo build --locked -p tui && scripts/smoke-tui.py
 
