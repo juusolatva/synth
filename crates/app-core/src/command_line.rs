@@ -11,6 +11,8 @@ pub enum CommandLine {
     Bpm(f32),
     /// `:bars N`: the edited pattern's length in bars.
     Bars(u32),
+    /// `:gate [MS]`: the instrument audition's gate; `None` shows it.
+    Gate(Option<u32>),
     /// `:audio-restart` (or `:ar`): reopen the audio stream.
     AudioRestart,
 }
@@ -39,6 +41,11 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
             (!arg.is_empty()).then(|| arg.to_owned()),
         ))),
         "audio-restart" | "ar" => no_arg(CommandLine::AudioRestart),
+        "gate" if arg.is_empty() => Ok(Some(CommandLine::Gate(None))),
+        "gate" => arg
+            .parse::<u32>()
+            .map(|ms| Some(CommandLine::Gate(Some(ms))))
+            .map_err(|_| "usage: gate [MS]".to_owned()),
         "bpm" => match arg.parse::<f32>() {
             Ok(bpm) if bpm.is_finite() => Ok(Some(CommandLine::Bpm(bpm))),
             _ => Err("usage: bpm NUMBER".to_owned()),
@@ -77,6 +84,8 @@ mod tests {
         assert_eq!(parse("bars 8"), Ok(Some(CommandLine::Bars(8))));
         assert_eq!(parse("bars 1"), Ok(Some(CommandLine::Bars(1))));
         assert_eq!(parse("bars 64"), Ok(Some(CommandLine::Bars(64))));
+        assert_eq!(parse("gate"), Ok(Some(CommandLine::Gate(None))));
+        assert_eq!(parse("gate 500"), Ok(Some(CommandLine::Gate(Some(500)))));
         assert_eq!(parse("audio-restart"), parse("ar"));
         assert_eq!(parse("ar"), Ok(Some(CommandLine::AudioRestart)));
     }
@@ -92,6 +101,8 @@ mod tests {
         assert!(parse("bars 65").is_err());
         assert!(parse("bars -2").is_err());
         assert!(parse("ar now").is_err());
+        assert!(parse("gate fast").is_err());
+        assert!(parse("gate -5").is_err());
         assert!(parse("bars 2.5").is_err());
         assert_eq!(parse("frob"), Err("Unknown command: frob".to_owned()));
     }

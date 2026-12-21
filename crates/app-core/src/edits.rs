@@ -13,7 +13,7 @@ use project::patch_param::rows_for;
 use project::timing::{Tick, bar_ticks};
 use project::validate::{clamp_bpm, find_pattern};
 
-use crate::app::{AUDITION_MS, App, Audition};
+use crate::app::{AUDITION_MS, App, Audition, AuditionReq, GATE_RANGE_MS};
 use crate::command_line::{self, CommandLine};
 use crate::grid::{
     DEFAULT_PITCH, NEW_NOTE_TICKS, NEW_NOTE_VELOCITY, highest_pitch, note_at, step_count,
@@ -229,32 +229,47 @@ impl App {
         };
         let vel = note.velocity;
         if self.edit("Add note", Edit::AddNote { pattern, note }, None) {
-            self.audition(pitch, vel);
+            self.audition(AuditionReq {
+                pitch,
+                vel,
+                gate_ms: AUDITION_MS as u32,
+                retrigger: true,
+            });
         }
     }
 
-    /// Sounds a note briefly, if the transport is stopped and audio runs.
-    fn audition(&mut self, pitch: u8, vel: u8) {
+    /// Sounds a note for its gate, if the transport is stopped and audio
+    /// runs. Returns whether the note sounds.
+    pub(crate) fn audition(&mut self, req: AuditionReq) -> bool {
         if self.playing || self.engine_rate().is_none() {
-            return;
+            return false;
         }
         let Some(track) = self.edited_track().map(|t| t.slot.0) else {
-            return;
+            return false;
         };
-        self.outbox.push(Command::NoteOn { track, pitch, vel });
-        let off_at_ms = self.now_ms + AUDITION_MS;
-        match self
+        let (pitch, vel) = (req.pitch, req.vel);
+        let off_at_ms = self.now_ms + u64::from(req.gate_ms);
+        let sounding = self
             .auditions
             .iter_mut()
-            .find(|a| a.pitch == pitch && a.track == track)
-        {
-            Some(a) => a.off_at_ms = off_at_ms,
-            None => self.auditions.push(Audition {
-                pitch,
-                track,
-                off_at_ms,
-            }),
+            .find(|a| a.pitch == pitch && a.track == track);
+        match sounding {
+            Some(a) => {
+                a.off_at_ms = off_at_ms;
+                if req.retrigger {
+                    self.outbox.push(Command::NoteOn { track, pitch, vel });
+                }
+            }
+            None => {
+                self.outbox.push(Command::NoteOn { track, pitch, vel });
+                self.auditions.push(Audition {
+                    pitch,
+                    track,
+                    off_at_ms,
+                });
+            }
         }
+        true
     }
 
     pub(crate) fn step_delete(&mut self) {
@@ -454,6 +469,7 @@ impl App {
             }
             CommandLine::Write(path) => self.save(path.map(PathBuf::from)),
             CommandLine::Bars(bars) => self.set_pattern_bars(bars),
+            CommandLine::Gate(ms) => self.set_gate(ms),
             CommandLine::AudioRestart => self.dispatch(crate::Action::AudioRestart),
             CommandLine::Bpm(bpm) => {
                 let tempo = vec![TempoPoint {
@@ -464,6 +480,14 @@ impl App {
                 self.edit(&label, Edit::SetTempo { tempo }, None);
             }
         }
+    }
+
+    /// `:gate [MS]`: sets the instrument audition's gate (clamped), or shows it.
+    fn set_gate(&mut self, ms: Option<u32>) {
+        if let Some(ms) = ms {
+            self.gate_ms = ms.clamp(*GATE_RANGE_MS.start(), *GATE_RANGE_MS.end());
+        }
+        self.set_status(format!("Gate {} ms", self.gate_ms));
     }
 
     /// Saves to `path`, or to the song's own path. Synchronous: song files are small.

@@ -6,13 +6,16 @@ use project::ids::PatchId;
 use project::patch_param::{ParamScale, ParamUnit, PatchParamDesc, rows_for};
 
 use crate::action::Action;
-use crate::app::App;
+use crate::app::{App, AuditionReq};
 use crate::instrument_view::{format_value, from_display, prompt, row_label};
 use crate::key::{Key, KeyChord};
 use crate::keymap::Mode;
 
 /// Longest typed entry, in characters.
 const ENTRY_MAX_CHARS: usize = 24;
+
+/// Velocity of the instrument audition.
+const AUDITION_VELOCITY: u8 = 100;
 
 /// Which of a row's two step sizes a key uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +109,7 @@ impl App {
             Action::ParamFineDown => self.param_step(StepSize::Fine, -1.0),
             Action::ParamDefault => self.param_default(),
             Action::ParamEnterValue => self.entry_open(),
+            Action::InstrumentAudition => self.instrument_audition(),
             _ => {}
         }
     }
@@ -153,6 +157,23 @@ impl App {
             value,
         };
         self.edit(&label, edit, Some(sel.row.id.coalesce_key(sel.patch)));
+    }
+
+    /// `a`: sounds the edited track at the cursor pitch for the gate. A key
+    /// repeat extends the note instead of retriggering it.
+    fn instrument_audition(&mut self) {
+        if self.engine_rate().is_none() {
+            self.set_status("No audio");
+        } else if self.playing {
+            self.set_status("Stop playback to audition; edits are audible while playing");
+        } else {
+            self.audition(AuditionReq {
+                pitch: self.ui.cursor_pitch,
+                vel: AUDITION_VELOCITY,
+                gate_ms: self.gate_ms,
+                retrigger: false,
+            });
+        }
     }
 
     fn entry_open(&mut self) {

@@ -2,12 +2,14 @@
 //! the corner cases and `mirror` the engine-mirror property test.
 
 mod audio;
+mod audition;
 mod command_line;
 mod editing;
 mod fake_backend;
 mod files;
 mod gaps;
 mod instrument;
+mod live_edit;
 mod mirror;
 mod mirror_patch_param;
 mod mixer_actions;

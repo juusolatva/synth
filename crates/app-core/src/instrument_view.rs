@@ -289,6 +289,8 @@ impl App {
                 rows: Vec::new(),
                 selected: 0,
                 entry: None,
+                audition: None,
+                gate_ms: self.gate_ms,
                 env_amp: Curve::default(),
                 env_filter: Curve::default(),
                 filter: Curve::default(),
@@ -309,12 +311,23 @@ impl App {
             rows,
             selected,
             entry,
+            audition: self.sounding_audition(),
+            gate_ms: self.gate_ms,
             env_amp: env_curve(&patch.amp_env),
             env_filter: env_curve(&patch.filter_env),
             filter: filter_curve(patch, self.engine_rate().unwrap_or(DISPLAY_SAMPLE_RATE)),
             wave: wave_curve(patch, current.and_then(|r| r.osc)),
             shared_by_tracks: self.tracks_using(patch.id),
         }
+    }
+
+    /// The pitch auditioned on the edited track and not yet released.
+    fn sounding_audition(&self) -> Option<u8> {
+        let slot = self.edited_track()?.slot.0;
+        self.auditions
+            .iter()
+            .find(|a| a.track == slot)
+            .map(|a| a.pitch)
     }
 
     /// How many tracks play `patch`.

@@ -65,6 +65,7 @@
 "H" = "param.fine_down"
 "0" = "param.default"
 "enter" = "param.enter_value"
+"a" = "instrument.audition"
 "p" = "picker.open"
 "{" = "pattern.prev"
 "}" = "pattern.next"

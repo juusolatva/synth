@@ -15,14 +15,14 @@ use crate::{Action, App, Keymap, Mode, Scope, default_song};
 const CUTOFF: u16 = synth::FILTER_CUTOFF_HZ;
 
 /// A recording app on the Instrument screen.
-fn on_instrument() -> App {
+pub(super) fn on_instrument() -> App {
     let mut app = App::recording(default_song());
     press(&mut app, "3");
     app
 }
 
 /// Moves the selection to the row labelled `label`.
-fn select_row(app: &mut App, label: &str) {
+pub(super) fn select_row(app: &mut App, label: &str) {
     app.ui.instrument.row = 0;
     for _ in 0..80 {
         let v = app.view().instrument.expect("the Instrument screen");

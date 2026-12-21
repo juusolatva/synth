@@ -64,10 +64,12 @@ pub enum Action {
     ParamDefault,
     /// Opens typed entry for the selected parameter.
     ParamEnterValue,
+    /// Sounds the edited track at the cursor pitch for the fixed gate.
+    InstrumentAudition,
 }
 
 /// `(action, TOML name, description for the help overlay)`, in declaration order.
-const TABLE: [(Action, &str, &str); 46] = [
+const TABLE: [(Action, &str, &str); 47] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -202,6 +204,11 @@ const TABLE: [(Action, &str, &str); 46] = [
         "param.enter_value",
         "Type a parameter value",
     ),
+    (
+        Action::InstrumentAudition,
+        "instrument.audition",
+        "Audition the instrument",
+    ),
 ];
 
 impl Action {
@@ -212,8 +219,8 @@ impl Action {
     }
 
     /// Every action, in declaration order.
-    pub const ALL: [Self; 46] = {
-        let mut all = [Self::Quit; 46];
+    pub const ALL: [Self; 47] = {
+        let mut all = [Self::Quit; 47];
         let mut i = 0;
         while i < TABLE.len() {
             all[i] = TABLE[i].0;
@@ -284,7 +291,7 @@ mod tests {
         assert_eq!(names.len(), TABLE.len());
         assert_eq!(Action::ALL.len(), TABLE.len());
         assert_eq!(Action::StepToggle as usize, 20, "ALL covers every variant");
-        assert_eq!(Action::ParamEnterValue as usize, TABLE.len() - 1);
+        assert_eq!(Action::InstrumentAudition as usize, TABLE.len() - 1);
     }
 
     #[test]

@@ -211,6 +211,10 @@ pub struct InstrumentView {
     /// While typing a value: the prompt and the text so far, e.g.
     /// `Cutoff (Hz)> 1500`.
     pub entry: Option<String>,
+    /// The pitch sounding on the edited track from an audition, if any.
+    pub audition: Option<u8>,
+    /// The audition's gate in ms (`:gate`).
+    pub gate_ms: u32,
     /// Amplitude and filter envelope on a log time axis from 1 ms.
     pub env_amp: Curve,
     pub env_filter: Curve,

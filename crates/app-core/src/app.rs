@@ -32,6 +32,10 @@ pub(crate) const METER_FLOOR_DB: f32 = -60.0;
 
 /// How long a step auditioned while stopped sounds.
 pub(crate) const AUDITION_MS: u64 = 200;
+/// The instrument audition's gate unless `:gate` sets it, in ms.
+pub(crate) const DEFAULT_GATE_MS: u32 = 300;
+/// Bounds of `:gate`, in ms (like the keyboard example).
+pub(crate) const GATE_RANGE_MS: std::ops::RangeInclusive<u32> = 20..=5000;
 
 #[derive(Debug)]
 pub(crate) struct Audio {
@@ -93,6 +97,17 @@ pub(crate) struct Audition {
     pub off_at_ms: u64,
 }
 
+/// One note to sound briefly while the transport is stopped.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AuditionReq {
+    pub pitch: u8,
+    pub vel: u8,
+    pub gate_ms: u32,
+    /// Send a new `NoteOn` even if the note already sounds (a step toggle);
+    /// otherwise a repeat only extends the gate (a held key).
+    pub retrigger: bool,
+}
+
 /// Application state.
 #[derive(Debug)]
 pub struct App {
@@ -117,6 +132,8 @@ pub struct App {
     /// What the app last told the engine (only `App` sends transport commands).
     pub(crate) playing: bool,
     pub(crate) auditions: Vec<Audition>,
+    /// How long `a` on the Instrument screen sounds, in ms.
+    pub(crate) gate_ms: u32,
     pub(crate) policy: RecoveryPolicy,
     /// `:audio-restart` was asked for; the next `supervise_audio` runs it.
     pub(crate) restart_requested: bool,
@@ -163,6 +180,7 @@ impl App {
             loops_wrapped: 0,
             playing: false,
             auditions: Vec::new(),
+            gate_ms: DEFAULT_GATE_MS,
             policy: RecoveryPolicy::default(),
             restart_requested: false,
             #[cfg(test)]
