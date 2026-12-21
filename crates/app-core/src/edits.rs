@@ -18,6 +18,7 @@ use crate::command_line::{self, CommandLine};
 use crate::keymap::Mode;
 use crate::song::INIT_PATCH_NAME;
 use crate::ui_model::Picker;
+use crate::view::Screen;
 
 impl App {
     // ---- queries over the project ----------------------------------------
@@ -79,17 +80,6 @@ impl App {
             .find(|c| c.pattern == id)
     }
 
-    /// The song tick the cursor plays at: inside the first clip of the pattern.
-    pub(crate) fn cursor_song_tick(&self) -> Tick {
-        let at = self.ui.roll.cursor_tick;
-        match (self.clip_of_edited_pattern(), self.edited_pattern()) {
-            (Some(clip), Some(pat)) => {
-                clip.start + (at - clip.offset).rem_euclid(pat.length.max(1))
-            }
-            _ => at,
-        }
-    }
-
     /// Length of a bar in ticks.
     pub(crate) fn bar_ticks(&self) -> Tick {
         bar_len_ticks(self.project.timing.time_signature)
@@ -141,7 +131,9 @@ impl App {
         let next = (at as isize + dir).rem_euclid(ids.len() as isize) as usize;
         self.leave_visual();
         self.ui.pattern = Some(ids[next]);
-        self.ui.track = self.rederived_track();
+        if self.ui.screen != Screen::Arrangement {
+            self.ui.track = self.rederived_track();
+        }
         self.revalidate_ui();
         let name = self.edited_pattern().map(|p| p.name.clone());
         if let Some(name) = name {
@@ -254,7 +246,7 @@ impl App {
     pub(crate) fn toggle_loop(&mut self) {
         let region = if self.project.loop_region.is_some() {
             None
-        } else if let Some(clip) = self.clip_of_edited_pattern() {
+        } else if let Some(clip) = self.loop_clip() {
             Some(LoopRegion {
                 start: clip.start,
                 end: clip.start + clip.length,
@@ -274,6 +266,15 @@ impl App {
             "Loop off"
         };
         self.edit(label, Edit::SetLoop { region }, None);
+    }
+
+    /// The clip `Ctrl-l` loops: the one under the arrangement cursor on the
+    /// Arrangement screen, else the first clip of the edited pattern.
+    fn loop_clip(&self) -> Option<&project::model::Clip> {
+        let under = (self.ui.screen == Screen::Arrangement)
+            .then(|| self.clip_under_arr_cursor())
+            .flatten();
+        under.or_else(|| self.clip_of_edited_pattern())
     }
 
     /// `:bars N`: sets the edited pattern's length to `bars` bars. Clips over

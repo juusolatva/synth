@@ -115,6 +115,33 @@ pub enum Action {
     ArrSnapPrev,
     ArrZoomIn,
     ArrZoomOut,
+    /// Arrangement: a clip of the current pattern at the cursor.
+    ClipNew,
+    /// Arrangement: a new empty pattern and a clip of it at the cursor.
+    ClipNewPattern,
+    /// Arrangement: opens the clip under the cursor in the Pattern screen.
+    ClipOpen,
+    ClipDelete,
+    /// Arrangement: a copy of the clip right after it.
+    ClipDuplicate,
+    /// Arrangement: the clip under the cursor plays the current pattern.
+    ClipSetPattern,
+    /// Arrangement: cuts the clip at the cursor in two.
+    ClipSplit,
+    ClipMoveLeft,
+    ClipMoveRight,
+    /// Arrangement: the clip to the track above.
+    ClipMoveTrackUp,
+    ClipMoveTrackDown,
+    ClipLonger,
+    ClipShorter,
+    ClipMute,
+    /// Arrangement: a new track with its own copy of the Init patch.
+    TrackNew,
+    LoopStartHere,
+    LoopEndHere,
+    /// Arrangement: the playhead to the cursor.
+    SeekToCursor,
 }
 
 /// Which `App::dispatch_*` handler carries an action out.
@@ -127,7 +154,7 @@ pub(crate) enum ActionKind {
 }
 
 /// `(action, TOML name, description for the help overlay)`, in declaration order.
-const TABLE: [(Action, &str, &str); 81] = [
+const TABLE: [(Action, &str, &str); 99] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -325,6 +352,60 @@ const TABLE: [(Action, &str, &str); 81] = [
     (Action::ArrSnapPrev, "arr.snap_prev", "Snap coarser"),
     (Action::ArrZoomIn, "arr.zoom_in", "Zoom in"),
     (Action::ArrZoomOut, "arr.zoom_out", "Zoom out"),
+    (
+        Action::ClipNew,
+        "clip.new",
+        "New clip of the current pattern",
+    ),
+    (
+        Action::ClipNewPattern,
+        "clip.new_pattern",
+        "New pattern and clip",
+    ),
+    (Action::ClipOpen, "clip.open", "Open the clip in the roll"),
+    (Action::ClipDelete, "clip.delete", "Delete the clip"),
+    (
+        Action::ClipDuplicate,
+        "clip.duplicate",
+        "Duplicate the clip",
+    ),
+    (
+        Action::ClipSetPattern,
+        "clip.set_pattern",
+        "Clip plays the current pattern",
+    ),
+    (
+        Action::ClipSplit,
+        "clip.split",
+        "Split the clip at the cursor",
+    ),
+    (Action::ClipMoveLeft, "clip.move_left", "Move clip earlier"),
+    (Action::ClipMoveRight, "clip.move_right", "Move clip later"),
+    (
+        Action::ClipMoveTrackUp,
+        "clip.move_track_up",
+        "Move clip to the track above",
+    ),
+    (
+        Action::ClipMoveTrackDown,
+        "clip.move_track_down",
+        "Move clip to the track below",
+    ),
+    (Action::ClipLonger, "clip.longer", "Clip longer by a snap"),
+    (
+        Action::ClipShorter,
+        "clip.shorter",
+        "Clip shorter by a snap",
+    ),
+    (Action::ClipMute, "clip.mute", "Mute / unmute the clip"),
+    (Action::TrackNew, "track.new", "New track"),
+    (Action::LoopStartHere, "loop.start_here", "Loop starts here"),
+    (Action::LoopEndHere, "loop.end_here", "Loop ends here"),
+    (
+        Action::SeekToCursor,
+        "seek.to_cursor",
+        "Playhead to the cursor",
+    ),
 ];
 
 impl Action {
@@ -393,7 +474,25 @@ impl Action {
             | Self::ArrSnapNext
             | Self::ArrSnapPrev
             | Self::ArrZoomIn
-            | Self::ArrZoomOut => ActionKind::Arrangement,
+            | Self::ArrZoomOut
+            | Self::ClipNew
+            | Self::ClipNewPattern
+            | Self::ClipOpen
+            | Self::ClipDelete
+            | Self::ClipDuplicate
+            | Self::ClipSetPattern
+            | Self::ClipSplit
+            | Self::ClipMoveLeft
+            | Self::ClipMoveRight
+            | Self::ClipMoveTrackUp
+            | Self::ClipMoveTrackDown
+            | Self::ClipLonger
+            | Self::ClipShorter
+            | Self::ClipMute
+            | Self::TrackNew
+            | Self::LoopStartHere
+            | Self::LoopEndHere
+            | Self::SeekToCursor => ActionKind::Arrangement,
             _ => ActionKind::Global,
         }
     }
@@ -471,7 +570,7 @@ mod tests {
         assert_eq!(names.len(), TABLE.len());
         assert_eq!(Action::ALL.len(), TABLE.len());
         assert_eq!(Action::NoteToggle as usize, 20, "ALL covers every variant");
-        assert_eq!(Action::ArrZoomOut as usize, TABLE.len() - 1);
+        assert_eq!(Action::SeekToCursor as usize, TABLE.len() - 1);
     }
 
     #[test]

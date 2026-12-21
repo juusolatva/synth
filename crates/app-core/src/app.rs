@@ -406,7 +406,7 @@ impl App {
     }
 
     /// Shows `screen`; a selection does not outlive the Pattern screen.
-    fn go_to(&mut self, screen: Screen) {
+    pub(crate) fn go_to(&mut self, screen: Screen) {
         self.leave_visual();
         self.ui.screen = screen;
     }
@@ -473,7 +473,9 @@ impl App {
             self.set_status("Audio is not running: nothing to play");
             return;
         }
-        let tick = self.cursor_song_tick();
+        let Some(tick) = self.play_cursor_tick() else {
+            return;
+        };
         let mut cmds = vec![Command::Transport(TransportCmd::Seek(tick))];
         if !self.playing {
             self.start_playing();

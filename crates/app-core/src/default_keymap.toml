@@ -69,8 +69,12 @@
 
 # Arrangement screen. h/l move the cursor by the snap, H/L by a bar, j/k
 # between tracks, `,` `.` change the snap and z/Z zoom, as in the Pattern
-# screen. Arrangement chords win over [normal.global] (`-`/`=` stay master
-# fader keys until the clip commands need them).
+# screen. The clip keys: n new clip, N new pattern and clip, i/enter open,
+# x delete, d duplicate, c set the pattern, S split, < > move, J K to another
+# track, + - resize, m mute, T new track, [ ] loop start and end, g seek,
+# P play from the cursor, { } the pattern n places. Arrangement chords win
+# over [normal.global]: `+` and `-` resize clips here and stay master fader
+# keys elsewhere (`=` is the fader key that is always available).
 [normal.arrangement]
 "h" = "arr.left"
 "left" = "arr.left"
@@ -88,6 +92,29 @@
 "." = "arr.snap_prev"
 "z" = "arr.zoom_in"
 "Z" = "arr.zoom_out"
+"n" = "clip.new"
+"N" = "clip.new_pattern"
+"enter" = "clip.open"
+"i" = "clip.open"
+"x" = "clip.delete"
+"backspace" = "clip.delete"
+"d" = "clip.duplicate"
+"c" = "clip.set_pattern"
+"S" = "clip.split"
+"<" = "clip.move_left"
+">" = "clip.move_right"
+"K" = "clip.move_track_up"
+"J" = "clip.move_track_down"
+"+" = "clip.longer"
+"-" = "clip.shorter"
+"m" = "clip.mute"
+"T" = "track.new"
+"[" = "loop.start_here"
+"]" = "loop.end_here"
+"g" = "seek.to_cursor"
+"P" = "transport.play_from_cursor"
+"{" = "pattern.prev"
+"}" = "pattern.next"
 
 # The velocity lane while it has the keys (`t` in the Pattern screen). Chords
 # not bound here fall back to [normal.pattern]: `[` `]`, `H` `L` and the rest

@@ -7,7 +7,9 @@
 
 mod action;
 mod app;
+mod arr_clips;
 mod arr_state;
+mod arr_transport;
 mod arrangement;
 mod audio_backend;
 mod audio_supervisor;

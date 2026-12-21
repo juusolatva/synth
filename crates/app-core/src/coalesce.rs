@@ -8,10 +8,11 @@
 //! |---|---|
 //! | `10` | per-note keys: [`velocity_key`] (`1 << 63 \| note id`), [`note_move_key`] (also bit 61) and [`note_len_key`] (also bit 60) |
 //! | `01` | patch parameters (`PatchParamId::coalesce_key`, `1 << 62 \| patch << 16 \| param`) |
+//! | `001` | arrangement keys: `1 << 61 \| kind << 56 \| id` with `kind < 8` ([`clip_move_key`], [`clip_len_key`], [`loop_start_key`], [`loop_end_key`]) |
 //!
-//! Note ids are session counters and fit in [`NOTE_ID_BITS`] bits.
+//! Note and clip ids are session counters and fit in [`NOTE_ID_BITS`] bits.
 
-use project::ids::NoteId;
+use project::ids::{ClipId, NoteId};
 
 /// Bits of a note id that a key keeps; the bits above hold the family.
 pub(crate) const NOTE_ID_BITS: u32 = 56;
@@ -37,6 +38,43 @@ pub(crate) fn note_len_key(id: NoteId) -> u64 {
 const MOVE_BIT: u64 = 1 << 61;
 const LEN_BIT: u64 = 1 << 60;
 
+/// Family bit of the arrangement keys (bits 63 and 62 stay clear).
+const ARRANGEMENT_FAMILY: u64 = 1 << 61;
+
+/// Kinds of arrangement key, at most 8 so `kind << 56` stays below bit 59.
+const CLIP_MOVE: u64 = 0;
+const CLIP_LEN: u64 = 1;
+const LOOP_START: u64 = 2;
+const LOOP_END: u64 = 3;
+
+fn arrangement_key(kind: u64, id: u64) -> u64 {
+    debug_assert!(
+        kind < 8 && id < 1 << NOTE_ID_BITS,
+        "key kind {kind}, id {id}"
+    );
+    ARRANGEMENT_FAMILY | (kind << NOTE_ID_BITS) | (id & ((1 << NOTE_ID_BITS) - 1))
+}
+
+/// Held clip move keys: one undo step per clip.
+pub(crate) fn clip_move_key(id: ClipId) -> u64 {
+    arrangement_key(CLIP_MOVE, id.0)
+}
+
+/// Held clip resize keys: one undo step per clip.
+pub(crate) fn clip_len_key(id: ClipId) -> u64 {
+    arrangement_key(CLIP_LEN, id.0)
+}
+
+/// Repeated loop start edits: one undo step.
+pub(crate) fn loop_start_key() -> u64 {
+    arrangement_key(LOOP_START, 0)
+}
+
+/// Repeated loop end edits: one undo step.
+pub(crate) fn loop_end_key() -> u64 {
+    arrangement_key(LOOP_END, 0)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -50,20 +88,41 @@ mod tests {
         (0..1000).chain([0, 1, (1 << NOTE_ID_BITS) - 1])
     }
 
-    fn note_keys(id: u64) -> [u64; 3] {
-        let id = NoteId(id);
-        [velocity_key(id), note_move_key(id), note_len_key(id)]
+    fn note_keys(id: u64) -> [u64; 5] {
+        let (note, clip) = (NoteId(id), ClipId(id));
+        [
+            velocity_key(note),
+            note_move_key(note),
+            note_len_key(note),
+            clip_move_key(clip),
+            clip_len_key(clip),
+        ]
+    }
+
+    #[test]
+    fn loop_keys_are_distinct_arrangement_keys() {
+        let keys = [loop_start_key(), loop_end_key()];
+        assert_ne!(keys[0], keys[1]);
+        for key in keys {
+            assert_eq!(key >> 61, 0b001, "arrangement family");
+        }
     }
 
     #[test]
     fn coalesce_keys_are_disjoint() {
         let mut seen = HashSet::new();
         for id in boundary_ids().collect::<HashSet<_>>() {
-            for key in note_keys(id) {
-                assert_eq!(key >> 62, 0b10, "note family, id {id}");
+            for (n, key) in note_keys(id).into_iter().enumerate() {
+                let family = if n < 3 { 0b10 } else { 0b00 };
+                assert_eq!(key >> 62, family, "family of kind {n}, id {id}");
                 assert!(seen.insert(key), "one key per kind and id, id {id}");
             }
         }
+        seen.extend([loop_start_key(), loop_end_key()]);
+        assert_eq!(
+            seen.len(),
+            5 * boundary_ids().collect::<HashSet<_>>().len() + 2
+        );
         assert_eq!(velocity_key(NoteId(5)), (1 << 63) | 5, "layout is stable");
     }
 

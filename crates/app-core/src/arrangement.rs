@@ -25,7 +25,7 @@ impl App {
             Action::ArrSnapPrev => self.arr_change_snap(false),
             Action::ArrZoomIn => self.arr_change_zoom(true),
             Action::ArrZoomOut => self.arr_change_zoom(false),
-            _ => {}
+            _ => self.dispatch_clip(action),
         }
     }
 

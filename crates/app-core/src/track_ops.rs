@@ -111,7 +111,7 @@ impl App {
     /// at the arrangement cursor, in one undo step. The pattern becomes the
     /// edited one.
     pub(crate) fn new_pattern(&mut self, bars: Option<u32>) {
-        let Some(track) = self.edited_track().map(|t| t.id) else {
+        let Some(track) = self.placement_track() else {
             self.set_status("There is no track to place a clip on");
             return;
         };

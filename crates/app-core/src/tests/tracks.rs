@@ -13,7 +13,7 @@ use crate::track_ops::Placement;
 use crate::{App, default_song};
 
 /// The names of the commands sent since the `from`th, without batch markers.
-fn names_since(app: &App, from: usize) -> Vec<String> {
+pub(super) fn names_since(app: &App, from: usize) -> Vec<String> {
     sent(app)[from..]
         .iter()
         .filter(|c| !matches!(c, Command::BatchBegin | Command::BatchEnd))
