@@ -159,13 +159,23 @@ pub fn dc_cmd(track: u8, level: f32) -> Command {
     instrument_cmd(track, ConstInstrument { level })
 }
 
+/// The stub's saved params: the defaults of the kind it poses as, so the
+/// reported state has no NaN holes (NaN never compares equal).
+fn stub_params(kind: EffectKind) -> [f32; 16] {
+    let mut params = [f32::NAN; 16];
+    for (p, d) in params.iter_mut().zip(engine::effects::param_descs(kind)) {
+        *p = d.default;
+    }
+    params
+}
+
 pub fn dc_insert(strip: StripRef, slot: u8, level: f32, calls: &Arc<AtomicUsize>) -> Command {
     Command::InsertEffect(Box::new(InsertSwap {
         strip,
         slot,
         kind: EffectKind::Drive,
         bypass: false,
-        params: [f32::NAN; 16],
+        params: stub_params(EffectKind::Drive),
         effect: Some(EffectBox(Box::new(DcEffect {
             level,
             calls: Arc::clone(calls),

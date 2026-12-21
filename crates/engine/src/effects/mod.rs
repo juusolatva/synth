@@ -1,21 +1,26 @@
 //! Insert effects (PLAN.md 5.3): the [`Effect`] trait, parameter descriptions
-//! and the constructors. [`Eq`], [`FilterFx`], [`Compressor`] and [`Delay`] are
-//! real; Reverb and Drive are [`Passthrough`] until M12 stage S3.
+//! and the constructors. Every [`EffectKind`] has a real implementation:
+//! [`Eq`], [`FilterFx`], [`Compressor`], [`Delay`], [`Reverb`] and [`Drive`].
 
 use std::collections::BTreeMap;
 
 use dsp::StereoBuf;
+use dsp::smoothed::Smoothed;
 use project::model::EffectKind;
 
 mod compressor;
 mod delay;
+mod drive;
 mod eq;
 mod filter;
+mod reverb;
 
 pub use compressor::Compressor;
 pub use delay::Delay;
+pub use drive::Drive;
 pub use eq::Eq;
 pub use filter::FilterFx;
+pub use reverb::Reverb;
 
 /// Most parameters one effect can have.
 pub const MAX_EFFECT_PARAMS: usize = 16;
@@ -277,7 +282,45 @@ static DELAY_PARAMS: [ParamDesc; 4] = [
     pct("mix", "Mix", 0.3),
 ];
 
-/// The parameters of `kind`; empty for kinds that are not built yet.
+/// Reverb parameter table (index == `u16` id). `size`, `damping`, `wet` and
+/// `dry` are the keys of the PLAN 7.2 example; `width` is additive.
+static REVERB_PARAMS: [ParamDesc; 5] = [
+    pct("size", "Size", 0.5),
+    pct("damping", "Damping", 0.5),
+    pct("width", "Width", 1.0),
+    pct("wet", "Wet", 0.33),
+    pct("dry", "Dry", 1.0),
+];
+
+const DRIVE_MODES: &[&str] = &["Tanh", "HardClip"];
+
+/// Drive parameter table (index == `u16` id).
+static DRIVE_PARAMS: [ParamDesc; 5] = [
+    desc(
+        ("mode", "Mode"),
+        ParamUnit::Choice(DRIVE_MODES),
+        (0.0, 1.0, 0.0),
+        ParamScale::Stepped,
+    ),
+    desc(
+        ("drive_db", "Drive"),
+        ParamUnit::Db,
+        (0.0, 36.0, 12.0),
+        ParamScale::Linear,
+    )
+    .stepped(1.0),
+    hz("tone_hz", "Tone", (200.0, 20000.0, 20000.0)).stepped(0.1),
+    desc(
+        ("output_db", "Output"),
+        ParamUnit::Db,
+        (-24.0, 12.0, 0.0),
+        ParamScale::Linear,
+    )
+    .stepped(0.5),
+    pct("mix", "Mix", 1.0),
+];
+
+/// The parameters of `kind`.
 #[must_use]
 pub fn param_descs(kind: EffectKind) -> &'static [ParamDesc] {
     match kind {
@@ -285,7 +328,8 @@ pub fn param_descs(kind: EffectKind) -> &'static [ParamDesc] {
         EffectKind::Filter => &FILTER_PARAMS,
         EffectKind::Compressor => &COMPRESSOR_PARAMS,
         EffectKind::Delay => &DELAY_PARAMS,
-        _ => &[],
+        EffectKind::Reverb => &REVERB_PARAMS,
+        EffectKind::Drive => &DRIVE_PARAMS,
     }
 }
 
@@ -296,24 +340,27 @@ pub fn param_index(kind: EffectKind, key: &str) -> Option<u16> {
     u16::try_from(i).ok()
 }
 
-/// Whether `kind` has a real implementation (the rest are [`Passthrough`]).
+/// Whether `kind` has a real implementation (all six do).
 #[must_use]
 pub fn is_implemented(kind: EffectKind) -> bool {
-    matches!(
-        kind,
-        EffectKind::Eq | EffectKind::Filter | EffectKind::Compressor | EffectKind::Delay
-    )
+    match kind {
+        EffectKind::Eq
+        | EffectKind::Filter
+        | EffectKind::Compressor
+        | EffectKind::Delay
+        | EffectKind::Reverb
+        | EffectKind::Drive => true,
+    }
 }
 
-/// Stand-in for effects that arrive in M12: audio passes unchanged.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Passthrough;
-
-impl Effect for Passthrough {
-    fn prepare(&mut self, _sr: f32, _max_block: usize) {}
-    fn reset(&mut self) {}
-    fn set_param(&mut self, _id: u16, _v: f32) {}
-    fn process(&mut self, _buf: &mut StereoBuf, _ctx: &ProcessCtx, _n: usize) {}
+/// UI/prepare helper shared by the smoothed parameters: jump to `v` while the
+/// effect is fresh (nothing has played), else glide.
+fn retarget(s: &mut Smoothed, v: f32, snap: bool) {
+    if snap {
+        s.snap(v);
+    } else {
+        s.set_target(v);
+    }
 }
 
 /// The single constructor: prepared, every param at its default.
@@ -324,7 +371,8 @@ pub fn create(kind: EffectKind, sample_rate: f32) -> Box<dyn Effect> {
         EffectKind::Filter => Box::new(FilterFx::new(sample_rate)),
         EffectKind::Compressor => Box::new(Compressor::new(sample_rate)),
         EffectKind::Delay => Box::new(Delay::new(sample_rate)),
-        _ => Box::new(Passthrough),
+        EffectKind::Reverb => Box::new(Reverb::new(sample_rate)),
+        EffectKind::Drive => Box::new(Drive::new(sample_rate)),
     };
     fx.prepare(sample_rate, crate::BLOCK_FRAMES);
     fx
@@ -441,12 +489,7 @@ mod tests {
             bpm: 120.0,
             playing: false,
         };
-        for kind in [
-            EffectKind::Eq,
-            EffectKind::Filter,
-            EffectKind::Compressor,
-            EffectKind::Delay,
-        ] {
+        for kind in ALL {
             let mut fx = create(kind, 48_000.0);
             for id in 0..20u16 {
                 for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -1e30] {
@@ -460,31 +503,33 @@ mod tests {
     }
 
     #[test]
-    fn unimplemented_kinds_are_passthrough() {
+    fn every_kind_is_implemented_and_audible() {
         let ctx = ProcessCtx {
             sidechain: None,
             bpm: 120.0,
             playing: false,
         };
-        for kind in [EffectKind::Reverb, EffectKind::Drive] {
-            assert!(!is_implemented(kind));
-            let mut fx = create(kind, 48_000.0);
-            assert!(!fx.accepts_sidechain());
-            let mut b = StereoBuf::SILENT;
-            b.l[3] = 0.25;
-            b.r[7] = -0.5;
-            let before = b;
-            fx.set_param(0, 1.0);
-            fx.process(&mut b, &ctx, 64);
-            assert_eq!(b, before);
-        }
-        for kind in [
-            EffectKind::Eq,
-            EffectKind::Filter,
-            EffectKind::Compressor,
-            EffectKind::Delay,
-        ] {
+        for kind in ALL {
             assert!(is_implemented(kind), "{kind:?}");
+        }
+        // Reverb and Drive change the signal (they are not pass-throughs).
+        for (kind, wet_id) in [(EffectKind::Reverb, 3), (EffectKind::Drive, 4)] {
+            let mut fx = create(kind, 48_000.0);
+            assert!(!fx.accepts_sidechain() && fx.meter().is_none());
+            fx.set_param(wet_id, 1.0);
+            let mut b = StereoBuf::SILENT;
+            for i in 0..64 {
+                b.l[i] = 0.5 * (i as f32 * 0.3).sin();
+                b.r[i] = b.l[i];
+            }
+            let mut changed = false;
+            for _ in 0..40 {
+                let before = b;
+                fx.process(&mut b, &ctx, 64);
+                changed |= b != before;
+                b = before;
+            }
+            assert!(changed, "{kind:?}");
         }
     }
 
@@ -508,6 +553,9 @@ mod tests {
         delay.process(&mut b, &ctx, 64);
         assert_eq!((b.l[0], b.r[0]), (0.5, 0.5));
         assert!(delay.tail_samples() > 0);
+        let reverb = create(EffectKind::Reverb, 48_000.0);
+        assert!(reverb.tail_samples() > 0 && reverb.meter().is_none());
+        assert_eq!(create(EffectKind::Drive, 48_000.0).tail_samples(), 0);
     }
 
     #[test]
