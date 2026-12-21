@@ -1,13 +1,17 @@
 //! Rendering. Draws only from a [`ViewSnapshot`]; never touches app state.
 
+mod braille;
 mod grid;
+mod instrument;
 mod overlay;
 mod transport;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_instrument;
 
-use app_core::{Screen, ViewSnapshot};
+use app_core::{Mode, Screen, ViewSnapshot};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -81,8 +85,8 @@ pub fn draw(frame: &mut Frame, view: &ViewSnapshot) {
     match view.screen {
         Screen::Pattern => grid::draw(frame, a.body, view),
         Screen::Arrangement => placeholder(frame, a.body, "Arrangement", "M11"),
-        Screen::Instrument => placeholder(frame, a.body, "Instrument", "M10"),
-        Screen::Mixer => placeholder(frame, a.body, "Mixer", "M8"),
+        Screen::Instrument => instrument::draw(frame, a.body, view),
+        Screen::Mixer => placeholder(frame, a.body, "Mixer", "M12"),
     }
 
     draw_status(frame, a.status, view);
@@ -96,8 +100,15 @@ pub fn draw(frame: &mut Frame, view: &ViewSnapshot) {
 }
 
 fn draw_status(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
+    let entry = view
+        .instrument
+        .as_ref()
+        .and_then(|i| i.entry.as_ref())
+        .filter(|_| view.mode == Mode::Text);
     if let Some(text) = &view.command_line {
         frame.render_widget(Line::from(format!(":{text}\u{2588}")), area);
+    } else if let Some(text) = entry {
+        frame.render_widget(Line::from(format!("{text}_  enter:set esc:cancel")), area);
     } else {
         frame.render_widget(
             Line::from(view.status.as_str()).style(Style::new().add_modifier(Modifier::REVERSED)),

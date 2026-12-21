@@ -306,26 +306,6 @@ mod tests {
     }
 
     #[test]
-    fn the_grid_uses_only_named_colours_and_attributes() {
-        let mut g = view_with(vec![note(0, 480, 60, 100)]);
-        g.cursor_pitch = 60;
-        let styles = [
-            cell(&g, 0, 60, true).style,  // note start under the playhead
-            cell(&g, 1, 60, false).style, // sustain
-            cell(&g, 2, 60, false).style, // empty
-            cell(&g, 2, 61, true).style,  // empty black key, playhead
-        ];
-        for s in styles {
-            for c in [s.fg, s.bg].into_iter().flatten() {
-                assert!(
-                    !matches!(c, Color::Indexed(_) | Color::Rgb(..)),
-                    "theme-dependent colour {c:?} in {s:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn the_cursor_is_distinct_on_empty_cells_and_on_notes() {
         let mut g = view_with(vec![note(0, 240, 60, 100)]);
         g.cursor_pitch = 60;

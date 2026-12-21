@@ -7,13 +7,13 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 
-fn render_buffer(view: &ViewSnapshot, w: u16, h: u16) -> Buffer {
+pub(super) fn render_buffer(view: &ViewSnapshot, w: u16, h: u16) -> Buffer {
     let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
     terminal.draw(|f| draw(f, view)).unwrap();
     terminal.backend().buffer().clone()
 }
 
-fn rows(buffer: &Buffer) -> Vec<String> {
+pub(super) fn rows(buffer: &Buffer) -> Vec<String> {
     (0..buffer.area.height)
         .map(|y| {
             (0..buffer.area.width)
@@ -23,7 +23,7 @@ fn rows(buffer: &Buffer) -> Vec<String> {
         .collect()
 }
 
-fn render_view(view: &ViewSnapshot, w: u16, h: u16) -> String {
+pub(super) fn render_view(view: &ViewSnapshot, w: u16, h: u16) -> String {
     rows(&render_buffer(view, w, h)).join("\n")
 }
 
@@ -39,7 +39,7 @@ fn app_with_steps() -> App {
     app
 }
 
-fn running_view(peak_db: f32, fader_db: f32) -> ViewSnapshot {
+pub(super) fn running_view(peak_db: f32, fader_db: f32) -> ViewSnapshot {
     let mut v = App::new().view();
     v.audio = AudioView::Running {
         device: "Test Device".into(),
@@ -57,9 +57,23 @@ fn c4_row(rows: &[String]) -> usize {
     rows.iter().position(|r| r.contains("C4 ")).expect("C4 row")
 }
 
+/// Asserts that no cell uses an indexed or RGB colour (theme-dependent).
+#[track_caller]
+pub(super) fn assert_named_colours(buffer: &Buffer) {
+    for (i, cell) in buffer.content.iter().enumerate() {
+        for c in [cell.fg, cell.bg, cell.underline_color] {
+            assert!(
+                !matches!(c, Color::Indexed(_) | Color::Rgb(..)),
+                "theme-dependent colour {c:?} in cell {i} {:?}",
+                cell.symbol()
+            );
+        }
+    }
+}
+
 /// Asserts that every needle appears in the rendered text.
 #[track_caller]
-fn assert_shows(out: &str, needles: &[&str]) {
+pub(super) fn assert_shows(out: &str, needles: &[&str]) {
     let missing: Vec<&&str> = needles.iter().filter(|n| !out.contains(**n)).collect();
     assert!(missing.is_empty(), "missing {missing:?} in:\n{out}");
 }
@@ -233,14 +247,32 @@ fn long_patterns_page_by_bar() {
 fn placeholders_name_their_milestone() {
     for (action, text) in [
         (Action::ScreenArrangement, "arrives in M11"),
-        (Action::ScreenInstrument, "arrives in M10"),
-        (Action::ScreenMixer, "arrives in M8"),
+        (Action::ScreenMixer, "arrives in M12"),
     ] {
         let mut app = App::new();
         app.dispatch(action);
         let out = render_view(&app.view(), 120, 36);
         assert!(out.contains(text), "{out}");
     }
+}
+
+#[test]
+fn mixer_placeholder_label_is_m12() {
+    let mut app = App::new();
+    app.dispatch(Action::ScreenMixer);
+    let out = render_view(&app.view(), 120, 36);
+    assert!(
+        out.contains("arrives in M12") && !out.contains("M8"),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_pattern_screen_and_transport_use_only_named_colours() {
+    let mut app = app_with_steps();
+    app.dispatch(Action::StepToggle);
+    assert_named_colours(&render_buffer(&app.view(), 120, 36));
+    assert_named_colours(&render_buffer(&running_view(-3.0, 0.0), 120, 36));
 }
 
 #[test]
