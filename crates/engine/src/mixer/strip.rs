@@ -147,9 +147,13 @@ impl InsertSlot {
         self.effect.0.accepts_sidechain()
     }
 
-    /// Clears the effect's state (a key route changed under it).
-    pub(crate) fn reset_effect(&mut self) {
-        self.effect.0.reset();
+    /// Clears the state of a key-taking effect whose key route changed
+    /// under it (PLAN 5.8). Any other effect keeps its tail, e.g. a reverb
+    /// shifted into a keyed position by a removed compressor.
+    pub(crate) fn reset_keyed_effect(&mut self) {
+        if self.accepts_sidechain() {
+            self.effect.0.reset();
+        }
     }
 
     fn is_parked(&self) -> bool {

@@ -93,6 +93,18 @@ impl Compressor {
         }
     }
 
+    /// Retunes the key high-pass. The filters freeze while it is off, so
+    /// switching it on starts them from silence, not from stale state.
+    fn set_key_hpf(&mut self, hz: f32) {
+        if self.key_hpf_hz < HPF_MIN_HZ && hz >= HPF_MIN_HZ {
+            for f in &mut self.hpf {
+                f.reset();
+            }
+        }
+        self.key_hpf_hz = hz;
+        self.design_hpf();
+    }
+
     fn set_smoothed(s: &mut Smoothed, v: f32, snap: bool) {
         if snap {
             s.snap(v);
@@ -198,10 +210,7 @@ impl Effect for Compressor {
             }
             MAKEUP => Self::set_smoothed(&mut self.makeup_db, v, self.fresh),
             MIX => Self::set_smoothed(&mut self.mix, v, self.fresh),
-            KEY_HPF => {
-                self.key_hpf_hz = v;
-                self.design_hpf();
-            }
+            KEY_HPF => self.set_key_hpf(v),
             KEY_LISTEN => self.key_listen = v >= 0.5,
             _ => {}
         }
@@ -544,5 +553,19 @@ mod tests {
         let out = render(&mut fx, &sine(100.0, 0.8, 640), None);
         assert!(out.iter().all(|y| y.is_finite()));
         assert!(fx.meter().unwrap().is_finite());
+    }
+
+    #[test]
+    fn key_hpf_switched_on_starts_from_clean_state() {
+        let loud = sine(100.0, 0.9, 4800);
+        let probe = sine(300.0, 0.5, 960);
+        let mut used = comp(&[(7, 200.0), (8, 1.0)]);
+        render(&mut used, &loud, None);
+        // Off, the filters freeze with the loud signal's state in them.
+        used.set_param(7, 0.0);
+        render(&mut used, &loud[..1000], None);
+        used.set_param(7, 200.0);
+        let fresh = render(&mut comp(&[(7, 200.0), (8, 1.0)]), &probe, None);
+        assert_eq!(render(&mut used, &probe, None), fresh);
     }
 }

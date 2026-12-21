@@ -3,7 +3,8 @@
 //! key-only output group.
 
 use project::edit::Edit;
-use project::model::Output;
+use project::ids::{StripId, TrackId};
+use project::model::{EffectKind, InsertModel, Output, SidechainModel, Tap};
 
 use super::mirror::{check, mirror, real_effect_actions, rich_app, run_action, settle};
 use super::mixer_actions::{MixerAction as M, resolve};
@@ -85,6 +86,74 @@ fn mirror_with_real_effects_and_keyed_delete() {
     undo_all(&mut app);
     check(&mut app);
     assert_eq!(mirror(&mut app).handle.shared.leaked_garbage(), 0);
+}
+
+/// A compressor keyed by `source` at `tap`, appended to `target`'s inserts.
+fn add_keyed_compressor(app: &mut App, target: StripId, source: TrackId, tap: Tap) {
+    let (tracks, mixer) = (&app.project.tracks, &app.project.mixer);
+    let index = match target {
+        StripId::Track(t) => tracks
+            .iter()
+            .find(|x| x.id == t)
+            .unwrap()
+            .strip
+            .inserts
+            .len(),
+        StripId::Return(r) => mixer
+            .returns
+            .iter()
+            .find(|x| x.id == r)
+            .unwrap()
+            .strip
+            .inserts
+            .len(),
+        StripId::Master => mixer.master.inserts.len(),
+    };
+    let insert = InsertModel {
+        kind: EffectKind::Compressor,
+        sidechain: Some(SidechainModel { track: source, tap }),
+        ..InsertModel::default()
+    };
+    let edit = Edit::AddInsert {
+        target,
+        index,
+        insert,
+    };
+    assert!(app.edit("Add keyed compressor", edit, None));
+}
+
+#[test]
+fn deltrack_clears_keys_held_by_tracks_returns_and_master_in_one_step() {
+    let mut app = fx_app();
+    apply(&mut app, &M::AddTrack);
+    let source = app.project.tracks[0].id;
+    let (t2, ret) = (app.project.tracks[2].id, app.project.mixer.returns[0].id);
+    for (target, tap) in [
+        (StripId::Track(t2), Tap::PreFader),
+        (StripId::Return(ret), Tap::PostFader),
+        (StripId::Master, Tap::PreFader),
+    ] {
+        add_keyed_compressor(&mut app, target, source, tap);
+    }
+    let users = app.project.sidechain_users(source);
+    assert_eq!(users.len(), 4, "tracks 1 and 2, the return and the master");
+    assert!(users.iter().any(|(s, _)| *s == StripId::Master));
+    assert!(users.iter().any(|(s, _)| matches!(s, StripId::Return(_))));
+    check(&mut app);
+    let before = app.project.clone();
+    let steps = app.history.undo_len();
+
+    app.ui.track = Some(source);
+    type_command(&mut app, "deltrack");
+    assert_eq!(app.project.tracks.len(), before.tracks.len() - 1);
+    assert_eq!(app.history.undo_len(), steps + 1, "one undo step");
+    assert!(app.project.sidechain_users(source).is_empty());
+    check(&mut app);
+
+    press(&mut app, "u");
+    assert_eq!(app.project, before, "every key and its tap comes back");
+    assert_eq!(app.project.sidechain_users(source), users);
+    check(&mut app);
 }
 
 #[test]

@@ -105,7 +105,7 @@ impl Mixer {
         old
     }
 
-    /// Resets every insert whose `KeyRoute` differs from `old`'s. Float
+    /// Resets every key-taking insert whose `KeyRoute` differs from `old`'s. Float
     /// stores only (the Delay reset is O(1)); nothing allocates.
     fn reset_changed_keys(&mut self, old: &RoutingTable) {
         for at in 0..KEY_ENTRIES {
@@ -115,7 +115,7 @@ impl Mixer {
         }
     }
 
-    /// Resets insert `pos` of the strip at routing index `index`, if any.
+    /// Resets insert `pos` (if it takes a key) of the strip at routing index `index`, if any.
     fn reset_insert(&mut self, index: usize, pos: usize) {
         let strip = match index {
             0..MAX_TRACKS => self.tracks[index].as_deref_mut(),
@@ -124,7 +124,7 @@ impl Mixer {
             _ => None,
         };
         if let Some(slot) = strip.and_then(|s| s.insert_mut(pos)) {
-            slot.reset_effect();
+            slot.reset_keyed_effect();
         }
     }
 

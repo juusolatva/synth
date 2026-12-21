@@ -416,7 +416,7 @@ fn structure_edit(p: &Project, a: &MixerAction) -> Option<Edit> {
         }
         M::DeleteKeyed(n) => {
             let id = pick(&track_ids(p), n)?;
-            Some(crate::track_ops::delete_track_edit(p, id).0)
+            Some(p.delete_track_edit(id).0)
         }
         M::DeleteReturn(n) => Some(delete_return_edit(p, pick(&returns, n)?)),
         M::KeyOnly(n) => key_only_edit(p, pick(&track_ids(p), n)?),

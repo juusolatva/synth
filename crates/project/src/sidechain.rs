@@ -2,6 +2,7 @@
 //! before it deletes a key source (a track in use as a source cannot be
 //! removed, see `Edit::RemoveTrack`).
 
+use crate::edit::Edit;
 use crate::ids::{StripId, TrackId};
 use crate::model::Project;
 
@@ -31,6 +32,29 @@ impl Project {
             .chain(returns)
             .chain(keyed(&self.mixer.master.inserts, StripId::Master))
             .collect()
+    }
+
+    /// The edit that deletes track `id`, and how many sidechain keys it
+    /// clears. A track that keys other inserts cannot be removed alone, so
+    /// those keys are cleared first in the same `Group`: one undo step
+    /// restores the track and every key (and its tap).
+    #[must_use]
+    pub fn delete_track_edit(&self, id: TrackId) -> (Edit, usize) {
+        let users = self.sidechain_users(id);
+        if users.is_empty() {
+            return (Edit::RemoveTrack { id }, 0);
+        }
+        let cleared = users.len();
+        let mut edits: Vec<Edit> = users
+            .into_iter()
+            .map(|(target, index)| Edit::SetInsertSidechain {
+                target,
+                index,
+                sidechain: None,
+            })
+            .collect();
+        edits.push(Edit::RemoveTrack { id });
+        (Edit::Group(edits), cleared)
     }
 }
 

@@ -112,21 +112,6 @@ fn key_strips(p: &mut Project, source: TrackId, seeds: &[KeySeed]) {
     }
 }
 
-/// The edit the UI builds to delete a key source: clear every key, then remove.
-fn delete_with_keys(p: &Project, id: TrackId) -> Edit {
-    let mut edits: Vec<Edit> = p
-        .sidechain_users(id)
-        .into_iter()
-        .map(|(target, index)| Edit::SetInsertSidechain {
-            target,
-            index,
-            sidechain: None,
-        })
-        .collect();
-    edits.push(Edit::RemoveTrack { id });
-    Edit::Group(edits)
-}
-
 fn return_slots(p: &Project) -> Vec<(ReturnId, Slot)> {
     p.mixer.returns.iter().map(|r| (r.id, r.slot)).collect()
 }
@@ -208,7 +193,7 @@ proptest! {
             prop_assert!(refused.is_err());
             prop_assert_eq!(&p, &before);
         }
-        let edit = delete_with_keys(&p, source);
+        let edit = p.delete_track_edit(source).0;
         let (inverse, dirty) = p.apply(edit).unwrap();
         prop_assert!(dirty.mixer);
         prop_assert!(p.tracks.iter().all(|t| t.id != source));

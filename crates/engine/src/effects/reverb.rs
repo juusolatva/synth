@@ -169,7 +169,13 @@ impl Reverb {
         }
         let repeats = (TAIL_LEVEL.ln() / fb.ln()).ceil().max(1.0);
         let frames = repeats * self.chans[1].longest_comb() as f32;
-        self.tail_len = frames.min(MAX_TAIL_S * self.sr) as usize;
+        let tail_len = frames.min(MAX_TAIL_S * self.sr) as usize;
+        if tail_len < self.tail_len {
+            // The ringing tail was sized for the old, longer feedback:
+            // count the silence again against the new length.
+            self.quiet_run = 0;
+        }
+        self.tail_len = tail_len;
     }
 
     /// Counts silent input; once the tail has run out the state is cleared
@@ -430,5 +436,50 @@ mod tests {
             assert!(last_audible.is_none_or(|p| p <= tail), "size {size}");
         }
         assert!(Reverb::new(SR).tail_samples() < (MAX_TAIL_S * SR) as usize);
+    }
+
+    /// The last frame whose magnitude is above `level`, if any.
+    fn last_above(l: &[f32], r: &[f32], level: f32) -> Option<usize> {
+        l.iter()
+            .zip(r)
+            .rposition(|(a, b)| a.abs().max(b.abs()) > level)
+    }
+
+    /// The idle clear is switched off (an unreachable tail length), so the
+    /// measured decay is the comb and allpass network's own.
+    #[test]
+    fn natural_decay_matches_tail_samples_without_the_idle_clear() {
+        for sr in RATES {
+            for size in [0.0f32, 0.5, 1.0] {
+                let mut fx = reverb_at(sr, &[(SIZE, size), (DAMPING, 0.0), (WET, 1.0), (DRY, 0.0)]);
+                let tail = fx.tail_samples();
+                fx.tail_len = usize::MAX;
+                let (l, r) = render_impulse(&mut fx, 2 * tail);
+                let measured = last_above(&l, &r, TAIL_LEVEL).expect("the impulse rings");
+                let case = format!("sr {sr} size {size}: measured {measured}, tail {tail}");
+                assert!(measured <= tail, "tail too short: {case}");
+                assert!(tail <= 2 * measured, "tail grossly too long: {case}");
+            }
+        }
+    }
+
+    #[test]
+    fn shrinking_the_tail_never_cuts_a_ringing_tail() {
+        let mut fx = reverb_at(SR, &[(SIZE, 1.0), (WET, 1.0), (DRY, 0.0)]);
+        let long = fx.tail_samples();
+        render_impulse(&mut fx, 3 * SR as usize);
+        fx.set_param(SIZE, 0.0);
+        let short = fx.tail_samples();
+        assert!(short < long && short < 3 * SR as usize);
+        // The old tail still rings after the edit and is not stepped to zero.
+        let (l, r) = render(&mut fx, (&[], &[]), 1024);
+        assert!(peak(&l).max(peak(&r)) > 1e-4);
+        assert!(l.iter().chain(&r).all(|y| !y.is_subnormal()));
+        // The silence is counted from the edit: still ringing just before
+        // `short` frames have passed, idle once they have.
+        let (l, r) = render(&mut fx, (&[], &[]), short - 1024 - 64);
+        assert!(!fx.idle && last_above(&l, &r, 0.0).is_some());
+        render(&mut fx, (&[], &[]), 128);
+        assert!(fx.idle);
     }
 }

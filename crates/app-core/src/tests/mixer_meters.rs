@@ -172,3 +172,16 @@ fn meter_state_resets_on_strip_removal() {
         crate::meter_state::StripMeter::default()
     );
 }
+
+#[test]
+fn loading_a_song_with_the_same_slots_clears_the_meters() {
+    let (mut app, mut engine) = running(default_song());
+    press(&mut app, "enter");
+    render(&mut engine, 4800);
+    app.tick(16);
+    app.meters.slots[0].clip_latched = true;
+    app.meters.slots[MASTER_INDEX].clip_latched = true;
+    assert!(app.meters.master().hold[0].peak_hold_db > crate::app::METER_FLOOR_DB);
+    app.load_project(default_song(), None);
+    assert_eq!(app.meters, crate::meter_state::MeterState::default());
+}

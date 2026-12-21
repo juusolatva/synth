@@ -11,16 +11,18 @@ use crate::ui_model::UiModel;
 
 impl App {
     /// Replaces the whole session with `project`: ends auditions, drops the
-    /// queued commands of the old project, and sends one batch of `Stop`,
-    /// `Seek(0)`, `Panic`, a mixer resync and the score. History, compiler, ui state
-    /// (pattern, track, cursors, selection, mode, overlays) start over; the
-    /// song is clean. The screen, follow and the reported viewport stay.
+    /// queued commands of the old project, clears the meters (clip latch,
+    /// hold, RMS), and sends one batch of `Stop`, `Seek(0)`, `Panic`, a mixer
+    /// resync and the score. History, compiler, ui state (pattern, track,
+    /// cursors, selection, mode, overlays) start over; the song is clean. The
+    /// screen, follow and the reported viewport stay.
     pub fn load_project(&mut self, project: Project, path: Option<PathBuf>) {
         self.end_auditions_where(|_| true);
         self.outbox.discard();
         self.playing = false;
         self.forget_resume();
         self.loops_wrapped = 0;
+        self.meters.reset();
         self.project = project;
         self.history = project::history::History::new();
         self.compiler = project::compile::Compiler::new();

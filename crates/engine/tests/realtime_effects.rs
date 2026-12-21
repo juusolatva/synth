@@ -212,6 +212,31 @@ fn setrouting_swap_and_retire_allocate_nothing_with_keyed_real_compressor() {
     assert_eq!(h.shared.leaked_garbage(), 0);
 }
 
+/// Removing and re-inserting the keyed compressor shifts a reverb and a
+/// delay through the keyed position while the key entry changes under them.
+#[test]
+fn keyed_compressor_swap_with_route_change_allocates_nothing() {
+    let (mut e, mut h) = all_effects_rig();
+    let mut buf = vec![0.0f32; 2 * 4096];
+    let before = violations();
+    for i in 0..100usize {
+        let remove = Command::RemoveInsert {
+            strip: StripRef::Track(0),
+            slot: 0,
+        };
+        let restore = real_insert(StripRef::Track(0), 0, EffectKind::Compressor, &[]);
+        for (insert, table) in [(remove, Box::default()), (restore, key_table())] {
+            h.send(insert).unwrap();
+            h.send(Command::SetRouting(table)).unwrap();
+            e.process(&mut buf[..2 * SIZES[i % SIZES.len()]]);
+            h.collect_garbage();
+        }
+    }
+    assert_eq!(violations() - before, 0, "the swap allocated or freed");
+    assert_eq!(h.shared.leaked_garbage(), 0);
+    assert_eq!(h.shared.dropped_commands(), 0);
+}
+
 #[test]
 fn effect_swap_retires_reverb_and_delay_buffers_through_garbage() {
     let (mut e, mut h) = bare();

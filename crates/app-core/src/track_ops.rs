@@ -4,7 +4,7 @@
 
 use project::edit::Edit;
 use project::ids::{ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, TrackId};
-use project::model::{Clip, InstrumentRef, Pattern, Project, Track};
+use project::model::{Clip, InstrumentRef, Pattern, Track};
 use project::patch::PatchSpec;
 use project::timing::{Tick, snap_floor};
 
@@ -24,28 +24,6 @@ pub(crate) struct Placement {
     pub pattern_length: Tick,
     /// Floored to the arrangement snap by [`App::place_clip`].
     pub start: Tick,
-}
-
-/// The edit that deletes track `id` and how many sidechain keys it clears:
-/// a track that keys other inserts cannot be removed alone, so those keys
-/// are cleared in the same undo step (`Project::sidechain_users`). Undo
-/// restores the track and every key.
-pub(crate) fn delete_track_edit(project: &Project, id: TrackId) -> (Edit, usize) {
-    let users = project.sidechain_users(id);
-    if users.is_empty() {
-        return (Edit::RemoveTrack { id }, 0);
-    }
-    let cleared = users.len();
-    let mut edits: Vec<Edit> = users
-        .into_iter()
-        .map(|(target, index)| Edit::SetInsertSidechain {
-            target,
-            index,
-            sidechain: None,
-        })
-        .collect();
-    edits.push(Edit::RemoveTrack { id });
-    (Edit::Group(edits), cleared)
 }
 
 /// Free ticks from `start` to the next clip of `track`; 0 while `start` is
@@ -223,7 +201,7 @@ impl App {
         let Some(id) = self.placement_track() else {
             return;
         };
-        let (edit, cleared) = delete_track_edit(&self.project, id);
+        let (edit, cleared) = self.project.delete_track_edit(id);
         if self.edit("Delete track", edit, None) {
             self.ui.track = None;
             self.revalidate_ui();

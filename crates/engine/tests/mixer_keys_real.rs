@@ -325,6 +325,43 @@ fn remove_insert_clears_the_key() {
     close(measure(&mut e, &h).peak_l, BODY_LEVEL);
 }
 
+/// A reverb (or delay) that a removed keyed compressor shifts into the keyed
+/// position keeps its tail when the key entry there changes (PLAN 5.8: only
+/// a key-taking insert is reset).
+#[test]
+fn removing_a_keyed_compressor_keeps_the_neighbours_tail() {
+    let comp = keyed_comp(Tap::PreFader);
+    let no_keys = build_routing(&keyed_project(vec![vec![]])).expect("valid routing");
+    for (kind, params) in [
+        (
+            EffectKind::Reverb,
+            [("size", 0.0), ("wet", 1.0), ("dry", 0.0)],
+        ),
+        (
+            EffectKind::Delay,
+            [("time_ms", 20.0), ("feedback", 0.5), ("mix", 1.0)],
+        ),
+    ] {
+        let tail = InsertModel {
+            kind,
+            params: params.iter().map(|&(k, v)| (k.to_owned(), v)).collect(),
+            ..InsertModel::default()
+        };
+        let before = keyed_project(vec![vec![comp.clone(), tail.clone()]]);
+        let (mut e, mut h) = body_rig(&[comp.clone(), tail], table_of(&before));
+        render_blocks(&mut e, 199);
+        let settled = left(&render_blocks(&mut e, 1));
+        assert!(settled.iter().all(|&x| x != 0.0), "{kind:?} rings");
+        let remove = Command::RemoveInsert {
+            strip: StripRef::Track(1),
+            slot: 0,
+        };
+        send(&mut h, vec![remove, Command::SetRouting(no_keys.clone())]);
+        let after = left(&render_blocks(&mut e, 8));
+        assert!(after.iter().all(|&x| x != 0.0), "{kind:?} kept its tail");
+    }
+}
+
 #[test]
 fn routing_naming_unbuilt_strip_gives_silent_key_no_panic() {
     let (mut e, mut h) = bare();

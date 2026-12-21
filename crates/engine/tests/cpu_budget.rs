@@ -9,9 +9,13 @@
 //!
 //! The gate is the minimum over 5 windows of the per-window median of the
 //! per-call load (`elapsed / (frames / sample_rate)`). `SYNTH_CPU_BUDGET`
-//! overrides the budget (default 0.25; `SYNTH_FX_CPU_BUDGET` the one of the
-//! effects gate); `SYNTH_CPU_P99` set disables the local
-//! p99 check (CI). Only `Engine::process` is timed: the UI's CPU figure is a
+//! overrides the budget (default 0.25). The effects gate
+//! (`reference_plus_fx_within_budget`) measures the reference and the
+//! reference plus effects in the same process; its load is the same figure
+//! for the latter, gated by `SYNTH_FX_CPU_BUDGET` (default 0.35) and by the
+//! added load (plus effects minus reference, default 0.12, scaled by the
+//! same budget ratio). `SYNTH_CPU_P99` set disables the local p99 check
+//! (CI). Only `Engine::process` is timed: the UI's CPU figure is a
 //! per-callback peak that also includes `write_frames` and the clock reads.
 
 #[path = "../benches/common/mod.rs"]
@@ -28,9 +32,15 @@ const WARMUP_BLOCKS: usize = 500;
 const WINDOWS: usize = 5;
 const WINDOW_BLOCKS: usize = 1000;
 const DEFAULT_BUDGET: f64 = 0.25;
-/// 2x the median of the measured min-window medians (0.26 to 0.29 on the dev
-/// machine, where the plain reference reads 0.20 to 0.26).
-const DEFAULT_FX_BUDGET: f64 = 0.55;
+/// About 1.25x the effects load (reference plus effects) measured on the dev
+/// machine, so a slowdown of the effects alone shows up.
+const DEFAULT_FX_BUDGET: f64 = 0.35;
+/// The most the effects may add to the reference load measured in the same
+/// process (the effects add about 0.02 to 0.06 there, so 2x or more of headroom). It is
+/// relative, so a slow machine barely moves it; it scales with
+/// `SYNTH_FX_CPU_BUDGET / DEFAULT_FX_BUDGET` for the same slowdown as the
+/// absolute budget.
+const DEFAULT_FX_DELTA: f64 = 0.12;
 const P99_LIMIT: f64 = 0.60;
 const SOUNDING_PEAK: f32 = 0.01;
 
@@ -280,21 +290,29 @@ fn fx_budget() -> f64 {
     })
 }
 
+fn best_median(run: &Run) -> f64 {
+    run.windows
+        .iter()
+        .map(|w| stats(w).median)
+        .fold(f64::INFINITY, f64::min)
+}
+
 #[test]
 #[ignore = "timing test: run with --release"]
 fn reference_plus_fx_within_budget() {
+    let reference = measure(REFERENCE, BLOCK);
     let run = measure_project(&load::reference_plus_fx_project(REFERENCE, 1), BLOCK);
+    report("reference/64", &reference);
     report("reference+fx/64", &run);
     assert_still_sounding(&run);
-    let best = run
-        .windows
-        .iter()
-        .map(|w| stats(w).median)
-        .fold(f64::INFINITY, f64::min);
+    let (base, best) = (best_median(&reference), best_median(&run));
+    let budget = fx_budget();
+    assert!(best < budget, "min window median {best:.4} >= {budget}");
+    let delta = DEFAULT_FX_DELTA * budget / DEFAULT_FX_BUDGET;
     assert!(
-        best < fx_budget(),
-        "min window median {best:.4} >= {}",
-        fx_budget()
+        best - base < delta,
+        "the effects add {:.4} (reference {base:.4}, with effects {best:.4}) >= {delta:.4}",
+        best - base
     );
 }
 
