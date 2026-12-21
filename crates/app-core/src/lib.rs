@@ -7,11 +7,16 @@
 
 mod action;
 mod app;
+mod arr_clips;
+mod arr_state;
+mod arr_transport;
+mod arrangement;
 mod audio_backend;
 mod audio_supervisor;
 mod coalesce;
 mod command_line;
 mod edits;
+mod file_ops;
 mod grid;
 mod instrument;
 mod instrument_view;
@@ -26,9 +31,11 @@ mod roll_state;
 mod snap;
 mod snapshot;
 mod song;
+mod track_ops;
 mod translate;
 mod ui_model;
 mod view;
+mod view_arr;
 mod view_roll;
 
 #[cfg(test)]
@@ -36,6 +43,7 @@ mod tests;
 
 pub use action::{Action, UnknownAction};
 pub use app::{App, FADER_MAX_DB, FADER_MIN_DB};
+pub use arr_state::ArrUi;
 pub use audio_backend::{AudioBackend, Fallback, OpenedAudio};
 pub use audio_supervisor::{LossReason, RecoveryPolicy, Resume};
 pub use engine::StreamErrorCode;
@@ -54,6 +62,7 @@ pub use view::{
     AudioView, Curve, HelpEntry, HelpGroup, InstrumentView, ParamRowView, PickerView, Screen,
     TransportView, ViewSnapshot, bar_beat_tick,
 };
+pub use view_arr::{ArrangementView, ClipView, TrackRowView};
 pub use view_roll::{
     CursorView, LaneView, RollNote, RollView, RulerKind, RulerMark, SelectionView,
 };

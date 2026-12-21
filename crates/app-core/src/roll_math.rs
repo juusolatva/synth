@@ -136,6 +136,35 @@ pub fn ensure_visible(
     first.max(0) * per_col
 }
 
+/// The scroll that keeps the column of `cursor_tick` where it was on screen
+/// when the zoom changes from `old_per_col` to `new_per_col` ticks per
+/// column. A multiple of `new_per_col`, never negative.
+#[must_use]
+pub fn zoom_scroll(
+    cursor_tick: Tick,
+    scroll_tick: Tick,
+    old_per_col: Tick,
+    new_per_col: Tick,
+) -> Tick {
+    let (old, new) = (old_per_col.max(1), new_per_col.max(1));
+    let column = (cursor_tick - scroll_tick).div_euclid(old);
+    (cursor_tick.div_euclid(new) - column).max(0) * new
+}
+
+/// The first visible row that keeps `row` inside `rows` visible rows,
+/// moving as little as possible.
+#[must_use]
+pub fn ensure_row_visible(top: usize, row: usize, rows: usize) -> usize {
+    let rows = rows.max(1);
+    if row < top {
+        row
+    } else if row >= top + rows {
+        row + 1 - rows
+    } else {
+        top
+    }
+}
+
 /// The scroll of the page that holds `tick`: pages are `window` wide and start
 /// at multiples of the window.
 #[must_use]

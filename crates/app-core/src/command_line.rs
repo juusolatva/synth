@@ -5,14 +5,32 @@
 pub enum CommandLine {
     /// `:q` (or `:q!` with `force`).
     Quit { force: bool },
-    /// `:w`, or `:w PATH`.
-    Write(Option<String>),
+    /// `:w`, `:w PATH`, or either with `!` (`force` overwrites another file).
+    Write { path: Option<String>, force: bool },
+    /// `:wq` / `:x`: save, then quit.
+    WriteQuit,
+    /// `:e [PATH]` (`:e!` with `force` discards unsaved changes).
+    Edit { path: Option<String>, force: bool },
+    /// `:new` (`:new!` with `force`): the default song.
+    New { force: bool },
     /// `:bpm N`.
     Bpm(f32),
     /// `:bars N`: the edited pattern's length in bars.
     Bars(u32),
     /// `:gate [MS]`: the instrument audition's gate; `None` shows it.
     Gate(Option<u32>),
+    /// `:track`: a new track with its own copy of the Init patch.
+    Track,
+    /// `:newpat [BARS]`: a new pattern and a clip of it at the arrangement cursor.
+    NewPattern(Option<u32>),
+    /// `:clone`: copies the edited pattern.
+    ClonePattern,
+    /// `:deltrack`: deletes the edited track.
+    DeleteTrack,
+    /// `:name TEXT`: renames the edited pattern.
+    Name(String),
+    /// `:trackname TEXT`: renames the edited track.
+    TrackName(String),
     /// `:audio-restart` (or `:ar`): reopen the audio stream.
     AudioRestart,
 }
@@ -37,9 +55,15 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
         "" => Ok(None),
         "q" | "quit" => no_arg(CommandLine::Quit { force: false }),
         "q!" | "quit!" => no_arg(CommandLine::Quit { force: true }),
-        "w" | "write" => Ok(Some(CommandLine::Write(
-            (!arg.is_empty()).then(|| arg.to_owned()),
-        ))),
+        "w" | "write" | "w!" | "write!" | "e" | "edit" | "e!" | "edit!" => {
+            Ok(Some(parse_file_command(name, arg)))
+        }
+        "wq" | "x" => no_arg(CommandLine::WriteQuit),
+        "new" => no_arg(CommandLine::New { force: false }),
+        "new!" => no_arg(CommandLine::New { force: true }),
+        "track" | "clone" | "deltrack" | "newpat" | "name" | "trackname" => {
+            parse_song_command(name, arg)
+        }
         "audio-restart" | "ar" => no_arg(CommandLine::AudioRestart),
         "gate" if arg.is_empty() => Ok(Some(CommandLine::Gate(None))),
         "gate" => arg
@@ -50,11 +74,50 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
             Ok(bpm) if bpm.is_finite() => Ok(Some(CommandLine::Bpm(bpm))),
             _ => Err("usage: bpm NUMBER".to_owned()),
         },
-        "bars" => match arg.parse::<u32>() {
-            Ok(bars) if (1..=MAX_PATTERN_BARS).contains(&bars) => Ok(Some(CommandLine::Bars(bars))),
-            _ => Err(format!("usage: bars N (1 to {MAX_PATTERN_BARS})")),
-        },
+        "bars" => parse_bars(arg, "bars N").map(|bars| Some(CommandLine::Bars(bars))),
         other => Err(format!("Unknown command: {other}")),
+    }
+}
+
+/// `:w` and `:e` with their optional path; a trailing `!` forces.
+fn parse_file_command(name: &str, arg: &str) -> CommandLine {
+    let path = (!arg.is_empty()).then(|| arg.to_owned());
+    let force = name.ends_with('!');
+    if name.starts_with('w') {
+        CommandLine::Write { path, force }
+    } else {
+        CommandLine::Edit { path, force }
+    }
+}
+
+/// The commands that build or rename tracks and patterns.
+fn parse_song_command(name: &str, arg: &str) -> Result<Option<CommandLine>, String> {
+    let text = |make: fn(String) -> CommandLine| match arg {
+        "" => Err(format!("usage: {name} TEXT")),
+        _ => Ok(Some(make(arg.to_owned()))),
+    };
+    let bare = |cmd| match arg {
+        "" => Ok(Some(cmd)),
+        _ => Err(format!("{name} takes no argument")),
+    };
+    match name {
+        "track" => bare(CommandLine::Track),
+        "clone" => bare(CommandLine::ClonePattern),
+        "deltrack" => bare(CommandLine::DeleteTrack),
+        "newpat" if arg.is_empty() => Ok(Some(CommandLine::NewPattern(None))),
+        "newpat" => {
+            parse_bars(arg, "newpat [BARS]").map(|b| Some(CommandLine::NewPattern(Some(b))))
+        }
+        "name" => text(CommandLine::Name),
+        _ => text(CommandLine::TrackName),
+    }
+}
+
+/// A bar count from 1 to [`MAX_PATTERN_BARS`]; `usage` names the command in the error.
+fn parse_bars(arg: &str, usage: &str) -> Result<u32, String> {
+    match arg.parse::<u32>() {
+        Ok(bars) if (1..=MAX_PATTERN_BARS).contains(&bars) => Ok(bars),
+        _ => Err(format!("usage: {usage} (1 to {MAX_PATTERN_BARS})")),
     }
 }
 
@@ -62,24 +125,37 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
 mod tests {
     use super::*;
 
+    fn write(path: Option<&str>, force: bool) -> CommandLine {
+        CommandLine::Write {
+            path: path.map(str::to_owned),
+            force,
+        }
+    }
+
+    fn edit(path: Option<&str>, force: bool) -> CommandLine {
+        CommandLine::Edit {
+            path: path.map(str::to_owned),
+            force,
+        }
+    }
+
     #[test]
     fn parses_the_commands() {
         assert_eq!(parse(""), Ok(None));
         assert_eq!(parse("  "), Ok(None));
         assert_eq!(parse("q"), Ok(Some(CommandLine::Quit { force: false })));
         assert_eq!(parse("q!"), Ok(Some(CommandLine::Quit { force: true })));
-        assert_eq!(parse("w"), Ok(Some(CommandLine::Write(None))));
+        assert_eq!(parse("w"), Ok(Some(write(None, false))));
         assert_eq!(
             parse("w my song.ron"),
-            Ok(Some(CommandLine::Write(Some("my song.ron".to_owned()))))
+            Ok(Some(write(Some("my song.ron"), false)))
         );
+        assert_eq!(parse("w! a.ron"), Ok(Some(write(Some("a.ron"), true))));
+        assert_eq!(parse("w!"), Ok(Some(write(None, true))));
         assert_eq!(parse("quit"), Ok(Some(CommandLine::Quit { force: false })));
         assert_eq!(parse("quit!"), Ok(Some(CommandLine::Quit { force: true })));
-        assert_eq!(
-            parse("write x"),
-            Ok(Some(CommandLine::Write(Some("x".to_owned()))))
-        );
-        assert_eq!(parse("write"), Ok(Some(CommandLine::Write(None))));
+        assert_eq!(parse("write x"), Ok(Some(write(Some("x"), false))));
+        assert_eq!(parse("write"), Ok(Some(write(None, false))));
         assert_eq!(parse("bpm 140.5"), Ok(Some(CommandLine::Bpm(140.5))));
         assert_eq!(parse("bars 8"), Ok(Some(CommandLine::Bars(8))));
         assert_eq!(parse("bars 1"), Ok(Some(CommandLine::Bars(1))));
@@ -91,11 +167,30 @@ mod tests {
     }
 
     #[test]
+    fn command_line_parses_e_new_wq() {
+        assert_eq!(parse("e"), Ok(Some(edit(None, false))));
+        assert_eq!(parse("e a b.ron"), Ok(Some(edit(Some("a b.ron"), false))));
+        assert_eq!(parse("e! x"), Ok(Some(edit(Some("x"), true))));
+        assert_eq!(parse("e!"), Ok(Some(edit(None, true))));
+        assert_eq!(parse("new"), Ok(Some(CommandLine::New { force: false })));
+        assert_eq!(parse("new!"), Ok(Some(CommandLine::New { force: true })));
+        assert_eq!(parse("wq"), Ok(Some(CommandLine::WriteQuit)));
+        assert_eq!(parse("x"), parse("wq"));
+        assert_eq!(parse("w! a.ron"), Ok(Some(write(Some("a.ron"), true))));
+        assert!(parse("wq now").is_err());
+        assert!(parse("x now").is_err());
+        assert!(parse("new file").is_err());
+        assert!(parse("new! file").is_err());
+    }
+
+    #[test]
     fn rejects_bad_input() {
         assert!(parse("bpm").is_err());
         assert!(parse("bpm fast").is_err());
         assert!(parse("bpm NaN").is_err());
         assert!(parse("q now").is_err());
+        assert!(parse("wq now").is_err());
+        assert!(parse("new file").is_err());
         assert!(parse("bars").is_err());
         assert!(parse("bars 0").is_err());
         assert!(parse("bars 65").is_err());

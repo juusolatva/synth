@@ -102,3 +102,25 @@ fn help_lists_the_bindings_of_the_current_screen_and_global() {
     press(&mut app, "esc");
     assert!(app.view().help.is_none());
 }
+
+#[test]
+fn arrangement_help_lists_each_chord_once_without_shadowed_globals() {
+    let mut app = App::recording(default_song());
+    press(&mut app, "1");
+    press(&mut app, "?");
+    let help = app.view().help.unwrap();
+    assert_eq!(help[0].scope, Scope::Arrangement);
+    let mut chords: Vec<(Scope, String)> = Vec::new();
+    for group in help.iter().filter(|g| g.mode == Mode::Normal) {
+        for chord in group.entries.iter().flat_map(|e| e.chords.split('/')) {
+            chords.push((group.scope, chord.to_owned()));
+        }
+    }
+    let plus = chords.iter().filter(|(_, c)| c == "+").count();
+    let minus = chords.iter().filter(|(_, c)| c == "-").count();
+    assert_eq!((plus, minus), (1, 1), "+ and - are the clip keys here");
+    assert!(
+        chords.contains(&(Scope::Global, "=".into())),
+        "= stays global"
+    );
+}

@@ -110,21 +110,32 @@ pub struct RollView {
 
 /// How a window maps ticks to columns.
 #[derive(Clone, Copy)]
-struct Columns {
-    scroll_tick: Tick,
-    ticks_per_col: Tick,
-    cols: u16,
+pub(crate) struct Columns {
+    pub scroll_tick: Tick,
+    pub ticks_per_col: Tick,
+    pub cols: u16,
 }
 
 impl Columns {
+    /// The ticks the window shows.
+    pub fn shown(self) -> std::ops::Range<Tick> {
+        visible_range(
+            self.scroll_tick,
+            Window {
+                cols: self.cols,
+                ticks_per_col: self.ticks_per_col,
+            },
+        )
+    }
+
     /// The column that holds `tick`, clamped to the window.
-    fn col(self, tick: Tick) -> u16 {
+    pub fn col(self, tick: Tick) -> u16 {
         let col = (tick - self.scroll_tick).div_euclid(self.ticks_per_col);
         u16::try_from(col.clamp(0, i64::from(self.cols.max(1)) - 1)).unwrap_or(0)
     }
 
     /// The first column at or after `tick`'s end, clamped to `0..=cols`.
-    fn end_col(self, tick: Tick) -> u16 {
+    pub fn end_col(self, tick: Tick) -> u16 {
         let col = (tick - self.scroll_tick + self.ticks_per_col - 1).div_euclid(self.ticks_per_col);
         u16::try_from(col.clamp(0, i64::from(self.cols))).unwrap_or(self.cols)
     }
@@ -163,7 +174,7 @@ impl App {
             ticks_per_col: window.ticks_per_col,
             pitch_top: ui.pitch_top,
             rows,
-            ruler: self.ruler_marks(columns, length),
+            ruler: ruler_marks(self.project.timing.time_signature, columns, length, true),
             end_col: (length > ui.scroll_tick && columns.end_col(length) < window.cols)
                 .then(|| columns.end_col(length)),
             notes,
@@ -192,41 +203,44 @@ impl App {
             follow: self.ui.follow,
         }
     }
+}
 
-    /// Bar and beat marks between the window's edges and the pattern end.
-    fn ruler_marks(&self, columns: Columns, pattern_length: Tick) -> Vec<RulerMark> {
-        let ts = self.project.timing.time_signature;
-        let (bar, beat) = (bar_len_ticks(ts), beat_len_ticks(ts));
-        let shown = visible_range(
-            columns.scroll_tick,
-            Window {
-                cols: columns.cols,
-                ticks_per_col: columns.ticks_per_col,
-            },
-        );
-        let end = shown.end.min(pattern_length);
-        let first = shown.start.div_euclid(beat) + i64::from(shown.start.rem_euclid(beat) != 0);
-        (first..)
-            .map(|i| i * beat)
-            .take_while(|tick| *tick < end)
-            .map(|tick| {
-                let on_bar = tick % bar == 0;
-                RulerMark {
-                    col: columns.col(tick),
-                    kind: if on_bar {
-                        RulerKind::Bar
-                    } else {
-                        RulerKind::Beat
-                    },
-                    label: if on_bar {
-                        (tick / bar + 1).to_string()
-                    } else {
-                        (tick % bar / beat + 1).to_string()
-                    },
-                }
-            })
-            .collect()
-    }
+/// Bar and beat marks (beats only with `with_beats`) between the window's
+/// edges and `limit`.
+pub(crate) fn ruler_marks(
+    time_signature: (u8, u8),
+    columns: Columns,
+    limit: Tick,
+    with_beats: bool,
+) -> Vec<RulerMark> {
+    let (bar, beat) = (
+        bar_len_ticks(time_signature),
+        beat_len_ticks(time_signature),
+    );
+    let step = if with_beats { beat } else { bar };
+    let shown = columns.shown();
+    let end = shown.end.min(limit);
+    let first = shown.start.div_euclid(step) + i64::from(shown.start.rem_euclid(step) != 0);
+    (first..)
+        .map(|i| i * step)
+        .take_while(|tick| *tick < end)
+        .map(|tick| {
+            let on_bar = tick % bar == 0;
+            RulerMark {
+                col: columns.col(tick),
+                kind: if on_bar {
+                    RulerKind::Bar
+                } else {
+                    RulerKind::Beat
+                },
+                label: if on_bar {
+                    (tick / bar + 1).to_string()
+                } else {
+                    (tick % bar / beat + 1).to_string()
+                },
+            }
+        })
+        .collect()
 }
 
 /// The notes of `pattern` that touch the window and the `rows` pitch rows
@@ -238,13 +252,7 @@ fn roll_notes(
     (top, rows): (u8, u8),
     is_selected: &dyn Fn(&Note) -> bool,
 ) -> Vec<RollNote> {
-    let shown = visible_range(
-        columns.scroll_tick,
-        Window {
-            cols: columns.cols,
-            ticks_per_col: columns.ticks_per_col,
-        },
-    );
+    let shown = columns.shown();
     pattern
         .notes
         .iter()
@@ -283,13 +291,7 @@ fn lane_view(
             ..LaneView::default()
         };
     };
-    let shown = visible_range(
-        columns.scroll_tick,
-        Window {
-            cols: columns.cols,
-            ticks_per_col: columns.ticks_per_col,
-        },
-    );
+    let shown = columns.shown();
     let in_window = |start: Tick| shown.contains(&start) && start < pattern.length;
     let full = u32::from(rows) * 8;
     let mut bars = vec![0u8; usize::from(columns.cols)];

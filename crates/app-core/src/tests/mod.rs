@@ -1,17 +1,21 @@
 //! App-level tests, by topic, plus the shared helpers they use. `gaps` holds
 //! the corner cases and `mirror` the engine-mirror property test.
 
+mod arr_clips;
+mod arrangement;
 mod audio;
 mod audition;
 mod command_line;
+mod compose_song;
 mod editing;
 mod fake_backend;
-mod files;
+mod file_ops;
 mod gaps;
 mod instrument;
 mod instrument_view;
 mod live_edit;
 mod mirror;
+mod mirror_arr;
 mod mirror_patch_param;
 mod mirror_roll;
 mod mixer_actions;
@@ -24,6 +28,7 @@ mod recovery_watchdog;
 mod roll_edges;
 mod roll_review;
 mod roll_state;
+mod tracks;
 mod translate;
 mod translate_patch_param;
 mod transport;
@@ -57,6 +62,16 @@ pub(super) fn temp_path(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("synth-app-core-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir.join("song.song.ron")
+}
+
+/// Removes the directory `temp_path` made for `path`.
+pub(super) fn cleanup(path: &std::path::Path) {
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// The status line text, empty when there is none.
+pub(super) fn status(app: &App) -> String {
+    app.view().status_message.unwrap_or_default()
 }
 
 /// `(start, pitch, velocity)` of every note in the edited pattern.

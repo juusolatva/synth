@@ -7,11 +7,15 @@ use project::ids::NoteId;
 use project::timing::{Tick, snap_floor};
 
 use crate::grid::DEFAULT_PITCH;
+use crate::roll_math::zoom_scroll;
 use crate::snap::{DEFAULT_ROLL_ZOOM_INDEX, DEFAULT_SNAP_INDEX, ROLL_ZOOMS_TICKS_PER_COL, SNAPS};
 
 /// Pitch rows and columns assumed until the frontend reports its own.
 const DEFAULT_ROLL_ROWS: u8 = 24;
 const DEFAULT_ROLL_COLS: u16 = 80;
+/// Arrangement columns and track rows assumed until the frontend reports.
+const DEFAULT_ARR_COLS: u16 = 80;
+const DEFAULT_ARR_TRACKS: u16 = 8;
 
 /// One note of the roll's clipboard, relative to the selection's top-left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,8 +48,8 @@ impl Default for Viewport {
             roll_cols: DEFAULT_ROLL_COLS,
             roll_rows: DEFAULT_ROLL_ROWS,
             lane_rows: 0,
-            arr_cols: 0,
-            arr_tracks: 0,
+            arr_cols: DEFAULT_ARR_COLS,
+            arr_tracks: DEFAULT_ARR_TRACKS,
         }
     }
 }
@@ -140,10 +144,9 @@ impl RollUi {
         };
         let changed = next != self.zoom_index;
         let old = self.ticks_per_col();
-        let column = (self.cursor_tick - self.scroll_tick).div_euclid(old);
         self.zoom_index = next;
         let new = self.ticks_per_col();
-        self.scroll_tick = (self.cursor_tick.div_euclid(new) - column).max(0) * new;
+        self.scroll_tick = zoom_scroll(self.cursor_tick, self.scroll_tick, old, new);
         changed
     }
 

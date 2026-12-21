@@ -274,6 +274,37 @@ impl Audio {
 }
 
 impl App {
+    /// A new song must not inherit the old one's resume point: a recovery
+    /// (or a rebuilt stream that has not rendered yet) would otherwise seek
+    /// it there and start it.
+    pub(crate) fn forget_resume(&mut self) {
+        match &mut self.audio {
+            AudioState::Recovering(r) => r.resume = Resume::STOPPED,
+            AudioState::Running(a) => {
+                if let Some(r) = &mut a.rebuilt {
+                    r.resume = Resume::STOPPED;
+                }
+            }
+            AudioState::Disabled | AudioState::Failed(_) => {}
+        }
+    }
+
+    /// The displayed (and carried) master fader follows the loaded song,
+    /// which `sync_engine_after` has just sent to the engine.
+    pub(crate) fn sync_display_fader(&mut self) {
+        let db = self
+            .project
+            .mixer
+            .master
+            .fader_db
+            .clamp(crate::FADER_MIN_DB, crate::FADER_MAX_DB);
+        match &mut self.audio {
+            AudioState::Running(a) => a.fader_db = db,
+            AudioState::Recovering(r) => r.fader_db = db,
+            AudioState::Disabled | AudioState::Failed(_) => {}
+        }
+    }
+
     /// Frontends call this once per frame, right after `tick`: it notices a
     /// lost stream, reopens it through `backend` with backoff and fallbacks,
     /// and resumes the transport. Does nothing without audio (`--no-audio`).
@@ -464,6 +495,7 @@ impl App {
                 // Sticky: the requested device is only retried by `:audio-restart`.
                 let message = format!("Audio restored on {label} (fallback: {what}), press play");
                 self.ui.status = Some((message, u64::MAX));
+                self.ui.status_error = false;
             }
         }
     }

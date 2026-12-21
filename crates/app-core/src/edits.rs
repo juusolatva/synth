@@ -18,6 +18,7 @@ use crate::command_line::{self, CommandLine};
 use crate::keymap::Mode;
 use crate::song::INIT_PATCH_NAME;
 use crate::ui_model::Picker;
+use crate::view::Screen;
 
 impl App {
     // ---- queries over the project ----------------------------------------
@@ -79,17 +80,6 @@ impl App {
             .find(|c| c.pattern == id)
     }
 
-    /// The song tick the cursor plays at: inside the first clip of the pattern.
-    pub(crate) fn cursor_song_tick(&self) -> Tick {
-        let at = self.ui.roll.cursor_tick;
-        match (self.clip_of_edited_pattern(), self.edited_pattern()) {
-            (Some(clip), Some(pat)) => {
-                clip.start + (at - clip.offset).rem_euclid(pat.length.max(1))
-            }
-            _ => at,
-        }
-    }
-
     /// Length of a bar in ticks.
     pub(crate) fn bar_ticks(&self) -> Tick {
         bar_len_ticks(self.project.timing.time_signature)
@@ -114,12 +104,17 @@ impl App {
         if stale_track {
             self.ui.track = None;
         }
+        let last_row = self.project.tracks.len().saturating_sub(1);
+        self.ui.arr.row = self.ui.arr.row.min(last_row);
+        self.ui.arr.row_top = self.ui.arr.row_top.min(self.ui.arr.row);
+        self.sync_track_to_row();
         let last = self.cursor_clamp_max();
         self.ui.roll.cursor_tick = self.ui.roll.cursor_tick.clamp(0, last);
         if let Some((tick, _)) = &mut self.ui.roll.anchor {
             *tick = (*tick).clamp(0, last);
         }
         self.ensure_cursor_visible();
+        self.ensure_arr_visible();
         let rows = self.edited_patch_spec().map_or(0, |p| rows_for(p).count());
         self.ui.instrument.row = self.ui.instrument.row.min(rows.saturating_sub(1));
     }
@@ -137,7 +132,9 @@ impl App {
         let next = (at as isize + dir).rem_euclid(ids.len() as isize) as usize;
         self.leave_visual();
         self.ui.pattern = Some(ids[next]);
-        self.ui.track = self.rederived_track();
+        if self.ui.screen != Screen::Arrangement {
+            self.ui.track = self.rederived_track();
+        }
         self.revalidate_ui();
         let name = self.edited_pattern().map(|p| p.name.clone());
         if let Some(name) = name {
@@ -171,7 +168,7 @@ impl App {
                 true
             }
             Err(e) => {
-                self.set_status(format!("{label}: {e}"));
+                self.set_error(format!("{label}: {e}"));
                 false
             }
         }
@@ -186,7 +183,7 @@ impl App {
                 self.project_changed(&dirty);
                 self.set_status(format!("Undo: {}", label.unwrap_or_default()));
             }
-            Some(Err(e)) => self.set_status(format!("Undo failed: {e}")),
+            Some(Err(e)) => self.set_error(format!("Undo failed: {e}")),
         }
     }
 
@@ -199,7 +196,7 @@ impl App {
                 self.project_changed(&dirty);
                 self.set_status(format!("Redo: {}", label.unwrap_or_default()));
             }
-            Some(Err(e)) => self.set_status(format!("Redo failed: {e}")),
+            Some(Err(e)) => self.set_error(format!("Redo failed: {e}")),
         }
     }
 
@@ -250,7 +247,7 @@ impl App {
     pub(crate) fn toggle_loop(&mut self) {
         let region = if self.project.loop_region.is_some() {
             None
-        } else if let Some(clip) = self.clip_of_edited_pattern() {
+        } else if let Some(clip) = self.loop_clip() {
             Some(LoopRegion {
                 start: clip.start,
                 end: clip.start + clip.length,
@@ -270,6 +267,15 @@ impl App {
             "Loop off"
         };
         self.edit(label, Edit::SetLoop { region }, None);
+    }
+
+    /// The clip `Ctrl-l` loops: the one under the arrangement cursor on the
+    /// Arrangement screen, else the first clip of the edited pattern.
+    fn loop_clip(&self) -> Option<&project::model::Clip> {
+        let under = (self.ui.screen == Screen::Arrangement)
+            .then(|| self.clip_under_arr_cursor())
+            .flatten();
+        under.or_else(|| self.clip_of_edited_pattern())
     }
 
     /// `:bars N`: sets the edited pattern's length to `bars` bars. Clips over
@@ -414,9 +420,20 @@ impl App {
                     crate::Action::Quit
                 });
             }
-            CommandLine::Write(path) => self.save(path.map(PathBuf::from)),
+            CommandLine::Write { path, force } => {
+                self.write(path.map(PathBuf::from), force);
+            }
+            CommandLine::WriteQuit => self.write_quit(),
+            CommandLine::Edit { path, force } => self.edit_file(path.map(PathBuf::from), force),
+            CommandLine::New { force } => self.new_song_command(force),
             CommandLine::Bars(bars) => self.set_pattern_bars(bars),
             CommandLine::Gate(ms) => self.set_gate(ms),
+            CommandLine::Track => self.new_track(),
+            CommandLine::NewPattern(bars) => self.new_pattern(bars),
+            CommandLine::ClonePattern => self.clone_pattern(),
+            CommandLine::DeleteTrack => self.delete_track(),
+            CommandLine::Name(name) => self.rename_pattern(&name),
+            CommandLine::TrackName(name) => self.rename_track(&name),
             CommandLine::AudioRestart => self.dispatch(crate::Action::AudioRestart),
             CommandLine::Bpm(bpm) => {
                 let tempo = vec![TempoPoint {
@@ -435,22 +452,6 @@ impl App {
             self.gate_ms = ms.clamp(*GATE_RANGE_MS.start(), *GATE_RANGE_MS.end());
         }
         self.set_status(format!("Gate {} ms", self.gate_ms));
-    }
-
-    /// Saves to `path`, or to the song's own path. Synchronous: song files are small.
-    fn save(&mut self, path: Option<PathBuf>) {
-        let Some(path) = path.or_else(|| self.song_path.clone()) else {
-            self.set_status("No file name (use :w PATH)");
-            return;
-        };
-        match project::save_project(&path, &self.project) {
-            Ok(()) => {
-                self.set_status(format!("Saved {}", path.display()));
-                self.song_path = Some(path);
-                self.dirty = false;
-            }
-            Err(e) => self.set_status(format!("Save failed: {e}")),
-        }
     }
 
     /// Whether the transport was last told to play.

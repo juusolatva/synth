@@ -6,6 +6,7 @@ use project::timing::{PPQ, Tick};
 
 use crate::action::Action;
 use crate::keymap::{Mode, Scope};
+use crate::view_arr::ArrangementView;
 use crate::view_roll::RollView;
 use project::patch_param::Section as ParamSection;
 
@@ -248,6 +249,8 @@ pub struct ViewSnapshot {
     pub transport: TransportView,
     pub audio: AudioView,
     pub roll: RollView,
+    /// `Some` only while the Arrangement screen is shown.
+    pub arrangement: Option<ArrangementView>,
     /// Name of the slot-0 track's patch.
     pub patch_name: String,
     /// `Some` only while the Instrument screen is shown.

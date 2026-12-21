@@ -60,9 +60,12 @@ The TUI opens on the Pattern screen (a step grid of 1/16 steps, one row per semi
 | `Ctrl-l` | loop on / off |
 | `p` | patch picker (Init and the factory presets); `{` `}` switch pattern |
 | `u` / `Ctrl-r` | undo / redo |
-| `1`-`4`, `Tab` | switch screen (Arrangement, Pattern, Instrument and Mixer are placeholders except Pattern) |
-| `-` `=` | master fader down / up 1 dB (until the mixer screen, M12) |
-| `:` | command line: `:w [PATH]` save, `:bpm N`, `:bars N` (pattern length, with its clip and loop), `:q` (refuses with unsaved changes), `:q!` |
+| `1`-`4`, `Tab` | switch screen (Arrangement, Pattern and Instrument work; the Mixer is a placeholder until M12) |
+| `Ctrl-s` | save (like `:w`; needs a file name) |
+| `F` | follow the playhead on / off |
+| `-` `=` | master fader down / up 1 dB (until the mixer screen, M12); on the Arrangement `+` `-` resize the clip, so use `=` for the fader there |
+| Arrangement | `h l` `H L` move the cursor by the snap / a bar, `j k` between tracks, `,` `.` snap, `z` `Z` zoom; `n` new clip, `N` new pattern and clip, `Enter`/`i` open, `x` delete, `d` duplicate, `c` set pattern, `S` split, `<` `>` move, `J` `K` to another track, `+` `-` resize, `m` mute, `T` new track, `[` `]` loop start / end, `g` seek, `P` play from the cursor |
+| `:` | command line: `:w [PATH]` save (`:w PATH` refuses to overwrite another existing file; `:w! PATH` does), `:wq`, `:e [PATH]` / `:new` load a song or start a new one (refuse with unsaved changes; `:e!` and `:new!` discard), `:bpm N`, `:bars N` (pattern length, with its clip and loop), `:track` new track, `:deltrack` delete a track (the highlighted one on the Arrangement), `:trackname TEXT`, `:newpat [BARS]` new pattern and clip, `:clone` copy the pattern, `:name TEXT` rename the pattern, `:q` (refuses with unsaved changes), `:q!` |
 | `?` | help |
 | `q` | quit, like `:q`: with unsaved changes it refuses and says so (`:w` to save, `:q!` to quit without saving) |
 | `Ctrl-c` | quit at once, losing unsaved changes (like `:q!`) |

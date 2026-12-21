@@ -3,12 +3,14 @@
 use project::timing::{Tick, frame_of, tempo_segments};
 
 use crate::app::{App, AudioState};
+use crate::key::KeyChord;
 use crate::keymap::{Mode, Scope};
 use crate::note_name;
 use crate::snap::SNAPS;
 use crate::view::{
     AudioView, HelpEntry, HelpGroup, PickerView, Screen, TransportView, ViewSnapshot,
 };
+use crate::view_arr::ArrangementView;
 use crate::view_roll::RollView;
 use engine::StreamErrorCode;
 
@@ -26,16 +28,18 @@ impl App {
             .filter(|(_, expires)| *expires > self.now_ms)
             .map(|(m, _)| m.clone());
         let roll = self.roll_view();
+        let arrangement = (self.ui.screen == Screen::Arrangement).then(|| self.arrangement_view());
         ViewSnapshot {
             title: self.title(),
             screen: self.ui.screen,
             mode: self.ui.mode,
-            status: self.status_line(&roll, message.as_deref()),
+            status: self.status_line((&roll, arrangement.as_ref()), message.as_deref()),
             status_message: message,
             command_line: (self.ui.mode == Mode::Command).then(|| self.ui.command_line.clone()),
             transport: self.transport_view(),
             audio: self.audio_view(),
             roll,
+            arrangement,
             patch_name: self
                 .edited_patch_spec()
                 .map_or_else(String::new, |p| p.name.clone()),
@@ -62,7 +66,11 @@ impl App {
         title
     }
 
-    fn status_line(&self, roll: &RollView, message: Option<&str>) -> String {
+    fn status_line(
+        &self,
+        (roll, arrangement): (&RollView, Option<&ArrangementView>),
+        message: Option<&str>,
+    ) -> String {
         let mode = match self.ui.mode {
             Mode::Command => "COMMAND",
             Mode::Text => "TEXT",
@@ -85,6 +93,10 @@ impl App {
             if self.ui.mode == Mode::Visual {
                 line.push_str(&format!("  {} notes", self.selected_notes().len()));
             }
+        }
+        if let Some(arrangement) = arrangement {
+            let pattern = self.edited_pattern().map_or("-", |p| p.name.as_str());
+            line.push_str(&format!("  {}  pat: {pattern}", arrangement.clip_status));
         }
         if let Some(m) = message {
             line.push_str(&format!("  | {m}"));
@@ -148,8 +160,16 @@ impl App {
             time_signature: self.project.timing.time_signature,
             loop_region: self.project.loop_region.map(|l| (l.start, l.end)),
             loops_wrapped: self.loops_wrapped,
-            snap_label: SNAPS[self.ui.roll.snap_index.min(SNAPS.len() - 1)].label,
+            snap_label: self.snap_label(),
             follow: self.ui.follow,
+        }
+    }
+
+    /// The snap of the screen being edited.
+    fn snap_label(&self) -> &'static str {
+        match self.ui.screen {
+            Screen::Arrangement => self.ui.arr.snap().label(),
+            _ => SNAPS[self.ui.roll.snap_index.min(SNAPS.len() - 1)].label,
         }
     }
 
@@ -177,10 +197,16 @@ impl App {
             .collect()
     }
 
-    /// The bindings of one table, the chords of one action on one line.
+    /// The bindings of one table, the chords of one action on one line. Global
+    /// chords the screen scope rebinds are left out: they do not work there.
     fn help_entries(&self, mode: Mode, scope: Scope) -> Vec<HelpEntry> {
         let mut entries: Vec<HelpEntry> = Vec::new();
-        for (chord, action) in self.keymap.bindings(mode, scope) {
+        let bindings = self
+            .keymap
+            .bindings(mode, scope)
+            .into_iter()
+            .filter(|(chord, _)| !self.shadowed_by_screen(mode, scope, *chord));
+        for (chord, action) in bindings {
             match entries.last_mut() {
                 Some(last) if last.action == action => {
                     last.chords.push('/');
@@ -194,5 +220,14 @@ impl App {
             }
         }
         entries
+    }
+
+    /// A global chord that the current screen's scope binds too.
+    fn shadowed_by_screen(&self, mode: Mode, scope: Scope, chord: KeyChord) -> bool {
+        scope == Scope::Global
+            && self
+                .keymap
+                .lookup(mode, &[self.ui.screen.scope()], chord)
+                .is_some()
     }
 }

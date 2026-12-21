@@ -3,6 +3,7 @@
 use project::ids::{PatternId, TrackId};
 use project::patch::PatchSpec;
 
+use crate::arr_state::ArrUi;
 use crate::keymap::Mode;
 use crate::roll_state::{RollUi, Viewport};
 use crate::view::Screen;
@@ -33,6 +34,7 @@ pub(crate) struct UiModel {
     pub screen: Screen,
     pub mode: Mode,
     pub roll: RollUi,
+    pub arr: ArrUi,
     /// Page-flip the view to the playhead while the transport plays.
     pub follow: bool,
     /// What the frontend can show, as it last reported.
@@ -47,6 +49,8 @@ pub(crate) struct UiModel {
     pub instrument: InstrumentUi,
     /// Message and the time (ms) it expires.
     pub status: Option<(String, u64)>,
+    /// The status message reports a failure.
+    pub status_error: bool,
 }
 
 impl UiModel {
@@ -55,6 +59,7 @@ impl UiModel {
             screen: Screen::Pattern,
             mode: Mode::Normal,
             roll: RollUi::default(),
+            arr: ArrUi::default(),
             follow: true,
             viewport: Viewport::default(),
             pattern: None,
@@ -64,6 +69,7 @@ impl UiModel {
             command_line: String::new(),
             instrument: InstrumentUi::default(),
             status: None,
+            status_error: false,
         };
         ui.center_pitch();
         ui
