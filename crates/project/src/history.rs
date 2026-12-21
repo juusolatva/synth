@@ -98,6 +98,14 @@ impl History {
         }
     }
 
+    /// Stops the newest undo step from absorbing later edits: after an undo
+    /// or redo a new edit starts its own step, whatever its key.
+    fn seal_top(&mut self) {
+        if let Some(top) = self.undo.back_mut() {
+            top.key = None;
+        }
+    }
+
     /// Undoes the newest step. `None` if there is nothing to undo. On an
     /// error the project and the history are unchanged.
     pub fn undo(&mut self, project: &mut Project) -> Option<Result<Dirty, EditError>> {
@@ -111,6 +119,7 @@ impl History {
                     key: None,
                     time_ms: entry.time_ms,
                 });
+                self.seal_top();
                 Some(Ok(dirty))
             }
             Err(e) => {
@@ -132,6 +141,7 @@ impl History {
                     key: None,
                     time_ms: entry.time_ms,
                 });
+                self.seal_top();
                 Some(Ok(dirty))
             }
             Err(e) => {

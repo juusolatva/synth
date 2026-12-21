@@ -6,27 +6,18 @@ use std::path::PathBuf;
 use engine::Command;
 use project::dirty::Dirty;
 use project::edit::Edit;
-use project::ids::{NoteId, PatternId, Slot};
-use project::model::{InstrumentRef, LoopRegion, Note, Pattern, TempoPoint, Track};
+use project::ids::{PatternId, Slot, TrackId};
+use project::model::{InstrumentRef, LoopRegion, Pattern, TempoPoint, Track};
 use project::patch::PatchSpec;
 use project::patch_param::rows_for;
-use project::timing::{Tick, bar_ticks};
+use project::timing::{Tick, bar_len_ticks, bar_ticks};
 use project::validate::{clamp_bpm, find_pattern};
 
-use crate::app::{AUDITION_MS, App, Audition, AuditionReq, GATE_RANGE_MS};
+use crate::app::{App, Audition, AuditionReq, GATE_RANGE_MS};
 use crate::command_line::{self, CommandLine};
-use crate::grid::{
-    DEFAULT_PITCH, NEW_NOTE_TICKS, NEW_NOTE_VELOCITY, highest_pitch, note_at, step_count,
-    step_start,
-};
 use crate::keymap::Mode;
 use crate::song::INIT_PATCH_NAME;
 use crate::ui_model::Picker;
-
-/// Coalesce keys of velocity edits: one undo step per note while a key is held.
-pub(crate) fn velocity_key(id: NoteId) -> u64 {
-    (1 << 63) | id.0
-}
 
 impl App {
     // ---- queries over the project ----------------------------------------
@@ -35,17 +26,25 @@ impl App {
         self.project.tracks.iter().find(|t| t.slot == Slot(0))
     }
 
-    /// The track the edited pattern belongs to: the lowest slot among the
-    /// tracks with a clip of it, else the track with the lowest slot. Audition
-    /// and the patch picker work on this track.
+    /// The edited track: `ui.track` while it exists, else the lowest slot
+    /// among the tracks with a clip of the edited pattern, else the track
+    /// with the lowest slot. Audition and the patch picker work on this track.
     pub(crate) fn edited_track(&self) -> Option<&Track> {
+        let explicit = self
+            .ui
+            .track
+            .and_then(|id| self.project.tracks.iter().find(|t| t.id == id));
+        explicit.or_else(|| self.derived_track(self.ui.pattern))
+    }
+
+    /// The lowest-slot track with a clip of `pattern`, else the lowest slot.
+    fn derived_track(&self, pattern: Option<PatternId>) -> Option<&Track> {
         let by_slot = |t: &&Track| t.slot;
-        let id = self.ui.pattern;
         let owner = self
             .project
             .tracks
             .iter()
-            .filter(|t| id.is_some_and(|id| t.clips.iter().any(|c| c.pattern == id)))
+            .filter(|t| pattern.is_some_and(|id| t.clips.iter().any(|c| c.pattern == id)))
             .min_by_key(by_slot);
         owner.or_else(|| self.project.tracks.iter().min_by_key(by_slot))
     }
@@ -80,13 +79,9 @@ impl App {
             .find(|c| c.pattern == id)
     }
 
-    fn steps(&self) -> u32 {
-        self.edited_pattern().map_or(1, |p| step_count(p.length))
-    }
-
-    /// The song tick the cursor step plays at: inside the first clip of the pattern.
+    /// The song tick the cursor plays at: inside the first clip of the pattern.
     pub(crate) fn cursor_song_tick(&self) -> Tick {
-        let at = step_start(self.ui.cursor_step);
+        let at = self.ui.roll.cursor_tick;
         match (self.clip_of_edited_pattern(), self.edited_pattern()) {
             (Some(clip), Some(pat)) => {
                 clip.start + (at - clip.offset).rem_euclid(pat.length.max(1))
@@ -95,31 +90,16 @@ impl App {
         }
     }
 
-    // ---- cursor ----------------------------------------------------------
-
-    /// Puts the cursor on step 0 at the default pitch (the highest note of a
-    /// pattern that has notes) and scrolls to it.
-    pub(crate) fn reset_cursor(&mut self) {
-        self.ui.cursor_step = 0;
-        self.ui.cursor_pitch = self
-            .edited_pattern()
-            .and_then(highest_pitch)
-            .unwrap_or(DEFAULT_PITCH);
-        self.ui.center_pitch();
+    /// Length of a bar in ticks.
+    pub(crate) fn bar_ticks(&self) -> Tick {
+        bar_len_ticks(self.project.timing.time_signature)
     }
 
-    pub(crate) fn move_cursor(&mut self, steps: i32, semitones: i32) {
-        let last = i64::from(self.steps()) - 1;
-        let step = (i64::from(self.ui.cursor_step) + i64::from(steps)).clamp(0, last);
-        self.ui.cursor_step = u32::try_from(step).unwrap_or(0);
-        let pitch = (i32::from(self.ui.cursor_pitch) + semitones).clamp(0, 127);
-        self.ui.cursor_pitch = u8::try_from(pitch).unwrap_or(DEFAULT_PITCH);
-        self.ui.ensure_cursor_visible();
-    }
+    // ---- keeping the UI valid --------------------------------------------
 
     /// After the project changed under the UI (undo, redo): keeps the edited
     /// pattern and the cursor valid.
-    fn revalidate_ui(&mut self) {
+    pub(crate) fn revalidate_ui(&mut self) {
         let valid = self
             .ui
             .pattern
@@ -127,8 +107,19 @@ impl App {
         if !valid {
             self.ui.pattern = self.default_pattern();
         }
-        let last = self.steps() - 1;
-        self.ui.cursor_step = self.ui.cursor_step.min(last);
+        let stale_track = self
+            .ui
+            .track
+            .is_some_and(|id| !self.project.tracks.iter().any(|t| t.id == id));
+        if stale_track {
+            self.ui.track = None;
+        }
+        let last = self.cursor_clamp_max();
+        self.ui.roll.cursor_tick = self.ui.roll.cursor_tick.clamp(0, last);
+        if let Some((tick, _)) = &mut self.ui.roll.anchor {
+            *tick = (*tick).clamp(0, last);
+        }
+        self.ensure_cursor_visible();
         let rows = self.edited_patch_spec().map_or(0, |p| rows_for(p).count());
         self.ui.instrument.row = self.ui.instrument.row.min(rows.saturating_sub(1));
     }
@@ -144,13 +135,25 @@ impl App {
             .and_then(|id| ids.iter().position(|i| *i == id))
             .unwrap_or(0);
         let next = (at as isize + dir).rem_euclid(ids.len() as isize) as usize;
+        self.leave_visual();
         self.ui.pattern = Some(ids[next]);
+        self.ui.track = self.rederived_track();
         self.revalidate_ui();
-        self.ui.ensure_cursor_visible();
         let name = self.edited_pattern().map(|p| p.name.clone());
         if let Some(name) = name {
             self.set_status(format!("Pattern: {name}"));
         }
+    }
+
+    /// The explicit track after the edited pattern changed: the current track
+    /// if it has a clip of the pattern, else the lowest-slot track that has
+    /// one, else none (the derived rule then picks the lowest slot).
+    fn rederived_track(&self) -> Option<TrackId> {
+        let pattern = self.ui.pattern?;
+        let plays = |t: &Track| t.clips.iter().any(|c| c.pattern == pattern);
+        let current = self.edited_track().filter(|t| plays(t));
+        let owner = || self.derived_track(Some(pattern)).filter(|t| plays(t));
+        current.or_else(owner).map(|t| t.id)
     }
 
     // ---- applying edits --------------------------------------------------
@@ -175,6 +178,7 @@ impl App {
     }
 
     pub(crate) fn undo(&mut self) {
+        self.leave_visual();
         let label = self.history.undo_label().map(str::to_owned);
         match self.history.undo(&mut self.project) {
             None => self.set_status("Nothing to undo"),
@@ -187,6 +191,7 @@ impl App {
     }
 
     pub(crate) fn redo(&mut self) {
+        self.leave_visual();
         let label = self.history.redo_label().map(str::to_owned);
         match self.history.redo(&mut self.project) {
             None => self.set_status("Nothing to redo"),
@@ -204,39 +209,7 @@ impl App {
         self.translate(dirty);
     }
 
-    // ---- step grid -------------------------------------------------------
-
-    pub(crate) fn step_toggle(&mut self) {
-        let Some(pattern) = self.ui.pattern else {
-            self.set_status("No pattern to edit");
-            return;
-        };
-        let (step, pitch) = (self.ui.cursor_step, self.ui.cursor_pitch);
-        let existing = self
-            .edited_pattern()
-            .and_then(|p| note_at(p, step, pitch))
-            .map(|n| n.id);
-        if let Some(id) = existing {
-            self.edit("Remove note", Edit::RemoveNote { pattern, id }, None);
-            return;
-        }
-        let note = Note {
-            id: NoteId(self.project.alloc_session_id()),
-            start: step_start(step),
-            length: NEW_NOTE_TICKS,
-            pitch,
-            velocity: NEW_NOTE_VELOCITY,
-        };
-        let vel = note.velocity;
-        if self.edit("Add note", Edit::AddNote { pattern, note }, None) {
-            self.audition(AuditionReq {
-                pitch,
-                vel,
-                gate_ms: AUDITION_MS as u32,
-                retrigger: true,
-            });
-        }
-    }
+    // ---- auditions -------------------------------------------------------
 
     /// Sounds a note for its gate, if the transport is stopped and audio
     /// runs. Returns whether the note sounds.
@@ -272,45 +245,7 @@ impl App {
         true
     }
 
-    pub(crate) fn step_delete(&mut self) {
-        let Some(pattern) = self.ui.pattern else {
-            return;
-        };
-        let (step, pitch) = (self.ui.cursor_step, self.ui.cursor_pitch);
-        let id = self
-            .edited_pattern()
-            .and_then(|p| note_at(p, step, pitch))
-            .map(|n| n.id);
-        match id {
-            Some(id) => {
-                self.edit("Delete note", Edit::RemoveNote { pattern, id }, None);
-            }
-            None => self.set_status("No note here"),
-        }
-    }
-
-    pub(crate) fn step_velocity(&mut self, delta: i16) {
-        let Some(pattern) = self.ui.pattern else {
-            return;
-        };
-        let (step, pitch) = (self.ui.cursor_step, self.ui.cursor_pitch);
-        let note = self
-            .edited_pattern()
-            .and_then(|p| note_at(p, step, pitch))
-            .cloned();
-        let Some(mut note) = note else {
-            self.set_status("No note here");
-            return;
-        };
-        let velocity = (i16::from(note.velocity) + delta).clamp(1, 127);
-        let velocity = u8::try_from(velocity).unwrap_or(note.velocity);
-        if velocity == note.velocity {
-            return;
-        }
-        note.velocity = velocity;
-        let key = velocity_key(note.id);
-        self.edit("Note velocity", Edit::SetNote { pattern, note }, Some(key));
-    }
+    // ---- loop and pattern length -----------------------------------------
 
     pub(crate) fn toggle_loop(&mut self) {
         let region = if self.project.loop_region.is_some() {
@@ -365,6 +300,18 @@ impl App {
         let label = format!("Pattern length: {bars} bars");
         if self.edit(&label, Edit::Group(edits), None) {
             self.move_cursor(0, 0);
+            self.report_notes_past_end(&label);
+        }
+    }
+
+    /// Adds how many notes lie past the edited pattern's end to the status:
+    /// they are kept but silent.
+    fn report_notes_past_end(&mut self, label: &str) {
+        let past = self.edited_pattern().map_or(0, |p| {
+            p.notes.iter().filter(|n| n.start >= p.length).count()
+        });
+        if past > 0 {
+            self.set_status(format!("{label}; {past} notes are past the new end"));
         }
     }
 

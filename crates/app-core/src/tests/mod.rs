@@ -13,15 +13,21 @@ mod instrument_view;
 mod live_edit;
 mod mirror;
 mod mirror_patch_param;
+mod mirror_roll;
 mod mixer_actions;
 mod navigation;
 mod overlays;
+mod piano_roll;
 mod recovery;
 mod recovery_resume;
 mod recovery_watchdog;
+mod roll_edges;
+mod roll_review;
+mod roll_state;
 mod translate;
 mod translate_patch_param;
 mod transport;
+mod velocity_lane;
 
 use std::path::PathBuf;
 
@@ -61,6 +67,37 @@ pub(super) fn note_pitches(app: &App) -> Vec<(i64, u8, u8)> {
         .iter()
         .map(|n| (n.start, n.pitch, n.velocity))
         .collect()
+}
+
+/// A note of `length` ticks at `start` on `pitch`, velocity 90, id `id`.
+pub(super) fn note(id: u64, start: i64, length: i64, pitch: u8) -> project::model::Note {
+    project::model::Note {
+        id: project::ids::NoteId(id),
+        start,
+        length,
+        pitch,
+        velocity: 90,
+    }
+}
+
+/// The default song with a 4-bar pattern holding `notes` and a roll `roll_cols`
+/// columns wide.
+pub(super) fn app_with_notes(notes: Vec<project::model::Note>, roll_cols: u16) -> App {
+    let mut p = crate::default_song();
+    p.patterns[0].notes = notes;
+    p.next_session_id = 1000; // above the ids the tests give their notes
+    let mut app = App::with_project(p, None);
+    app.set_viewport(crate::Viewport {
+        roll_cols,
+        ..crate::Viewport::default()
+    });
+    app
+}
+
+/// Snap cells (1/16 steps) in the edited pattern.
+pub(super) fn steps(app: &App) -> i64 {
+    let roll = app.view().roll;
+    (roll.length_ticks + roll.snap_ticks - 1) / roll.snap_ticks
 }
 
 /// Presses a key given as a chord string.

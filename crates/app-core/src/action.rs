@@ -31,7 +31,8 @@ pub enum Action {
     CursorPageRight,
     CursorOctaveUp,
     CursorOctaveDown,
-    StepToggle,
+    /// Adds a note at the cursor, or removes the note under it.
+    NoteToggle,
     StepDelete,
     StepVelocityUp,
     StepVelocityDown,
@@ -66,10 +67,53 @@ pub enum Action {
     ParamEnterValue,
     /// Sounds the edited track at the cursor pitch for the fixed gate.
     InstrumentAudition,
+    /// Does nothing; binds a key to nothing so it does not fall through (Visual).
+    Noop,
+    /// Leaves Visual mode; nothing else in Normal mode.
+    NormalMode,
+    /// Page-flip scrolling while the transport plays, on or off.
+    FollowToggle,
+    /// Piano roll: the next finer snap (the list runs coarse to fine).
+    RollSnapNext,
+    /// Piano roll: the next coarser snap.
+    RollSnapPrev,
+    RollZoomIn,
+    RollZoomOut,
+    NoteLonger,
+    NoteShorter,
+    NoteMoveLeft,
+    NoteMoveRight,
+    NoteMoveUp,
+    NoteMoveDown,
+    /// Starts or ends a rectangular selection (Visual mode).
+    SelectToggle,
+    SelectCancel,
+    SelectDelete,
+    /// Copies the selection and returns to Normal mode.
+    Yank,
+    Paste,
+    /// Gives the velocity lane the keys, or takes them back.
+    LaneFocusToggle,
+    /// Velocity lane: the cursor to the previous note start.
+    LanePrevNote,
+    LaneNextNote,
+    /// Velocity lane: the note under the cursor (or the selection) louder.
+    LaneVelUp,
+    LaneVelDown,
+    /// Gives the keys back to the piano roll.
+    LaneExit,
+}
+
+/// Which `App::dispatch_*` handler carries an action out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ActionKind {
+    Global,
+    Pattern,
+    Instrument,
 }
 
 /// `(action, TOML name, description for the help overlay)`, in declaration order.
-const TABLE: [(Action, &str, &str); 47] = [
+const TABLE: [(Action, &str, &str); 71] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -138,7 +182,7 @@ const TABLE: [(Action, &str, &str); 47] = [
         "cursor.octave_down",
         "Cursor down one octave",
     ),
-    (Action::StepToggle, "step.toggle", "Toggle the step"),
+    (Action::NoteToggle, "note.toggle", "Toggle the note"),
     (Action::StepDelete, "step.delete", "Delete the note"),
     (Action::StepVelocityUp, "step.velocity_up", "Velocity up"),
     (
@@ -209,6 +253,50 @@ const TABLE: [(Action, &str, &str); 47] = [
         "instrument.audition",
         "Audition the instrument",
     ),
+    (Action::Noop, "noop", "Do nothing"),
+    (Action::NormalMode, "normal.mode", "Back to normal mode"),
+    (Action::FollowToggle, "follow.toggle", "Follow the playhead"),
+    (Action::RollSnapNext, "roll.snap_next", "Snap finer"),
+    (Action::RollSnapPrev, "roll.snap_prev", "Snap coarser"),
+    (Action::RollZoomIn, "roll.zoom_in", "Zoom in"),
+    (Action::RollZoomOut, "roll.zoom_out", "Zoom out"),
+    (Action::NoteLonger, "note.longer", "Note longer by a snap"),
+    (
+        Action::NoteShorter,
+        "note.shorter",
+        "Note shorter by a snap",
+    ),
+    (Action::NoteMoveLeft, "note.move_left", "Move note earlier"),
+    (Action::NoteMoveRight, "note.move_right", "Move note later"),
+    (Action::NoteMoveUp, "note.move_up", "Move note up"),
+    (Action::NoteMoveDown, "note.move_down", "Move note down"),
+    (
+        Action::SelectToggle,
+        "select.toggle",
+        "Select (visual mode)",
+    ),
+    (Action::SelectCancel, "select.cancel", "Leave visual mode"),
+    (
+        Action::SelectDelete,
+        "select.delete",
+        "Delete the selection",
+    ),
+    (Action::Yank, "select.yank", "Copy the selection"),
+    (Action::Paste, "paste", "Paste at the cursor"),
+    (
+        Action::LaneFocusToggle,
+        "lane.focus",
+        "Velocity lane focus on / off",
+    ),
+    (
+        Action::LanePrevNote,
+        "lane.prev_note",
+        "Lane: previous note",
+    ),
+    (Action::LaneNextNote, "lane.next_note", "Lane: next note"),
+    (Action::LaneVelUp, "lane.vel_up", "Lane: velocity up"),
+    (Action::LaneVelDown, "lane.vel_down", "Lane: velocity down"),
+    (Action::LaneExit, "lane.exit", "Lane: back to the roll"),
 ];
 
 impl Action {
@@ -229,9 +317,52 @@ impl Action {
         )
     }
 
+    /// The handler that carries the action out.
+    pub(crate) const fn scope_kind(self) -> ActionKind {
+        if self.is_instrument() {
+            return ActionKind::Instrument;
+        }
+        match self {
+            Self::CursorLeft
+            | Self::CursorRight
+            | Self::CursorUp
+            | Self::CursorDown
+            | Self::CursorPageLeft
+            | Self::CursorPageRight
+            | Self::CursorOctaveUp
+            | Self::CursorOctaveDown
+            | Self::NoteToggle
+            | Self::StepDelete
+            | Self::StepVelocityUp
+            | Self::StepVelocityDown
+            | Self::RollSnapNext
+            | Self::RollSnapPrev
+            | Self::RollZoomIn
+            | Self::RollZoomOut
+            | Self::NoteLonger
+            | Self::NoteShorter
+            | Self::NoteMoveLeft
+            | Self::NoteMoveRight
+            | Self::NoteMoveUp
+            | Self::NoteMoveDown
+            | Self::SelectToggle
+            | Self::SelectCancel
+            | Self::SelectDelete
+            | Self::Yank
+            | Self::Paste
+            | Self::LaneFocusToggle
+            | Self::LanePrevNote
+            | Self::LaneNextNote
+            | Self::LaneVelUp
+            | Self::LaneVelDown
+            | Self::LaneExit => ActionKind::Pattern,
+            _ => ActionKind::Global,
+        }
+    }
+
     /// Every action, in declaration order.
-    pub const ALL: [Self; 47] = {
-        let mut all = [Self::Quit; 47];
+    pub const ALL: [Self; TABLE.len()] = {
+        let mut all = [Self::Quit; TABLE.len()];
         let mut i = 0;
         while i < TABLE.len() {
             all[i] = TABLE[i].0;
@@ -301,8 +432,8 @@ mod tests {
         let names: HashSet<_> = TABLE.iter().map(|r| r.1).collect();
         assert_eq!(names.len(), TABLE.len());
         assert_eq!(Action::ALL.len(), TABLE.len());
-        assert_eq!(Action::StepToggle as usize, 20, "ALL covers every variant");
-        assert_eq!(Action::InstrumentAudition as usize, TABLE.len() - 1);
+        assert_eq!(Action::NoteToggle as usize, 20, "ALL covers every variant");
+        assert_eq!(Action::LaneExit as usize, TABLE.len() - 1);
     }
 
     #[test]

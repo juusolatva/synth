@@ -3,7 +3,7 @@
 use engine::Command;
 use project::edit::Edit;
 
-use super::{last_score, note_pitches, press, sent, type_command};
+use super::{last_score, note_pitches, press, sent, steps, type_command};
 use crate::{App, default_song};
 
 /// Lengths of the edited pattern, its first clip and the score's loop.
@@ -116,7 +116,7 @@ fn velocity_keys_clamp_and_coalesce_into_one_undo_step() {
         [(0, 60, 127)],
         "100 + 5*8 clamps at 127"
     );
-    assert_eq!(app.view().grid.cursor_velocity, Some(127));
+    assert_eq!(app.view().roll.cursor.note_velocity, Some(127));
     press(&mut app, "u");
     assert_eq!(
         note_pitches(&app),
@@ -202,7 +202,7 @@ fn bars_resizes_the_pattern_its_clip_and_the_loop_in_one_undo_step() {
         (8 * bar, 8 * bar, Some((0, 8 * bar))),
         "(pattern, clip, score loop)"
     );
-    assert_eq!((app.view().grid.steps, app.is_dirty()), (128, true));
+    assert_eq!((steps(&app), app.is_dirty()), (128, true));
     press(&mut app, "u");
     assert_eq!(
         length_summary(&app),
@@ -219,10 +219,9 @@ fn shortening_keeps_notes_past_the_end_and_clamps_the_cursor() {
     }
     press(&mut app, "enter");
     type_command(&mut app, "bars 2");
-    assert_eq!(app.view().grid.steps, 32);
+    assert_eq!(steps(&app), 32);
     assert_eq!(
-        app.view().grid.cursor_step,
-        31,
+        app.ui.roll.cursor_tick, 7440,
         "clamped into the shorter pattern"
     );
     assert_eq!(

@@ -3,13 +3,13 @@
 use project::timing::{Tick, frame_of, tempo_segments};
 
 use crate::app::{App, AudioState};
-use crate::grid::{STEP_TICKS, note_at, step_count};
 use crate::keymap::{Mode, Scope};
 use crate::note_name;
+use crate::snap::SNAPS;
 use crate::view::{
-    AudioView, GridNote, GridView, HelpEntry, HelpGroup, PickerView, Screen, TransportView,
-    ViewSnapshot,
+    AudioView, HelpEntry, HelpGroup, PickerView, Screen, TransportView, ViewSnapshot,
 };
+use crate::view_roll::RollView;
 use engine::StreamErrorCode;
 
 /// Key hints at the end of the status line.
@@ -25,17 +25,17 @@ impl App {
             .as_ref()
             .filter(|(_, expires)| *expires > self.now_ms)
             .map(|(m, _)| m.clone());
-        let grid = self.grid_view();
+        let roll = self.roll_view();
         ViewSnapshot {
             title: self.title(),
             screen: self.ui.screen,
             mode: self.ui.mode,
-            status: self.status_line(&grid, message.as_deref()),
+            status: self.status_line(&roll, message.as_deref()),
             status_message: message,
             command_line: (self.ui.mode == Mode::Command).then(|| self.ui.command_line.clone()),
             transport: self.transport_view(),
             audio: self.audio_view(),
-            grid,
+            roll,
             patch_name: self
                 .edited_patch_spec()
                 .map_or_else(String::new, |p| p.name.clone()),
@@ -62,23 +62,29 @@ impl App {
         title
     }
 
-    fn status_line(&self, grid: &GridView, message: Option<&str>) -> String {
+    fn status_line(&self, roll: &RollView, message: Option<&str>) -> String {
         let mode = match self.ui.mode {
             Mode::Command => "COMMAND",
             Mode::Text => "TEXT",
+            Mode::Visual => "VISUAL",
             _ => "NORMAL",
         };
         let mut line = format!("{mode}  {}", self.ui.screen.label());
-        if self.ui.screen == crate::Screen::Pattern && grid.pattern_name.is_some() {
-            let vel = grid
-                .cursor_velocity
+        if self.ui.screen == crate::Screen::Pattern && roll.pattern_name.is_some() {
+            let ui = &self.ui.roll;
+            let vel = roll
+                .cursor
+                .note_velocity
                 .map_or_else(|| "-".to_owned(), |v| v.to_string());
+            let step = ui.cursor_tick / roll.snap_ticks.max(1) + 1;
+            let steps = (roll.length_ticks.max(1) + roll.snap_ticks - 1) / roll.snap_ticks.max(1);
             line.push_str(&format!(
-                "  {} step {}/{} vel {vel}",
-                note_name(grid.cursor_pitch),
-                grid.cursor_step + 1,
-                grid.steps
+                "  {} step {step}/{steps} vel {vel}",
+                note_name(ui.cursor_pitch)
             ));
+            if self.ui.mode == Mode::Visual {
+                line.push_str(&format!("  {} notes", self.selected_notes().len()));
+            }
         }
         if let Some(m) = message {
             line.push_str(&format!("  | {m}"));
@@ -115,7 +121,7 @@ impl App {
         }
     }
 
-    fn playhead_tick(&self) -> Tick {
+    pub(crate) fn playhead_tick(&self) -> Tick {
         match &self.audio {
             AudioState::Running(a) => a.handle.shared.playhead_ticks(),
             AudioState::Recovering(r) => r.resume.tick,
@@ -142,72 +148,51 @@ impl App {
             time_signature: self.project.timing.time_signature,
             loop_region: self.project.loop_region.map(|l| (l.start, l.end)),
             loops_wrapped: self.loops_wrapped,
+            snap_label: SNAPS[self.ui.roll.snap_index.min(SNAPS.len() - 1)].label,
+            follow: self.ui.follow,
         }
     }
 
-    fn grid_view(&self) -> GridView {
-        let (num, den) = self.project.timing.time_signature;
-        let steps_per_beat =
-            u32::try_from(project::timing::PPQ * 4 / i64::from(den.max(1)) / STEP_TICKS)
-                .unwrap_or(1)
-                .max(1);
-        let pattern = self.edited_pattern();
-        let (step, pitch) = (self.ui.cursor_step, self.ui.cursor_pitch);
-        let playhead = pattern.and_then(|pat| {
-            let clip = self.slot0_track()?.clips.iter().find(|c| {
-                c.pattern == pat.id && (c.start..c.start + c.length).contains(&self.playhead_tick())
-            })?;
-            Some((self.playhead_tick() - clip.start + clip.offset).rem_euclid(pat.length.max(1)))
-        });
-        GridView {
-            pattern_name: pattern.map(|p| p.name.clone()),
-            length: pattern.map_or(0, |p| p.length),
-            steps: pattern.map_or(0, |p| step_count(p.length)),
-            step_ticks: STEP_TICKS,
-            steps_per_beat,
-            steps_per_bar: steps_per_beat * u32::from(num.max(1)),
-            cursor_step: step,
-            cursor_pitch: pitch,
-            cursor_velocity: pattern
-                .and_then(|p| note_at(p, step, pitch))
-                .map(|n| n.velocity),
-            pitch_top: self.ui.pitch_top,
-            notes: pattern.map_or_else(Vec::new, |p| {
-                p.notes
-                    .iter()
-                    .map(|n| GridNote {
-                        start: n.start,
-                        length: n.length,
-                        pitch: n.pitch,
-                        velocity: n.velocity,
-                    })
-                    .collect()
-            }),
-            playhead,
-        }
-    }
-
-    /// The bindings of the current screen and of the global scope.
+    /// The bindings of the current screen and of the global scope; the Pattern
+    /// screen also lists its Visual-mode and velocity-lane bindings after its
+    /// Normal ones.
     fn help_groups(&self) -> Vec<HelpGroup> {
-        [self.ui.screen.scope(), Scope::Global]
+        let screen = self.ui.screen.scope();
+        let mut tables = vec![(Mode::Normal, screen)];
+        if screen == Scope::Pattern {
+            tables.push((Mode::Visual, screen));
+            tables.push((Mode::Normal, Scope::Lane));
+        }
+        tables.push((Mode::Normal, Scope::Global));
+        tables
             .into_iter()
-            .filter_map(|scope| {
-                let mut entries: Vec<HelpEntry> = Vec::new();
-                for (chord, action) in self.keymap.bindings(Mode::Normal, scope) {
-                    match entries.last_mut() {
-                        Some(last) if last.action == action => {
-                            last.chords.push('/');
-                            last.chords.push_str(&chord.to_string());
-                        }
-                        _ => entries.push(HelpEntry {
-                            chords: chord.to_string(),
-                            action,
-                            description: action.description(),
-                        }),
-                    }
-                }
-                (!entries.is_empty()).then_some(HelpGroup { scope, entries })
+            .filter_map(|(mode, scope)| {
+                let entries = self.help_entries(mode, scope);
+                (!entries.is_empty()).then_some(HelpGroup {
+                    scope,
+                    mode,
+                    entries,
+                })
             })
             .collect()
+    }
+
+    /// The bindings of one table, the chords of one action on one line.
+    fn help_entries(&self, mode: Mode, scope: Scope) -> Vec<HelpEntry> {
+        let mut entries: Vec<HelpEntry> = Vec::new();
+        for (chord, action) in self.keymap.bindings(mode, scope) {
+            match entries.last_mut() {
+                Some(last) if last.action == action => {
+                    last.chords.push('/');
+                    last.chords.push_str(&chord.to_string());
+                }
+                _ => entries.push(HelpEntry {
+                    chords: chord.to_string(),
+                    action,
+                    description: action.description(),
+                }),
+            }
+        }
+        entries
     }
 }

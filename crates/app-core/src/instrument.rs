@@ -172,7 +172,7 @@ impl App {
             self.set_status("Stop playback to audition; edits are audible while playing");
         } else {
             self.audition(AuditionReq {
-                pitch: self.ui.cursor_pitch,
+                pitch: self.ui.roll.cursor_pitch,
                 vel: AUDITION_VELOCITY,
                 gate_ms: self.gate_ms,
                 retrigger: false,

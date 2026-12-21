@@ -1,8 +1,9 @@
-//! Fixtures shared by the `edits*` test files.
+//! Fixtures shared by the `edits*` and `properties*` test files.
 #![allow(dead_code)]
 
 use std::collections::BTreeSet;
 
+use project::compile::Score;
 use project::dirty::MixerOp;
 pub use project::ids::{ClipId, NoteId, PatchId, PatternId, ReturnId, Slot, StripId, TrackId};
 use project::model::{
@@ -151,4 +152,82 @@ pub fn fails_on(p: &mut Project, edit: Edit) -> EditError {
     let e = p.apply(edit).expect_err("must fail");
     assert_eq!(*p, before, "a failed edit must change nothing");
     e
+}
+
+/// A small valid starting project.
+pub fn scaffold() -> Project {
+    let mut p = Project::default();
+    let patch_id = PatchId(p.alloc_id());
+    let pattern_id = PatternId(p.alloc_id());
+    let track_id = TrackId(p.alloc_id());
+    p.apply(Edit::AddPatch {
+        patch: PatchSpec {
+            id: patch_id,
+            name: "Lead".into(),
+            ..PatchSpec::default()
+        },
+    })
+    .unwrap();
+    p.apply(Edit::AddPattern {
+        pattern: Pattern {
+            id: pattern_id,
+            name: "Hook".into(),
+            length: 3840,
+            ..Pattern::default()
+        },
+    })
+    .unwrap();
+    let slot = p.free_slot().unwrap();
+    p.apply(Edit::AddTrack {
+        index: 0,
+        track: Track {
+            id: track_id,
+            name: "Lead".into(),
+            instrument: InstrumentRef::Synth(patch_id),
+            slot,
+            ..Track::default()
+        },
+    })
+    .unwrap();
+    p
+}
+
+pub fn slots(p: &Project) -> Vec<(TrackId, Slot)> {
+    p.tracks.iter().map(|t| (t.id, t.slot)).collect()
+}
+
+pub fn same_score(a: &Score, b: &Score) -> bool {
+    a.tracks == b.tracks
+        && a.tempo == b.tempo
+        && a.loop_region == b.loop_region
+        && a.song_end == b.song_end
+}
+
+/// Patches 1 (three oscillators), 2 (one oscillator) and 3 (three), tracks
+/// on patches 1 and 3.
+pub fn patch_scaffold() -> Project {
+    let mut p = Project::default();
+    for (id, oscs) in [(1, 3), (2, 1), (3, 3)] {
+        let mut patch = PatchSpec {
+            id: PatchId(id),
+            name: format!("P{id}"),
+            ..PatchSpec::default()
+        };
+        patch.oscs.truncate(oscs);
+        p.apply(Edit::AddPatch { patch }).expect("patch added");
+    }
+    for (id, slot, patch) in [(10, 0, 1), (11, 1, 3)] {
+        p.apply(Edit::AddTrack {
+            index: p.tracks.len(),
+            track: Track {
+                id: TrackId(id),
+                slot: Slot(slot),
+                instrument: InstrumentRef::Synth(PatchId(patch)),
+                ..Track::default()
+            },
+        })
+        .expect("track added");
+    }
+    p.next_id = 100;
+    p
 }

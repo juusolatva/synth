@@ -24,6 +24,70 @@ pub const fn bar_ticks(numerator: u8, denominator: u8) -> Tick {
     numerator as Tick * PPQ * 4 / denominator as Tick
 }
 
+/// Length of one bar in ticks for `time_signature` (numerator, denominator).
+///
+/// Unlike [`bar_ticks`] this never panics and never returns zero: a zero
+/// numerator or denominator counts as 1, so the result is a valid grid size.
+#[must_use]
+pub fn bar_len_ticks(time_signature: (u8, u8)) -> Tick {
+    bar_ticks(time_signature.0.max(1), time_signature.1.max(1))
+}
+
+/// Length of one beat (one denominator note) in ticks, at least 1.
+#[must_use]
+pub fn beat_len_ticks(time_signature: (u8, u8)) -> Tick {
+    (PPQ * 4 / Tick::from(time_signature.1.max(1))).max(1)
+}
+
+/// A tick as bar, beat and ticks into the beat, for display (bar and beat count from 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BarPos {
+    /// 1-based bar. Ticks before the song start give bars 0, -1, ...
+    pub bar: i64,
+    /// 1-based beat inside the bar.
+    pub beat: u32,
+    /// Ticks since the start of the beat.
+    pub tick_in_beat: u32,
+}
+
+/// The bar, beat and tick of `tick` for `time_signature`.
+#[must_use]
+pub fn bar_pos(tick: Tick, time_signature: (u8, u8)) -> BarPos {
+    let bar_len = bar_len_ticks(time_signature);
+    let beat_len = beat_len_ticks(time_signature);
+    let in_bar = tick.rem_euclid(bar_len);
+    BarPos {
+        bar: tick.div_euclid(bar_len).saturating_add(1),
+        beat: u32::try_from(in_bar / beat_len + 1).unwrap_or(u32::MAX),
+        tick_in_beat: u32::try_from(in_bar % beat_len).unwrap_or(0),
+    }
+}
+
+/// The first tick of the bar with 0-based index `bar_index0` (negative: before the song).
+#[must_use]
+pub fn tick_of_bar(bar_index0: i64, time_signature: (u8, u8)) -> Tick {
+    bar_index0.saturating_mul(bar_len_ticks(time_signature))
+}
+
+/// The largest multiple of `grid_ticks` that is `<= tick`. A grid below 1 counts as 1.
+#[must_use]
+pub fn snap_floor(tick: Tick, grid_ticks: Tick) -> Tick {
+    let grid = grid_ticks.max(1);
+    tick.div_euclid(grid).saturating_mul(grid)
+}
+
+/// The multiple of `grid_ticks` nearest to `tick`; a tie rounds up.
+#[must_use]
+pub fn snap_nearest(tick: Tick, grid_ticks: Tick) -> Tick {
+    let grid = grid_ticks.max(1);
+    let floor = snap_floor(tick, grid);
+    if (tick - floor) * 2 >= grid {
+        floor.saturating_add(grid)
+    } else {
+        floor
+    }
+}
+
 /// One constant-tempo stretch of the song, converted to frames for one sample rate.
 ///
 /// The sample rate is stored in the segment (rather than passed to every call) so

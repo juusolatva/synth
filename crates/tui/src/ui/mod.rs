@@ -1,17 +1,21 @@
 //! Rendering. Draws only from a [`ViewSnapshot`]; never touches app state.
 
 mod braille;
-mod grid;
 mod instrument;
 mod overlay;
+mod piano_roll;
+mod ruler;
 mod transport;
+mod velocity_lane;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_instrument;
+#[cfg(test)]
+mod tests_pattern;
 
-use app_core::{Mode, Screen, ViewSnapshot};
+use app_core::{Mode, Screen, ViewSnapshot, Viewport};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -48,12 +52,11 @@ fn areas(area: Rect) -> Areas {
     }
 }
 
-/// How many pitch rows the step grid shows in a terminal of this size, for
-/// `App::set_grid_rows`.
+/// What the Pattern screen can show in a terminal of this size, for
+/// `App::set_viewport`.
 #[must_use]
-pub fn grid_rows(area: Rect) -> u8 {
-    let rows = grid::pitch_rows(areas(area).body);
-    u8::try_from(rows).unwrap_or(u8::MAX).max(1)
+pub fn viewport(area: Rect) -> Viewport {
+    piano_roll::viewport(areas(area).body)
 }
 
 /// Whether the terminal is too small for the layout.
@@ -83,7 +86,7 @@ pub fn draw(frame: &mut Frame, view: &ViewSnapshot) {
     );
 
     match view.screen {
-        Screen::Pattern => grid::draw(frame, a.body, view),
+        Screen::Pattern => piano_roll::draw(frame, a.body, view),
         Screen::Arrangement => placeholder(frame, a.body, "Arrangement", "M11"),
         Screen::Instrument => instrument::draw(frame, a.body, view),
         Screen::Mixer => placeholder(frame, a.body, "Mixer", "M12"),

@@ -1,0 +1,189 @@
+//! The piano roll's selection (Visual mode): select, delete, move, yank and
+//! paste (PLAN.md 6.5). Notes at the cursor are in `piano_roll.rs`.
+
+use project::edit::Edit;
+use project::ids::NoteId;
+use project::model::Note;
+use project::timing::Tick;
+
+use crate::app::App;
+use crate::coalesce::note_move_key;
+use crate::keymap::Mode;
+use crate::roll_math::{SelRect, moved, notes_in};
+use crate::roll_state::ClipNote;
+
+impl App {
+    /// The selection rectangle while selecting.
+    pub(crate) fn selection_rect(&self) -> Option<SelRect> {
+        let roll = &self.ui.roll;
+        let anchor = roll.anchor?;
+        Some(SelRect::new(
+            anchor,
+            (roll.cursor_tick, roll.cursor_pitch),
+            roll.snap_ticks(),
+        ))
+    }
+
+    /// The selected notes of the edited pattern (cloned).
+    pub(crate) fn selected_notes(&self) -> Vec<Note> {
+        let (Some(rect), Some(pattern)) = (self.selection_rect(), self.edited_pattern()) else {
+            return Vec::new();
+        };
+        match &self.ui.roll.selected {
+            Some(ids) => pattern
+                .notes
+                .iter()
+                .filter(|n| ids.contains(&n.id))
+                .cloned()
+                .collect(),
+            None => notes_in(pattern, rect).cloned().collect(),
+        }
+    }
+
+    /// Whether `note` is part of the selection `rect` (the frozen set once an
+    /// edit has started).
+    pub(crate) fn is_selected(&self, note: &Note, rect: Option<SelRect>) -> bool {
+        match &self.ui.roll.selected {
+            Some(ids) => ids.contains(&note.id),
+            None => rect.is_some_and(|r| r.contains(note)),
+        }
+    }
+
+    /// Fixes the selection to the notes in the rectangle now, so moving the
+    /// rectangle with them (`note_move`) never adds notes it passes over.
+    pub(crate) fn freeze_selection(&mut self) {
+        if self.ui.roll.selected.is_none() {
+            let ids = self.selected_notes().iter().map(|n| n.id).collect();
+            self.ui.roll.selected = Some(ids);
+        }
+    }
+
+    pub(crate) fn select_toggle(&mut self) {
+        if self.ui.mode == Mode::Visual {
+            self.leave_visual();
+        } else if self.ui.pattern.is_some() {
+            self.ui.mode = Mode::Visual;
+            let roll = &mut self.ui.roll;
+            roll.anchor = Some((roll.cursor_tick, roll.cursor_pitch));
+        }
+    }
+
+    pub(crate) fn select_delete(&mut self) {
+        let Some(pattern) = self.ui.pattern else {
+            return;
+        };
+        let edits: Vec<Edit> = self
+            .selected_notes()
+            .iter()
+            .map(|n| Edit::RemoveNote { pattern, id: n.id })
+            .collect();
+        self.leave_visual();
+        if edits.is_empty() {
+            self.set_status("No notes selected");
+            return;
+        }
+        let count = edits.len();
+        if self.edit("Delete notes", Edit::Group(edits), None) {
+            self.set_status(format!("Deleted {count} notes"));
+        }
+    }
+
+    /// Copies the selection, relative to its top-left corner, and returns to
+    /// Normal mode.
+    pub(crate) fn yank(&mut self) {
+        let (Some(rect), notes) = (self.selection_rect(), self.selected_notes()) else {
+            return;
+        };
+        self.leave_visual();
+        if notes.is_empty() {
+            self.set_status("No notes selected");
+            return;
+        }
+        self.ui.roll.clipboard = notes
+            .iter()
+            .map(|n| ClipNote {
+                dt_ticks: n.start - rect.tick_lo,
+                dpitch: i16::from(n.pitch) - i16::from(rect.pitch_hi),
+                length_ticks: n.length,
+                velocity: n.velocity,
+            })
+            .collect();
+        self.set_status(format!("Yanked {} notes", notes.len()));
+    }
+
+    /// Pastes the clipboard with its top-left corner at the cursor. Notes whose
+    /// pitch leaves 0..=127 or whose start leaves the pattern are dropped.
+    pub(crate) fn paste(&mut self) {
+        let (Some(pattern), Some(length)) =
+            (self.ui.pattern, self.edited_pattern().map(|p| p.length))
+        else {
+            return;
+        };
+        if self.ui.roll.clipboard.is_empty() {
+            self.set_status("Nothing to paste");
+            return;
+        }
+        let at = (
+            self.ui.roll.cursor_tick,
+            i16::from(self.ui.roll.cursor_pitch),
+        );
+        let clip = self.ui.roll.clipboard.clone();
+        let mut edits = Vec::new();
+        for cn in &clip {
+            let start: Tick = at.0 + cn.dt_ticks;
+            let pitch = u8::try_from(at.1 + cn.dpitch).ok().filter(|p| *p <= 127);
+            let Some(pitch) = pitch.filter(|_| (0..length).contains(&start)) else {
+                continue;
+            };
+            let note = Note {
+                id: NoteId(self.project.alloc_session_id()),
+                start,
+                length: cn.length_ticks,
+                pitch,
+                velocity: cn.velocity,
+            };
+            edits.push(Edit::AddNote { pattern, note });
+        }
+        let (pasted, dropped) = (edits.len(), clip.len() - edits.len());
+        if pasted == 0 || self.edit("Paste", Edit::Group(edits), None) {
+            self.set_status(format!("Pasted {pasted}, dropped {dropped}"));
+        }
+    }
+
+    /// Moves the note under the cursor or the selection by `dt` ticks and
+    /// `dpitch` semitones, and the cursor (and anchor) with it, so the next
+    /// press moves the same notes. All or nothing: one note that would leave
+    /// the pattern or the pitch range blocks the move.
+    pub(crate) fn note_move(&mut self, dt: Tick, dpitch: i32) {
+        let targets = self.edit_targets();
+        if targets.is_empty() {
+            self.set_status("No note here");
+            return;
+        }
+        let length = self.edited_pattern().map_or(0, |p| p.length);
+        let moved_notes: Option<Vec<Note>> = targets
+            .iter()
+            .map(|n| moved(n, dt, dpitch, length))
+            .collect();
+        let Some(notes) = moved_notes else {
+            self.set_status("Note blocked");
+            return;
+        };
+        let key = notes.iter().map(|n| n.id).min().map(note_move_key);
+        if self.apply_note_edits("Move note", notes, key) {
+            self.shift_cursor_with_notes(dt, dpitch);
+        }
+    }
+
+    fn shift_cursor_with_notes(&mut self, dt: Tick, dpitch: i32) {
+        let last = self.last_cursor_tick().max(0);
+        let shift = |(tick, pitch): (Tick, u8)| {
+            let pitch = (i32::from(pitch) + dpitch).clamp(0, 127);
+            ((tick + dt).clamp(0, last), u8::try_from(pitch).unwrap_or(0))
+        };
+        let roll = &mut self.ui.roll;
+        (roll.cursor_tick, roll.cursor_pitch) = shift((roll.cursor_tick, roll.cursor_pitch));
+        roll.anchor = roll.anchor.map(shift);
+        self.ensure_cursor_visible();
+    }
+}

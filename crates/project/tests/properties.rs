@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use proptest::prelude::*;
 
-use project::compile::{Compiler, Score, compile_all};
+use project::compile::{Compiler, compile_all};
 use project::dirty::{MixerOp, MixerSnapshot, StripFlag, StripParam, StripSnapshot};
 use project::ids::{
     ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, StripId, TrackId,
@@ -22,6 +22,10 @@ use project::model::{
 use project::patch::PatchSpec;
 use project::routing::build_routing;
 use project::{Dirty, Edit, History, project_from_ron, project_to_ron};
+
+mod common;
+
+use common::{same_score, scaffold, slots};
 
 const SR: u32 = 48_000;
 
@@ -668,44 +672,6 @@ const PAN_LAWS: [PanLaw; 4] = [
     PanLaw::Minus6dB,
 ];
 
-/// A small valid starting project.
-fn scaffold() -> Project {
-    let mut p = Project::default();
-    let patch_id = PatchId(p.alloc_id());
-    let pattern_id = PatternId(p.alloc_id());
-    let track_id = TrackId(p.alloc_id());
-    p.apply(Edit::AddPatch {
-        patch: PatchSpec {
-            id: patch_id,
-            name: "Lead".into(),
-            ..PatchSpec::default()
-        },
-    })
-    .unwrap();
-    p.apply(Edit::AddPattern {
-        pattern: Pattern {
-            id: pattern_id,
-            name: "Hook".into(),
-            length: 3840,
-            ..Pattern::default()
-        },
-    })
-    .unwrap();
-    let slot = p.free_slot().unwrap();
-    p.apply(Edit::AddTrack {
-        index: 0,
-        track: Track {
-            id: track_id,
-            name: "Lead".into(),
-            instrument: InstrumentRef::Synth(patch_id),
-            slot,
-            ..Track::default()
-        },
-    })
-    .unwrap();
-    p
-}
-
 /// Structural invariants every reachable project must satisfy.
 fn check_invariants(p: &Project) {
     assert!(p.tracks.len() <= MAX_TRACKS);
@@ -733,17 +699,6 @@ fn check_invariants(p: &Project) {
     // Everything the edits accept must also load.
     let loaded = project_from_ron(&project_to_ron(p));
     assert!(loaded.is_ok(), "saved project fails to load: {loaded:?}");
-}
-
-fn slots(p: &Project) -> Vec<(TrackId, Slot)> {
-    p.tracks.iter().map(|t| (t.id, t.slot)).collect()
-}
-
-fn same_score(a: &Score, b: &Score) -> bool {
-    a.tracks == b.tracks
-        && a.tempo == b.tempo
-        && a.loop_region == b.loop_region
-        && a.song_end == b.song_end
 }
 
 /// Builds a random project by applying a random edit sequence to the scaffold.

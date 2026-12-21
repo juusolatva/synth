@@ -6,6 +6,7 @@ use project::timing::{PPQ, Tick};
 
 use crate::action::Action;
 use crate::keymap::{Mode, Scope};
+use crate::view_roll::RollView;
 use project::patch_param::Section as ParamSection;
 
 /// The top-level screens (PLAN.md 6.4).
@@ -108,6 +109,10 @@ pub struct TransportView {
     pub loop_region: Option<(Tick, Tick)>,
     /// Loop wraps since playback last started.
     pub loops_wrapped: u32,
+    /// The snap of the screen being edited, e.g. `1/16`.
+    pub snap_label: &'static str,
+    /// Whether the view pages to the playhead while playing.
+    pub follow: bool,
 }
 
 impl TransportView {
@@ -137,38 +142,6 @@ impl TransportView {
             None => "LOOP off".to_owned(),
         }
     }
-}
-
-/// One note of the edited pattern.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GridNote {
-    pub start: Tick,
-    pub length: Tick,
-    pub pitch: u8,
-    pub velocity: u8,
-}
-
-/// The step grid of the Pattern screen.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GridView {
-    /// `None` when the project has no pattern.
-    pub pattern_name: Option<String>,
-    pub length: Tick,
-    pub steps: u32,
-    pub step_ticks: Tick,
-    /// Steps per beat and per bar, for the separators.
-    pub steps_per_beat: u32,
-    pub steps_per_bar: u32,
-    pub cursor_step: u32,
-    pub cursor_pitch: u8,
-    /// Velocity of the note under the cursor.
-    pub cursor_velocity: Option<u8>,
-    /// The highest pitch the view shows; the view scrolls with the cursor.
-    pub pitch_top: u8,
-    pub notes: Vec<GridNote>,
-    /// The playhead inside the pattern (when it is inside a clip of it on the
-    /// slot-0 track), in ticks from the pattern start.
-    pub playhead: Option<Tick>,
 }
 
 /// The patch picker overlay.
@@ -239,11 +212,24 @@ pub struct HelpEntry {
     pub description: &'static str,
 }
 
-/// The help overlay's bindings of one scope.
+/// The help overlay's bindings of one scope in one mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelpGroup {
     pub scope: Scope,
+    /// `Normal` or `Visual`.
+    pub mode: Mode,
     pub entries: Vec<HelpEntry>,
+}
+
+impl HelpGroup {
+    /// The heading: the scope, and the mode unless it is Normal.
+    #[must_use]
+    pub fn title(&self) -> String {
+        match self.mode {
+            Mode::Normal => self.scope.name().to_owned(),
+            mode => format!("{} ({})", self.scope.name(), mode.name()),
+        }
+    }
 }
 
 /// Read-only data a frontend needs to draw one frame.
@@ -261,7 +247,7 @@ pub struct ViewSnapshot {
     pub command_line: Option<String>,
     pub transport: TransportView,
     pub audio: AudioView,
-    pub grid: GridView,
+    pub roll: RollView,
     /// Name of the slot-0 track's patch.
     pub patch_name: String,
     /// `Some` only while the Instrument screen is shown.
@@ -283,6 +269,8 @@ mod tests {
             time_signature: (4, 4),
             loop_region: Some((3840, 7680)),
             loops_wrapped: 0,
+            snap_label: "1/16",
+            follow: true,
         }
     }
 

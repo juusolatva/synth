@@ -56,6 +56,8 @@ pub enum Scope {
     Global,
     Arrangement,
     Pattern,
+    /// The velocity lane under the piano roll, while it has the keys.
+    Lane,
     Instrument,
     Mixer,
     Picker,
@@ -63,10 +65,11 @@ pub enum Scope {
 }
 
 impl Scope {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Global,
         Self::Arrangement,
         Self::Pattern,
+        Self::Lane,
         Self::Instrument,
         Self::Mixer,
         Self::Picker,
@@ -80,6 +83,7 @@ impl Scope {
             Self::Global => "global",
             Self::Arrangement => "arrangement",
             Self::Pattern => "pattern",
+            Self::Lane => "lane",
             Self::Instrument => "instrument",
             Self::Mixer => "mixer",
             Self::Picker => "picker",
@@ -230,6 +234,24 @@ impl Keymap {
             .find_map(|scope| self.map.get(&(mode, *scope, chord)).copied())
     }
 
+    /// Like [`lookup`](Self::lookup), but Visual mode falls back to the
+    /// Normal tables for chords its own tables do not bind, so movement keys
+    /// keep working while selecting.
+    #[must_use]
+    pub fn lookup_with_fallback(
+        &self,
+        mode: Mode,
+        scopes: &[Scope],
+        chord: KeyChord,
+    ) -> Option<Action> {
+        let own = self.lookup(mode, scopes, chord);
+        if mode == Mode::Visual {
+            own.or_else(|| self.lookup(Mode::Normal, scopes, chord))
+        } else {
+            own
+        }
+    }
+
     /// The bindings of one mode and scope, sorted by action then chord text.
     #[must_use]
     pub fn bindings(&self, mode: Mode, scope: Scope) -> Vec<(KeyChord, Action)> {
@@ -326,6 +348,27 @@ mod tests {
             km.lookup(n, &[Scope::Global], KeyChord::plain(Key::Space)),
             Some(Action::TransportPlayStop)
         );
+    }
+
+    #[test]
+    fn visual_falls_back_to_the_normal_tables_but_prefers_its_own() {
+        let km = Keymap::from_toml(
+            "[normal.pattern]\n\"h\" = \"cursor.left\"\n\"x\" = \"step.delete\"\n\
+             [visual.pattern]\n\"x\" = \"select.delete\"\n\"enter\" = \"noop\"",
+        )
+        .unwrap();
+        let scopes = [Scope::Pattern, Scope::Global];
+        let lookup = |mode, c: char| km.lookup_with_fallback(mode, &scopes, KeyChord::char(c));
+        assert_eq!(lookup(Mode::Visual, 'h'), Some(Action::CursorLeft));
+        assert_eq!(lookup(Mode::Visual, 'x'), Some(Action::SelectDelete));
+        assert_eq!(lookup(Mode::Normal, 'x'), Some(Action::StepDelete));
+        let enter = KeyChord::plain(Key::Enter);
+        assert_eq!(
+            km.lookup_with_fallback(Mode::Visual, &scopes, enter),
+            Some(Action::Noop)
+        );
+        assert_eq!(km.lookup_with_fallback(Mode::Normal, &scopes, enter), None);
+        assert_eq!(lookup(Mode::Insert, 'h'), None, "no fallback elsewhere");
     }
 
     #[test]

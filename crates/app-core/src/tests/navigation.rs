@@ -3,9 +3,9 @@
 use engine::Command;
 use project::demo::demo_song;
 
-use super::{press, sent};
+use super::{press, sent, steps};
 use crate::view::{AudioView, Screen};
-use crate::{App, default_song};
+use crate::{App, Viewport, default_song};
 
 #[test]
 fn a_new_app_starts_on_the_pattern_screen() {
@@ -15,8 +15,8 @@ fn a_new_app_starts_on_the_pattern_screen() {
     assert_eq!(v.screen, Screen::Pattern);
     assert_eq!(v.audio, AudioView::Disabled);
     assert_eq!(v.title, "Untitled");
-    assert_eq!(v.grid.steps, 64, "a new song has a 4-bar pattern");
-    assert_eq!(v.grid.cursor_pitch, 60);
+    assert_eq!(steps(&app), 64, "a new song has a 4-bar pattern");
+    assert_eq!(v.roll.cursor.pitch, 60);
     assert_eq!(v.patch_name, "Init");
     assert!(v.status.contains("q:quit"), "{}", v.status);
 }
@@ -25,57 +25,59 @@ fn a_new_app_starts_on_the_pattern_screen() {
 fn cursor_moves_clamp_and_page_by_bars() {
     let mut app = App::new();
     press(&mut app, "h");
-    assert_eq!(app.view().grid.cursor_step, 0);
+    assert_eq!(app.ui.roll.cursor_tick, 0);
     press(&mut app, "L");
-    assert_eq!(app.view().grid.cursor_step, 16, "one bar is 16 steps");
+    assert_eq!(app.ui.roll.cursor_tick, 3840, "one bar is 16 steps");
     for _ in 0..3 {
         press(&mut app, "L");
     }
     assert_eq!(
-        app.view().grid.cursor_step,
-        63,
+        app.ui.roll.cursor_tick, 15120,
         "four bars are 64 steps: clamped to the last"
     );
     press(&mut app, "left");
-    assert_eq!(app.view().grid.cursor_step, 62);
+    assert_eq!(app.ui.roll.cursor_tick, 14880);
     press(&mut app, "H");
-    assert_eq!(app.view().grid.cursor_step, 46);
+    assert_eq!(app.ui.roll.cursor_tick, 11040);
     for _ in 0..3 {
         press(&mut app, "H");
     }
-    assert_eq!(app.view().grid.cursor_step, 0, "clamped to the first");
+    assert_eq!(app.ui.roll.cursor_tick, 0, "clamped to the first");
     press(&mut app, "l");
-    assert_eq!(app.view().grid.cursor_step, 1);
+    assert_eq!(app.ui.roll.cursor_tick, 240);
     press(&mut app, "k");
-    assert_eq!(app.view().grid.cursor_pitch, 61);
+    assert_eq!(app.ui.roll.cursor_pitch, 61);
     press(&mut app, "j");
     press(&mut app, "down");
-    assert_eq!(app.view().grid.cursor_pitch, 59);
+    assert_eq!(app.ui.roll.cursor_pitch, 59);
     press(&mut app, "K");
-    assert_eq!(app.view().grid.cursor_pitch, 71);
+    assert_eq!(app.ui.roll.cursor_pitch, 71);
     for _ in 0..12 {
         press(&mut app, "K");
     }
-    assert_eq!(app.view().grid.cursor_pitch, 127);
+    assert_eq!(app.ui.roll.cursor_pitch, 127);
     for _ in 0..12 {
         press(&mut app, "J");
     }
-    assert_eq!(app.view().grid.cursor_pitch, 0);
+    assert_eq!(app.ui.roll.cursor_pitch, 0);
 }
 
 #[test]
 fn the_grid_scrolls_to_keep_the_cursor_visible() {
     let mut app = App::new();
-    app.set_grid_rows(10);
+    app.set_viewport(Viewport {
+        roll_rows: 10,
+        ..Viewport::default()
+    });
     for _ in 0..40 {
         press(&mut app, "k");
-        let g = app.view().grid;
-        assert!(g.cursor_pitch <= g.pitch_top && g.pitch_top - g.cursor_pitch < 10);
+        let g = app.view().roll;
+        assert!(g.cursor.pitch <= g.pitch_top && g.pitch_top - g.cursor.pitch < 10);
     }
     for _ in 0..80 {
         press(&mut app, "j");
-        let g = app.view().grid;
-        assert!(g.cursor_pitch <= g.pitch_top && g.pitch_top - g.cursor_pitch < 10);
+        let g = app.view().roll;
+        assert!(g.cursor.pitch <= g.pitch_top && g.pitch_top - g.cursor.pitch < 10);
     }
 }
 
@@ -110,20 +112,22 @@ fn pattern_keys_cycle_through_the_patterns() {
     p.patterns.push(second);
     let mut app = App::recording(p);
     press(&mut app, "}");
-    let g = app.view().grid;
-    assert_eq!((g.pattern_name.as_deref(), g.steps), (Some("Second"), 8));
+    let g = app.view().roll;
+    assert_eq!(
+        (g.pattern_name.as_deref(), steps(&app)),
+        (Some("Second"), 8)
+    );
     press(&mut app, "}");
-    assert_eq!(app.view().grid.pattern_name.as_deref(), Some("Pattern 1"));
+    assert_eq!(app.view().roll.pattern_name.as_deref(), Some("Pattern 1"));
     press(&mut app, "{");
-    assert_eq!(app.view().grid.pattern_name.as_deref(), Some("Second"));
+    assert_eq!(app.view().roll.pattern_name.as_deref(), Some("Second"));
     // The cursor stays inside the shorter pattern.
     press(&mut app, "{");
     press(&mut app, "L");
-    assert_eq!(app.view().grid.cursor_step, 16);
+    assert_eq!(app.ui.roll.cursor_tick, 3840);
     press(&mut app, "{");
     assert_eq!(
-        app.view().grid.cursor_step,
-        7,
+        app.ui.roll.cursor_tick, 1680,
         "the cursor is clamped when it no longer fits"
     );
 }
@@ -142,12 +146,12 @@ fn a_loaded_song_starts_on_its_first_clip_pattern_and_highest_note() {
         .map(|n| n.pitch)
         .max()
         .unwrap();
-    assert_eq!(v.grid.cursor_pitch, highest);
+    assert_eq!(v.roll.cursor.pitch, highest);
     assert_eq!(
         v.title,
         "Demo (demo.song.ron)".replace("Demo", &app.project.meta.title)
     );
-    assert!(!v.grid.notes.is_empty());
+    assert!(!v.roll.notes.is_empty());
 }
 
 #[test]

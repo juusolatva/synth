@@ -1,7 +1,7 @@
 //! The patch picker and the help overlay.
 
 use super::{last_patch, press};
-use crate::{Action, App, Scope, default_song};
+use crate::{Action, App, Mode, Scope, default_song};
 
 #[test]
 fn the_picker_sends_the_chosen_preset() {
@@ -50,7 +50,7 @@ fn picker_keys_do_not_leak_to_the_screen_and_q_closes_it() {
     let mut app = App::recording(default_song());
     press(&mut app, "p");
     press(&mut app, "l"); // not bound in the picker
-    assert_eq!(app.view().grid.cursor_step, 0);
+    assert_eq!(app.ui.roll.cursor_tick, 0);
     press(&mut app, "q");
     assert!(!app.should_quit());
     assert!(app.view().picker.is_none());
@@ -66,16 +66,22 @@ fn help_lists_the_bindings_of_the_current_screen_and_global() {
     press(&mut app, "?");
     let help = app.view().help.unwrap();
     assert_eq!(
-        help.iter().map(|g| g.scope).collect::<Vec<_>>(),
-        [Scope::Pattern, Scope::Global]
+        help.iter().map(|g| (g.scope, g.mode)).collect::<Vec<_>>(),
+        [
+            (Scope::Pattern, Mode::Normal),
+            (Scope::Pattern, Mode::Visual),
+            (Scope::Lane, Mode::Normal),
+            (Scope::Global, Mode::Normal)
+        ]
     );
+    assert_eq!(help[1].title(), "pattern (visual)");
     let toggle = help[0]
         .entries
         .iter()
-        .find(|e| e.action == Action::StepToggle)
+        .find(|e| e.action == Action::NoteToggle)
         .unwrap();
     assert_eq!(toggle.chords, "enter");
-    assert_eq!(toggle.description, "Toggle the step");
+    assert_eq!(toggle.description, "Toggle the note");
     let left = help[0]
         .entries
         .iter()
@@ -83,7 +89,7 @@ fn help_lists_the_bindings_of_the_current_screen_and_global() {
         .unwrap();
     assert_eq!(left.chords, "h/left");
     press(&mut app, "l"); // swallowed by the overlay
-    assert_eq!(app.view().grid.cursor_step, 0);
+    assert_eq!(app.ui.roll.cursor_tick, 0);
     press(&mut app, "?");
     assert!(app.view().help.is_none());
     press(&mut app, "4"); // the Mixer has no bindings of its own yet
