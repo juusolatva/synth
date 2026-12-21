@@ -7,7 +7,7 @@ use super::mirror::{check, start_app};
 use super::press;
 
 /// Keys of the roll: cursor, notes, length, move, selection, clipboard, snap.
-const KEYS: [&str; 30] = [
+const KEYS: [&str; 31] = [
     "enter",
     "x",
     "h",
@@ -38,6 +38,7 @@ const KEYS: [&str; 30] = [
     "ctrl-r",
     "}",
     "{",
+    "t",
 ];
 
 fn key() -> impl Strategy<Value = &'static str> {

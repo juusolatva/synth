@@ -295,6 +295,8 @@ impl App {
             vec![Scope::Picker]
         } else if self.ui.help {
             vec![Scope::Help]
+        } else if self.ui.screen == Screen::Pattern && self.ui.roll.lane_focus {
+            vec![Scope::Lane, Scope::Pattern, Scope::Global]
         } else {
             vec![self.ui.screen.scope(), Scope::Global]
         }

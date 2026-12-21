@@ -63,8 +63,24 @@
 "ctrl-p" = "paste"
 "{" = "pattern.prev"
 "}" = "pattern.next"
+"t" = "lane.focus"
 "p" = "picker.open"
 "P" = "transport.play_from_cursor"
+
+# The velocity lane while it has the keys (`t` in the Pattern screen). Chords
+# not bound here fall back to [normal.pattern]: `[` `]`, `H` `L` and the rest
+# keep working.
+[normal.lane]
+"h" = "lane.prev_note"
+"left" = "lane.prev_note"
+"l" = "lane.next_note"
+"right" = "lane.next_note"
+"k" = "lane.vel_up"
+"up" = "lane.vel_up"
+"j" = "lane.vel_down"
+"down" = "lane.vel_down"
+"t" = "lane.exit"
+"esc" = "lane.exit"
 
 # Visual mode (a rectangular selection of notes). Chords not bound here fall
 # back to [normal.*]: movement, `<` `>`, `[` `]` and shift-arrows then act on

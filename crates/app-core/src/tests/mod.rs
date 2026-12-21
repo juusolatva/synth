@@ -25,6 +25,7 @@ mod roll_state;
 mod translate;
 mod translate_patch_param;
 mod transport;
+mod velocity_lane;
 
 use std::path::PathBuf;
 

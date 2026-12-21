@@ -5,12 +5,12 @@
 
 use app_core::{RollNote, RollView, RulerKind, ViewSnapshot, Viewport, note_name};
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
-use super::ruler;
+use super::{ruler, velocity_lane};
 
 /// Width of the piano-key column ("C#-1 ").
 const KEY_WIDTH: u16 = 5;
@@ -18,6 +18,8 @@ const KEY_WIDTH: u16 = 5;
 const BORDER_COLS: u16 = 2;
 /// Rows used by the border (2) and the ruler (1).
 const CHROME_ROWS: u16 = 3;
+/// Bar rows of the velocity lane (its separator line comes on top).
+const LANE_ROWS: u8 = 3;
 
 // Only the 16 named colours and attributes: terminal themes remap those and
 // keep them readable on their own background, while fixed 256-colour indexes
@@ -42,10 +44,13 @@ const CURSOR_NOTE: &str = "\u{2592}";
 
 /// The viewport of a body area of this size.
 pub fn viewport(body: Rect) -> Viewport {
-    let rows = body.height.saturating_sub(CHROME_ROWS);
+    let rows = body
+        .height
+        .saturating_sub(CHROME_ROWS + 1 + u16::from(LANE_ROWS));
     Viewport {
         roll_cols: body.width.saturating_sub(BORDER_COLS + KEY_WIDTH),
         roll_rows: u8::try_from(rows).unwrap_or(u8::MAX).max(1),
+        lane_rows: LANE_ROWS,
         ..Viewport::default()
     }
 }
@@ -67,10 +72,13 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
+    let lane_height = velocity_lane::height(&roll.lane).min(inner.height.saturating_sub(2));
+    let [roll_area, lane_area] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(lane_height)]).areas(inner);
     let cols = roll.cols.min(inner.width.saturating_sub(KEY_WIDTH));
     let rows = usize::from(
         roll.rows
-            .min(u8::try_from(inner.height.saturating_sub(1)).unwrap_or(u8::MAX)),
+            .min(u8::try_from(roll_area.height.saturating_sub(1)).unwrap_or(u8::MAX)),
     );
     let grid = Grid::new(roll, cols);
     let mut lines = vec![ruler::line(&roll.ruler, cols, KEY_WIDTH)];
@@ -83,7 +91,8 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
         };
         lines.push(grid.row(pitch));
     }
-    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(Paragraph::new(lines), roll_area);
+    velocity_lane::draw(frame, lane_area, &roll.lane, (KEY_WIDTH, cols));
 }
 
 const fn is_black_key(pitch: u8) -> bool {
@@ -263,7 +272,8 @@ mod tests {
     #[test]
     fn the_viewport_follows_the_body_size() {
         let v = viewport(Rect::new(0, 0, 120, 36));
-        assert_eq!(u16::from(v.roll_rows), 36 - 3);
+        assert_eq!(u16::from(v.roll_rows), 36 - 3 - 1 - 3);
+        assert_eq!(v.lane_rows, 3);
         assert_eq!(v.roll_cols, 120 - 2 - 5);
         assert_eq!(viewport(Rect::new(0, 0, 10, 2)).roll_rows, 1);
         assert_eq!(viewport(Rect::new(0, 0, 3, 2)).roll_cols, 0);

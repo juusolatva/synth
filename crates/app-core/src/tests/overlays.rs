@@ -70,6 +70,7 @@ fn help_lists_the_bindings_of_the_current_screen_and_global() {
         [
             (Scope::Pattern, Mode::Normal),
             (Scope::Pattern, Mode::Visual),
+            (Scope::Lane, Mode::Normal),
             (Scope::Global, Mode::Normal)
         ]
     );

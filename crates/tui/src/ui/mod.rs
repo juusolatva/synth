@@ -6,6 +6,7 @@ mod overlay;
 mod piano_roll;
 mod ruler;
 mod transport;
+mod velocity_lane;
 
 #[cfg(test)]
 mod tests;

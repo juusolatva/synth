@@ -92,6 +92,16 @@ pub enum Action {
     /// Copies the selection and returns to Normal mode.
     Yank,
     Paste,
+    /// Gives the velocity lane the keys, or takes them back.
+    LaneFocusToggle,
+    /// Velocity lane: the cursor to the previous note start.
+    LanePrevNote,
+    LaneNextNote,
+    /// Velocity lane: the note under the cursor (or the selection) louder.
+    LaneVelUp,
+    LaneVelDown,
+    /// Gives the keys back to the piano roll.
+    LaneExit,
 }
 
 /// Which `App::dispatch_*` handler carries an action out.
@@ -103,7 +113,7 @@ pub(crate) enum ActionKind {
 }
 
 /// `(action, TOML name, description for the help overlay)`, in declaration order.
-const TABLE: [(Action, &str, &str); 65] = [
+const TABLE: [(Action, &str, &str); 71] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -273,6 +283,20 @@ const TABLE: [(Action, &str, &str); 65] = [
     ),
     (Action::Yank, "select.yank", "Copy the selection"),
     (Action::Paste, "paste", "Paste at the cursor"),
+    (
+        Action::LaneFocusToggle,
+        "lane.focus",
+        "Velocity lane focus on / off",
+    ),
+    (
+        Action::LanePrevNote,
+        "lane.prev_note",
+        "Lane: previous note",
+    ),
+    (Action::LaneNextNote, "lane.next_note", "Lane: next note"),
+    (Action::LaneVelUp, "lane.vel_up", "Lane: velocity up"),
+    (Action::LaneVelDown, "lane.vel_down", "Lane: velocity down"),
+    (Action::LaneExit, "lane.exit", "Lane: back to the roll"),
 ];
 
 impl Action {
@@ -325,7 +349,13 @@ impl Action {
             | Self::SelectCancel
             | Self::SelectDelete
             | Self::Yank
-            | Self::Paste => ActionKind::Pattern,
+            | Self::Paste
+            | Self::LaneFocusToggle
+            | Self::LanePrevNote
+            | Self::LaneNextNote
+            | Self::LaneVelUp
+            | Self::LaneVelDown
+            | Self::LaneExit => ActionKind::Pattern,
             _ => ActionKind::Global,
         }
     }
@@ -403,7 +433,7 @@ mod tests {
         assert_eq!(names.len(), TABLE.len());
         assert_eq!(Action::ALL.len(), TABLE.len());
         assert_eq!(Action::NoteToggle as usize, 20, "ALL covers every variant");
-        assert_eq!(Action::Paste as usize, TABLE.len() - 1);
+        assert_eq!(Action::LaneExit as usize, TABLE.len() - 1);
     }
 
     #[test]

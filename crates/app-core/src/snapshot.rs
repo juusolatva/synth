@@ -154,12 +154,14 @@ impl App {
     }
 
     /// The bindings of the current screen and of the global scope; the Pattern
-    /// screen also lists its Visual-mode bindings after its Normal ones.
+    /// screen also lists its Visual-mode and velocity-lane bindings after its
+    /// Normal ones.
     fn help_groups(&self) -> Vec<HelpGroup> {
         let screen = self.ui.screen.scope();
         let mut tables = vec![(Mode::Normal, screen)];
         if screen == Scope::Pattern {
             tables.push((Mode::Visual, screen));
+            tables.push((Mode::Normal, Scope::Lane));
         }
         tables.push((Mode::Normal, Scope::Global));
         tables

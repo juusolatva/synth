@@ -61,6 +61,21 @@ pub struct SelectionView {
     pub pitch_hi: u8,
 }
 
+/// The velocity lane under the roll: one bar per window column.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LaneView {
+    /// Rows of the lane (0 while the frontend shows none).
+    pub rows: u8,
+    /// Per column, the bar height in eighths of a row: `0..=8 * rows`, the
+    /// loudest note that starts in the column (0 when none). Empty when
+    /// `rows` is 0.
+    pub bars: Vec<u8>,
+    /// The column of the note under the cursor, if it starts in the window.
+    pub selected_col: Option<u16>,
+    /// Whether the lane has the keys.
+    pub focused: bool,
+}
+
 /// The piano roll of the Pattern screen.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RollView {
@@ -86,6 +101,7 @@ pub struct RollView {
     pub notes: Vec<RollNote>,
     pub cursor: CursorView,
     pub selection: Option<SelectionView>,
+    pub lane: LaneView,
     /// The playhead's column, when it is inside a clip of the edited pattern
     /// on the edited track and inside the window.
     pub playhead_col: Option<u16>,
@@ -130,6 +146,7 @@ impl App {
         let rows = self.ui.viewport.roll_rows.max(1);
         let length = pattern.map_or(0, |p| p.length);
         let selection = self.selection_rect();
+        let cursor_note = pattern.and_then(|p| note_under(p, ui.cursor_tick, ui.cursor_pitch));
         let mut notes = pattern.map_or_else(Vec::new, |p| {
             roll_notes(p, columns, (ui.pitch_top, rows), selection)
         });
@@ -154,11 +171,18 @@ impl App {
                     .unwrap_or(1)
                     .clamp(1, window.cols),
                 pitch: ui.cursor_pitch,
-                note_velocity: pattern
-                    .and_then(|p| note_under(p, ui.cursor_tick, ui.cursor_pitch))
-                    .map(|n| n.velocity),
+                note_velocity: cursor_note.map(|n| n.velocity),
             },
             selection: selection.map(|rect| selection_view(rect, columns)),
+            lane: LaneView {
+                focused: ui.lane_focus,
+                ..lane_view(
+                    pattern,
+                    columns,
+                    self.ui.viewport.lane_rows,
+                    cursor_note.map(|n| n.start),
+                )
+            },
             playhead_col: self.roll_playhead_tick().and_then(|tick| {
                 let shown = visible_range(ui.scroll_tick, window);
                 shown.contains(&tick).then(|| columns.col(tick))
@@ -240,6 +264,47 @@ fn roll_notes(
             })
         })
         .collect()
+}
+
+/// The velocity lane of `pattern` in `rows` rows: the loudest note start of
+/// each column, and the column of the cursor's note (`cursor_note_start`).
+/// Notes starting at or after the pattern end are left out.
+fn lane_view(
+    pattern: Option<&Pattern>,
+    columns: Columns,
+    rows: u8,
+    cursor_note_start: Option<Tick>,
+) -> LaneView {
+    let Some(pattern) = pattern.filter(|_| rows > 0) else {
+        return LaneView {
+            rows,
+            ..LaneView::default()
+        };
+    };
+    let shown = visible_range(
+        columns.scroll_tick,
+        Window {
+            cols: columns.cols,
+            ticks_per_col: columns.ticks_per_col,
+        },
+    );
+    let in_window = |start: Tick| shown.contains(&start) && start < pattern.length;
+    let full = u32::from(rows) * 8;
+    let mut bars = vec![0u8; usize::from(columns.cols)];
+    for note in pattern.notes.iter().filter(|n| in_window(n.start)) {
+        // Rounded to the nearest eighth, at least one for any note.
+        let eighths = ((u32::from(note.velocity) * full * 2 + 127) / 254).max(1);
+        let bar = &mut bars[usize::from(columns.col(note.start))];
+        *bar = (*bar).max(u8::try_from(eighths).unwrap_or(u8::MAX));
+    }
+    LaneView {
+        rows,
+        bars,
+        selected_col: cursor_note_start
+            .filter(|start| in_window(*start))
+            .map(|start| columns.col(start)),
+        focused: false,
+    }
 }
 
 fn selection_view(rect: SelRect, columns: Columns) -> SelectionView {

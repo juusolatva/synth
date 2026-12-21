@@ -319,11 +319,11 @@ fn every_screen_and_overlay_fits_the_minimum_size() {
 #[test]
 fn set_viewport_replaces_grid_rows() {
     let v = viewport(Rect::new(0, 0, 120, 36));
-    assert_eq!(usize::from(v.roll_rows), 36 - 3 - 1 - 1 - 3);
+    assert_eq!(usize::from(v.roll_rows), 36 - 3 - 1 - 1 - 3 - 4);
     assert_eq!(usize::from(v.roll_cols), 120 - 2 - 5);
     assert_eq!(
         usize::from(viewport(Rect::new(0, 0, 100, 30)).roll_rows),
-        30 - 3 - 1 - 1 - 3
+        30 - 3 - 1 - 1 - 3 - 4
     );
     assert_eq!(viewport(Rect::new(0, 0, 10, 2)).roll_rows, 1);
     // The app scrolls with what the frontend reports.

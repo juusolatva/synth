@@ -31,8 +31,16 @@ impl App {
             Action::CursorOctaveDown => self.move_cursor(0, -12),
             Action::NoteToggle => self.note_toggle(),
             Action::StepDelete => self.note_delete(),
-            Action::StepVelocityUp => self.note_velocity(i16::from(VELOCITY_STEP)),
-            Action::StepVelocityDown => self.note_velocity(-i16::from(VELOCITY_STEP)),
+            Action::StepVelocityUp | Action::LaneVelUp => {
+                self.note_velocity(i16::from(VELOCITY_STEP));
+            }
+            Action::StepVelocityDown | Action::LaneVelDown => {
+                self.note_velocity(-i16::from(VELOCITY_STEP));
+            }
+            Action::LaneFocusToggle => self.lane_focus_toggle(),
+            Action::LaneExit => self.ui.roll.lane_focus = false,
+            Action::LanePrevNote => self.lane_step(false),
+            Action::LaneNextNote => self.lane_step(true),
             Action::RollSnapNext => self.change_snap(true),
             Action::RollSnapPrev => self.change_snap(false),
             Action::RollZoomIn => self.change_zoom(true),
@@ -304,6 +312,66 @@ impl App {
             Edit::Group(edits)
         };
         self.edit(label, edit, Some(key(lowest)))
+    }
+
+    // ---- velocity lane ---------------------------------------------------
+
+    /// The `(start, pitch)` of the note start before (`forward` false) or
+    /// after the cursor, in pattern order: by start, then pitch. Notes at or
+    /// past the pattern end are not counted.
+    fn neighbour_note(&self, forward: bool) -> Option<(Tick, u8)> {
+        let pattern = self.edited_pattern()?;
+        let here = (self.ui.roll.cursor_tick, self.ui.roll.cursor_pitch);
+        let mut keys: Vec<(Tick, u8)> = pattern
+            .notes
+            .iter()
+            .filter(|n| n.start < pattern.length)
+            .map(|n| (n.start, n.pitch))
+            .collect();
+        keys.sort_unstable();
+        if forward {
+            keys.into_iter().find(|key| *key > here)
+        } else {
+            keys.into_iter().rev().find(|key| *key < here)
+        }
+    }
+
+    /// Puts the cursor on a note start (exactly, even off the snap grid, so
+    /// the note is under the cursor).
+    fn jump_to_note(&mut self, (tick, pitch): (Tick, u8)) {
+        self.ui.roll.cursor_tick = tick;
+        self.ui.roll.cursor_pitch = pitch;
+        self.ensure_cursor_visible();
+    }
+
+    fn lane_step(&mut self, forward: bool) {
+        match self.neighbour_note(forward) {
+            Some(key) => self.jump_to_note(key),
+            None => self.set_status("No more notes"),
+        }
+    }
+
+    /// Gives the lane the keys and, when no note is under the cursor, moves
+    /// to the next note (else the last one) so velocity edits have a target.
+    fn lane_focus_toggle(&mut self) {
+        if self.ui.roll.lane_focus {
+            self.ui.roll.lane_focus = false;
+            return;
+        }
+        if self.ui.pattern.is_none() {
+            self.set_status("No pattern to edit");
+            return;
+        }
+        self.ui.roll.lane_focus = true;
+        if self.note_under_cursor().is_none() {
+            let target = self
+                .neighbour_note(true)
+                .or_else(|| self.neighbour_note(false));
+            match target {
+                Some(key) => self.jump_to_note(key),
+                None => self.set_status("No notes in the pattern"),
+            }
+        }
     }
 
     /// The mode a key press is read in after `Esc`, a screen change or

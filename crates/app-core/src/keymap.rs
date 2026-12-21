@@ -56,6 +56,8 @@ pub enum Scope {
     Global,
     Arrangement,
     Pattern,
+    /// The velocity lane under the piano roll, while it has the keys.
+    Lane,
     Instrument,
     Mixer,
     Picker,
@@ -63,10 +65,11 @@ pub enum Scope {
 }
 
 impl Scope {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Global,
         Self::Arrangement,
         Self::Pattern,
+        Self::Lane,
         Self::Instrument,
         Self::Mixer,
         Self::Picker,
@@ -80,6 +83,7 @@ impl Scope {
             Self::Global => "global",
             Self::Arrangement => "arrangement",
             Self::Pattern => "pattern",
+            Self::Lane => "lane",
             Self::Instrument => "instrument",
             Self::Mixer => "mixer",
             Self::Picker => "picker",

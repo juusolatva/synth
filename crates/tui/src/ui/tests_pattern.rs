@@ -155,10 +155,59 @@ fn roll_fits_100x30() {
     assert_eq!(lines.len(), usize::from(MIN_HEIGHT));
     assert!(lines.last().is_some_and(|l| l.contains("q:quit")), "{out}");
     assert_shows(&out, &["C4 ", "snap 1/16", "SNAP 1/16", "FOLLOW"]);
-    // The last pitch row sits right above the bottom border.
+    // Eighteen pitch rows, then the lane's separator, three bar rows and the
+    // bottom border.
     let view = app.view();
+    let reported = viewport(Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT));
+    assert_eq!((reported.roll_rows, reported.lane_rows), (18, 3));
+    assert_eq!((view.roll.rows, view.roll.lane.rows), (18, 3));
     let last = u16::from(view.roll.rows);
-    assert_eq!(6 + last + 1, MIN_HEIGHT - 1, "border then status line");
+    assert_eq!(
+        6 + last + 1 + 3 + 1,
+        MIN_HEIGHT - 1,
+        "border then status line"
+    );
+    assert_shows(&out, &[" vel"]);
+}
+
+#[test]
+fn lane_draws_eighth_blocks() {
+    let mut app = app_with_steps();
+    app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
+    let view = app.view();
+    let lane = &view.roll.lane;
+    assert_eq!(lane.rows, 3);
+    let buffer = render_buffer(&view, 120, 36);
+    // The lane's rows sit under the last pitch row, after the separator.
+    let top = 6 + u16::from(view.roll.rows) + 1;
+    let at = |col, row_from_top: u16| buffer[(x_of(col), top + row_from_top)].symbol().to_owned();
+    // The note at tick 0 has velocity 100: 19 of 24 eighths, so two full
+    // rows below a row of three eighths.
+    assert_eq!(lane.bars[0], 19);
+    assert_eq!((at(0, 2), at(0, 1)), (FULL.to_owned(), FULL.to_owned()));
+    assert_eq!(at(0, 0), "\u{2583}");
+    assert_eq!(at(1, 2), " ", "no note starts in column 1");
+    // The note under the cursor (tick 960, column 8) is marked in yellow.
+    assert_eq!(lane.selected_col, Some(8));
+    assert_eq!(buffer[(x_of(8), top + 2)].fg, Color::Yellow);
+    assert_eq!(buffer[(x_of(0), top + 2)].fg, Color::Cyan);
+    let rows = rows(&buffer);
+    assert!(rows[usize::from(top) - 1].contains(" vel"), "separator");
+}
+
+#[test]
+fn lane_label_shows_the_focus() {
+    let mut app = app_with_steps();
+    app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
+    let top = 6 + u16::from(app.view().roll.rows);
+    let unfocused = render_buffer(&app.view(), 120, 36);
+    app.dispatch(Action::LaneFocusToggle);
+    let view = app.view();
+    assert!(view.roll.lane.focused);
+    let focused = render_buffer(&view, 120, 36);
+    assert!(!unfocused[(1, top)].modifier.contains(Modifier::REVERSED));
+    assert!(focused[(1, top)].modifier.contains(Modifier::REVERSED));
+    assert_named_colours(&focused);
 }
 
 #[test]
@@ -216,7 +265,7 @@ fn help_lists_every_visual_and_lane_binding_at_100x30() {
     let out = render_view(&view, MIN_WIDTH, MIN_HEIGHT);
     let groups = view.help.as_ref().expect("help is open");
     let titles: Vec<String> = groups.iter().map(app_core::HelpGroup::title).collect();
-    assert_eq!(titles, ["pattern", "pattern (visual)", "global"]);
+    assert_eq!(titles, ["pattern", "pattern (visual)", "lane", "global"]);
     for group in groups {
         assert_shows(&out, &[&group.title()]);
         for entry in &group.entries {

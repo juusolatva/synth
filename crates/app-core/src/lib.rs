@@ -54,7 +54,9 @@ pub use view::{
     AudioView, Curve, HelpEntry, HelpGroup, InstrumentView, ParamRowView, PickerView, Screen,
     TransportView, ViewSnapshot, bar_beat_tick,
 };
-pub use view_roll::{CursorView, RollNote, RollView, RulerKind, RulerMark, SelectionView};
+pub use view_roll::{
+    CursorView, LaneView, RollNote, RollView, RulerKind, RulerMark, SelectionView,
+};
 
 /// Scientific pitch name, e.g. 69 -> "A4", 61 -> "C#4".
 #[must_use]
