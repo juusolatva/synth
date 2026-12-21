@@ -9,6 +9,7 @@
 [normal.global]
 "q" = "quit"
 "ctrl-c" = "quit.force"
+"ctrl-s" = "save"
 "1" = "screen.arrangement"
 "2" = "screen.pattern"
 "3" = "screen.instrument"

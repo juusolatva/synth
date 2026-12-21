@@ -20,8 +20,10 @@ import fcntl
 import os
 import pty
 import select
+import shutil
 import struct
 import sys
+import tempfile
 import termios
 import time
 
@@ -38,6 +40,7 @@ ENTER_ALT, LEAVE_ALT = b"\x1b[?1049h", b"\x1b[?1049l"
 NOT_RESTORED = "terminal not restored (no leave-alternate-screen)"
 NOT_RESTORED_BEFORE_PANIC = "terminal not restored before the panic message"
 PANIC_MSG = b"intentional panic"
+NOTE_BLOCK = "\u2588"  # a note start in the piano roll
 READY = "q:quit"  # the key hints, drawn once the first frame is on screen
 DEFAULT_SIZE = (36, 120)  # pty size (rows, cols)
 # The debug null device succeeds again on its 5th open (crates/tui/src/null_audio.rs).
@@ -276,6 +279,75 @@ def run_arrangement_panic(label):
     print(f"[{label}] panic on the arrangement screen aborted and the terminal was restored first")
 
 
+def run_compose_save_reload(label):
+    """Adds a note and a second track, saves with `:w`, quits, then starts again
+    with the file as an argument: both tracks and the note are there."""
+    tmp = tempfile.mkdtemp(prefix="synth-smoke-")
+    try:
+        song = os.path.join(tmp, "smoke.song.ron")
+        pid, fd, cap = start_ui(label, ())
+        app = (pid, fd, label)
+        os.write(fd, b"2")
+        expect_on_screen(app, cap, "Pattern")
+        check(NOTE_BLOCK not in cap.screen.text(), label, "a note before any was added", pid)
+        os.write(fd, b"l\r")
+        expect_on_screen(app, cap, NOTE_BLOCK)
+        os.write(fd, b"1T")
+        expect_on_screen(app, cap, "Track 2")
+        os.write(fd, b"n")
+        os.write(fd, f":w {song}\r".encode())
+        expect_on_screen(app, cap, "Saved")
+        os.write(fd, b":q\r")
+        quit_cleanly(app, cap)
+        check(os.path.exists(song), label, "the song file was not written")
+
+        pid, fd, cap = start_ui(label, (song,))
+        app = (pid, fd, label)
+        os.write(fd, b"1")
+        for text in ("Track 1", "Track 2"):
+            expect_on_screen(app, cap, text)
+        os.write(fd, b"2")
+        expect_on_screen(app, cap, NOTE_BLOCK)
+        os.write(fd, b"\x03")
+        quit_cleanly(app, cap)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(f"[{label}] saved two tracks and a note, reopened them from the argument, terminal restored")
+
+
+def run_open_in_app(label):
+    """`:e PATH` inside a running UI loads the song: the title shows the path, no `*`."""
+    tmp = tempfile.mkdtemp(prefix="synth-smoke-")
+    try:
+        song = os.path.join(tmp, "open.song.ron")
+        pid, fd, cap = start_ui(label, ())
+        app = (pid, fd, label)
+        os.write(fd, f":w {song}\r".encode())
+        expect_on_screen(app, cap, "Saved")
+        os.write(fd, b"\r")  # a change: the title gets its `*`
+        expect_on_screen(app, cap, ".song.ron)*")
+        os.write(fd, f":e! {song}\r".encode())
+        expect_on_screen(app, cap, "Loaded")
+        text = cap.screen.text()
+        check("open.song.ron)" in text and ".song.ron)*" not in text, label, f"title not clean; got {cap.describe()}", pid)
+        os.write(fd, b"\x03")
+        quit_cleanly(app, cap)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(f"[{label}] :e loaded the song in the running UI, title has the path and no *")
+
+
+def run_dirty_guard(label):
+    """`:e other` with unsaved changes is refused and says why."""
+    pid, fd, cap = start_ui(label, ())
+    app = (pid, fd, label)
+    os.write(fd, b"\r:e other.song.ron\r")
+    expect_on_screen(app, cap, "Unsaved changes")
+    os.write(fd, b"\x03")
+    quit_cleanly(app, cap)
+    print(f"[{label}] :e with unsaved changes was refused")
+
+
 def run_refuses_bad_song(label):
     """A song that cannot be loaded is reported on stderr before the terminal is set up."""
     pid, fd = spawn(extra_args=["/nonexistent/none.song.ron"])
@@ -340,3 +412,6 @@ run_too_small("too-small")
 run_instrument_panic("instrument-panic")
 run_arrangement("arrangement")
 run_arrangement_panic("arrangement-panic")
+run_compose_save_reload("compose-save-reload")
+run_open_in_app("open-in-app")
+run_dirty_guard("dirty-guard")

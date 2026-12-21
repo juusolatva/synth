@@ -13,6 +13,8 @@ pub enum Action {
     Quit,
     /// Quit at once, even with unsaved changes.
     QuitForce,
+    /// Saves to the song's path (`:w` without a name).
+    Save,
     ScreenNext,
     ScreenPrev,
     ScreenArrangement,
@@ -154,13 +156,14 @@ pub(crate) enum ActionKind {
 }
 
 /// `(action, TOML name, description for the help overlay)`, in declaration order.
-const TABLE: [(Action, &str, &str); 99] = [
+const TABLE: [(Action, &str, &str); 100] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
         "quit.force",
         "Quit at once, losing unsaved changes",
     ),
+    (Action::Save, "save", "Save the song"),
     (Action::ScreenNext, "screen.next", "Next screen"),
     (Action::ScreenPrev, "screen.prev", "Previous screen"),
     (
@@ -569,7 +572,7 @@ mod tests {
         let names: HashSet<_> = TABLE.iter().map(|r| r.1).collect();
         assert_eq!(names.len(), TABLE.len());
         assert_eq!(Action::ALL.len(), TABLE.len());
-        assert_eq!(Action::NoteToggle as usize, 20, "ALL covers every variant");
+        assert_eq!(Action::NoteToggle as usize, 21, "ALL covers every variant");
         assert_eq!(Action::SeekToCursor as usize, TABLE.len() - 1);
     }
 

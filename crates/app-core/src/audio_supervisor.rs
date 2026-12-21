@@ -464,6 +464,7 @@ impl App {
                 // Sticky: the requested device is only retried by `:audio-restart`.
                 let message = format!("Audio restored on {label} (fallback: {what}), press play");
                 self.ui.status = Some((message, u64::MAX));
+                self.ui.status_error = false;
             }
         }
     }

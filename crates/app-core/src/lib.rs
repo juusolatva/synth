@@ -16,6 +16,7 @@ mod audio_supervisor;
 mod coalesce;
 mod command_line;
 mod edits;
+mod file_ops;
 mod grid;
 mod instrument;
 mod instrument_view;

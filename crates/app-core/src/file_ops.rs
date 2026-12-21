@@ -1,0 +1,114 @@
+//! Saving, loading and replacing the song: `:w`, `:e`, `:new`, `:wq`, `Ctrl-s`.
+
+use std::path::{Path, PathBuf};
+
+use engine::{Command, TransportCmd};
+use project::Project;
+
+use crate::app::App;
+use crate::song::default_song;
+use crate::ui_model::UiModel;
+
+impl App {
+    /// Replaces the whole session with `project`: ends auditions, drops the
+    /// queued commands of the old project, and sends one batch of `Stop`,
+    /// `Panic`, a mixer resync and the score. History, compiler, ui state
+    /// (pattern, track, cursors, selection, mode, overlays) start over; the
+    /// song is clean. The screen, follow and the reported viewport stay.
+    pub fn load_project(&mut self, project: Project, path: Option<PathBuf>) {
+        self.end_auditions_where(|_| true);
+        self.outbox.discard();
+        self.playing = false;
+        self.loops_wrapped = 0;
+        self.project = project;
+        self.history = project::history::History::new();
+        self.compiler = project::compile::Compiler::new();
+        self.ui = UiModel {
+            screen: self.ui.screen,
+            follow: self.ui.follow,
+            viewport: self.ui.viewport,
+            ..UiModel::new()
+        };
+        self.ui.pattern = self.default_pattern();
+        self.reset_cursor();
+        self.song_path = path;
+        self.dirty = false;
+        self.sync_engine_after(vec![Command::Transport(TransportCmd::Stop), Command::Panic]);
+        self.flush();
+    }
+
+    /// `:w [PATH]`, `:w! PATH` and `Ctrl-s`. Returns whether the song was saved.
+    pub(crate) fn write(&mut self, path: Option<PathBuf>, force: bool) -> bool {
+        let Some(target) = path.clone().or_else(|| self.song_path.clone()) else {
+            self.set_error("No file name (use :w PATH)");
+            return false;
+        };
+        if !force && self.would_overwrite_other(path.is_some(), &target) {
+            self.set_error("File exists (use :w! PATH to overwrite)");
+            return false;
+        }
+        self.save_to(target)
+    }
+
+    /// `:w PATH` names an existing file that is not the song's own.
+    fn would_overwrite_other(&self, named: bool, target: &Path) -> bool {
+        named && self.song_path.as_deref() != Some(target) && target.exists()
+    }
+
+    /// Synchronous: song files are small.
+    fn save_to(&mut self, path: PathBuf) -> bool {
+        match project::save_project(&path, &self.project) {
+            Ok(()) => {
+                self.set_status(format!("Saved {}", path.display()));
+                self.song_path = Some(path);
+                self.dirty = false;
+                true
+            }
+            Err(e) => {
+                self.set_error(format!("Save failed: {e}"));
+                false
+            }
+        }
+    }
+
+    /// `:wq` and `:x`: quits only when the save worked.
+    pub(crate) fn write_quit(&mut self) {
+        if self.write(None, false) {
+            self.dispatch(crate::Action::Quit);
+        }
+    }
+
+    /// `:e [PATH]`: loads a song file over the session. A bad file leaves
+    /// the project and the terminal untouched.
+    pub(crate) fn edit_file(&mut self, path: Option<PathBuf>, force: bool) {
+        if self.dirty && !force {
+            self.set_error("Unsaved changes: :w to save, :e! PATH to discard");
+            return;
+        }
+        let Some(path) = path.or_else(|| self.song_path.clone()) else {
+            self.set_error("No file name");
+            return;
+        };
+        match project::load_project(&path) {
+            Ok(project) => {
+                self.load_project(project, Some(path.clone()));
+                self.set_status(format!("Loaded {}", show(&path)));
+            }
+            Err(e) => self.set_error(format!("Load failed: {e}")),
+        }
+    }
+
+    /// `:new`: the default song without a file name.
+    pub(crate) fn new_song_command(&mut self, force: bool) {
+        if self.dirty && !force {
+            self.set_error("Unsaved changes: :w to save, :new! to discard");
+            return;
+        }
+        self.load_project(default_song(), None);
+        self.set_status("New song");
+    }
+}
+
+fn show(path: &Path) -> String {
+    path.display().to_string()
+}

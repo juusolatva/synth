@@ -49,6 +49,8 @@ pub(crate) struct UiModel {
     pub instrument: InstrumentUi,
     /// Message and the time (ms) it expires.
     pub status: Option<(String, u64)>,
+    /// The status message reports a failure.
+    pub status_error: bool,
 }
 
 impl UiModel {
@@ -67,6 +69,7 @@ impl UiModel {
             command_line: String::new(),
             instrument: InstrumentUi::default(),
             status: None,
+            status_error: false,
         };
         ui.center_pitch();
         ui

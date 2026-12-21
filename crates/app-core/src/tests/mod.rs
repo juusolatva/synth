@@ -8,7 +8,7 @@ mod audition;
 mod command_line;
 mod editing;
 mod fake_backend;
-mod files;
+mod file_ops;
 mod gaps;
 mod instrument;
 mod instrument_view;

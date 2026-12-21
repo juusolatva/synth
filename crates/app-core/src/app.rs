@@ -267,11 +267,22 @@ impl App {
 
     /// Sends the engine everything it mirrors, as one batch: the mixer (every
     /// strip, instrument and the routing) and the whole score.
-    fn sync_engine(&mut self) {
+    pub(crate) fn sync_engine(&mut self) {
+        self.sync_engine_after(Vec::new());
+    }
+
+    /// [`App::sync_engine`] with `lead` at the start of the same batch.
+    pub(crate) fn sync_engine_after(&mut self, mut cmds: Vec<Command>) {
         let Some(sample_rate) = self.engine_rate() else {
             return;
         };
-        let mut cmds = engine::build::mixer_commands(&self.project, sample_rate);
+        // A resync, not a build: strips of an older project are removed.
+        cmds.extend(engine::build::resync_commands(
+            &self.project.mixer_snapshot(),
+            sample_rate,
+        ));
+        cmds.extend(engine::build::routing_command(&self.project).ok());
+        cmds.push(Command::SettleMixer);
         let dirty = Dirty {
             all_tracks: true,
             ..Dirty::default()
@@ -369,6 +380,9 @@ impl App {
             Action::Quit | Action::QuitForce => {
                 self.outbox.push(Command::Panic);
                 self.should_quit = true;
+            }
+            Action::Save => {
+                self.write(None, false);
             }
             Action::ScreenNext => self.go_to(self.cycle(1)),
             Action::ScreenPrev => self.go_to(self.cycle(Screen::ALL.len() - 1)),
@@ -546,6 +560,19 @@ impl App {
     /// Shows a message in the status line for a few seconds.
     pub(crate) fn set_status(&mut self, message: impl Into<String>) {
         self.ui.status = Some((message.into(), self.now_ms + STATUS_MS));
+        self.ui.status_error = false;
+    }
+
+    /// Shows a failure in the status line (see [`App::status_is_error`]).
+    pub(crate) fn set_error(&mut self, message: impl Into<String>) {
+        self.set_status(message);
+        self.ui.status_error = true;
+    }
+
+    /// Whether the latest status message reports a failure.
+    #[must_use]
+    pub fn status_is_error(&self) -> bool {
+        self.ui.status.is_some() && self.ui.status_error
     }
 
     // ---- small queries ----------------------------------------------------

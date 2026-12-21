@@ -167,7 +167,7 @@ impl App {
                 true
             }
             Err(e) => {
-                self.set_status(format!("{label}: {e}"));
+                self.set_error(format!("{label}: {e}"));
                 false
             }
         }
@@ -182,7 +182,7 @@ impl App {
                 self.project_changed(&dirty);
                 self.set_status(format!("Undo: {}", label.unwrap_or_default()));
             }
-            Some(Err(e)) => self.set_status(format!("Undo failed: {e}")),
+            Some(Err(e)) => self.set_error(format!("Undo failed: {e}")),
         }
     }
 
@@ -195,7 +195,7 @@ impl App {
                 self.project_changed(&dirty);
                 self.set_status(format!("Redo: {}", label.unwrap_or_default()));
             }
-            Some(Err(e)) => self.set_status(format!("Redo failed: {e}")),
+            Some(Err(e)) => self.set_error(format!("Redo failed: {e}")),
         }
     }
 
@@ -419,7 +419,12 @@ impl App {
                     crate::Action::Quit
                 });
             }
-            CommandLine::Write(path) => self.save(path.map(PathBuf::from)),
+            CommandLine::Write { path, force } => {
+                self.write(path.map(PathBuf::from), force);
+            }
+            CommandLine::WriteQuit => self.write_quit(),
+            CommandLine::Edit { path, force } => self.edit_file(path.map(PathBuf::from), force),
+            CommandLine::New { force } => self.new_song_command(force),
             CommandLine::Bars(bars) => self.set_pattern_bars(bars),
             CommandLine::Gate(ms) => self.set_gate(ms),
             CommandLine::Track => self.new_track(),
@@ -446,22 +451,6 @@ impl App {
             self.gate_ms = ms.clamp(*GATE_RANGE_MS.start(), *GATE_RANGE_MS.end());
         }
         self.set_status(format!("Gate {} ms", self.gate_ms));
-    }
-
-    /// Saves to `path`, or to the song's own path. Synchronous: song files are small.
-    fn save(&mut self, path: Option<PathBuf>) {
-        let Some(path) = path.or_else(|| self.song_path.clone()) else {
-            self.set_status("No file name (use :w PATH)");
-            return;
-        };
-        match project::save_project(&path, &self.project) {
-            Ok(()) => {
-                self.set_status(format!("Saved {}", path.display()));
-                self.song_path = Some(path);
-                self.dirty = false;
-            }
-            Err(e) => self.set_status(format!("Save failed: {e}")),
-        }
     }
 
     /// Whether the transport was last told to play.
