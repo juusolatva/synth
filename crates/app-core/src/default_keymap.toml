@@ -52,6 +52,25 @@
 "p" = "picker.open"
 "P" = "transport.play_from_cursor"
 
+[normal.instrument]
+"j" = "param.next"
+"down" = "param.next"
+"k" = "param.prev"
+"up" = "param.prev"
+"l" = "param.coarse_up"
+"right" = "param.coarse_up"
+"h" = "param.coarse_down"
+"left" = "param.coarse_down"
+"L" = "param.fine_up"
+"H" = "param.fine_down"
+"0" = "param.default"
+"enter" = "param.enter_value"
+"p" = "picker.open"
+"{" = "pattern.prev"
+"}" = "pattern.next"
+"K" = "cursor.octave_up"
+"J" = "cursor.octave_down"
+
 [normal.picker]
 "j" = "picker.down"
 "down" = "picker.down"

@@ -3,6 +3,7 @@
 //! out as one batch. Mixer edits arrive as ordered [`MixerOp`]s that carry
 //! what they need, so a group translates the same as its parts.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use engine::build::{self, strip_ref};
@@ -11,9 +12,10 @@ use engine::mixer::StripRef;
 use engine::synth::compile_patch;
 use engine::{Command, PatchSwap};
 use project::dirty::{Dirty, MixerOp, StripFlag, StripParam, StripSnapshot};
-use project::ids::{MAX_INSERTS, ParamId, StripId, TrackId, insert, strip};
+use project::ids::{MAX_INSERTS, ParamId, PatchId, StripId, TrackId, insert, strip};
 use project::model::{EffectKind, InstrumentRef, LimiterModel, Project, SendModel};
 use project::patch::PatchSpec;
+use project::patch_param::PatchParamId;
 
 use crate::app::App;
 
@@ -138,6 +140,8 @@ fn is_last_instrument_command(cmds: &[Command], cmd: &Command) -> bool {
 struct Translator<'a> {
     project: &'a Project,
     sr: u32,
+    /// Patches the batch sends whole (`dirty.patches`): their knob ops are stale.
+    whole_patches: &'a BTreeSet<PatchId>,
     out: Translation,
 }
 
@@ -257,6 +261,21 @@ impl Translator<'_> {
         }
     }
 
+    /// One `SetParam` per track whose instrument is `patch` in the end state.
+    /// Skipped when the batch sends the whole patch, which carries the end
+    /// state (and a group may have switched a track's patch around the knob).
+    fn patch_param(&mut self, patch: PatchId, id: PatchParamId, value: f32) {
+        if self.whole_patches.contains(&patch) {
+            return;
+        }
+        for track in &self.project.tracks {
+            let InstrumentRef::Synth(used) = track.instrument;
+            if used == patch {
+                self.push(set(ParamId::synth(track.slot, id.0), value));
+            }
+        }
+    }
+
     fn send_op(&mut self, track: TrackId, to_slot: u8, send: Option<&SendModel>) {
         if let Some(slot) = track_slot(self.project, track) {
             self.out.cmds.extend(send_commands(slot, to_slot, send));
@@ -310,19 +329,22 @@ impl Translator<'_> {
             } => self.send_op(*track, slot.0, send.as_ref()),
             MixerOp::PanLaw(law) => self.push(Command::SetPanLaw(*law)),
             MixerOp::Limiter(l) => self.out.cmds.extend(limiter_commands(l)),
+            MixerOp::PatchParam { patch, id, value } => self.patch_param(*patch, *id, *value),
             _ => self.structure_op(op),
         }
     }
 }
 
-/// The commands of `ops`, in order, and whether routing must be resent.
-pub(crate) fn ops_to_commands(project: &Project, sr: u32, ops: &[MixerOp]) -> Translation {
+/// The commands of the mixer ops of `dirty`, in order, and whether routing
+/// must be resent.
+pub(crate) fn ops_to_commands(project: &Project, sr: u32, dirty: &Dirty) -> Translation {
     let mut t = Translator {
         project,
         sr,
+        whole_patches: &dirty.patches,
         out: Translation::default(),
     };
-    for op in ops {
+    for op in &dirty.mixer_ops {
         t.op(op);
     }
     t.out
@@ -335,7 +357,7 @@ impl App {
         let Some(sample_rate) = self.engine_rate() else {
             return;
         };
-        let mut t = ops_to_commands(&self.project, sample_rate, &dirty.mixer_ops);
+        let mut t = ops_to_commands(&self.project, sample_rate, dirty);
         for cmd in self.patch_commands(dirty) {
             if !is_last_instrument_command(&t.cmds, &cmd) {
                 t.cmds.push(cmd);

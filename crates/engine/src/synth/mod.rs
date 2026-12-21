@@ -313,6 +313,10 @@ impl Instrument for SynthInstrument {
         self.apply_patch(patch.sanitized());
     }
 
+    fn live_patch(&self) -> Option<SynthPatch> {
+        Some(self.patch)
+    }
+
     fn render(&mut self, events: &[TimedEvent], out: &mut StereoBuf) {
         // Frame-0 events first, so parameter changes there shape this block's
         // ramps. Later events split the block at their frames.

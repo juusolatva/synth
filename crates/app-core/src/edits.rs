@@ -9,6 +9,7 @@ use project::edit::Edit;
 use project::ids::{NoteId, PatternId, Slot};
 use project::model::{InstrumentRef, LoopRegion, Note, Pattern, TempoPoint, Track};
 use project::patch::PatchSpec;
+use project::patch_param::rows_for;
 use project::timing::{Tick, bar_ticks};
 use project::validate::{clamp_bpm, find_pattern};
 
@@ -23,7 +24,7 @@ use crate::song::INIT_PATCH_NAME;
 use crate::ui_model::Picker;
 
 /// Coalesce keys of velocity edits: one undo step per note while a key is held.
-fn velocity_key(id: NoteId) -> u64 {
+pub(crate) fn velocity_key(id: NoteId) -> u64 {
     (1 << 63) | id.0
 }
 
@@ -128,6 +129,8 @@ impl App {
         }
         let last = self.steps() - 1;
         self.ui.cursor_step = self.ui.cursor_step.min(last);
+        let rows = self.edited_patch_spec().map_or(0, |p| rows_for(p).count());
+        self.ui.instrument.row = self.ui.instrument.row.min(rows.saturating_sub(1));
     }
 
     pub(crate) fn cycle_pattern(&mut self, dir: isize) {

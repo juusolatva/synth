@@ -7,7 +7,9 @@ mod editing;
 mod fake_backend;
 mod files;
 mod gaps;
+mod instrument;
 mod mirror;
+mod mirror_patch_param;
 mod mixer_actions;
 mod navigation;
 mod overlays;
@@ -15,6 +17,7 @@ mod recovery;
 mod recovery_resume;
 mod recovery_watchdog;
 mod translate;
+mod translate_patch_param;
 mod transport;
 
 use std::path::PathBuf;

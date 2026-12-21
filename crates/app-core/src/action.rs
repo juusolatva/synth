@@ -53,10 +53,21 @@ pub enum Action {
     /// Closes and reopens the audio stream, trying the requested output first.
     /// Reachable from the command line (`:audio-restart`) only.
     AudioRestart,
+    /// Instrument screen: the next parameter row.
+    ParamNext,
+    ParamPrev,
+    ParamCoarseUp,
+    ParamCoarseDown,
+    ParamFineUp,
+    ParamFineDown,
+    /// Sets the selected parameter to its default.
+    ParamDefault,
+    /// Opens typed entry for the selected parameter.
+    ParamEnterValue,
 }
 
 /// `(action, TOML name, description for the help overlay)`, in declaration order.
-const TABLE: [(Action, &str, &str); 38] = [
+const TABLE: [(Action, &str, &str); 46] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -163,12 +174,46 @@ const TABLE: [(Action, &str, &str); 38] = [
         "audio.restart",
         "Restart the audio stream",
     ),
+    (Action::ParamNext, "param.next", "Next parameter"),
+    (Action::ParamPrev, "param.prev", "Previous parameter"),
+    (
+        Action::ParamCoarseUp,
+        "param.coarse_up",
+        "Parameter up (coarse)",
+    ),
+    (
+        Action::ParamCoarseDown,
+        "param.coarse_down",
+        "Parameter down (coarse)",
+    ),
+    (Action::ParamFineUp, "param.fine_up", "Parameter up (fine)"),
+    (
+        Action::ParamFineDown,
+        "param.fine_down",
+        "Parameter down (fine)",
+    ),
+    (
+        Action::ParamDefault,
+        "param.default",
+        "Parameter to default",
+    ),
+    (
+        Action::ParamEnterValue,
+        "param.enter_value",
+        "Type a parameter value",
+    ),
 ];
 
 impl Action {
+    /// Whether the Instrument screen handles the action (`App::dispatch_instrument`).
+    #[must_use]
+    pub const fn is_instrument(self) -> bool {
+        self as usize >= Self::ParamNext as usize
+    }
+
     /// Every action, in declaration order.
-    pub const ALL: [Self; 38] = {
-        let mut all = [Self::Quit; 38];
+    pub const ALL: [Self; 46] = {
+        let mut all = [Self::Quit; 46];
         let mut i = 0;
         while i < TABLE.len() {
             all[i] = TABLE[i].0;
@@ -239,7 +284,7 @@ mod tests {
         assert_eq!(names.len(), TABLE.len());
         assert_eq!(Action::ALL.len(), TABLE.len());
         assert_eq!(Action::StepToggle as usize, 20, "ALL covers every variant");
-        assert_eq!(Action::AudioRestart as usize, TABLE.len() - 1);
+        assert_eq!(Action::ParamEnterValue as usize, TABLE.len() - 1);
     }
 
     #[test]

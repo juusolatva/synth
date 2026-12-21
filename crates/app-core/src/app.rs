@@ -281,10 +281,18 @@ impl App {
     /// Handles a key: command-line editing in command mode, otherwise the
     /// keymap. Unbound keys do nothing.
     pub fn dispatch_key(&mut self, chord: KeyChord) {
-        if self.ui.mode == Mode::Command {
-            self.command_key(chord);
-            self.flush();
-            return;
+        match self.ui.mode {
+            Mode::Command => {
+                self.command_key(chord);
+                self.flush();
+                return;
+            }
+            Mode::Text => {
+                self.entry_key(chord);
+                self.flush();
+                return;
+            }
+            _ => {}
         }
         let scopes = self.key_scopes();
         if let Some(action) = self.keymap.lookup(self.ui.mode, &scopes, chord) {
@@ -317,6 +325,11 @@ impl App {
 
     /// The single entry point for user intents.
     pub fn dispatch(&mut self, action: Action) {
+        if action.is_instrument() {
+            self.dispatch_instrument(action);
+            self.flush();
+            return;
+        }
         match action {
             Action::Quit if self.dirty => {
                 self.set_status("Unsaved changes: :w to save, :q! to quit without saving");
@@ -364,6 +377,8 @@ impl App {
             Action::MasterFaderDown => self.nudge_master_fader(-1.0),
             Action::MasterFaderUp => self.nudge_master_fader(1.0),
             Action::AudioRestart => self.request_audio_restart(),
+            // Handled above.
+            _ => {}
         }
         self.flush();
     }

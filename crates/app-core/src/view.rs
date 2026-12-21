@@ -6,6 +6,7 @@ use project::timing::{PPQ, Tick};
 
 use crate::action::Action;
 use crate::keymap::{Mode, Scope};
+use project::patch_param::Section as ParamSection;
 
 /// The top-level screens (PLAN.md 6.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -174,6 +175,54 @@ pub struct PickerView {
     pub selected: usize,
 }
 
+/// One row of the Instrument screen's list: a section header or a parameter.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParamRowView {
+    pub section: ParamSection,
+    /// The section name for a header, else the parameter name (oscillator
+    /// rows start with `Osc N`).
+    pub label: String,
+    /// The value with its unit, e.g. `1500 Hz`; empty for a header.
+    pub value_text: String,
+    /// Where the value lies in its range, 0..=1.
+    pub fill: f32,
+    pub is_default: bool,
+    pub header: bool,
+}
+
+/// A line to plot: `points` in 0..=1 (left to right, evenly spaced) and
+/// `marks`, x positions in 0..=1 of vertical markers. Model units, no glyphs.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Curve {
+    pub points: Vec<f32>,
+    pub marks: Vec<f32>,
+}
+
+/// The Instrument screen (built only while it is shown).
+#[derive(Debug, Clone, PartialEq)]
+pub struct InstrumentView {
+    pub patch_name: String,
+    /// The track the edited pattern belongs to.
+    pub track_name: String,
+    /// Section headers and parameters, in display order.
+    pub rows: Vec<ParamRowView>,
+    /// Index into `rows` of the selected parameter (never a header).
+    pub selected: usize,
+    /// While typing a value: the prompt and the text so far, e.g.
+    /// `Cutoff (Hz)> 1500`.
+    pub entry: Option<String>,
+    /// Amplitude and filter envelope on a log time axis from 1 ms.
+    pub env_amp: Curve,
+    pub env_filter: Curve,
+    /// Filter magnitude over 20 Hz..20 kHz on a log axis, -36..+18 dB; the mark
+    /// is the cutoff.
+    pub filter: Curve,
+    /// One cycle of the selected oscillator's naive (not band-limited) shape.
+    pub wave: Curve,
+    /// How many tracks use the patch; more than 1 means edits change them all.
+    pub shared_by_tracks: usize,
+}
+
 /// One line of the help overlay: all chords of one action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelpEntry {
@@ -208,6 +257,8 @@ pub struct ViewSnapshot {
     pub grid: GridView,
     /// Name of the slot-0 track's patch.
     pub patch_name: String,
+    /// `Some` only while the Instrument screen is shown.
+    pub instrument: Option<InstrumentView>,
     pub picker: Option<PickerView>,
     pub help: Option<Vec<HelpGroup>>,
 }

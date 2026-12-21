@@ -22,6 +22,12 @@ pub trait Instrument: Send + std::fmt::Debug {
     /// playing with the new settings. Default: ignored, for instruments that
     /// have no patch (drum kits).
     fn set_patch(&mut self, _patch: &SynthPatch) {}
+    /// The patch the instrument is playing now, `SetParam` edits included.
+    /// For tests and diagnostics (not real time safe to rely on); `None` for
+    /// instruments that have no patch.
+    fn live_patch(&self) -> Option<SynthPatch> {
+        None
+    }
     /// Releases every note quickly (no click) and forgets held keys.
     fn all_notes_off(&mut self);
 }
