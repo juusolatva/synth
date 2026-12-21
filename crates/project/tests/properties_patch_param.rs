@@ -3,12 +3,15 @@
 //! both the accepting and the refusing paths. `properties.rs` is not extended
 //! (it is past the file-size limit and its edit kinds are numbered).
 
+mod common;
+
 use proptest::prelude::*;
 
+use common::patch_scaffold;
+
 use project::dirty::MixerOp;
-use project::ids::{PatchId, Slot, TrackId};
-use project::model::{InstrumentRef, Project, Track};
-use project::patch::PatchSpec;
+use project::ids::PatchId;
+use project::model::{InstrumentRef, Project};
 use project::patch_param::{PATCH_PARAMS, PatchParamId};
 use project::{Edit, EditError, History};
 
@@ -41,35 +44,6 @@ fn ops(max: usize) -> impl Strategy<Value = Vec<Op>> {
             fv,
         });
     prop::collection::vec(op, 0..max)
-}
-
-/// Patches 1 (three oscillators), 2 (one oscillator) and 3 (three), tracks
-/// on patches 1 and 3.
-fn scaffold() -> Project {
-    let mut p = Project::default();
-    for (id, oscs) in [(1, 3), (2, 1), (3, 3)] {
-        let mut patch = PatchSpec {
-            id: PatchId(id),
-            name: format!("P{id}"),
-            ..PatchSpec::default()
-        };
-        patch.oscs.truncate(oscs);
-        p.apply(Edit::AddPatch { patch }).expect("patch added");
-    }
-    for (id, slot, patch) in [(10, 0, 1), (11, 1, 3)] {
-        p.apply(Edit::AddTrack {
-            index: p.tracks.len(),
-            track: Track {
-                id: TrackId(id),
-                slot: Slot(slot),
-                instrument: InstrumentRef::Synth(PatchId(patch)),
-                ..Track::default()
-            },
-        })
-        .expect("track added");
-    }
-    p.next_id = 100;
-    p
 }
 
 /// A value that is sometimes NaN, infinite or far out of range.
@@ -140,7 +114,7 @@ proptest! {
     /// refused edit changes nothing; a knob marks an op and never `patches`.
     #[test]
     fn set_patch_param_apply_inverse_round_trip(seeds in ops(40)) {
-        let mut p = scaffold();
+        let mut p = patch_scaffold();
         for op in &seeds {
             let edit = make_edit(&p, op);
             let before = p.clone();
@@ -169,7 +143,7 @@ proptest! {
     /// so runs become single steps) pass through exactly the recorded states.
     #[test]
     fn set_patch_param_history_matches_snapshots(seeds in ops(40)) {
-        let mut p = scaffold();
+        let mut p = patch_scaffold();
         let mut h = History::new();
         let mut snaps = vec![p.clone()];
         for (i, op) in seeds.iter().enumerate() {
@@ -214,7 +188,7 @@ fn set_patch_param_exercised_ok_and_err() {
         (state >> 16) as u32
     };
     let (mut ok, mut missing, mut invalid) = (0u32, 0u32, 0u32);
-    let p0 = scaffold();
+    let p0 = patch_scaffold();
     for _ in 0..2000 {
         let op = Op {
             kind: 0,

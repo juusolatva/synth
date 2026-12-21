@@ -7,7 +7,6 @@ use project::patch::PatchSpec;
 use project::patch_param::{ParamUnit, PatchParamId, desc};
 
 use super::{press, sent, temp_path, type_command};
-use crate::edits::velocity_key;
 use crate::instrument::{StepSize, parse_choice, parse_entry, parse_number, stepped_value};
 use crate::instrument_view::{format_value, from_display, prompt, to_display};
 use crate::{Action, App, Keymap, Mode, Scope, default_song};
@@ -516,25 +515,6 @@ fn a_pause_starts_a_new_undo_step() {
     assert_eq!(value(&app, CUTOFF), first);
     press(&mut app, "u");
     assert_eq!(value(&app, CUTOFF), baseline);
-}
-
-#[test]
-fn coalesce_key_spaces_are_disjoint() {
-    let patch_keys = [PatchId(0), PatchId(1), PatchId(u32::MAX)]
-        .into_iter()
-        .flat_map(|p| {
-            project::patch_param::PATCH_PARAMS
-                .iter()
-                .map(move |d| d.id.coalesce_key(p))
-        });
-    let mut seen = std::collections::HashSet::new();
-    for key in patch_keys {
-        assert_eq!(key >> 62, 1, "bit 62 set, bit 63 clear");
-        assert!(seen.insert(key), "keys are unique per patch and parameter");
-        for note in [0, 1, u64::MAX >> 1, 1 << 62] {
-            assert_ne!(key, velocity_key(project::ids::NoteId(note)));
-        }
-    }
 }
 
 #[test]

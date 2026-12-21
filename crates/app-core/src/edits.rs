@@ -14,6 +14,7 @@ use project::timing::{Tick, bar_ticks};
 use project::validate::{clamp_bpm, find_pattern};
 
 use crate::app::{AUDITION_MS, App, Audition, AuditionReq, GATE_RANGE_MS};
+use crate::coalesce::velocity_key;
 use crate::command_line::{self, CommandLine};
 use crate::grid::{
     DEFAULT_PITCH, NEW_NOTE_TICKS, NEW_NOTE_VELOCITY, highest_pitch, note_at, step_count,
@@ -22,11 +23,6 @@ use crate::grid::{
 use crate::keymap::Mode;
 use crate::song::INIT_PATCH_NAME;
 use crate::ui_model::Picker;
-
-/// Coalesce keys of velocity edits: one undo step per note while a key is held.
-pub(crate) fn velocity_key(id: NoteId) -> u64 {
-    (1 << 63) | id.0
-}
 
 impl App {
     // ---- queries over the project ----------------------------------------

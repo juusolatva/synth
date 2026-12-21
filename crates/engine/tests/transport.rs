@@ -518,3 +518,89 @@ fn seek_and_the_playhead_use_the_tempo_of_the_installed_score() {
     run(&mut e, 32_000); // one beat at 90 bpm
     assert_eq!(h.shared.playhead_ticks(), 3000 + BEAT);
 }
+
+fn wraps(h: &mut EngineHandle) -> usize {
+    events(h)
+        .iter()
+        .filter(|e| **e == Event::LoopWrapped)
+        .count()
+}
+
+#[test]
+fn seek_inside_loop_then_wraps_at_loop_end() {
+    let (mut e, mut h) = engine();
+    send(
+        &mut h,
+        Command::SetScore(raw_score(vec![], Some((BEAT, 3 * BEAT)), 1)),
+    );
+    transport(&mut h, TransportCmd::Seek(2 * BEAT));
+    transport(&mut h, TransportCmd::Play);
+    run(&mut e, 64);
+    events(&mut h);
+    run(&mut e, BEAT_FRAMES - 64);
+    assert_eq!(h.shared.playhead_ticks(), 3 * BEAT, "at the loop end");
+    assert_eq!(wraps(&mut h), 0, "the wrap is still pending");
+    run(&mut e, 64);
+    assert_eq!(wraps(&mut h), 1);
+    let t = h.shared.playhead_ticks();
+    assert!(
+        (BEAT..BEAT + 100).contains(&t),
+        "back at the loop start: {t}"
+    );
+}
+
+#[test]
+fn loop_shortened_below_playhead_does_not_wrap_until_seek() {
+    let (mut e, mut h) = engine();
+    send(
+        &mut h,
+        Command::SetScore(raw_score(vec![], Some((0, 4 * BEAT)), 1)),
+    );
+    transport(&mut h, TransportCmd::Play);
+    run(&mut e, 2 * BEAT_FRAMES);
+    assert_eq!(h.shared.playhead_ticks(), 2 * BEAT);
+    // The new loop ends before the playhead: documented behaviour is to play on.
+    send(
+        &mut h,
+        Command::SetScore(raw_score(vec![], Some((0, BEAT)), 2)),
+    );
+    events(&mut h);
+    run(&mut e, 3 * BEAT_FRAMES);
+    assert_eq!(wraps(&mut h), 0, "no wrap past the new end");
+    assert!(h.shared.playhead_ticks() > 4 * BEAT);
+    transport(&mut h, TransportCmd::Seek(0));
+    run(&mut e, 64);
+    events(&mut h);
+    run(&mut e, BEAT_FRAMES);
+    assert_eq!(wraps(&mut h), 1, "after a seek the loop wraps again");
+}
+
+#[test]
+fn seek_into_long_clip_multi_track_is_silent_until_next_note_on() {
+    // Two tracks hold a note from beat 0 to beat 16; slot 0 has another at beat 12.
+    // There is no note chasing: seeking into the middle sounds nothing.
+    let long = |slot, extra: Vec<_>| {
+        let mut evs = vec![ev(0, 69, 127, 16 * BEAT as u32)];
+        evs.extend(extra);
+        (slot, evs)
+    };
+    let s = raw_score(
+        vec![long(0, vec![ev(12 * BEAT, 72, 100, 960)]), long(1, vec![])],
+        None,
+        1,
+    );
+    let (mut e, mut h) = engine();
+    send(&mut h, Command::SetScore(s));
+    transport(&mut h, TransportCmd::Seek(4 * BEAT));
+    transport(&mut h, TransportCmd::Play);
+    run(&mut e, 64);
+    h.shared.take_master_peak();
+    run(&mut e, 7 * BEAT_FRAMES);
+    assert!(h.shared.take_master_peak() < 1e-4, "silent in the middle");
+    assert_eq!(h.shared.playhead_ticks(), 11 * BEAT + ticks_of(64));
+    run(&mut e, 2 * BEAT_FRAMES);
+    assert!(
+        h.shared.take_master_peak() > 0.05,
+        "the next note-on sounds"
+    );
+}

@@ -9,6 +9,7 @@ mod action;
 mod app;
 mod audio_backend;
 mod audio_supervisor;
+mod coalesce;
 mod command_line;
 mod edits;
 mod grid;
@@ -18,6 +19,7 @@ mod key;
 mod keymap;
 mod meter_ballistics;
 mod outbox;
+mod snap;
 mod snapshot;
 mod song;
 mod translate;
@@ -37,6 +39,10 @@ pub use key::{ChordError, Key, KeyChord, Modifiers};
 pub use keymap::{DEFAULT_KEYMAP_TOML, Keymap, KeymapError, Mode, Scope};
 pub use outbox::{CommandSink, Outbox};
 pub use project::patch_param::Section as ParamSection;
+pub use snap::{
+    ARR_SNAPS, ARR_ZOOMS_TICKS_PER_COL, ArrSnap, DEFAULT_ARR_SNAP_INDEX, DEFAULT_ARR_ZOOM_INDEX,
+    DEFAULT_ROLL_ZOOM_INDEX, DEFAULT_SNAP_INDEX, ROLL_ZOOMS_TICKS_PER_COL, SNAPS, SnapDiv,
+};
 pub use song::{INIT_PATCH_NAME, default_song, load_song};
 pub use view::{
     AudioView, Curve, GridNote, GridView, HelpEntry, HelpGroup, InstrumentView, ParamRowView,
