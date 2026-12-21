@@ -16,6 +16,7 @@ pub mod model;
 pub mod patch;
 pub mod patch_param;
 pub mod routing;
+mod sidechain;
 pub mod timing;
 pub mod validate;
 

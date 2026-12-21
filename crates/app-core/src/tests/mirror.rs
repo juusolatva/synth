@@ -164,7 +164,7 @@ fn unblock(app: &mut App) {
     app.flush();
 }
 
-fn run_action(app: &mut App, edit: Option<Edit>) -> bool {
+pub(super) fn run_action(app: &mut App, edit: Option<Edit>) -> bool {
     edit.is_some_and(|edit| app.edit("Mixer", edit, None))
 }
 
@@ -225,7 +225,7 @@ proptest! {
 
 /// A mirrored app with a second track, a return, an insert on each strip
 /// kind and a send, so every mixer action has something to act on.
-fn rich_app() -> App {
+pub(super) fn rich_app() -> App {
     use MixerAction as M;
     let mut app = start_app();
     let setup = [
@@ -234,23 +234,34 @@ fn rich_app() -> App {
         M::AddReturn,
         M::AddInsert {
             t: 0,
-            filter: false,
+            kind: 0,
             at: 0,
         },
         M::AddInsert {
             t: 0,
-            filter: true,
+            kind: 1,
             at: 1,
         },
         M::AddInsert {
             t: 2,
-            filter: false,
+            kind: 0,
             at: 0,
         },
         M::AddInsert {
             t: 3,
-            filter: true,
+            kind: 1,
             at: 0,
+        },
+        M::AddInsert {
+            t: 1,
+            kind: 2,
+            at: 0,
+        },
+        M::Sidechain {
+            t: 1,
+            at: 0,
+            src: Some(0),
+            pre: true,
         },
         M::AddSend {
             track: 0,
@@ -310,7 +321,7 @@ fn insert_actions() -> Vec<MixerAction> {
     vec![
         M::AddInsert {
             t: 1,
-            filter: true,
+            kind: 1,
             at: 0,
         },
         M::RemoveInsert { t: 0, at: 0 },
@@ -337,6 +348,19 @@ fn insert_actions() -> Vec<MixerAction> {
             on: true,
         },
     ]
+}
+
+/// Every effect kind added on a track, a return and the master, and keys.
+pub(super) fn real_effect_actions() -> Vec<MixerAction> {
+    use MixerAction as M;
+    let adds = (2..6).flat_map(|kind| [0, 2, 4].map(|t| M::AddInsert { t, kind, at: 0 }));
+    let keys = [(Some(0), false), (Some(0), true), (None, false)].map(|(src, pre)| M::Sidechain {
+        t: 1,
+        at: 0,
+        src,
+        pre,
+    });
+    adds.chain(keys).collect()
 }
 
 /// Sends, returns, tracks, routing and whole-mixer edits.
@@ -373,12 +397,22 @@ fn structure_actions() -> Vec<MixerAction> {
             law: 0,
             drop_return: true,
         },
+        M::DeleteKeyed(0),
+        M::DeleteReturn(0),
+        M::DeleteReturn(1),
+        M::KeyOnly(0),
     ]
 }
 
 #[test]
 fn every_mixer_action_is_mirrored() {
-    let actions = [strip_actions(), insert_actions(), structure_actions()].concat();
+    let actions = [
+        strip_actions(),
+        insert_actions(),
+        real_effect_actions(),
+        structure_actions(),
+    ]
+    .concat();
     for a in &actions {
         let mut app = rich_app();
         let edit = resolve(&app.project, a);

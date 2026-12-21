@@ -16,6 +16,7 @@ mod instrument_view;
 mod live_edit;
 mod mirror;
 mod mirror_arr;
+mod mirror_mixer_fx;
 mod mirror_patch_param;
 mod mirror_roll;
 mod mixer_actions;

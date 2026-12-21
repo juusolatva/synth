@@ -8,7 +8,7 @@ use project::edit::Edit;
 use project::ids::{ReturnId, StripId, TrackId};
 use project::model::{
     EffectKind, InsertModel, InstrumentRef, LimiterModel, Output, PanLaw, Project, ReturnModel,
-    SendModel, StripModel, Track,
+    SendModel, SidechainModel, StripModel, Tap, Track,
 };
 use proptest::prelude::*;
 
@@ -28,9 +28,10 @@ pub(super) enum MixerAction {
         t: u8,
         v: u8,
     },
+    /// `kind` picks one of the six effect kinds (modulo 6).
     AddInsert {
         t: u8,
-        filter: bool,
+        kind: u8,
         at: u8,
     },
     RemoveInsert {
@@ -63,6 +64,19 @@ pub(super) enum MixerAction {
         track: u8,
         at: u8,
     },
+    /// A key from track `src` (modulo the tracks), or none.
+    Sidechain {
+        t: u8,
+        at: u8,
+        src: Option<u8>,
+        pre: bool,
+    },
+    /// Delete a track, clearing the keys it supplies first (one group).
+    DeleteKeyed(u8),
+    /// Delete a return, removing the sends to it first (one group).
+    DeleteReturn(u8),
+    /// A track's output to key-only, clearing its solo first (one group).
+    KeyOnly(u8),
     AddReturn,
     RemoveReturn(u8),
     RenameReturn(u8),
@@ -99,7 +113,12 @@ pub(super) fn action() -> impl Strategy<Value = MixerAction> {
         4 => (idx.clone(), 0u8..3, level()).prop_map(|(t, which, v)| M::Param { t, which, v }),
         2 => (idx.clone(), any::<bool>(), any::<bool>()).prop_map(|(t, solo, on)| M::Flag { t, solo, on }),
         1 => (idx.clone(), 0u8..3).prop_map(|(t, v)| M::SoloSafe { t, v }),
-        3 => (idx.clone(), any::<bool>(), idx.clone()).prop_map(|(t, filter, at)| M::AddInsert { t, filter, at }),
+        3 => (idx.clone(), 0u8..6, idx.clone()).prop_map(|(t, kind, at)| M::AddInsert { t, kind, at }),
+        2 => (idx.clone(), idx.clone(), prop::option::of(idx.clone()), any::<bool>())
+            .prop_map(|(t, at, src, pre)| M::Sidechain { t, at, src, pre }),
+        1 => idx.clone().prop_map(M::DeleteKeyed),
+        1 => idx.clone().prop_map(M::DeleteReturn),
+        1 => idx.clone().prop_map(M::KeyOnly),
         2 => (idx.clone(), idx.clone()).prop_map(|(t, at)| M::RemoveInsert { t, at }),
         2 => (idx.clone(), idx.clone(), idx.clone()).prop_map(|(t, from, to)| M::MoveInsert { t, from, to }),
         3 => (idx.clone(), idx.clone(), 0u8..16, prop::option::of(0.0f32..1.0))
@@ -162,13 +181,18 @@ fn law(n: u8) -> PanLaw {
     ][usize::from(n) % 4]
 }
 
-fn insert_model(filter: bool) -> InsertModel {
+pub(super) const KINDS: [EffectKind; 6] = [
+    EffectKind::Eq,
+    EffectKind::Filter,
+    EffectKind::Compressor,
+    EffectKind::Delay,
+    EffectKind::Reverb,
+    EffectKind::Drive,
+];
+
+fn insert_model(kind: u8) -> InsertModel {
     InsertModel {
-        kind: if filter {
-            EffectKind::Filter
-        } else {
-            EffectKind::Eq
-        },
+        kind: KINDS[usize::from(kind) % KINDS.len()],
         ..InsertModel::default()
     }
 }
@@ -223,12 +247,12 @@ fn insert_edit(p: &Project, a: &MixerAction) -> Option<Edit> {
         (n > 0).then(|| (target, usize::from(at) % n))
     };
     match *a {
-        M::AddInsert { t, filter, at } => {
+        M::AddInsert { t, kind, at } => {
             let (target, index) = at_of(t, at, 1)?;
             Some(Edit::AddInsert {
                 target,
                 index,
-                insert: insert_model(filter),
+                insert: insert_model(kind),
             })
         }
         M::RemoveInsert { t, at } => {
@@ -251,6 +275,20 @@ fn insert_edit(p: &Project, a: &MixerAction) -> Option<Edit> {
                 target,
                 index,
                 bypass: on,
+            })
+        }
+        M::Sidechain { t, at, src, pre } => {
+            let (target, index) = at_of(t, at, 0)?;
+            let sidechain = src
+                .and_then(|n| pick(&track_ids(p), n))
+                .map(|track| SidechainModel {
+                    track,
+                    tap: if pre { Tap::PreFader } else { Tap::PostFader },
+                });
+            Some(Edit::SetInsertSidechain {
+                target,
+                index,
+                sidechain,
             })
         }
         _ => None,
@@ -314,6 +352,39 @@ fn new_track(p: &Project) -> Option<Track> {
     })
 }
 
+/// Removes every send to the return, then the return (one group).
+pub(super) fn delete_return_edit(p: &Project, id: ReturnId) -> Edit {
+    let mut edits: Vec<Edit> = p
+        .tracks
+        .iter()
+        .filter_map(|t| {
+            let index = t.strip.sends.iter().position(|s| s.to == id)?;
+            Some(Edit::RemoveSend { track: t.id, index })
+        })
+        .collect();
+    edits.push(Edit::RemoveReturn { id });
+    Edit::Group(edits)
+}
+
+/// Master to key-only in one step: a soloed track loses its solo first, so
+/// no hidden `solo = true` survives (and undo restores it).
+pub(super) fn key_only_edit(p: &Project, id: TrackId) -> Option<Edit> {
+    let track = p.tracks.iter().find(|t| t.id == id)?;
+    let mut edits = Vec::new();
+    if track.strip.solo {
+        edits.push(Edit::SetStripFlag {
+            target: StripId::Track(id),
+            flag: StripFlag::Solo,
+            value: false,
+        });
+    }
+    edits.push(Edit::SetOutput {
+        track: id,
+        output: Output::None,
+    });
+    Some(Edit::Group(edits))
+}
+
 fn structure_edit(p: &Project, a: &MixerAction) -> Option<Edit> {
     use MixerAction as M;
     let returns: Vec<ReturnId> = p.mixer.returns.iter().map(|r| r.id).collect();
@@ -343,6 +414,12 @@ fn structure_edit(p: &Project, a: &MixerAction) -> Option<Edit> {
                 output,
             })
         }
+        M::DeleteKeyed(n) => {
+            let id = pick(&track_ids(p), n)?;
+            Some(crate::track_ops::delete_track_edit(p, id).0)
+        }
+        M::DeleteReturn(n) => Some(delete_return_edit(p, pick(&returns, n)?)),
+        M::KeyOnly(n) => key_only_edit(p, pick(&track_ids(p), n)?),
         _ => None,
     }
 }
@@ -399,7 +476,8 @@ pub(super) fn resolve(p: &Project, a: &MixerAction) -> Option<Edit> {
         | M::RemoveInsert { .. }
         | M::MoveInsert { .. }
         | M::InsertParam { .. }
-        | M::Bypass { .. } => insert_edit(p, a),
+        | M::Bypass { .. }
+        | M::Sidechain { .. } => insert_edit(p, a),
         M::AddSend { .. } | M::RemoveSend { .. } => send_edit(p, a),
         M::SetStrip { .. } | M::SetMixer { .. } => whole_edit(p, a),
         _ => structure_edit(p, a),
