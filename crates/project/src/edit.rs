@@ -27,6 +27,7 @@ use crate::model::{
     Track,
 };
 use crate::patch::PatchSpec;
+use crate::patch_param::PatchParamId;
 use crate::routing::build_routing;
 use crate::timing::Tick;
 use crate::validate::{
@@ -118,6 +119,15 @@ pub enum Edit {
     /// Replaces the patch with the same id.
     SetPatch {
         patch: PatchSpec,
+    },
+    /// Sets one synth parameter of a patch (a knob). The value is clamped by
+    /// its [`PatchParamDesc`](crate::patch_param::PatchParamDesc), so the
+    /// inverse restores the old value. Marks a [`MixerOp::PatchParam`], not
+    /// `dirty.patches`.
+    SetPatchParam {
+        patch: PatchId,
+        id: PatchParamId,
+        value: f32,
     },
     SetTempo {
         tempo: Vec<TempoPoint>,
@@ -314,6 +324,7 @@ impl Project {
             Edit::AddPatch { patch } => self.add_patch(patch),
             Edit::RemovePatch { id } => self.remove_patch(id),
             Edit::SetPatch { patch } => self.set_patch(patch),
+            Edit::SetPatchParam { patch, id, value } => self.set_patch_param(patch, id, value),
             Edit::SetTempo { tempo } => self.set_tempo(tempo),
             Edit::SetTimeSignature { sig } => self.set_time_signature(sig),
             Edit::SetLoop { region } => self.set_loop(region),
@@ -377,7 +388,7 @@ impl Project {
             .ok_or_else(|| EditError::Missing(format!("pattern {}", id.0)))
     }
 
-    fn patch_index(&self, id: PatchId) -> Result<usize, EditError> {
+    pub(crate) fn patch_index(&self, id: PatchId) -> Result<usize, EditError> {
         self.patches
             .iter()
             .position(|p| p.id == id)

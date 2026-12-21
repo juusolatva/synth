@@ -8,6 +8,7 @@ use crate::model::{
     StripModel,
 };
 use crate::patch::PatchSpec;
+use crate::patch_param::PatchParamId;
 
 /// A numeric strip parameter that edits address directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +49,8 @@ pub struct MixerSnapshot {
 
 /// What a mixer edit did, in order. Self-contained: every op carries the
 /// values or the model snapshot it needs, so translation never reads the
-/// end-state project for anything an op can invalidate (a `Group`, or an undo
+/// end-state project for anything an op can invalidate (except
+/// [`MixerOp::PatchParam`], which finds its tracks there) (a `Group`, or an undo
 /// of one, applies several ops and the end state is not the state at the time
 /// of one op).
 #[derive(Debug, Clone, PartialEq)]
@@ -129,6 +131,16 @@ pub enum MixerOp {
     },
     PanLaw(PanLaw),
     Limiter(LimiterModel),
+    /// A patch knob (from `SetPatchParam`): `value` is the stored, clamped
+    /// value in `ids::synth` units. Carries no tracks: translation finds the
+    /// tracks using `patch` in the end-state project, and skips the op when the
+    /// same batch holds `dirty.patches` for that patch (the whole-patch
+    /// `SetPatch` already carries the value).
+    PatchParam {
+        patch: PatchId,
+        id: PatchParamId,
+        value: f32,
+    },
     /// From `SetStrip`.
     ResyncStrip(Box<StripSnapshot>),
     /// From `SetMixer`.
