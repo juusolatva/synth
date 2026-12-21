@@ -1,15 +1,18 @@
 //! Building the [`ViewSnapshot`].
 
-use project::timing::{Tick, frame_of, tempo_segments};
+use project::model::Pattern;
+use project::timing::{Tick, bar_len_ticks, beat_len_ticks, frame_of, tempo_segments};
+use std::ops::Range;
 
 use crate::app::{App, AudioState};
-use crate::grid::{STEP_TICKS, note_at, step_count};
 use crate::keymap::{Mode, Scope};
 use crate::note_name;
+use crate::roll_math::{Window, note_under, visible_range};
+use crate::snap::SNAPS;
 use crate::view::{
-    AudioView, GridNote, GridView, HelpEntry, HelpGroup, PickerView, Screen, TransportView,
-    ViewSnapshot,
+    AudioView, HelpEntry, HelpGroup, PickerView, Screen, TransportView, ViewSnapshot,
 };
+use crate::view_roll::{RollNote, RollView};
 use engine::StreamErrorCode;
 
 /// Key hints at the end of the status line.
@@ -25,17 +28,17 @@ impl App {
             .as_ref()
             .filter(|(_, expires)| *expires > self.now_ms)
             .map(|(m, _)| m.clone());
-        let grid = self.grid_view();
+        let roll = self.roll_view();
         ViewSnapshot {
             title: self.title(),
             screen: self.ui.screen,
             mode: self.ui.mode,
-            status: self.status_line(&grid, message.as_deref()),
+            status: self.status_line(&roll, message.as_deref()),
             status_message: message,
             command_line: (self.ui.mode == Mode::Command).then(|| self.ui.command_line.clone()),
             transport: self.transport_view(),
             audio: self.audio_view(),
-            grid,
+            roll,
             patch_name: self
                 .edited_patch_spec()
                 .map_or_else(String::new, |p| p.name.clone()),
@@ -62,22 +65,22 @@ impl App {
         title
     }
 
-    fn status_line(&self, grid: &GridView, message: Option<&str>) -> String {
+    fn status_line(&self, roll: &RollView, message: Option<&str>) -> String {
         let mode = match self.ui.mode {
             Mode::Command => "COMMAND",
             Mode::Text => "TEXT",
             _ => "NORMAL",
         };
         let mut line = format!("{mode}  {}", self.ui.screen.label());
-        if self.ui.screen == crate::Screen::Pattern && grid.pattern_name.is_some() {
-            let vel = grid
+        if self.ui.screen == crate::Screen::Pattern && roll.pattern_name.is_some() {
+            let vel = roll
                 .cursor_velocity
                 .map_or_else(|| "-".to_owned(), |v| v.to_string());
             line.push_str(&format!(
                 "  {} step {}/{} vel {vel}",
-                note_name(grid.cursor_pitch),
-                grid.cursor_step + 1,
-                grid.steps
+                note_name(roll.cursor_pitch),
+                roll.cursor_tick / roll.snap_ticks.max(1) + 1,
+                roll.steps()
             ));
         }
         if let Some(m) = message {
@@ -145,44 +148,38 @@ impl App {
         }
     }
 
-    fn grid_view(&self) -> GridView {
-        let (num, den) = self.project.timing.time_signature;
-        let steps_per_beat =
-            u32::try_from(project::timing::PPQ * 4 / i64::from(den.max(1)) / STEP_TICKS)
-                .unwrap_or(1)
-                .max(1);
+    fn roll_view(&self) -> RollView {
+        let ui = &self.ui.roll;
         let pattern = self.edited_pattern();
-        let (step, pitch) = (self.ui.cursor_step, self.ui.cursor_pitch);
+        let window = Window {
+            cols: self.ui.viewport.roll_cols.max(1),
+            ticks_per_col: ui.ticks_per_col(),
+        };
+        let shown = visible_range(ui.scroll_tick, window);
         let playhead = pattern.and_then(|pat| {
             let clip = self.slot0_track()?.clips.iter().find(|c| {
                 c.pattern == pat.id && (c.start..c.start + c.length).contains(&self.playhead_tick())
             })?;
             Some((self.playhead_tick() - clip.start + clip.offset).rem_euclid(pat.length.max(1)))
         });
-        GridView {
+        let ts = self.project.timing.time_signature;
+        RollView {
             pattern_name: pattern.map(|p| p.name.clone()),
             length: pattern.map_or(0, |p| p.length),
-            steps: pattern.map_or(0, |p| step_count(p.length)),
-            step_ticks: STEP_TICKS,
-            steps_per_beat,
-            steps_per_bar: steps_per_beat * u32::from(num.max(1)),
-            cursor_step: step,
-            cursor_pitch: pitch,
+            snap_ticks: ui.snap_ticks(),
+            snap_label: SNAPS[ui.snap_index.min(SNAPS.len() - 1)].label,
+            beat_ticks: beat_len_ticks(ts),
+            bar_ticks: bar_len_ticks(ts),
+            scroll_tick: ui.scroll_tick,
+            cols: window.cols,
+            ticks_per_col: window.ticks_per_col,
+            cursor_tick: ui.cursor_tick,
+            cursor_pitch: ui.cursor_pitch,
             cursor_velocity: pattern
-                .and_then(|p| note_at(p, step, pitch))
+                .and_then(|p| note_under(p, ui.cursor_tick, ui.cursor_pitch))
                 .map(|n| n.velocity),
-            pitch_top: self.ui.pitch_top,
-            notes: pattern.map_or_else(Vec::new, |p| {
-                p.notes
-                    .iter()
-                    .map(|n| GridNote {
-                        start: n.start,
-                        length: n.length,
-                        pitch: n.pitch,
-                        velocity: n.velocity,
-                    })
-                    .collect()
-            }),
+            pitch_top: ui.pitch_top,
+            notes: pattern.map_or_else(Vec::new, |p| windowed_notes(p, &shown)),
             playhead,
         }
     }
@@ -210,4 +207,23 @@ impl App {
             })
             .collect()
     }
+}
+
+/// The notes of `pattern` that touch the `shown` ticks. Notes starting at or
+/// after the pattern end never play and are left out.
+fn windowed_notes(pattern: &Pattern, shown: &Range<Tick>) -> Vec<RollNote> {
+    pattern
+        .notes
+        .iter()
+        .filter(|n| n.start < pattern.length)
+        .filter(|n| n.start < shown.end && n.start + n.length > shown.start)
+        .map(|n| RollNote {
+            start: n.start,
+            length: n.length,
+            pitch: n.pitch,
+            velocity: n.velocity,
+            cut_left: n.start < shown.start,
+            cut_right: n.start + n.length > shown.end,
+        })
+        .collect()
 }

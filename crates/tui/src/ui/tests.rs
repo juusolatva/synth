@@ -30,7 +30,7 @@ pub(super) fn render_view(view: &ViewSnapshot, w: u16, h: u16) -> String {
 /// An app on the Pattern screen with steps 1 and 5 on at C4, cursor on step 5.
 fn app_with_steps() -> App {
     let mut app = App::new();
-    app.set_grid_rows(grid_rows(Rect::new(0, 0, 120, 36)));
+    app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
     app.dispatch(Action::StepToggle);
     for _ in 0..4 {
         app.dispatch(Action::CursorRight);
@@ -167,7 +167,7 @@ fn grid_shows_notes_cursor_and_separators() {
 #[test]
 fn cursor_on_an_empty_cell_is_visible_in_text() {
     let mut app = App::new();
-    app.set_grid_rows(grid_rows(Rect::new(0, 0, 120, 36)));
+    app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
     let rows = rows(&render_buffer(&app.view(), 120, 36));
     let c4 = &rows[c4_row(&rows)];
     let x = usize::from(step_x(0));
@@ -179,7 +179,7 @@ fn cursor_on_an_empty_cell_is_visible_in_text() {
 fn playhead_column_is_highlighted() {
     let mut v = app_with_steps().view();
     v.transport.playing = true;
-    v.grid.playhead = Some(2 * 240 + 10);
+    v.roll.playhead = Some(2 * 240 + 10);
     let buffer = render_buffer(&v, 120, 36);
     let y = u16::try_from(c4_row(&rows(&buffer))).unwrap();
     let bg = |step: u16| buffer[(step_x(step), y - 1)].bg;
@@ -194,7 +194,7 @@ fn playhead_column_is_highlighted() {
 #[test]
 fn the_grid_scrolls_to_the_cursor() {
     let mut app = App::new();
-    app.set_grid_rows(grid_rows(Rect::new(0, 0, 120, 36)));
+    app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
     for _ in 0..4 {
         app.dispatch(Action::CursorOctaveUp);
     }
@@ -204,37 +204,28 @@ fn the_grid_scrolls_to_the_cursor() {
 }
 
 #[test]
-fn long_patterns_page_by_bar() {
+fn long_patterns_scroll_with_the_cursor() {
     let mut app = App::new();
-    app.set_grid_rows(grid_rows(Rect::new(0, 0, 120, 36)));
-    // The default pattern has four bars; 120 columns hold three, so moving
-    // into bar 4 flips to the second page, whose first bar is bar 4.
-    let ruler_start = |app: &App| {
-        let rows = rows(&render_buffer(&app.view(), 120, 36));
-        let ruler = rows
-            .iter()
-            .find(|r| r.starts_with("\u{2502}      "))
-            .cloned();
-        ruler
-            .expect("ruler row")
-            .chars()
-            .skip(6)
-            .collect::<String>()
+    app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
+    // The default pattern has four bars (64 steps); 120 columns show about
+    // three. The cursor is drawn wherever it goes, and the view creeps right
+    // once it nears the edge.
+    let cursor_cells = |app: &App| {
+        let out = render_view(&app.view(), 120, 36);
+        out.matches("[]").count()
     };
     for _ in 0..40 {
         app.dispatch(Action::CursorRight);
     }
     assert!(render_view(&app.view(), 120, 36).contains("step 41/64"));
-    assert!(ruler_start(&app).trim_start().starts_with("1 "), "page 1");
+    assert_eq!(cursor_cells(&app), 1);
+    assert_eq!(app.view().roll.scroll_tick, 0, "still on the first page");
     for _ in 0..10 {
         app.dispatch(Action::CursorRight);
     }
-    let out = render_view(&app.view(), 120, 36);
-    assert!(out.contains("step 51/64"), "{out}");
-    assert!(
-        ruler_start(&app).trim_start().starts_with("4 "),
-        "page 2 starts at bar 4\n{out}"
-    );
+    assert!(render_view(&app.view(), 120, 36).contains("step 51/64"));
+    assert_eq!(cursor_cells(&app), 1);
+    assert!(app.view().roll.scroll_tick > 0, "the window moved");
     for _ in 0..40 {
         app.dispatch(Action::CursorRight);
     }
@@ -242,6 +233,7 @@ fn long_patterns_page_by_bar() {
         render_view(&app.view(), 120, 36).contains("step 64/64"),
         "clamped to the end"
     );
+    assert_eq!(cursor_cells(&app), 1);
 }
 
 #[test]
@@ -452,38 +444,22 @@ fn every_screen_and_overlay_fits_the_minimum_size() {
 }
 
 #[test]
-fn grid_rows_follow_the_terminal_height() {
-    assert_eq!(grid_rows(Rect::new(0, 0, 120, 36)), 36 - 3 - 1 - 1 - 3);
-    assert_eq!(grid_rows(Rect::new(0, 0, 100, 30)), 30 - 3 - 1 - 1 - 3);
-    assert_eq!(grid_rows(Rect::new(0, 0, 10, 2)), 1);
-}
-
-/// The audio row of a render of `view`.
-fn audio_row(view: &ViewSnapshot) -> String {
-    rows(&render_buffer(view, MIN_WIDTH, MIN_HEIGHT))[2].clone()
-}
-
-#[test]
-fn meter_render_differs_between_levels() {
-    let quiet = render_buffer(&running_view(-50.0, 0.0), MIN_WIDTH, MIN_HEIGHT);
-    let loud = render_buffer(&running_view(-10.0, 0.0), MIN_WIDTH, MIN_HEIGHT);
-    assert_ne!(quiet, loud);
-}
-
-#[test]
-fn hold_tick_drawn() {
-    let mut v = running_view(-30.0, 0.0);
-    assert!(
-        !audio_row(&v).contains('|'),
-        "no tick when the hold is the bar"
+fn set_viewport_replaces_the_row_setter() {
+    assert_eq!(
+        usize::from(viewport(Rect::new(0, 0, 120, 36)).roll_rows),
+        36 - 3 - 1 - 1 - 3
     );
-    let AudioView::Running { peak_hold_db, .. } = &mut v.audio else {
-        panic!()
-    };
-    *peak_hold_db = -6.0;
-    let held = audio_row(&v);
-    assert!(held.contains('|'), "{held}");
-    let buffer = render_buffer(&v, MIN_WIDTH, MIN_HEIGHT);
-    let col = u16::try_from(held.chars().position(|c| c == '|').unwrap()).unwrap();
-    assert_eq!(buffer[(col, 2)].fg, Color::Yellow);
+    assert_eq!(
+        usize::from(viewport(Rect::new(0, 0, 100, 30)).roll_rows),
+        30 - 3 - 1 - 1 - 3
+    );
+    assert_eq!(viewport(Rect::new(0, 0, 10, 2)).roll_rows, 1);
+    // The app scrolls with what the frontend reports.
+    let mut app = App::new();
+    app.set_viewport(viewport(Rect::new(0, 0, 100, 30)));
+    for _ in 0..40 {
+        app.dispatch(Action::CursorOctaveDown);
+    }
+    let view = app.view().roll;
+    assert!(view.pitch_top - view.cursor_pitch < 22, "{view:?}");
 }

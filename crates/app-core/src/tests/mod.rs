@@ -19,6 +19,7 @@ mod overlays;
 mod recovery;
 mod recovery_resume;
 mod recovery_watchdog;
+mod roll_state;
 mod translate;
 mod translate_patch_param;
 mod transport;

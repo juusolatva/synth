@@ -24,7 +24,7 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
         return;
     };
     let [header, body] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
-    frame.render_widget(header_line(inst, view.grid.cursor_pitch), header);
+    frame.render_widget(header_line(inst, view.roll.cursor_pitch), header);
     let [list, plots] =
         Layout::horizontal([Constraint::Length(LIST_WIDTH), Constraint::Fill(1)]).areas(body);
     draw_list(frame, list, inst);

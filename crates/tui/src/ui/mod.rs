@@ -11,7 +11,7 @@ mod tests;
 #[cfg(test)]
 mod tests_instrument;
 
-use app_core::{Mode, Screen, ViewSnapshot};
+use app_core::{Mode, Screen, ViewSnapshot, Viewport};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -48,12 +48,11 @@ fn areas(area: Rect) -> Areas {
     }
 }
 
-/// How many pitch rows the step grid shows in a terminal of this size, for
-/// `App::set_grid_rows`.
+/// What the Pattern screen can show in a terminal of this size, for
+/// `App::set_viewport`.
 #[must_use]
-pub fn grid_rows(area: Rect) -> u8 {
-    let rows = grid::pitch_rows(areas(area).body);
-    u8::try_from(rows).unwrap_or(u8::MAX).max(1)
+pub fn viewport(area: Rect) -> Viewport {
+    grid::viewport(areas(area).body)
 }
 
 /// Whether the terminal is too small for the layout.

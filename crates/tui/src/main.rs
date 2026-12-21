@@ -107,7 +107,7 @@ fn run(
     let elapsed_ms = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     while !app.should_quit() {
         let size = term.terminal().size()?;
-        app.set_grid_rows(ui::grid_rows(Rect::new(0, 0, size.width, size.height)));
+        app.set_viewport(ui::viewport(Rect::new(0, 0, size.width, size.height)));
         let view = app.view();
         term.terminal().draw(|frame| ui::draw(frame, &view))?;
         assert!(

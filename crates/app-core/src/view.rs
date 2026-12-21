@@ -6,6 +6,7 @@ use project::timing::{PPQ, Tick};
 
 use crate::action::Action;
 use crate::keymap::{Mode, Scope};
+use crate::view_roll::RollView;
 use project::patch_param::Section as ParamSection;
 
 /// The top-level screens (PLAN.md 6.4).
@@ -139,38 +140,6 @@ impl TransportView {
     }
 }
 
-/// One note of the edited pattern.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GridNote {
-    pub start: Tick,
-    pub length: Tick,
-    pub pitch: u8,
-    pub velocity: u8,
-}
-
-/// The step grid of the Pattern screen.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GridView {
-    /// `None` when the project has no pattern.
-    pub pattern_name: Option<String>,
-    pub length: Tick,
-    pub steps: u32,
-    pub step_ticks: Tick,
-    /// Steps per beat and per bar, for the separators.
-    pub steps_per_beat: u32,
-    pub steps_per_bar: u32,
-    pub cursor_step: u32,
-    pub cursor_pitch: u8,
-    /// Velocity of the note under the cursor.
-    pub cursor_velocity: Option<u8>,
-    /// The highest pitch the view shows; the view scrolls with the cursor.
-    pub pitch_top: u8,
-    pub notes: Vec<GridNote>,
-    /// The playhead inside the pattern (when it is inside a clip of it on the
-    /// slot-0 track), in ticks from the pattern start.
-    pub playhead: Option<Tick>,
-}
-
 /// The patch picker overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerView {
@@ -261,7 +230,7 @@ pub struct ViewSnapshot {
     pub command_line: Option<String>,
     pub transport: TransportView,
     pub audio: AudioView,
-    pub grid: GridView,
+    pub roll: RollView,
     /// Name of the slot-0 track's patch.
     pub patch_name: String,
     /// `Some` only while the Instrument screen is shown.

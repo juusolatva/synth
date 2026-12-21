@@ -6,21 +6,19 @@ use std::path::PathBuf;
 use engine::Command;
 use project::dirty::Dirty;
 use project::edit::Edit;
-use project::ids::{NoteId, PatternId, Slot};
+use project::ids::{NoteId, PatternId, Slot, TrackId};
 use project::model::{InstrumentRef, LoopRegion, Note, Pattern, TempoPoint, Track};
 use project::patch::PatchSpec;
 use project::patch_param::rows_for;
-use project::timing::{Tick, bar_ticks};
+use project::timing::{Tick, bar_len_ticks, bar_ticks};
 use project::validate::{clamp_bpm, find_pattern};
 
 use crate::app::{AUDITION_MS, App, Audition, AuditionReq, GATE_RANGE_MS};
 use crate::coalesce::velocity_key;
 use crate::command_line::{self, CommandLine};
-use crate::grid::{
-    DEFAULT_PITCH, NEW_NOTE_TICKS, NEW_NOTE_VELOCITY, highest_pitch, note_at, step_count,
-    step_start,
-};
+use crate::grid::{DEFAULT_PITCH, NEW_NOTE_VELOCITY, highest_pitch};
 use crate::keymap::Mode;
+use crate::roll_math::{Window, ensure_visible, note_under};
 use crate::song::INIT_PATCH_NAME;
 use crate::ui_model::Picker;
 
@@ -31,17 +29,25 @@ impl App {
         self.project.tracks.iter().find(|t| t.slot == Slot(0))
     }
 
-    /// The track the edited pattern belongs to: the lowest slot among the
-    /// tracks with a clip of it, else the track with the lowest slot. Audition
-    /// and the patch picker work on this track.
+    /// The edited track: `ui.track` while it exists, else the lowest slot
+    /// among the tracks with a clip of the edited pattern, else the track
+    /// with the lowest slot. Audition and the patch picker work on this track.
     pub(crate) fn edited_track(&self) -> Option<&Track> {
+        let explicit = self
+            .ui
+            .track
+            .and_then(|id| self.project.tracks.iter().find(|t| t.id == id));
+        explicit.or_else(|| self.derived_track(self.ui.pattern))
+    }
+
+    /// The lowest-slot track with a clip of `pattern`, else the lowest slot.
+    fn derived_track(&self, pattern: Option<PatternId>) -> Option<&Track> {
         let by_slot = |t: &&Track| t.slot;
-        let id = self.ui.pattern;
         let owner = self
             .project
             .tracks
             .iter()
-            .filter(|t| id.is_some_and(|id| t.clips.iter().any(|c| c.pattern == id)))
+            .filter(|t| pattern.is_some_and(|id| t.clips.iter().any(|c| c.pattern == id)))
             .min_by_key(by_slot);
         owner.or_else(|| self.project.tracks.iter().min_by_key(by_slot))
     }
@@ -76,13 +82,17 @@ impl App {
             .find(|c| c.pattern == id)
     }
 
-    fn steps(&self) -> u32 {
-        self.edited_pattern().map_or(1, |p| step_count(p.length))
+    /// The last tick the cursor can stand on: the start of the pattern's last
+    /// snap cell.
+    fn last_cursor_tick(&self) -> Tick {
+        let snap = self.ui.roll.snap_ticks();
+        let length = self.edited_pattern().map_or(1, |p| p.length.max(1));
+        (length + snap - 1) / snap * snap - snap
     }
 
-    /// The song tick the cursor step plays at: inside the first clip of the pattern.
+    /// The song tick the cursor plays at: inside the first clip of the pattern.
     pub(crate) fn cursor_song_tick(&self) -> Tick {
-        let at = step_start(self.ui.cursor_step);
+        let at = self.ui.roll.cursor_tick;
         match (self.clip_of_edited_pattern(), self.edited_pattern()) {
             (Some(clip), Some(pat)) => {
                 clip.start + (at - clip.offset).rem_euclid(pat.length.max(1))
@@ -91,31 +101,58 @@ impl App {
         }
     }
 
+    /// The roll's horizontal extent as the frontend reported it.
+    fn roll_window(&self) -> Window {
+        Window {
+            cols: self.ui.viewport.roll_cols.max(1),
+            ticks_per_col: self.ui.roll.ticks_per_col(),
+        }
+    }
+
+    /// Scrolls the least that keeps the cursor inside the window.
+    pub(crate) fn ensure_cursor_visible(&mut self) {
+        let roll = &self.ui.roll;
+        // The cursor cell is as wide as the snap.
+        let margin = u16::try_from(roll.snap_ticks() / roll.ticks_per_col()).unwrap_or(1);
+        self.ui.roll.scroll_tick = ensure_visible(
+            roll.scroll_tick,
+            roll.cursor_tick,
+            self.roll_window(),
+            margin,
+        );
+        self.ui.ensure_pitch_visible();
+    }
+
+    /// Length of a bar in ticks.
+    pub(crate) fn bar_ticks(&self) -> Tick {
+        bar_len_ticks(self.project.timing.time_signature)
+    }
+
     // ---- cursor ----------------------------------------------------------
 
-    /// Puts the cursor on step 0 at the default pitch (the highest note of a
+    /// Puts the cursor on tick 0 at the default pitch (the highest note of a
     /// pattern that has notes) and scrolls to it.
     pub(crate) fn reset_cursor(&mut self) {
-        self.ui.cursor_step = 0;
-        self.ui.cursor_pitch = self
+        self.ui.roll.cursor_tick = 0;
+        self.ui.roll.scroll_tick = 0;
+        self.ui.roll.cursor_pitch = self
             .edited_pattern()
             .and_then(highest_pitch)
             .unwrap_or(DEFAULT_PITCH);
         self.ui.center_pitch();
     }
 
-    pub(crate) fn move_cursor(&mut self, steps: i32, semitones: i32) {
-        let last = i64::from(self.steps()) - 1;
-        let step = (i64::from(self.ui.cursor_step) + i64::from(steps)).clamp(0, last);
-        self.ui.cursor_step = u32::try_from(step).unwrap_or(0);
-        let pitch = (i32::from(self.ui.cursor_pitch) + semitones).clamp(0, 127);
-        self.ui.cursor_pitch = u8::try_from(pitch).unwrap_or(DEFAULT_PITCH);
-        self.ui.ensure_cursor_visible();
+    pub(crate) fn move_cursor(&mut self, dt_ticks: Tick, semitones: i32) {
+        let last = self.last_cursor_tick().max(0);
+        self.ui.roll.cursor_tick = (self.ui.roll.cursor_tick + dt_ticks).clamp(0, last);
+        let pitch = (i32::from(self.ui.roll.cursor_pitch) + semitones).clamp(0, 127);
+        self.ui.roll.cursor_pitch = u8::try_from(pitch).unwrap_or(DEFAULT_PITCH);
+        self.ensure_cursor_visible();
     }
 
     /// After the project changed under the UI (undo, redo): keeps the edited
     /// pattern and the cursor valid.
-    fn revalidate_ui(&mut self) {
+    pub(crate) fn revalidate_ui(&mut self) {
         let valid = self
             .ui
             .pattern
@@ -123,8 +160,19 @@ impl App {
         if !valid {
             self.ui.pattern = self.default_pattern();
         }
-        let last = self.steps() - 1;
-        self.ui.cursor_step = self.ui.cursor_step.min(last);
+        let stale_track = self
+            .ui
+            .track
+            .is_some_and(|id| !self.project.tracks.iter().any(|t| t.id == id));
+        if stale_track {
+            self.ui.track = None;
+        }
+        self.ui.roll.cursor_tick = self
+            .ui
+            .roll
+            .cursor_tick
+            .clamp(0, self.last_cursor_tick().max(0));
+        self.ensure_cursor_visible();
         let rows = self.edited_patch_spec().map_or(0, |p| rows_for(p).count());
         self.ui.instrument.row = self.ui.instrument.row.min(rows.saturating_sub(1));
     }
@@ -141,12 +189,23 @@ impl App {
             .unwrap_or(0);
         let next = (at as isize + dir).rem_euclid(ids.len() as isize) as usize;
         self.ui.pattern = Some(ids[next]);
+        self.ui.track = self.rederived_track();
         self.revalidate_ui();
-        self.ui.ensure_cursor_visible();
         let name = self.edited_pattern().map(|p| p.name.clone());
         if let Some(name) = name {
             self.set_status(format!("Pattern: {name}"));
         }
+    }
+
+    /// The explicit track after the edited pattern changed: the current track
+    /// if it has a clip of the pattern, else the lowest-slot track that has
+    /// one, else none (the derived rule then picks the lowest slot).
+    fn rederived_track(&self) -> Option<TrackId> {
+        let pattern = self.ui.pattern?;
+        let plays = |t: &Track| t.clips.iter().any(|c| c.pattern == pattern);
+        let current = self.edited_track().filter(|t| plays(t));
+        let owner = || self.derived_track(Some(pattern)).filter(|t| plays(t));
+        current.or_else(owner).map(|t| t.id)
     }
 
     // ---- applying edits --------------------------------------------------
@@ -202,24 +261,28 @@ impl App {
 
     // ---- step grid -------------------------------------------------------
 
+    /// The note under the roll's cursor.
+    fn note_under_cursor(&self) -> Option<&Note> {
+        let roll = &self.ui.roll;
+        let pattern = self.edited_pattern()?;
+        note_under(pattern, roll.cursor_tick, roll.cursor_pitch)
+    }
+
     pub(crate) fn step_toggle(&mut self) {
         let Some(pattern) = self.ui.pattern else {
             self.set_status("No pattern to edit");
             return;
         };
-        let (step, pitch) = (self.ui.cursor_step, self.ui.cursor_pitch);
-        let existing = self
-            .edited_pattern()
-            .and_then(|p| note_at(p, step, pitch))
-            .map(|n| n.id);
+        let (start, pitch) = (self.ui.roll.cursor_tick, self.ui.roll.cursor_pitch);
+        let existing = self.note_under_cursor().map(|n| n.id);
         if let Some(id) = existing {
             self.edit("Remove note", Edit::RemoveNote { pattern, id }, None);
             return;
         }
         let note = Note {
             id: NoteId(self.project.alloc_session_id()),
-            start: step_start(step),
-            length: NEW_NOTE_TICKS,
+            start,
+            length: self.ui.roll.snap_ticks(),
             pitch,
             velocity: NEW_NOTE_VELOCITY,
         };
@@ -272,12 +335,7 @@ impl App {
         let Some(pattern) = self.ui.pattern else {
             return;
         };
-        let (step, pitch) = (self.ui.cursor_step, self.ui.cursor_pitch);
-        let id = self
-            .edited_pattern()
-            .and_then(|p| note_at(p, step, pitch))
-            .map(|n| n.id);
-        match id {
+        match self.note_under_cursor().map(|n| n.id) {
             Some(id) => {
                 self.edit("Delete note", Edit::RemoveNote { pattern, id }, None);
             }
@@ -289,12 +347,7 @@ impl App {
         let Some(pattern) = self.ui.pattern else {
             return;
         };
-        let (step, pitch) = (self.ui.cursor_step, self.ui.cursor_pitch);
-        let note = self
-            .edited_pattern()
-            .and_then(|p| note_at(p, step, pitch))
-            .cloned();
-        let Some(mut note) = note else {
+        let Some(mut note) = self.note_under_cursor().cloned() else {
             self.set_status("No note here");
             return;
         };

@@ -1,7 +1,8 @@
 //! The Pattern screen: a step grid with a piano-key column, one row per
-//! semitone (highest at the top) and one two-cell column per step.
+//! semitone (highest at the top) and one two-cell column per snap cell. It
+//! draws the window the view model describes (`RollView`).
 
-use app_core::{GridView, ViewSnapshot, note_name};
+use app_core::{RollView, ViewSnapshot, Viewport, note_name};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -12,6 +13,8 @@ use ratatui::widgets::{Block, Paragraph};
 const KEY_WIDTH: u16 = 5;
 /// Cells per step.
 const CELL_WIDTH: u16 = 2;
+/// Columns taken by the border.
+const BORDER_COLS: u16 = 2;
 /// Rows used by the border (2) and the ruler (1).
 const CHROME_ROWS: u16 = 3;
 
@@ -30,8 +33,26 @@ pub fn pitch_rows(body: Rect) -> u16 {
     body.height.saturating_sub(CHROME_ROWS)
 }
 
+/// Time columns of the roll's window for a body area of this size. A column
+/// is half a cell, and every beat adds a separator column (a quarter of the
+/// cells), so the window is a little smaller than the width: the view model
+/// then never scrolls the cursor out of what is drawn.
+pub fn roll_cols(body: Rect) -> u16 {
+    let avail = body.width.saturating_sub(BORDER_COLS + KEY_WIDTH);
+    avail * CELL_WIDTH * 4 / (CELL_WIDTH * 4 + 1)
+}
+
+/// The viewport of a body area of this size.
+pub fn viewport(body: Rect) -> Viewport {
+    Viewport {
+        roll_cols: roll_cols(body),
+        roll_rows: u8::try_from(pitch_rows(body)).unwrap_or(u8::MAX).max(1),
+        ..Viewport::default()
+    }
+}
+
 pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
-    let grid = &view.grid;
+    let grid = &view.roll;
     let Some(name) = &grid.pattern_name else {
         frame.render_widget(
             Paragraph::new("This song has no pattern.").block(Block::bordered().title("Pattern")),
@@ -39,7 +60,12 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
         );
         return;
     };
-    let title = format!(" {name}  {} steps, {} ticks ", grid.steps, grid.length);
+    let title = format!(
+        " {name}  {} steps, {} ticks  snap {} ",
+        grid.steps(),
+        grid.length,
+        grid.snap_label
+    );
     let block = Block::bordered().title(title);
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -59,40 +85,59 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-/// The steps of the page that holds the cursor. The view jumps by a page
-/// instead of creeping.
-fn visible_steps(grid: &GridView, width: u16) -> std::ops::Range<u32> {
-    let page = page_steps(grid, u32::from(width.saturating_sub(KEY_WIDTH)));
-    let first = grid.cursor_step / page * page;
-    first..grid.steps.min(first + page)
+fn step_ticks(grid: &RollView) -> i64 {
+    grid.snap_ticks.max(1)
 }
 
-/// Steps per page in `avail` columns: as many whole bars as fit, else whole
-/// beats (a wide bar, such as 16/4), else single steps. Always at least one.
-fn page_steps(grid: &GridView, avail: u32) -> u32 {
-    let per_bar = grid.steps_per_bar.max(1);
-    let per_beat = grid.steps_per_beat.max(1);
-    // Every bar or beat starts with a one-column separator.
-    let cols = |steps: u32, separators: u32| u32::from(CELL_WIDTH) * steps + separators;
-    let bar_cols = cols(per_bar, per_bar.div_ceil(per_beat));
-    if bar_cols <= avail {
-        return avail / bar_cols * per_bar;
+fn steps_per_beat(grid: &RollView) -> u32 {
+    u32::try_from(grid.beat_ticks / step_ticks(grid)).map_or(1, |n| n.max(1))
+}
+
+fn steps_per_bar(grid: &RollView) -> u32 {
+    u32::try_from(grid.bar_ticks / step_ticks(grid)).map_or(1, |n| n.max(1))
+}
+
+fn cursor_cell(grid: &RollView) -> u32 {
+    u32::try_from(grid.cursor_tick.max(0) / step_ticks(grid)).unwrap_or(u32::MAX)
+}
+
+/// The steps drawn: from the window's first step as many as fit in `width`
+/// (separators included) and in the window, always including the cursor.
+fn visible_steps(grid: &RollView, width: u16) -> std::ops::Range<u32> {
+    let avail = u32::from(width.saturating_sub(KEY_WIDTH));
+    let in_window = i64::from(grid.cols) * grid.ticks_per_col / step_ticks(grid);
+    let in_window = u32::try_from(in_window).unwrap_or(u32::MAX).max(1);
+    let first = u32::try_from(grid.scroll_tick.max(0) / step_ticks(grid)).unwrap_or(0);
+    let fits = steps_that_fit(grid, first, avail).min(in_window);
+    let first = first.max((cursor_cell(grid) + 1).saturating_sub(fits));
+    first..grid.steps().min(first + fits)
+}
+
+/// How many steps from `first` fit in `avail` columns. Every bar or beat
+/// start takes a one-column separator. At least one.
+fn steps_that_fit(grid: &RollView, first: u32, avail: u32) -> u32 {
+    let (per_bar, per_beat) = (steps_per_bar(grid), steps_per_beat(grid));
+    let mut used = 0;
+    let mut count = 0;
+    for step in first.. {
+        let separator = u32::from(step.is_multiple_of(per_beat) || step.is_multiple_of(per_bar));
+        used += u32::from(CELL_WIDTH) + separator;
+        if used > avail {
+            break;
+        }
+        count += 1;
     }
-    let beat_cols = cols(per_beat, 1);
-    if beat_cols <= avail {
-        return avail / beat_cols * per_beat;
-    }
-    (avail / cols(1, 1)).max(1)
+    count.max(1)
 }
 
 const fn is_black_key(pitch: u8) -> bool {
     matches!(pitch % 12, 1 | 3 | 6 | 8 | 10)
 }
 
-fn separator(grid: &GridView, step: u32) -> Option<Span<'static>> {
-    if step.is_multiple_of(grid.steps_per_bar.max(1)) {
+fn separator(grid: &RollView, step: u32) -> Option<Span<'static>> {
+    if step.is_multiple_of(steps_per_bar(grid)) {
         Some(Span::styled("\u{2503}", Style::new().fg(Color::Gray)))
-    } else if step.is_multiple_of(grid.steps_per_beat.max(1)) {
+    } else if step.is_multiple_of(steps_per_beat(grid)) {
         Some(Span::styled("\u{2502}", Style::new().fg(Color::DarkGray)))
     } else {
         None
@@ -100,14 +145,14 @@ fn separator(grid: &GridView, step: u32) -> Option<Span<'static>> {
 }
 
 /// Bar numbers at bar starts, beat numbers at the other beats.
-fn ruler(grid: &GridView, steps: &std::ops::Range<u32>) -> Line<'static> {
+fn ruler(grid: &RollView, steps: &std::ops::Range<u32>) -> Line<'static> {
     let mut spans = vec![Span::raw(" ".repeat(usize::from(KEY_WIDTH)))];
     for step in steps.clone() {
         if separator(grid, step).is_some() {
             spans.push(Span::raw(" "));
         }
-        let per_bar = grid.steps_per_bar.max(1);
-        let per_beat = grid.steps_per_beat.max(1);
+        let per_bar = steps_per_bar(grid);
+        let per_beat = steps_per_beat(grid);
         let label = if step.is_multiple_of(per_bar) {
             format!("{:<2}", step / per_bar + 1)
         } else if step.is_multiple_of(per_beat) {
@@ -120,7 +165,7 @@ fn ruler(grid: &GridView, steps: &std::ops::Range<u32>) -> Line<'static> {
     Line::from(spans)
 }
 
-fn row(grid: &GridView, steps: &std::ops::Range<u32>, pitch: u8) -> Line<'static> {
+fn row(grid: &RollView, steps: &std::ops::Range<u32>, pitch: u8) -> Line<'static> {
     let black = is_black_key(pitch);
     let on_cursor_row = pitch == grid.cursor_pitch;
     let key_style = match (black, on_cursor_row) {
@@ -138,7 +183,7 @@ fn row(grid: &GridView, steps: &std::ops::Range<u32>, pitch: u8) -> Line<'static
     )];
     let playhead_step = grid
         .playhead
-        .map(|t| u32::try_from(t.max(0) / grid.step_ticks.max(1)).unwrap_or(u32::MAX));
+        .map(|t| u32::try_from(t.max(0) / step_ticks(grid)).unwrap_or(u32::MAX));
     for step in steps.clone() {
         spans.extend(separator(grid, step));
         spans.push(cell(grid, step, pitch, playhead_step == Some(step)));
@@ -146,14 +191,14 @@ fn row(grid: &GridView, steps: &std::ops::Range<u32>, pitch: u8) -> Line<'static
     Line::from(spans)
 }
 
-fn cell(grid: &GridView, step: u32, pitch: u8, playhead: bool) -> Span<'static> {
-    let from = i64::from(step) * grid.step_ticks;
-    let to = from + grid.step_ticks;
+fn cell(grid: &RollView, step: u32, pitch: u8, playhead: bool) -> Span<'static> {
+    let from = i64::from(step) * step_ticks(grid);
+    let to = from + step_ticks(grid);
     let note = grid
         .notes
         .iter()
         .find(|n| n.pitch == pitch && n.start < to && n.start + n.length > from);
-    let cursor = step == grid.cursor_step && pitch == grid.cursor_pitch;
+    let cursor = step == cursor_cell(grid) && pitch == grid.cursor_pitch;
     let background = playhead.then_some(PLAYHEAD_BG);
     let with_bg = |style: Style| background.map_or(style, |bg| style.bg(bg));
     let (text, style) = match (note, cursor) {
@@ -201,22 +246,24 @@ fn velocity_color(velocity: u8) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use app_core::{App, GridNote};
+    use app_core::{App, RollNote};
 
-    fn view_with(notes: Vec<GridNote>) -> GridView {
-        let mut g = App::new().view().grid;
+    fn view_with(notes: Vec<RollNote>) -> RollView {
+        let mut g = App::new().view().roll;
         g.notes = notes;
-        g.cursor_step = 15;
+        g.cursor_tick = 15 * 240;
         g.cursor_pitch = 0;
         g
     }
 
-    fn note(start: i64, length: i64, pitch: u8, velocity: u8) -> GridNote {
-        GridNote {
+    fn note(start: i64, length: i64, pitch: u8, velocity: u8) -> RollNote {
+        RollNote {
             start,
             length,
             pitch,
             velocity,
+            cut_left: false,
+            cut_right: false,
         }
     }
 
@@ -224,7 +271,7 @@ mod tests {
     const CONT: &str = "\u{2592}\u{2592}";
     const EMPTY: &str = "\u{b7} ";
 
-    fn glyph(g: &GridView, step: u32, pitch: u8) -> String {
+    fn glyph(g: &RollView, step: u32, pitch: u8) -> String {
         cell(g, step, pitch, false).content.to_string()
     }
 
@@ -241,15 +288,14 @@ mod tests {
     }
 
     /// A 16/4 bar (64 steps, 144 columns) cannot fit in 100 columns, so the
-    /// view pages by beats and the cursor stays on screen.
+    /// window shows what fits and moves with the cursor.
     #[test]
-    fn a_bar_wider_than_the_screen_pages_by_beats() {
+    fn a_bar_wider_than_the_screen_still_shows_the_cursor() {
         let mut g = view_with(Vec::new());
-        g.steps = 64;
-        g.steps_per_bar = 64;
-        g.steps_per_beat = 4;
-        for cursor in [0, 30, 48, 63] {
-            g.cursor_step = cursor;
+        g.length = 64 * 240;
+        g.bar_ticks = 64 * 240;
+        for cursor in [0_u32, 30, 48, 63] {
+            g.cursor_tick = i64::from(cursor) * 240;
             let steps = visible_steps(&g, 100);
             assert!(steps.contains(&cursor), "cursor {cursor} in {steps:?}");
             let cols = u32::from(CELL_WIDTH) * steps.len() as u32 + steps.len() as u32 / 4;
@@ -257,10 +303,9 @@ mod tests {
                 cols <= u32::from(100 - KEY_WIDTH),
                 "{steps:?} needs {cols} columns"
             );
-            assert_eq!(steps.start % 4, 0, "pages start on a beat");
         }
         // Too narrow for even one beat: single steps, never an empty page.
-        g.cursor_step = 5;
+        g.cursor_tick = 5 * 240;
         let steps = visible_steps(&g, KEY_WIDTH + 4);
         assert!(steps.contains(&5), "{steps:?}");
     }
@@ -289,7 +334,7 @@ mod tests {
         assert_eq!(colour(127), Some(Color::LightCyan));
     }
 
-    fn ruler_text(g: &GridView, steps: std::ops::Range<u32>) -> Vec<String> {
+    fn ruler_text(g: &RollView, steps: std::ops::Range<u32>) -> Vec<String> {
         ruler(g, &steps)
             .spans
             .iter()
@@ -309,7 +354,7 @@ mod tests {
     fn the_cursor_is_distinct_on_empty_cells_and_on_notes() {
         let mut g = view_with(vec![note(0, 240, 60, 100)]);
         g.cursor_pitch = 60;
-        g.cursor_step = 0;
+        g.cursor_tick = 0;
         let on_note = cell(&g, 0, 60, false);
         assert_eq!(on_note.content, "[]");
         assert_eq!(
@@ -317,35 +362,52 @@ mod tests {
             Some(Color::LightCyan),
             "drawn on the note colour"
         );
-        g.cursor_step = 1;
+        g.cursor_tick = 240;
         let on_empty = cell(&g, 1, 60, false);
         assert_eq!(on_empty.content, "[]");
         assert!(on_empty.style.add_modifier.contains(Modifier::REVERSED));
         assert_eq!(on_empty.style.bg, None);
     }
 
-    fn five_bars() -> GridView {
+    fn five_bars() -> RollView {
         let mut g = view_with(Vec::new());
-        g.steps = 80;
+        g.length = 80 * 240;
+        g.cols = 200;
         g
     }
 
     #[test]
-    fn pages_hold_whole_bars_and_the_cursor_page_is_shown() {
+    fn the_window_starts_at_the_scroll_and_stops_at_the_pattern_end() {
         let mut g = five_bars();
-        // 120 columns: (120 - 5) / 36 = 3 bars fit.
-        g.cursor_step = 0;
-        assert_eq!(visible_steps(&g, 120), 0..48);
-        g.cursor_step = 47;
-        assert_eq!(visible_steps(&g, 120), 0..48);
-        g.cursor_step = 64; // bar 5 is on the second page
-        assert_eq!(visible_steps(&g, 120), 48..80);
-        // Too narrow for one bar (15 columns): pages of whole beats instead,
-        // so the cursor stays visible.
-        g.cursor_step = 50;
-        assert_eq!(visible_steps(&g, 20), 48..52);
-        // Exactly two bars fit.
-        g.cursor_step = 48;
-        assert_eq!(visible_steps(&g, 5 + 72), 32..64);
+        // 120 columns: (120 - 5) columns hold 51 steps with separators.
+        g.cursor_tick = 0;
+        assert_eq!(visible_steps(&g, 120), 0..51);
+        g.scroll_tick = 48 * 240;
+        g.cursor_tick = 64 * 240;
+        assert_eq!(visible_steps(&g, 120), 48..80, "ends with the pattern");
+        // Narrow: whole steps only, and the cursor is always inside.
+        g.scroll_tick = 48 * 240;
+        g.cursor_tick = 70 * 240;
+        let steps = visible_steps(&g, 20);
+        assert!(steps.contains(&70), "{steps:?}");
+        assert!(steps.len() <= 6, "{steps:?}");
+    }
+
+    #[test]
+    fn the_window_never_shows_more_than_the_view_model_sent() {
+        let mut g = five_bars();
+        g.cols = 20; // 2400 ticks: 10 steps
+        g.cursor_tick = 0;
+        assert_eq!(visible_steps(&g, 120), 0..10);
+    }
+
+    #[test]
+    fn the_viewport_follows_the_body_size() {
+        let body = Rect::new(0, 0, 120, 36);
+        let v = viewport(body);
+        assert_eq!(u16::from(v.roll_rows), 36 - 3);
+        // 120 - 2 (border) - 5 (keys) = 113 columns; 8/9 of them.
+        assert_eq!(v.roll_cols, 100);
+        assert_eq!(viewport(Rect::new(0, 0, 10, 2)).roll_rows, 1);
     }
 }

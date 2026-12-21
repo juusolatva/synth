@@ -14,11 +14,12 @@ use project::model::Project;
 
 use crate::action::Action;
 use crate::audio_supervisor::{Rebuilt, Recovery, RecoveryPolicy, Watchdog};
-use crate::grid::{self, STEP_TICKS};
+use crate::grid;
 use crate::key::{Key, KeyChord};
 use crate::keymap::{Keymap, Mode, Scope};
 use crate::meter_ballistics::MeterBallistics;
 use crate::outbox::Outbox;
+use crate::roll_state::Viewport;
 use crate::song::default_song;
 use crate::ui_model::{STATUS_MS, UiModel};
 use crate::view::Screen;
@@ -370,12 +371,12 @@ impl App {
             Action::TransportPlayFromCursor => self.play_from_cursor(),
             Action::TransportToStart => self.transport_to_start(),
             Action::TransportToggleLoop => self.toggle_loop(),
-            Action::CursorLeft => self.move_cursor(-1, 0),
-            Action::CursorRight => self.move_cursor(1, 0),
+            Action::CursorLeft => self.move_cursor(-self.ui.roll.snap_ticks(), 0),
+            Action::CursorRight => self.move_cursor(self.ui.roll.snap_ticks(), 0),
             Action::CursorUp => self.move_cursor(0, 1),
             Action::CursorDown => self.move_cursor(0, -1),
-            Action::CursorPageLeft => self.move_cursor(-self.steps_per_bar(), 0),
-            Action::CursorPageRight => self.move_cursor(self.steps_per_bar(), 0),
+            Action::CursorPageLeft => self.move_cursor(-self.bar_ticks(), 0),
+            Action::CursorPageRight => self.move_cursor(self.bar_ticks(), 0),
             Action::CursorOctaveUp => self.move_cursor(0, 12),
             Action::CursorOctaveDown => self.move_cursor(0, -12),
             Action::StepToggle => self.step_toggle(),
@@ -541,10 +542,14 @@ impl App {
 
     // ---- small queries ----------------------------------------------------
 
-    /// Tells the app how many pitch rows the grid shows, so it can scroll.
-    pub fn set_grid_rows(&mut self, rows: u8) {
-        self.ui.grid_rows = rows.max(1);
-        self.ui.ensure_cursor_visible();
+    /// Tells the app what the frontend can show, so it can scroll.
+    pub fn set_viewport(&mut self, viewport: Viewport) {
+        self.ui.viewport = Viewport {
+            roll_rows: viewport.roll_rows.max(1),
+            roll_cols: viewport.roll_cols.max(1),
+            ..viewport
+        };
+        self.ensure_cursor_visible();
     }
 
     /// Where the song was loaded from or saved to.
@@ -557,11 +562,5 @@ impl App {
     #[must_use]
     pub fn is_dirty(&self) -> bool {
         self.dirty
-    }
-
-    fn steps_per_bar(&self) -> i32 {
-        let (num, den) = self.project.timing.time_signature;
-        let bar = project::timing::bar_ticks(num, den);
-        i32::try_from((bar / STEP_TICKS).max(1)).unwrap_or(i32::MAX)
     }
 }

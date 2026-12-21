@@ -50,7 +50,7 @@ fn picker_keys_do_not_leak_to_the_screen_and_q_closes_it() {
     let mut app = App::recording(default_song());
     press(&mut app, "p");
     press(&mut app, "l"); // not bound in the picker
-    assert_eq!(app.view().grid.cursor_step, 0);
+    assert_eq!(app.view().roll.cursor_tick, 0);
     press(&mut app, "q");
     assert!(!app.should_quit());
     assert!(app.view().picker.is_none());
@@ -83,7 +83,7 @@ fn help_lists_the_bindings_of_the_current_screen_and_global() {
         .unwrap();
     assert_eq!(left.chords, "h/left");
     press(&mut app, "l"); // swallowed by the overlay
-    assert_eq!(app.view().grid.cursor_step, 0);
+    assert_eq!(app.view().roll.cursor_tick, 0);
     press(&mut app, "?");
     assert!(app.view().help.is_none());
     press(&mut app, "4"); // the Mixer has no bindings of its own yet

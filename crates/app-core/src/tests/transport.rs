@@ -103,7 +103,7 @@ fn toggle_loop_spans_the_clip_of_the_pattern() {
 #[test]
 fn the_playhead_and_position_are_published() {
     let (mut app, mut engine) = running(default_song());
-    assert_eq!(app.view().grid.playhead, Some(0));
+    assert_eq!(app.view().roll.playhead, Some(0));
     press(&mut app, "space");
     render(&mut engine, 24_000); // half a second at 120 bpm = one beat
     app.tick(16);
@@ -114,7 +114,7 @@ fn the_playhead_and_position_are_published() {
         "{}",
         v.transport.playhead_tick
     );
-    assert_eq!(v.grid.playhead, Some(v.transport.playhead_tick));
+    assert_eq!(v.roll.playhead, Some(v.transport.playhead_tick));
     assert_eq!(v.transport.position_bbt()[..6], *"001.02");
     assert!(
         v.transport.position_time().starts_with("00:00.4")
@@ -127,5 +127,5 @@ fn the_playhead_and_position_are_published() {
     press(&mut app, "space");
     render(&mut engine, 2 * 48_000 + 4800);
     app.tick(16);
-    assert_eq!(app.view().grid.playhead, None);
+    assert_eq!(app.view().roll.playhead, None);
 }

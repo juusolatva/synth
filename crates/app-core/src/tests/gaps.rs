@@ -223,7 +223,7 @@ fn pattern_cycling_goes_both_ways_through_three_patterns() {
         p.patterns.push(extra);
     }
     let mut app = App::recording(p);
-    let name = |app: &App| app.view().grid.pattern_name.unwrap();
+    let name = |app: &App| app.view().roll.pattern_name.unwrap();
     assert_eq!(name(&app), "Pattern 1");
     press(&mut app, "{");
     assert_eq!(name(&app), "P9");
@@ -358,9 +358,9 @@ fn steps_per_bar_follows_the_time_signature() {
     for ((num, den), beat, bar) in [((4, 4), 4, 16), ((3, 4), 4, 12), ((6, 8), 2, 12)] {
         let mut p = default_song();
         p.timing.time_signature = (num, den);
-        let g = App::with_project(p, None).view().grid;
+        let g = App::with_project(p, None).view().roll;
         assert_eq!(
-            (g.steps_per_beat, g.steps_per_bar),
+            (g.beat_ticks / 240, g.bar_ticks / 240),
             (beat, bar),
             "{num}/{den}"
         );
@@ -405,10 +405,10 @@ fn the_playhead_maps_through_the_clip_start_and_offset() {
         let v = app.view();
         let tick = v.transport.playhead_tick;
         if (4800..end).contains(&tick) {
-            assert_eq!(v.grid.playhead, Some(tick - 4800 + 480), "tick {tick}");
+            assert_eq!(v.roll.playhead, Some(tick - 4800 + 480), "tick {tick}");
             seen_inside += 1;
         } else {
-            assert_eq!(v.grid.playhead, None, "tick {tick} is outside the clip");
+            assert_eq!(v.roll.playhead, None, "tick {tick} is outside the clip");
             seen_end |= tick == end;
         }
         if tick > end {
@@ -420,7 +420,7 @@ fn the_playhead_maps_through_the_clip_start_and_offset() {
     // Before the clip.
     press(&mut app, "home");
     render_block(&mut engine, &mut app);
-    assert_eq!(app.view().grid.playhead, None);
+    assert_eq!(app.view().roll.playhead, None);
 }
 
 #[test]
