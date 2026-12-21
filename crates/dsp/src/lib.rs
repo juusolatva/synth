@@ -7,15 +7,21 @@
 pub mod adsr;
 pub mod biquad;
 pub mod buf;
+pub mod coeff;
+pub mod comb;
 pub mod db;
+pub mod delay_line;
 pub mod denormal;
+pub mod dynamics;
 pub mod lfo;
 pub mod limiter;
 pub mod noise;
+pub mod onepole;
 pub mod osc;
 pub mod pan;
 pub mod pitch;
 pub mod ramp;
+pub mod shaper;
 pub mod smoothed;
 pub mod svf;
 
