@@ -42,7 +42,7 @@ Guidance for coding agents working in this repository.
 
 ## Style
 
-- `unsafe` is denied workspace-wide. Allowed only with a scoped `#[allow(unsafe_code)]` and a `// SAFETY:` comment, in `dsp::denormal` (FtzGuard) and the test allocation guard (`crates/engine/tests/realtime.rs`). Keep `[lints] workspace = true` in every crate.
+- `unsafe` is denied workspace-wide. Allowed only with a scoped `#[allow(unsafe_code)]` and a `// SAFETY:` comment, in `dsp::denormal` (FtzGuard) and the test allocation guard (`crates/engine/tests/common/alloc_guard.rs`). Keep `[lints] workspace = true` in every crate.
 
 - Units go in field names (`attack_s`, `cutoff_hz`, `gain_db`).
 - All serialized structs use `#[serde(default)]`, and never `deny_unknown_fields`.

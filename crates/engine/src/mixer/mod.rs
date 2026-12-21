@@ -7,9 +7,9 @@
 
 use dsp::StereoBuf;
 use dsp::pan::PanLaw as DspPanLaw;
-use project::ids::{MAX_RETURNS, MAX_TRACKS};
+use project::ids::{MAX_INSERTS, MAX_RETURNS, MAX_TRACKS};
 use project::model::{Output, PanLaw};
-use project::routing::{MASTER_INDEX, RETURN_BASE, RoutingTable};
+use project::routing::{KEY_ENTRIES, MASTER_INDEX, RETURN_BASE, RoutingTable};
 
 use crate::effects::ProcessCtx;
 use crate::meter::{MeterBank, MeterSlot};
@@ -94,11 +94,43 @@ impl Mixer {
         &self.routing
     }
 
-    /// Installs a routing table and returns the old one for retirement.
+    /// Installs a routing table and returns the old one for retirement. An
+    /// insert whose key route differs between the two tables is reset, so a
+    /// detector never carries state from the old source.
     pub(crate) fn replace_routing(&mut self, table: Box<RoutingTable>) -> Box<RoutingTable> {
         self.solo_dirty = true;
         self.routing_changed = true;
-        std::mem::replace(&mut self.routing, table)
+        let old = std::mem::replace(&mut self.routing, table);
+        self.reset_changed_keys(&old);
+        old
+    }
+
+    /// Resets every insert whose `KeyRoute` differs from `old`'s. Float
+    /// stores only (the Delay reset is O(1)); nothing allocates.
+    fn reset_changed_keys(&mut self, old: &RoutingTable) {
+        for at in 0..KEY_ENTRIES {
+            if old.keys[at] != self.routing.keys[at] {
+                self.reset_insert(at / MAX_INSERTS, at % MAX_INSERTS);
+            }
+        }
+    }
+
+    /// Resets insert `pos` of the strip at routing index `index`, if any.
+    fn reset_insert(&mut self, index: usize, pos: usize) {
+        let strip = match index {
+            0..MAX_TRACKS => self.tracks[index].as_deref_mut(),
+            RETURN_BASE..MASTER_INDEX => self.returns[index - RETURN_BASE].as_deref_mut(),
+            MASTER_INDEX => Some(&mut *self.master),
+            _ => None,
+        };
+        if let Some(slot) = strip.and_then(|s| s.insert_mut(pos)) {
+            slot.reset_effect();
+        }
+    }
+
+    /// The largest master-insert gain reduction since the last call (dB).
+    pub(crate) fn take_master_insert_gr_db(&mut self) -> f32 {
+        self.master.take_insert_gr_db()
     }
 
     pub(crate) fn mark_solo_dirty(&mut self) {

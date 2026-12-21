@@ -284,15 +284,14 @@ const SIZES: [&[usize]; 6] = [
     &[1, 300, 17, 64, 999, 5, 128, 2, 4096],
 ];
 
-#[test]
-fn identical_output_for_any_callback_size_with_injected_commands() {
-    let reference = render(SIZES[0], true);
-    assert!(
-        reference.iter().any(|&x| x != 0.0),
-        "the script makes sound"
-    );
+/// Renders with every callback-size pattern and asserts the output sounds
+/// (peak above `min_peak`) and is bit-identical.
+fn assert_size_invariant(min_peak: f32, render: impl Fn(&[usize]) -> Vec<f32>) {
+    let reference = render(SIZES[0]);
+    let peak = reference.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    assert!(peak > min_peak, "the mix makes sound, peak {peak}");
     for sizes in &SIZES[1..] {
-        let out = render(sizes, true);
+        let out = render(sizes);
         let first_diff = reference
             .iter()
             .zip(&out)
@@ -302,6 +301,11 @@ fn identical_output_for_any_callback_size_with_injected_commands() {
             "callback sizes {sizes:?} differ at sample {first_diff:?}"
         );
     }
+}
+
+#[test]
+fn identical_output_for_any_callback_size_with_injected_commands() {
+    assert_size_invariant(0.0, |sizes| render(sizes, true));
 }
 
 #[test]
@@ -329,20 +333,7 @@ fn output_never_exceeds_the_ceiling() {
 
 #[test]
 fn identical_output_for_any_callback_size_with_a_score_playing() {
-    let reference = render_song(SIZES[0]);
-    let peak = reference.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-    assert!(peak > 0.1, "the song makes sound, peak {peak}");
-    for sizes in &SIZES[1..] {
-        let out = render_song(sizes);
-        let first_diff = reference
-            .iter()
-            .zip(&out)
-            .position(|(a, b)| a.to_bits() != b.to_bits());
-        assert_eq!(
-            first_diff, None,
-            "callback sizes {sizes:?} differ at sample {first_diff:?}"
-        );
-    }
+    assert_size_invariant(0.1, render_song);
 }
 
 /// Four synth tracks (distinct presets), a return with an EQ and both send
@@ -530,18 +521,84 @@ fn multi_track_mixer_is_callback_size_invariant() {
         let pair = Engine::bare(EngineConfig { sample_rate: SR });
         render_on(pair, sizes, mixer_upfront(), mixer_script())
     };
-    let reference = render(SIZES[0]);
-    let peak = reference.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-    assert!(peak > 0.05, "the mix makes sound, peak {peak}");
-    for sizes in &SIZES[1..] {
-        let out = render(sizes);
-        let first_diff = reference
-            .iter()
-            .zip(&out)
-            .position(|(a, b)| a.to_bits() != b.to_bits());
-        assert_eq!(
-            first_diff, None,
-            "callback sizes {sizes:?} differ at {first_diff:?}"
-        );
+    assert_size_invariant(0.05, render);
+}
+
+/// A ghost kick (key-only track 3) keys a compressor on the bass (track 0);
+/// the bass also has an EQ, a delay and a drive; two pads send to a reverb
+/// return. All real effects.
+fn effects_upfront() -> Vec<Command> {
+    use common::rig::*;
+    use engine::mixer::{
+        StripInit,
+        StripRef::{Return, Track},
+    };
+    use project::model::EffectKind::{Compressor, Delay, Drive, Eq, Reverb};
+    let presets = presets::factory();
+    let comp = [
+        ("threshold_db", -30.0),
+        ("ratio", 6.0),
+        ("release_ms", 80.0),
+    ];
+    let mut v = vec![
+        Command::BatchBegin,
+        strip_cmd(Return(0), &StripInit::default()),
+        real_insert(Return(0), 0, Reverb, &[("wet", 1.0), ("dry", 0.0)]),
+    ];
+    for t in 0..4u8 {
+        let init = StripInit {
+            sends: vec![(0, -9.0, false)],
+            ..StripInit::default()
+        };
+        let patch = compile_patch(&presets[usize::from(t) % presets.len()]);
+        v.push(strip_cmd(Track(t), &init));
+        let synth = engine::synth::SynthInstrument::new(SR as f32, patch);
+        v.push(instrument_cmd(t, synth));
+        v.push(Command::NoteOn {
+            track: t,
+            pitch: 40 + 9 * t,
+            vel: 105,
+        });
     }
+    v.extend([
+        real_insert(Track(0), 0, Compressor, &comp),
+        real_insert(Track(0), 1, Eq, &[]),
+        real_insert(Track(0), 2, Delay, &[("time_ms", 180.0), ("mix", 0.4)]),
+        real_insert(Track(0), 3, Drive, &[("drive_db", 12.0)]),
+        Command::SetRouting(mixer_table(true)),
+        Command::SetScore(common::song_a()),
+        Command::Transport(engine::TransportCmd::Play),
+        Command::BatchEnd,
+    ]);
+    v
+}
+
+/// Live edits at block boundaries: delay time jumps (the slewed read), a
+/// compressor key re-route (a reset), and bypass flips.
+fn effects_script() -> Vec<(usize, Command)> {
+    use project::ids::insert;
+    let p = |insert, param, value| Command::SetParam {
+        id: ParamId::track_insert(0, insert, param),
+        value,
+    };
+    let mut table = common::rig::key_table(2, project::model::Tap::PreFader, 0, &[2, 0, 1, 3]);
+    table.outputs[2] = project::model::Output::None;
+    vec![
+        (100, p(2, 0, 700.0)),
+        (200, Command::SetRouting(table)),
+        (300, p(2, 0, 25.0)),
+        (400, p(3, insert::BYPASS, 1.0)),
+        (500, p(3, insert::BYPASS, 0.0)),
+        (600, Command::SetRouting(mixer_table(false))),
+        (700, p(2, 1, 0.9)),
+    ]
+}
+
+#[test]
+fn callback_size_invariance_with_all_effects() {
+    let render = |sizes: &[usize]| {
+        let pair = Engine::bare(EngineConfig { sample_rate: SR });
+        render_on(pair, sizes, effects_upfront(), effects_script())
+    };
+    assert_size_invariant(0.05, render);
 }

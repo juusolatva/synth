@@ -147,6 +147,11 @@ impl InsertSlot {
         self.effect.0.accepts_sidechain()
     }
 
+    /// Clears the effect's state (a key route changed under it).
+    pub(crate) fn reset_effect(&mut self) {
+        self.effect.0.reset();
+    }
+
     fn is_parked(&self) -> bool {
         self.wet.is_settled() && self.wet.value() == 0.0
     }
@@ -386,6 +391,12 @@ impl Strip {
             return None;
         }
         self.inserts[at].as_mut()
+    }
+
+    /// The largest insert gain reduction since the last call, in dB. The
+    /// master strip has no meter slot, so the engine reads it from here.
+    pub(crate) fn take_insert_gr_db(&mut self) -> f32 {
+        self.meter.take_gr_db()
     }
 
     /// Sets a strip parameter (`strip::*`). Trim, pan and sends are not

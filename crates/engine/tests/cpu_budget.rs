@@ -9,7 +9,8 @@
 //!
 //! The gate is the minimum over 5 windows of the per-window median of the
 //! per-call load (`elapsed / (frames / sample_rate)`). `SYNTH_CPU_BUDGET`
-//! overrides the budget (default 0.25); `SYNTH_CPU_P99` set disables the local
+//! overrides the budget (default 0.25; `SYNTH_FX_CPU_BUDGET` the one of the
+//! effects gate); `SYNTH_CPU_P99` set disables the local
 //! p99 check (CI). Only `Engine::process` is timed: the UI's CPU figure is a
 //! per-callback peak that also includes `write_frames` and the clock reads.
 
@@ -27,6 +28,9 @@ const WARMUP_BLOCKS: usize = 500;
 const WINDOWS: usize = 5;
 const WINDOW_BLOCKS: usize = 1000;
 const DEFAULT_BUDGET: f64 = 0.25;
+/// 2x the median of the measured min-window medians (0.26 to 0.29 on the dev
+/// machine, where the plain reference reads 0.20 to 0.26).
+const DEFAULT_FX_BUDGET: f64 = 0.55;
 const P99_LIMIT: f64 = 0.60;
 const SOUNDING_PEAK: f32 = 0.01;
 
@@ -86,6 +90,23 @@ fn reference_inserts_are_applied() {
     );
 }
 
+#[test]
+fn reference_plus_fx_project_sounds_and_differs_from_the_reference() {
+    let small = Load {
+        tracks: 8,
+        ..REFERENCE
+    };
+    let plain = render_stereo(&load::reference_project(small), 300);
+    let fx = render_stereo(&load::reference_plus_fx_project(small, 1), 300);
+    assert!(fx.iter().all(|x| x.is_finite()));
+    assert!(fx.iter().any(|x| x.abs() > SOUNDING_PEAK));
+    let diff = plain
+        .iter()
+        .zip(&fx)
+        .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(diff > 0.01, "the effects change the output: {diff}");
+}
+
 /// Per-window, per-call load figures.
 struct Run {
     windows: Vec<Vec<f64>>,
@@ -120,11 +141,14 @@ fn timed_calls(
 }
 
 fn measure(load: Load, call_frames: usize) -> Run {
+    measure_project(&load::reference_project(load), call_frames)
+}
+
+fn measure_project(project: &project::Project, call_frames: usize) -> Run {
     if cfg!(debug_assertions) {
         panic!("timing tests need `cargo test --release`");
     }
-    let project = load::reference_project(load);
-    let (mut engine, mut handle) = load::rig(&project, SR);
+    let (mut engine, mut handle) = load::rig(project, SR);
     let per_call = call_frames / BLOCK;
     let mut wraps = 0;
     let (_, mut finite) = timed_calls(
@@ -244,6 +268,42 @@ fn reference_load_under_budget_callback_256() {
         "min window median {best:.4} >= {}",
         budget()
     );
+}
+
+/// The gate with the M12 effects (reference plus one Reverb return fed by 8
+/// sends, 4 keyed Compressors, a Delay, a Drive and a master Eq and
+/// Compressor). `SYNTH_FX_CPU_BUDGET` overrides it.
+fn fx_budget() -> f64 {
+    std::env::var("SYNTH_FX_CPU_BUDGET").map_or(DEFAULT_FX_BUDGET, |s| {
+        s.parse()
+            .unwrap_or_else(|e| panic!("SYNTH_FX_CPU_BUDGET {s:?}: {e}"))
+    })
+}
+
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_plus_fx_within_budget() {
+    let run = measure_project(&load::reference_plus_fx_project(REFERENCE, 1), BLOCK);
+    report("reference+fx/64", &run);
+    assert_still_sounding(&run);
+    let best = run
+        .windows
+        .iter()
+        .map(|w| stats(w).median)
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        best < fx_budget(),
+        "min window median {best:.4} >= {}",
+        fx_budget()
+    );
+}
+
+#[test]
+#[ignore = "reported, not gated: run with --release"]
+fn stress_8_reverb_returns_reported() {
+    let run = measure_project(&load::reference_plus_fx_project(REFERENCE, 8), BLOCK);
+    report("stress reference + 8 reverb returns", &run);
+    assert!(run.finite);
 }
 
 /// Measures and prints `load`; asserts only finite output.
