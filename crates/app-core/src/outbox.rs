@@ -265,14 +265,17 @@ fn same_slot(a: &Command, b: &Command) -> bool {
     }
 }
 
-/// Commands that change what a positional `SetParam` id points at: a later
-/// `SetParam` must not be merged into one queued before them. Insert params
-/// are addressed by position and strips by slot, so every structural mixer
-/// command belongs here (extend this when new ones are added).
+/// Commands a later `SetParam` must not be merged across. Structural mixer
+/// commands change what a positional id points at (insert params are
+/// addressed by position and strips by slot; extend this when new ones are
+/// added). `SetPatch` replaces a whole synth patch, so a knob value merged
+/// into a `SetParam` queued before it would be overwritten by the older
+/// patch.
 fn is_structural(cmd: &Command) -> bool {
     matches!(
         cmd,
         Command::SetRouting(_)
+            | Command::SetPatch(_)
             | Command::InsertEffect(_)
             | Command::RemoveInsert { .. }
             | Command::MoveInsert { .. }

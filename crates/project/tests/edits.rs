@@ -6,12 +6,15 @@ use common::*;
 
 use std::collections::BTreeSet;
 
+use project::dirty::MixerOp;
+use project::ids::synth;
 use project::ids::{ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, TrackId};
 use project::model::{
     EffectKind, InsertModel, InstrumentRef, LoopRegion, Meta, MixerModel, Note, Pattern, Project,
     ReturnModel, SendModel, SidechainModel, StripModel, TempoPoint, Track,
 };
 use project::patch::PatchSpec;
+use project::patch_param::{PATCH_PARAMS, PatchParamId};
 use project::{Dirty, Edit, EditError};
 
 /// The shared fixture, named here so this file's tests hang together.
@@ -742,4 +745,155 @@ fn explicit_ids_move_the_counters() {
     })
     .unwrap();
     assert_eq!(p.alloc_session_id(), 901);
+}
+
+fn cutoff() -> PatchParamId {
+    PatchParamId(synth::FILTER_CUTOFF_HZ)
+}
+
+#[test]
+fn glide_edit_and_undo_restore_the_exact_bits() {
+    let mut p = base();
+    p.patches[0].glide_ms = 1_000.000_06;
+    let before = p.clone();
+    let glide = PatchParamId(synth::GLIDE_S);
+    for value in [0.0, 80.0, 1234.5, 10_000.0] {
+        let (inverse, _) = p
+            .apply(Edit::SetPatchParam {
+                patch: PatchId(1),
+                id: glide,
+                value,
+            })
+            .unwrap();
+        assert_eq!(p.patches[0].glide_ms, value);
+        p.apply(inverse).unwrap();
+        assert_eq!(
+            p.patches[0].glide_ms.to_bits(),
+            before.patches[0].glide_ms.to_bits()
+        );
+        assert_eq!(p, before);
+    }
+}
+
+#[test]
+fn set_patch_param_inverse_restores_exact_value() {
+    for d in PATCH_PARAMS {
+        for value in [d.min, d.max, d.default, (d.min + d.max) / 3.0] {
+            let mut p = base();
+            let before = p.clone();
+            let (inverse, _) = p
+                .apply(Edit::SetPatchParam {
+                    patch: PatchId(1),
+                    id: d.id,
+                    value,
+                })
+                .unwrap_or_else(|e| panic!("{}: {e}", d.name));
+            assert_eq!(
+                inverse,
+                Edit::SetPatchParam {
+                    patch: PatchId(1),
+                    id: d.id,
+                    value: before.patches[0].get_param(d.id).unwrap(),
+                }
+            );
+            p.apply(inverse).unwrap();
+            assert_eq!(p, before, "{} -> {value}", d.name);
+        }
+    }
+    // The value is clamped; the inverse is the old one, also when nothing moves.
+    let mut p = base();
+    let (inverse, _) = p
+        .apply(Edit::SetPatchParam {
+            patch: PatchId(1),
+            id: cutoff(),
+            value: 1.0e9,
+        })
+        .unwrap();
+    assert_eq!(p.patches[0].filter.cutoff_hz, 20_000.0);
+    let (same, _) = p
+        .apply(Edit::SetPatchParam {
+            patch: PatchId(1),
+            id: cutoff(),
+            value: 2.0e9,
+        })
+        .unwrap();
+    assert_eq!(
+        same,
+        Edit::SetPatchParam {
+            patch: PatchId(1),
+            id: cutoff(),
+            value: 20_000.0
+        }
+    );
+    p.apply(inverse).unwrap();
+    assert_eq!(p.patches[0].filter.cutoff_hz, 2000.0);
+}
+
+#[test]
+fn set_patch_param_marks_op_not_patches() {
+    let d = round_trip(Edit::SetPatchParam {
+        patch: PatchId(1),
+        id: cutoff(),
+        value: 500.0,
+    });
+    assert!(d.patches.is_empty() && d.tracks.is_empty() && !d.track_list && !d.all_tracks);
+    assert!(d.mixer);
+    assert_eq!(
+        d.mixer_ops,
+        vec![MixerOp::PatchParam {
+            patch: PatchId(1),
+            id: cutoff(),
+            value: 500.0
+        }]
+    );
+    // The op carries the stored (clamped) value.
+    let mut p = base();
+    let (_, d) = p
+        .apply(Edit::SetPatchParam {
+            patch: PatchId(2),
+            id: cutoff(),
+            value: 5.0,
+        })
+        .unwrap();
+    assert!(matches!(d.mixer_ops[..], [MixerOp::PatchParam { value, .. }] if value == 20.0));
+    // In a group the op sits next to the structural patch mark, in order.
+    let mut renamed = base().patches[0].clone();
+    renamed.name = "Changed".into();
+    let d = round_trip(Edit::Group(vec![
+        Edit::SetPatchParam {
+            patch: PatchId(1),
+            id: cutoff(),
+            value: 500.0,
+        },
+        Edit::SetPatch { patch: renamed },
+    ]));
+    assert_eq!(d.patches, BTreeSet::from([PatchId(1)]));
+    assert_eq!(d.mixer_ops.len(), 1);
+}
+
+#[test]
+fn missing_oscillator_row_is_invalid() {
+    let osc2_level = PatchParamId(synth::osc(2, synth::OSC_LEVEL));
+    let mut p = base();
+    p.patches[0].oscs.truncate(1);
+    let before = p.clone();
+    let err = p.apply(set_patch_param(1, osc2_level)).unwrap_err();
+    assert!(matches!(err, EditError::Invalid(_)), "{err}");
+    assert_eq!(p, before);
+}
+
+#[test]
+fn unknown_patch_param_or_patch_is_rejected() {
+    let unknown = fails(set_patch_param(1, PatchParamId(0x7777)));
+    assert!(matches!(unknown, EditError::Invalid(_)), "{unknown}");
+    let missing = fails(set_patch_param(99, cutoff()));
+    assert!(matches!(missing, EditError::Missing(_)), "{missing}");
+}
+
+fn set_patch_param(patch: u32, id: PatchParamId) -> Edit {
+    Edit::SetPatchParam {
+        patch: PatchId(patch),
+        id,
+        value: 0.5,
+    }
 }

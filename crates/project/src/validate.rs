@@ -15,6 +15,7 @@ use crate::model::{
     Clip, InsertModel, LimiterModel, LoopRegion, MasterModel, Note, Output, Pattern, Project,
     ReturnModel, StripModel, TempoPoint,
 };
+use crate::patch::PatchSpec;
 use crate::routing::build_routing;
 use crate::timing::{PPQ, Tick};
 
@@ -329,6 +330,7 @@ fn normalize_numbers(p: &mut Project) {
     // Edits keep patches and patterns sorted by id and clips sorted by start,
     // so an edit and its inverse restore the same order.
     p.patches.sort_by_key(|x| x.id);
+    p.patches.iter_mut().for_each(PatchSpec::clamp_params);
     p.patterns.sort_by_key(|x| x.id);
     for pt in &mut p.timing.tempo {
         pt.bpm = clamp_bpm(pt.bpm);

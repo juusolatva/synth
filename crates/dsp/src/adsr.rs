@@ -250,6 +250,81 @@ impl Adsr {
     }
 }
 
+/// Virtual sample rate of [`shape`]. Display-only: the curve is drawn by
+/// stepping a real [`Adsr`] at this rate, so the engine rate is not needed.
+pub const SHAPE_RATE_HZ: f32 = 2000.0;
+/// First time on the log axis of [`shape`] (one step of [`MIN_ATTACK_S`]).
+const SHAPE_MIN_T_S: f32 = 0.001;
+
+/// Timeline of a curve drawn by [`shape`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShapeInfo {
+    /// Length of the whole curve, at most [`MAX_STAGE_S`].
+    pub total_s: f32,
+    /// When the sustain level is reached (the end of the curve if it never is).
+    pub hold_start_s: f32,
+    /// When the note-off happens.
+    pub release_start_s: f32,
+    /// Number of [`Adsr`] steps taken, at most `MAX_STAGE_S * SHAPE_RATE_HZ`.
+    pub steps: usize,
+}
+
+/// Draws the envelope of one note into `points` on a log time axis from 1 ms
+/// to the end of the curve: note-on, attack and decay, `hold_s` at sustain,
+/// note-off, release until idle. The curve is capped at [`MAX_STAGE_S`].
+/// For display only (UI thread): it allocates.
+pub fn shape(params: AdsrParams, hold_s: f32, points: &mut [f32]) -> ShapeInfo {
+    shape_to(params, hold_s, 0.0, points)
+}
+
+/// Like [`shape`], but the log time axis ends at `axis_end_s` when that is
+/// longer than the curve (the curve then reads 0 after its end), so several
+/// envelopes can share one axis. [`ShapeInfo::total_s`] is still the curve's
+/// own length.
+pub fn shape_to(params: AdsrParams, hold_s: f32, axis_end_s: f32, points: &mut [f32]) -> ShapeInfo {
+    let max_steps = (MAX_STAGE_S * SHAPE_RATE_HZ) as usize;
+    let mut env = Adsr::new(params, SHAPE_RATE_HZ);
+    let mut levels = vec![0.0f32];
+    env.note_on();
+    while matches!(env.stage(), Stage::Attack | Stage::Decay) && levels.len() <= max_steps {
+        levels.push(env.next_value());
+    }
+    let hold_start = levels.len() - 1;
+    let hold_steps = (hold_s.max(0.0) * SHAPE_RATE_HZ) as usize; // NaN gives 0
+    let release_start = if env.is_idle() {
+        hold_start
+    } else {
+        hold_start.saturating_add(hold_steps).min(max_steps)
+    };
+    while !env.is_idle() && levels.len() <= release_start {
+        levels.push(env.next_value());
+    }
+    env.note_off();
+    while !env.is_idle() && levels.len() <= max_steps {
+        levels.push(env.next_value());
+    }
+    let steps = levels.len() - 1;
+    let total_s = steps as f32 / SHAPE_RATE_HZ;
+    fill_log_axis(&levels, total_s.max(axis_end_s), points);
+    ShapeInfo {
+        total_s,
+        hold_start_s: hold_start as f32 / SHAPE_RATE_HZ,
+        release_start_s: release_start.min(steps) as f32 / SHAPE_RATE_HZ,
+        steps,
+    }
+}
+
+/// Samples `levels` (one per `1 / SHAPE_RATE_HZ`) at log-spaced times.
+fn fill_log_axis(levels: &[f32], axis_end_s: f32, points: &mut [f32]) {
+    let last = points.len().saturating_sub(1).max(1) as f32;
+    let span = (axis_end_s / SHAPE_MIN_T_S).max(1.0);
+    for (i, p) in points.iter_mut().enumerate() {
+        let t = SHAPE_MIN_T_S * span.powf(i as f32 / last);
+        let idx = (t * SHAPE_RATE_HZ).round() as usize;
+        *p = levels[idx.min(levels.len() - 1)];
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -534,5 +609,89 @@ mod tests {
                 assert!(!v.is_subnormal() && (0.0..=1.0).contains(&v), "{v}");
             }
         }
+    }
+
+    fn curve(p: AdsrParams, hold_s: f32) -> (ShapeInfo, Vec<f32>) {
+        let mut pts = vec![0.0; 256];
+        let info = shape(p, hold_s, &mut pts);
+        (info, pts)
+    }
+
+    #[test]
+    fn shape_attack_reaches_one() {
+        let (info, pts) = curve(params(0.05, 0.2, 0.5, 0.3), 0.5);
+        assert!(info.total_s > 0.5);
+        let peak_idx = pts.iter().position(|&v| v >= 0.999).expect("reaches 1");
+        // The log axis puts the peak at about the attack time.
+        let t = 0.001 * (info.total_s / 0.001).powf(peak_idx as f32 / 255.0);
+        assert!(t < 0.05 * 1.3, "peak at {t} s");
+        assert!(pts.iter().all(|&v| (0.0..=1.0).contains(&v)));
+    }
+
+    #[test]
+    fn shape_hold_equals_sustain() {
+        let (info, pts) = curve(params(0.01, 0.1, 0.4, 0.3), 1.0);
+        assert!((info.release_start_s - info.hold_start_s - 1.0).abs() < 1e-3);
+        let t = 0.5 * (info.hold_start_s + info.release_start_s);
+        let idx = (255.0 * (t / 0.001).ln() / (info.total_s / 0.001).ln()).round() as usize;
+        assert!((pts[idx] - 0.4).abs() < 1e-3, "{}", pts[idx]);
+        assert!(pts[255] < 1e-3, "ends silent: {}", pts[255]);
+    }
+
+    #[test]
+    fn shape_sustain_zero_ends_early() {
+        let (info, pts) = curve(params(0.01, 0.1, 0.0, 5.0), 2.0);
+        assert!(info.total_s < 0.5, "{}", info.total_s);
+        assert_eq!(info.hold_start_s, info.total_s);
+        assert_eq!(pts[255], 0.0);
+    }
+
+    #[test]
+    fn shape_total_capped_at_30s() {
+        let (info, pts) = curve(params(30.0, 30.0, 0.5, 30.0), 100.0);
+        assert!(info.total_s <= MAX_STAGE_S);
+        assert!(info.release_start_s <= info.total_s);
+        assert!(pts.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn shape_step_budget() {
+        let budget = (MAX_STAGE_S * SHAPE_RATE_HZ) as usize;
+        let (info, _) = curve(params(30.0, 30.0, 0.5, 30.0), 30.0);
+        assert!(info.steps <= budget, "{} steps", info.steps);
+        let (info, _) = curve(params(f32::NAN, 0.1, f32::NAN, 0.1), f32::NAN);
+        assert!(info.steps <= budget, "{} steps", info.steps);
+        let (info, pts) = curve(params(0.01, 0.01, 0.5, 0.01), f32::INFINITY);
+        assert!(info.steps <= budget, "{} steps", info.steps);
+        assert!(pts.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn shape_handles_tiny_buffers() {
+        let p = AdsrParams::default();
+        shape(p, 0.1, &mut []);
+        let mut one = [9.0];
+        shape(p, 0.1, &mut one);
+        assert!(one[0] <= 1.0);
+    }
+
+    #[test]
+    fn shape_to_extends_the_axis_and_keeps_the_curve() {
+        let p = params(0.01, 0.1, 0.5, 0.05);
+        let mut own = [0.0; 64];
+        let info = shape(p, 0.2, &mut own);
+        let mut same = [0.0; 64];
+        assert_eq!(shape_to(p, 0.2, 0.0, &mut same), info);
+        assert_eq!(own, same, "no axis end is the curve's own end");
+        let mut wide = [0.0; 64];
+        let wide_info = shape_to(p, 0.2, 10.0, &mut wide);
+        assert_eq!(wide_info, info, "the timeline is the curve's own");
+        assert_eq!(wide[63], 0.0, "idle after the curve's end");
+        let own_end = own.iter().rposition(|&v| v > 0.01).unwrap();
+        let wide_end = wide.iter().rposition(|&v| v > 0.01).unwrap();
+        assert!(
+            wide_end < own_end,
+            "the same curve ends earlier on a longer axis"
+        );
     }
 }

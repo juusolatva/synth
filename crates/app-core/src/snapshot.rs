@@ -7,7 +7,8 @@ use crate::grid::{STEP_TICKS, note_at, step_count};
 use crate::keymap::{Mode, Scope};
 use crate::note_name;
 use crate::view::{
-    AudioView, GridNote, GridView, HelpEntry, HelpGroup, PickerView, TransportView, ViewSnapshot,
+    AudioView, GridNote, GridView, HelpEntry, HelpGroup, PickerView, Screen, TransportView,
+    ViewSnapshot,
 };
 use engine::StreamErrorCode;
 
@@ -38,6 +39,7 @@ impl App {
             patch_name: self
                 .edited_patch_spec()
                 .map_or_else(String::new, |p| p.name.clone()),
+            instrument: (self.ui.screen == Screen::Instrument).then(|| self.instrument_view()),
             picker: self.ui.picker.as_ref().map(|p| PickerView {
                 items: p.items.iter().map(|i| i.name.clone()).collect(),
                 selected: p.selected,
@@ -63,6 +65,7 @@ impl App {
     fn status_line(&self, grid: &GridView, message: Option<&str>) -> String {
         let mode = match self.ui.mode {
             Mode::Command => "COMMAND",
+            Mode::Text => "TEXT",
             _ => "NORMAL",
         };
         let mut line = format!("{mode}  {}", self.ui.screen.label());
@@ -97,6 +100,7 @@ impl App {
                     device: a.device.clone(),
                     fader_db: a.fader_db,
                     peak_db: a.peak_db,
+                    peak_hold_db: a.hold.peak_hold_db,
                     cpu: a.cpu,
                     xruns: a.xruns_base + a.handle.shared.xruns(),
                     stream_error: (err != StreamErrorCode::None).then_some(err),

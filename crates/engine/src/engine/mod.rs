@@ -399,6 +399,19 @@ impl Engine {
         MixerState::of(&self.mixer, &self.instruments, &self.master)
     }
 
+    /// The patch the synth on `slot` is playing now, `SetParam` edits
+    /// included (`mixer_state` holds the patch last given as a whole). Not real
+    /// time safe: for tests and diagnostics.
+    #[must_use]
+    pub fn live_patch(&self, slot: usize) -> Option<SynthPatch> {
+        self.instruments
+            .get(slot)?
+            .as_ref()?
+            .instrument
+            .0
+            .live_patch()
+    }
+
     /// The installed score. Not real time safe: for tests and diagnostics.
     #[must_use]
     pub fn score(&self) -> Option<&Arc<Score>> {

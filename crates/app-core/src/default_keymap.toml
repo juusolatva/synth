@@ -52,6 +52,32 @@
 "p" = "picker.open"
 "P" = "transport.play_from_cursor"
 
+# Instrument screen (PLAN.md 6.5, as built M10). j/k move the row, l/h step
+# coarse, L/H step fine, 0 resets to the default, enter opens typed entry
+# (handled by App, not by this table: digits, ., -, e and letters edit the
+# text, enter sets, esc or ctrl-c cancels). a auditions the edited track at
+# the Pattern cursor pitch with the fixed gate (:gate). p, { } and K J reuse
+# the picker, pattern and octave actions of the Pattern screen.
+[normal.instrument]
+"j" = "param.next"
+"down" = "param.next"
+"k" = "param.prev"
+"up" = "param.prev"
+"l" = "param.coarse_up"
+"right" = "param.coarse_up"
+"h" = "param.coarse_down"
+"left" = "param.coarse_down"
+"L" = "param.fine_up"
+"H" = "param.fine_down"
+"0" = "param.default"
+"enter" = "param.enter_value"
+"a" = "instrument.audition"
+"p" = "picker.open"
+"{" = "pattern.prev"
+"}" = "pattern.next"
+"K" = "cursor.octave_up"
+"J" = "cursor.octave_down"
+
 [normal.picker]
 "j" = "picker.down"
 "down" = "picker.down"

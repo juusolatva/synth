@@ -12,8 +12,11 @@ mod audio_supervisor;
 mod command_line;
 mod edits;
 mod grid;
+mod instrument;
+mod instrument_view;
 mod key;
 mod keymap;
+mod meter_ballistics;
 mod outbox;
 mod snapshot;
 mod song;
@@ -33,10 +36,11 @@ pub use grid::{DEFAULT_PITCH, STEP_TICKS};
 pub use key::{ChordError, Key, KeyChord, Modifiers};
 pub use keymap::{DEFAULT_KEYMAP_TOML, Keymap, KeymapError, Mode, Scope};
 pub use outbox::{CommandSink, Outbox};
+pub use project::patch_param::Section as ParamSection;
 pub use song::{INIT_PATCH_NAME, default_song, load_song};
 pub use view::{
-    AudioView, GridNote, GridView, HelpEntry, HelpGroup, PickerView, Screen, TransportView,
-    ViewSnapshot, bar_beat_tick,
+    AudioView, Curve, GridNote, GridView, HelpEntry, HelpGroup, InstrumentView, ParamRowView,
+    PickerView, Screen, TransportView, ViewSnapshot, bar_beat_tick,
 };
 
 /// Scientific pitch name, e.g. 69 -> "A4", 61 -> "C#4".

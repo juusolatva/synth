@@ -17,6 +17,7 @@ use crate::audio_supervisor::{Rebuilt, Recovery, RecoveryPolicy, Watchdog};
 use crate::grid::{self, STEP_TICKS};
 use crate::key::{Key, KeyChord};
 use crate::keymap::{Keymap, Mode, Scope};
+use crate::meter_ballistics::MeterBallistics;
 use crate::outbox::Outbox;
 use crate::song::default_song;
 use crate::ui_model::{STATUS_MS, UiModel};
@@ -32,6 +33,10 @@ pub(crate) const METER_FLOOR_DB: f32 = -60.0;
 
 /// How long a step auditioned while stopped sounds.
 pub(crate) const AUDITION_MS: u64 = 200;
+/// The instrument audition's gate unless `:gate` sets it, in ms.
+pub(crate) const DEFAULT_GATE_MS: u32 = 300;
+/// Bounds of `:gate`, in ms (like the keyboard example).
+pub(crate) const GATE_RANGE_MS: std::ops::RangeInclusive<u32> = 20..=5000;
 
 #[derive(Debug)]
 pub(crate) struct Audio {
@@ -39,6 +44,8 @@ pub(crate) struct Audio {
     pub device: String,
     pub fader_db: f32,
     pub peak_db: f32,
+    /// The hold tick over `peak_db`.
+    pub hold: MeterBallistics,
     pub cpu: f32,
     /// Xruns of the streams this one replaced (the shown total is cumulative).
     pub xruns_base: u32,
@@ -54,6 +61,7 @@ impl Audio {
             device,
             fader_db: 0.0,
             peak_db: METER_FLOOR_DB,
+            hold: MeterBallistics::default(),
             cpu: 0.0,
             xruns_base: 0,
             watchdog: Watchdog::new(now_ms),
@@ -93,6 +101,17 @@ pub(crate) struct Audition {
     pub off_at_ms: u64,
 }
 
+/// One note to sound briefly while the transport is stopped.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AuditionReq {
+    pub pitch: u8,
+    pub vel: u8,
+    pub gate_ms: u32,
+    /// Send a new `NoteOn` even if the note already sounds (a step toggle);
+    /// otherwise a repeat only extends the gate (a held key).
+    pub retrigger: bool,
+}
+
 /// Application state.
 #[derive(Debug)]
 pub struct App {
@@ -117,6 +136,8 @@ pub struct App {
     /// What the app last told the engine (only `App` sends transport commands).
     pub(crate) playing: bool,
     pub(crate) auditions: Vec<Audition>,
+    /// How long `a` on the Instrument screen sounds, in ms.
+    pub(crate) gate_ms: u32,
     pub(crate) policy: RecoveryPolicy,
     /// `:audio-restart` was asked for; the next `supervise_audio` runs it.
     pub(crate) restart_requested: bool,
@@ -163,6 +184,7 @@ impl App {
             loops_wrapped: 0,
             playing: false,
             auditions: Vec::new(),
+            gate_ms: DEFAULT_GATE_MS,
             policy: RecoveryPolicy::default(),
             restart_requested: false,
             #[cfg(test)]
@@ -281,10 +303,18 @@ impl App {
     /// Handles a key: command-line editing in command mode, otherwise the
     /// keymap. Unbound keys do nothing.
     pub fn dispatch_key(&mut self, chord: KeyChord) {
-        if self.ui.mode == Mode::Command {
-            self.command_key(chord);
-            self.flush();
-            return;
+        match self.ui.mode {
+            Mode::Command => {
+                self.command_key(chord);
+                self.flush();
+                return;
+            }
+            Mode::Text => {
+                self.entry_key(chord);
+                self.flush();
+                return;
+            }
+            _ => {}
         }
         let scopes = self.key_scopes();
         if let Some(action) = self.keymap.lookup(self.ui.mode, &scopes, chord) {
@@ -317,6 +347,11 @@ impl App {
 
     /// The single entry point for user intents.
     pub fn dispatch(&mut self, action: Action) {
+        if action.is_instrument() {
+            self.dispatch_instrument(action);
+            self.flush();
+            return;
+        }
         match action {
             Action::Quit if self.dirty => {
                 self.set_status("Unsaved changes: :w to save, :q! to quit without saving");
@@ -364,6 +399,8 @@ impl App {
             Action::MasterFaderDown => self.nudge_master_fader(-1.0),
             Action::MasterFaderUp => self.nudge_master_fader(1.0),
             Action::AudioRestart => self.request_audio_restart(),
+            // Handled above.
+            _ => {}
         }
         self.flush();
     }
@@ -410,10 +447,14 @@ impl App {
 
     /// Sends the note-off of every audition due at `now` and forgets it.
     fn end_auditions(&mut self, now: u64) {
-        let (due, kept): (Vec<Audition>, Vec<Audition>) =
-            self.auditions.drain(..).partition(|a| a.off_at_ms <= now);
+        self.end_auditions_where(|a| a.off_at_ms <= now);
+    }
+
+    /// Sends the note-off of every audition `due` selects and forgets it.
+    pub(crate) fn end_auditions_where(&mut self, due: impl Fn(&Audition) -> bool) {
+        let (ended, kept): (Vec<Audition>, Vec<Audition>) = self.auditions.drain(..).partition(due);
         self.auditions = kept;
-        for audition in due {
+        for audition in ended {
             self.outbox.push(Command::NoteOff {
                 track: audition.track,
                 pitch: audition.pitch,
@@ -460,6 +501,7 @@ impl App {
             let new_peak = dsp::db::gain_to_db(shared.take_master_peak()).max(METER_FLOOR_DB);
             let fallen = (a.peak_db - METER_FALL_DB_PER_S * dt_s).max(METER_FLOOR_DB);
             a.peak_db = new_peak.max(fallen);
+            a.hold.step(a.peak_db, dt_s * 1000.0);
             let cpu = shared.take_cpu_load();
             a.cpu = if cpu > a.cpu {
                 cpu

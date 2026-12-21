@@ -86,7 +86,7 @@ fn help_lists_the_bindings_of_the_current_screen_and_global() {
     assert_eq!(app.view().grid.cursor_step, 0);
     press(&mut app, "?");
     assert!(app.view().help.is_none());
-    press(&mut app, "3");
+    press(&mut app, "4"); // the Mixer has no bindings of its own yet
     press(&mut app, "?");
     let help = app.view().help.unwrap();
     assert_eq!(

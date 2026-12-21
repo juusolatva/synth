@@ -3,11 +3,12 @@
 use engine::{Command, Engine, EngineConfig};
 use project::compile::compile_all;
 
+use super::fake_backend::Rig;
 use super::{
     last_instrument_patch, last_patch, last_score, one_bar_song, press, render, running, sent,
 };
 use crate::view::AudioView;
-use crate::{App, default_song};
+use crate::{Action, App, default_song};
 
 fn count(cmds: &[Command], is: fn(&Command) -> bool) -> usize {
     cmds.iter().filter(|c| is(c)).count()
@@ -300,4 +301,81 @@ fn what_the_engine_plays_matches_a_full_compile() {
     press(&mut app, "enter");
     let expected = compile_all(&app.project, 48_000);
     assert_eq!(expected.tracks[0].as_ref().unwrap().events.len(), 2);
+}
+
+/// The displayed `(peak_db, peak_hold_db)`.
+fn meter_of(app: &App) -> (f32, f32) {
+    let AudioView::Running {
+        peak_db,
+        peak_hold_db,
+        ..
+    } = app.view().audio
+    else {
+        panic!("not running")
+    };
+    (peak_db, peak_hold_db)
+}
+
+#[test]
+fn meter_animates_over_ticks() {
+    let (mut app, mut engine) = running(default_song());
+    press(&mut app, "enter"); // a note that sounds for 200 ms
+    let mut seen: Vec<f32> = Vec::new();
+    let mut now = 0;
+    for _ in 0..12 {
+        render(&mut engine, 768); // 16 ms of audio
+        now += 16;
+        app.tick(now);
+        let (peak, hold) = meter_of(&app);
+        assert!(hold >= peak, "the hold is never below the bar");
+        if !seen.contains(&peak) {
+            seen.push(peak);
+        }
+    }
+    assert!(seen.len() >= 2, "peak_db moved: {seen:?}");
+    let (loud, _) = meter_of(&app);
+    app.dispatch(Action::Quit); // sends Panic
+    for _ in 0..40 {
+        render(&mut engine, 768);
+        now += 16;
+        app.tick(now);
+    }
+    let (after, hold) = meter_of(&app);
+    assert!(after < loud, "{loud} -> {after}");
+    assert!(hold >= after);
+}
+
+#[test]
+fn the_hold_stays_while_the_bar_falls() {
+    let (mut app, mut engine) = running(default_song());
+    press(&mut app, "enter");
+    render(&mut engine, 9600);
+    app.tick(16);
+    let (peak, hold) = meter_of(&app);
+    assert_eq!(peak, hold, "a new peak sets both");
+    app.tick(516); // 500 ms: the bar falls 10 dB, the hold stays
+    let (peak2, hold2) = meter_of(&app);
+    assert!((peak2 - (peak - 10.0)).abs() < 1e-3);
+    assert_eq!(hold2, hold);
+    app.tick(2016); // 1500 ms later: the hold has been 2 s without a new peak
+    let (_, hold3) = meter_of(&app);
+    assert!(hold3 < hold, "{hold} -> {hold3}");
+}
+
+#[test]
+fn cpu_rises_instantly_decays_slowly() {
+    let mut rig = Rig::start(default_song(), []);
+    let cpu_of = |rig: &Rig| match rig.audio_view() {
+        AudioView::Running { cpu, .. } => cpu,
+        other => panic!("{other:?}"),
+    };
+    rig.shared().publish_cpu_load(0.8);
+    rig.app.tick(16);
+    assert!((cpu_of(&rig) - 0.8).abs() < 1e-3, "rises at once");
+    rig.app.tick(116); // nothing new: 100 ms decay toward 0
+    let after = cpu_of(&rig);
+    assert!(after < 0.8 && after > 0.4, "decays slowly: {after}");
+    rig.shared().publish_cpu_load(0.9);
+    rig.app.tick(132);
+    assert!((cpu_of(&rig) - 0.9).abs() < 1e-3, "rises at once again");
 }

@@ -11,7 +11,7 @@ mod ui;
 
 use std::time::{Duration, Instant};
 
-use app_core::{App, AudioBackend, Fallback};
+use app_core::{App, AudioBackend, Fallback, Screen};
 use ratatui::crossterm::event;
 use ratatui::layout::Rect;
 
@@ -79,6 +79,17 @@ fn make_backend(args: &args::RunArgs) -> Box<dyn AudioBackend> {
     Box::new(audio::CpalBackend::new(args.output.clone()))
 }
 
+/// Whether the debug-only smoke panic fires after this frame: any non-empty
+/// value panics after the first draw; `instrument` waits for the Instrument
+/// screen to be drawn.
+fn smoke_panic_due(mode: Option<&str>, screen: Screen) -> bool {
+    match mode {
+        None => false,
+        Some("instrument") => screen == Screen::Instrument,
+        Some(_) => true,
+    }
+}
+
 fn run(
     app: &mut App,
     backend: &mut dyn AudioBackend,
@@ -86,15 +97,23 @@ fn run(
 ) -> std::io::Result<()> {
     // Debug builds only: lets scripts/smoke-tui.py check that a panic still
     // restores the terminal. Release builds ignore the variable.
-    let smoke_panic = cfg!(debug_assertions) && std::env::var_os("SYNTH_SMOKE_PANIC").is_some();
+    let smoke_panic = if cfg!(debug_assertions) {
+        std::env::var("SYNTH_SMOKE_PANIC").ok()
+    } else {
+        None
+    };
     let mut next_frame = Instant::now();
     let start = Instant::now();
     let elapsed_ms = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     while !app.should_quit() {
         let size = term.terminal().size()?;
         app.set_grid_rows(ui::grid_rows(Rect::new(0, 0, size.width, size.height)));
-        term.terminal().draw(|frame| ui::draw(frame, &app.view()))?;
-        assert!(!smoke_panic, "SYNTH_SMOKE_PANIC: intentional panic");
+        let view = app.view();
+        term.terminal().draw(|frame| ui::draw(frame, &view))?;
+        assert!(
+            !smoke_panic_due(smoke_panic.as_deref(), view.screen),
+            "SYNTH_SMOKE_PANIC: intentional panic"
+        );
         next_frame += FRAME;
         // Drain input until the frame deadline. Live notes are dispatched here,
         // at input time, so key-to-sound latency does not depend on fps.
@@ -121,4 +140,17 @@ fn run(
         app.supervise_audio(backend);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smoke_panic_modes() {
+        assert!(!smoke_panic_due(None, Screen::Instrument));
+        assert!(smoke_panic_due(Some("1"), Screen::Pattern));
+        assert!(!smoke_panic_due(Some("instrument"), Screen::Pattern));
+        assert!(smoke_panic_due(Some("instrument"), Screen::Instrument));
+    }
 }

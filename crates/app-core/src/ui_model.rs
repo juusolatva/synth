@@ -21,6 +21,16 @@ pub(crate) struct Picker {
     pub selected: usize,
 }
 
+/// The Instrument screen's cursor and typed entry.
+#[derive(Debug, Default)]
+pub(crate) struct InstrumentUi {
+    /// The selected parameter, counted over the rows of the edited patch
+    /// (section headers are not counted).
+    pub row: usize,
+    /// The text typed so far; `Some` exactly while the mode is `Mode::Text`.
+    pub entry: Option<String>,
+}
+
 #[derive(Debug)]
 pub(crate) struct UiModel {
     pub screen: Screen,
@@ -35,6 +45,7 @@ pub(crate) struct UiModel {
     pub picker: Option<Picker>,
     pub help: bool,
     pub command_line: String,
+    pub instrument: InstrumentUi,
     /// Message and the time (ms) it expires.
     pub status: Option<(String, u64)>,
 }
@@ -52,6 +63,7 @@ impl UiModel {
             picker: None,
             help: false,
             command_line: String::new(),
+            instrument: InstrumentUi::default(),
             status: None,
         };
         ui.center_pitch();

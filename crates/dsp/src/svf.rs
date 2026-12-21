@@ -152,6 +152,82 @@ impl Svf {
     }
 }
 
+/// Inputs of [`magnitude`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MagnitudeQuery {
+    pub mode: FilterMode,
+    pub cutoff_hz: f32,
+    pub resonance: f32,
+    /// The frequency to evaluate the response at.
+    pub freq_hz: f32,
+    pub sample_rate: f32,
+}
+
+/// Cutoff used for a NaN cutoff in [`magnitude`] (the [`Svf::new`] default).
+const DEFAULT_CUTOFF_HZ: f32 = 1000.0;
+/// Lowest and highest frequency of [`response_db`].
+const RESPONSE_MIN_HZ: f32 = 20.0;
+const RESPONSE_MAX_HZ: f32 = 20_000.0;
+/// Floor of [`response_db`], for silent notches.
+const RESPONSE_FLOOR_DB: f32 = -120.0;
+
+fn usable_rate(sr: f64) -> bool {
+    sr.is_finite() && sr > 0.0
+}
+
+/// Linear gain of the filter at `freq_hz`, from the analytic response of the
+/// same prewarped `g` and `k` as [`Svf::set`] (same clamps). Drive is ignored.
+/// A NaN cutoff counts as 1 kHz, a NaN resonance as 0; a NaN frequency or an
+/// unusable sample rate gives 0. For display only: it calls `tan`.
+#[must_use]
+pub fn magnitude(q: MagnitudeQuery) -> f32 {
+    let sr = f64::from(q.sample_rate);
+    if q.freq_hz.is_nan() || !usable_rate(sr) {
+        return 0.0;
+    }
+    let res = if q.resonance.is_nan() {
+        0.0
+    } else {
+        q.resonance.clamp(0.0, MAX_RESONANCE)
+    };
+    let k = 2.0 - 2.0 * f64::from(res);
+    let cutoff = if q.cutoff_hz.is_nan() {
+        DEFAULT_CUTOFF_HZ
+    } else {
+        q.cutoff_hz
+    };
+    let max_hz = (MAX_CUTOFF_RATIO * q.sample_rate).max(MIN_CUTOFF_HZ);
+    let fc = f64::from(cutoff.clamp(MIN_CUTOFF_HZ, max_hz));
+    let g = (std::f64::consts::PI * fc / sr).tan();
+    let f = f64::from(q.freq_hz).clamp(0.0, 0.4999 * sr);
+    // Bilinear transform: the digital response at `f` is the analog one at x.
+    let x = (std::f64::consts::PI * f / sr).tan() / g;
+    let den = ((1.0 - x * x).powi(2) + (k * x).powi(2)).sqrt();
+    let num = match q.mode {
+        FilterMode::LowPass => 1.0,
+        FilterMode::BandPass => k * x,
+        FilterMode::HighPass => x * x,
+        FilterMode::Notch => (1.0 - x * x).abs(),
+    };
+    let m = (num / den) as f32;
+    if m.is_finite() { m } else { 0.0 }
+}
+
+/// Fills `out` with the response in dB at log-spaced frequencies from 20 Hz
+/// to the lower of 20 kHz and 0.49 times the sample rate. `base.freq_hz` is
+/// ignored. Values are floored at -120 dB.
+pub fn response_db(base: MagnitudeQuery, out: &mut [f32]) {
+    let hi = RESPONSE_MAX_HZ
+        .min(MAX_CUTOFF_RATIO * base.sample_rate)
+        .max(RESPONSE_MIN_HZ);
+    let last = out.len().saturating_sub(1).max(1) as f32;
+    for (i, o) in out.iter_mut().enumerate() {
+        let freq_hz = RESPONSE_MIN_HZ * (hi / RESPONSE_MIN_HZ).powf(i as f32 / last);
+        let m = magnitude(MagnitudeQuery { freq_hz, ..base });
+        *o = (20.0 * m.max(1e-9).log10()).max(RESPONSE_FLOOR_DB);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,5 +506,106 @@ mod tests {
         let (s1, s2) = (f.ic1eq, f.ic2eq);
         f.set_mode(FilterMode::HighPass);
         assert_eq!((f.ic1eq, f.ic2eq), (s1, s2));
+    }
+
+    fn query(mode: FilterMode, fc: f32, q: f32, freq: f32) -> MagnitudeQuery {
+        MagnitudeQuery {
+            mode,
+            cutoff_hz: fc,
+            resonance: q,
+            freq_hz: freq,
+            sample_rate: 48_000.0,
+        }
+    }
+
+    fn db(m: f32) -> f32 {
+        20.0 * m.log10()
+    }
+
+    #[test]
+    fn magnitude_lp_butterworth_minus_3db_at_cutoff() {
+        for fc in [100.0, 1000.0, 10_000.0] {
+            let m = magnitude(query(FilterMode::LowPass, fc, BUTTERWORTH_Q, fc));
+            assert!((db(m) + 3.01).abs() < 0.05, "{fc}: {}", db(m));
+        }
+    }
+
+    #[test]
+    fn magnitude_bp_unity_at_cutoff() {
+        for q in [0.0, 0.3, 0.7, 0.98] {
+            let m = magnitude(query(FilterMode::BandPass, 2000.0, q, 2000.0));
+            assert!(db(m).abs() < 0.01, "q {q}: {}", db(m));
+        }
+    }
+
+    #[test]
+    fn magnitude_notch_and_highpass_relations() {
+        let at = |mode, f| magnitude(query(mode, 2000.0, 0.4, f));
+        assert!(at(FilterMode::Notch, 2000.0) < 1e-4);
+        assert!((at(FilterMode::Notch, 20.0) - 1.0).abs() < 0.01);
+        assert!((at(FilterMode::HighPass, 20_000.0) - 1.0).abs() < 0.2);
+        assert!(at(FilterMode::HighPass, 20.0) < 1e-3);
+        // Low-pass and high-pass at the cutoff are both 1/k.
+        let k = 2.0 - 0.8;
+        assert!((at(FilterMode::HighPass, 2000.0) - 1.0 / k).abs() < 1e-4);
+    }
+
+    #[test]
+    fn magnitude_matches_measured_all_modes() {
+        let sr = 48_000.0;
+        for mode in FilterMode::ALL {
+            for freq in [200.0, 1000.0, 1800.0, 3000.0, 8000.0] {
+                let mut f = filter(sr, mode, 2000.0, 0.4);
+                let measured = gain_db(&mut f, sr, freq, 0.5);
+                let formula = db(magnitude(query(mode, 2000.0, 0.4, freq)));
+                assert!(
+                    (measured - f64::from(formula)).abs() < 0.2,
+                    "{mode:?} at {freq}: measured {measured}, formula {formula}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn magnitude_clamps_cutoff_and_resonance_like_set() {
+        let m = |fc, q| magnitude(query(FilterMode::LowPass, fc, q, 500.0));
+        assert_eq!(m(1.0, 0.5), m(MIN_CUTOFF_HZ, 0.5));
+        assert_eq!(m(1e9, 0.5), m(MAX_CUTOFF_RATIO * 48_000.0, 0.5));
+        assert_eq!(m(1000.0, 5.0), m(1000.0, MAX_RESONANCE));
+        assert_eq!(m(1000.0, -1.0), m(1000.0, 0.0));
+        assert_eq!(m(1000.0, f32::NAN), m(1000.0, 0.0));
+    }
+
+    #[test]
+    fn magnitude_never_nan_for_nan_inputs() {
+        let nan = f32::NAN;
+        for mode in FilterMode::ALL {
+            for v in [nan, f32::INFINITY, -1.0, 0.0] {
+                let qs = [
+                    query(mode, v, 0.5, 1000.0),
+                    query(mode, 1000.0, v, 1000.0),
+                    query(mode, 1000.0, 0.5, v),
+                    MagnitudeQuery {
+                        sample_rate: v,
+                        ..query(mode, 1000.0, 0.5, 1000.0)
+                    },
+                ];
+                for q in qs {
+                    assert!(magnitude(q).is_finite(), "{q:?}");
+                }
+            }
+        }
+        let mut out = [0.0; 8];
+        response_db(query(FilterMode::Notch, nan, nan, nan), &mut out);
+        assert!(out.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn response_db_spans_the_audible_range() {
+        let mut out = [0.0; 64];
+        response_db(query(FilterMode::LowPass, 1000.0, 0.0, 0.0), &mut out);
+        assert!(out[0].abs() < 0.1, "flat at 20 Hz");
+        assert!(out[63] < -30.0, "steep at 20 kHz");
+        response_db(query(FilterMode::LowPass, 1000.0, 0.0, 0.0), &mut []);
     }
 }
