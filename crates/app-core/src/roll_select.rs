@@ -169,7 +169,8 @@ impl App {
             self.set_status("Note blocked");
             return;
         };
-        if self.apply_note_edits("Move note", notes, note_move_key) {
+        let key = notes.iter().map(|n| n.id).min().map(note_move_key);
+        if self.apply_note_edits("Move note", notes, key) {
             self.shift_cursor_with_notes(dt, dpitch);
         }
     }

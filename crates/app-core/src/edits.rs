@@ -114,7 +114,7 @@ impl App {
         if stale_track {
             self.ui.track = None;
         }
-        let last = self.last_cursor_tick().max(0);
+        let last = self.cursor_clamp_max();
         self.ui.roll.cursor_tick = self.ui.roll.cursor_tick.clamp(0, last);
         if let Some((tick, _)) = &mut self.ui.roll.anchor {
             *tick = (*tick).clamp(0, last);

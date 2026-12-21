@@ -70,6 +70,18 @@ impl App {
         (length + snap - 1) / snap * snap - snap
     }
 
+    /// The highest tick the cursor may keep after an edit: the last snap
+    /// boundary, or while the lane has focus the last tick of the pattern, so
+    /// the cursor stays on an off-grid note start.
+    pub(crate) fn cursor_clamp_max(&self) -> Tick {
+        let last = self.last_cursor_tick().max(0);
+        if !self.ui.roll.lane_focus {
+            return last;
+        }
+        let length = self.edited_pattern().map_or(1, |p| p.length.max(1));
+        last.max(length - 1)
+    }
+
     /// The roll's horizontal extent as the frontend reported it.
     pub(crate) fn roll_window(&self) -> Window {
         Window {
@@ -81,8 +93,9 @@ impl App {
     /// Scrolls the least that keeps the cursor inside the window.
     pub(crate) fn ensure_cursor_visible(&mut self) {
         let roll = &self.ui.roll;
-        // The cursor cell is as wide as the snap.
-        let margin = u16::try_from(roll.snap_ticks() / roll.ticks_per_col()).unwrap_or(1);
+        // The cursor cell is as wide as the snap, and at least one column of
+        // context stays between the cursor and the window edge.
+        let margin = u16::try_from((roll.snap_ticks() / roll.ticks_per_col()).max(1)).unwrap_or(1);
         self.ui.roll.scroll_tick = ensure_visible(
             roll.scroll_tick,
             roll.cursor_tick,
@@ -246,6 +259,7 @@ impl App {
             self.set_status("No note here");
             return;
         }
+        let key = targets.iter().map(|n| n.id).min().map(velocity_key);
         let changed: Vec<Note> = targets
             .into_iter()
             .filter_map(|note| {
@@ -254,7 +268,7 @@ impl App {
                 (velocity != note.velocity).then_some(Note { velocity, ..note })
             })
             .collect();
-        self.apply_note_edits("Note velocity", changed, velocity_key);
+        self.apply_note_edits("Note velocity", changed, key);
     }
 
     /// Lengthens or shortens the note under the cursor or the selected notes
@@ -270,6 +284,7 @@ impl App {
         let Some(pattern) = self.edited_pattern() else {
             return;
         };
+        let key = targets.iter().map(|n| n.id).min().map(note_len_key);
         let changed: Vec<Note> = targets
             .into_iter()
             .filter_map(|note| {
@@ -283,7 +298,7 @@ impl App {
                 (grew || shrank).then_some(Note { length, ..note })
             })
             .collect();
-        if !self.apply_note_edits("Note length", changed, note_len_key) {
+        if !self.apply_note_edits("Note length", changed, key) {
             self.set_status("Note blocked");
         }
     }
@@ -299,16 +314,16 @@ impl App {
     }
 
     /// Replaces `notes` in the edited pattern: one `SetNote`, or one group for
-    /// several, with the key of the lowest note id so a held key is one undo
-    /// step. Returns whether an edit was applied.
+    /// several, with `key` (taken from the lowest id of all the targets, not
+    /// only the changed notes, so a held key stays one undo step). Returns
+    /// whether an edit was applied.
     pub(crate) fn apply_note_edits(
         &mut self,
         label: &str,
         notes: Vec<Note>,
-        key: fn(NoteId) -> u64,
+        key: Option<u64>,
     ) -> bool {
-        let (Some(pattern), Some(lowest)) = (self.ui.pattern, notes.iter().map(|n| n.id).min())
-        else {
+        let Some(pattern) = self.ui.pattern.filter(|_| !notes.is_empty()) else {
             return false;
         };
         let mut edits: Vec<Edit> = notes
@@ -320,7 +335,7 @@ impl App {
         } else {
             Edit::Group(edits)
         };
-        self.edit(label, edit, Some(key(lowest)))
+        self.edit(label, edit, key)
     }
 
     // ---- velocity lane ---------------------------------------------------
@@ -397,8 +412,10 @@ impl App {
         if self.ui.mode == Mode::Visual {
             self.ui.mode = Mode::Normal;
         }
+        if self.ui.roll.lane_focus {
+            self.lane_exit();
+        }
         self.ui.roll.anchor = None;
         self.ui.roll.selected = None;
-        self.ui.roll.lane_focus = false;
     }
 }

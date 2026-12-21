@@ -549,12 +549,17 @@ impl App {
 
     /// Tells the app what the frontend can show, so it can scroll.
     pub fn set_viewport(&mut self, viewport: Viewport) {
-        self.ui.viewport = Viewport {
+        let viewport = Viewport {
             roll_rows: viewport.roll_rows.max(1),
             roll_cols: viewport.roll_cols.max(1),
             ..viewport
         };
-        self.ensure_cursor_visible();
+        // Frontends report every frame: only a real change (a resize) may
+        // scroll, or the page follow chose for the playhead is undone.
+        if viewport != self.ui.viewport {
+            self.ui.viewport = viewport;
+            self.ensure_cursor_visible();
+        }
     }
 
     /// Where the song was loaded from or saved to.

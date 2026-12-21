@@ -24,7 +24,8 @@ pub fn line(marks: &[RulerMark], cols: u16, indent: u16) -> Line<'static> {
     ])
 }
 
-/// Writes the label at its column unless it, or the column after it, is taken.
+/// Writes the label at its column unless it or one blank column on
+/// either side of it is taken.
 fn place(row: &mut [char], taken: &mut [bool], mark: &RulerMark) {
     let start = usize::from(mark.col);
     let end = start + mark.label.chars().count();
@@ -34,10 +35,7 @@ fn place(row: &mut [char], taken: &mut [bool], mark: &RulerMark) {
     for (i, c) in mark.label.chars().enumerate() {
         row[start + i] = c;
     }
-    taken[start..end].fill(true);
-    if start > 0 {
-        taken[start - 1] = true;
-    }
+    taken[start..=end].fill(true);
 }
 
 #[cfg(test)]
@@ -81,5 +79,28 @@ mod tests {
         assert_eq!(out.chars().nth(5), Some('3'));
         assert_eq!(out.chars().nth(4), Some(' '), "the beat lost");
         assert!(out.ends_with(' '), "a label that does not fit is dropped");
+    }
+
+    #[test]
+    fn a_beat_right_after_a_label_is_dropped_but_one_blank_column_is_enough() {
+        let marks = [
+            mark(0, RulerKind::Bar, "1"),
+            mark(1, RulerKind::Beat, "2"),
+            mark(3, RulerKind::Beat, "3"),
+        ];
+        let out = text(&line(&marks, 8, 0));
+        assert_eq!(out, "1  3    ");
+    }
+
+    #[test]
+    fn a_beat_right_before_a_label_is_dropped_but_one_blank_column_is_enough() {
+        let marks = [
+            mark(1, RulerKind::Beat, "2"),
+            mark(2, RulerKind::Bar, "3"),
+            mark(4, RulerKind::Beat, "4"),
+        ];
+        let out = text(&line(&marks, 8, 0));
+        assert_eq!(out.chars().nth(1), Some(' '), "beat touching the label");
+        assert_eq!(out.chars().nth(2), Some('3'));
     }
 }
