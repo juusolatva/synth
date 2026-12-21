@@ -17,6 +17,7 @@ use crate::audio_supervisor::{Rebuilt, Recovery, RecoveryPolicy, Watchdog};
 use crate::grid::{self, STEP_TICKS};
 use crate::key::{Key, KeyChord};
 use crate::keymap::{Keymap, Mode, Scope};
+use crate::meter_ballistics::MeterBallistics;
 use crate::outbox::Outbox;
 use crate::song::default_song;
 use crate::ui_model::{STATUS_MS, UiModel};
@@ -43,6 +44,8 @@ pub(crate) struct Audio {
     pub device: String,
     pub fader_db: f32,
     pub peak_db: f32,
+    /// The hold tick over `peak_db`.
+    pub hold: MeterBallistics,
     pub cpu: f32,
     /// Xruns of the streams this one replaced (the shown total is cumulative).
     pub xruns_base: u32,
@@ -58,6 +61,7 @@ impl Audio {
             device,
             fader_db: 0.0,
             peak_db: METER_FLOOR_DB,
+            hold: MeterBallistics::default(),
             cpu: 0.0,
             xruns_base: 0,
             watchdog: Watchdog::new(now_ms),
@@ -493,6 +497,7 @@ impl App {
             let new_peak = dsp::db::gain_to_db(shared.take_master_peak()).max(METER_FLOOR_DB);
             let fallen = (a.peak_db - METER_FALL_DB_PER_S * dt_s).max(METER_FLOOR_DB);
             a.peak_db = new_peak.max(fallen);
+            a.hold.step(a.peak_db, dt_s * 1000.0);
             let cpu = shared.take_cpu_load();
             a.cpu = if cpu > a.cpu {
                 cpu

@@ -100,6 +100,7 @@ impl App {
                     device: a.device.clone(),
                     fader_db: a.fader_db,
                     peak_db: a.peak_db,
+                    peak_hold_db: a.hold.peak_hold_db,
                     cpu: a.cpu,
                     xruns: a.xruns_base + a.handle.shared.xruns(),
                     stream_error: (err != StreamErrorCode::None).then_some(err),

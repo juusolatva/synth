@@ -72,6 +72,7 @@ fn audio_line(view: &ViewSnapshot, width: usize) -> Line<'static> {
             device,
             fader_db,
             peak_db,
+            peak_hold_db,
             cpu,
             xruns,
             stream_error,
@@ -91,7 +92,7 @@ fn audio_line(view: &ViewSnapshot, width: usize) -> Line<'static> {
                 cpu * 100.0,
                 view.transport.loops_wrapped
             )));
-            spans.extend(meter(*peak_db));
+            spans.extend(meter(*peak_db, *peak_hold_db));
             let fader = if *fader_db <= app_core::FADER_MIN_DB {
                 "  -inf".to_owned()
             } else {
@@ -140,31 +141,56 @@ fn truncate(text: &str, max: usize) -> String {
     format!("{kept}~")
 }
 
-/// Peak meter: green below -12 dBFS, yellow up to -3, red above (PLAN.md 6.4).
-fn meter(peak_db: f32) -> Vec<Span<'static>> {
-    let fill = ((peak_db - METER_FLOOR_DB) / -METER_FLOOR_DB * METER_CELLS as f32)
+/// Cells of the meter bar filled at `db`.
+fn meter_cells(db: f32) -> usize {
+    ((db - METER_FLOOR_DB) / -METER_FLOOR_DB * METER_CELLS as f32)
         .round()
-        .clamp(0.0, METER_CELLS as f32) as usize;
-    let color = if peak_db > -3.0 {
+        .clamp(0.0, METER_CELLS as f32) as usize
+}
+
+/// Green below -12 dBFS, yellow up to -3, red above (PLAN.md 6.4).
+fn level_color(db: f32) -> Color {
+    if db > -3.0 {
         Color::Red
-    } else if peak_db > -12.0 {
+    } else if db > -12.0 {
         Color::Yellow
     } else {
         Color::Green
-    };
+    }
+}
+
+/// Peak meter with a hold tick (`|`) drawn where the held peak is above the
+/// bar; when the hold is at the bar's end the bar itself shows it.
+fn meter(peak_db: f32, hold_db: f32) -> Vec<Span<'static>> {
+    let fill = meter_cells(peak_db);
+    let hold_cells = meter_cells(hold_db);
+    let dark = Style::new().fg(Color::DarkGray);
     let label = if peak_db <= METER_FLOOR_DB {
         "  -inf".to_owned()
     } else {
         format!("{peak_db:6.1}")
     };
-    vec![
-        Span::styled("\u{2588}".repeat(fill), Style::new().fg(color)),
-        Span::styled(
-            "\u{b7}".repeat(METER_CELLS - fill),
-            Style::new().fg(Color::DarkGray),
-        ),
-        Span::raw(format!(" {label} dBFS")),
-    ]
+    let mut spans = vec![Span::styled(
+        "\u{2588}".repeat(fill),
+        Style::new().fg(level_color(peak_db)),
+    )];
+    if hold_cells > fill {
+        spans.push(Span::styled("\u{b7}".repeat(hold_cells - fill - 1), dark));
+        spans.push(Span::styled(
+            "|",
+            Style::new()
+                .fg(level_color(hold_db))
+                .add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::styled(
+            "\u{b7}".repeat(METER_CELLS - hold_cells),
+            dark,
+        ));
+    } else {
+        spans.push(Span::styled("\u{b7}".repeat(METER_CELLS - fill), dark));
+    }
+    spans.push(Span::raw(format!(" {label} dBFS")));
+    spans
 }
 
 #[cfg(test)]
@@ -173,17 +199,17 @@ mod tests {
 
     #[test]
     fn meter_fill_and_color() {
-        let spans = meter(-30.0);
+        let spans = meter(-30.0, -30.0);
         assert_eq!(
             spans[0].content.chars().count(),
             10,
             "half of a 60 dB scale"
         );
         assert_eq!(spans[0].style.fg, Some(Color::Green));
-        assert_eq!(meter(-6.0)[0].style.fg, Some(Color::Yellow));
-        assert_eq!(meter(0.0)[0].style.fg, Some(Color::Red));
-        assert_eq!(meter(10.0)[0].content.chars().count(), METER_CELLS);
-        assert_eq!(meter(-200.0)[0].content.chars().count(), 0);
+        assert_eq!(meter(-6.0, -6.0)[0].style.fg, Some(Color::Yellow));
+        assert_eq!(meter(0.0, 0.0)[0].style.fg, Some(Color::Red));
+        assert_eq!(meter(10.0, 10.0)[0].content.chars().count(), METER_CELLS);
+        assert_eq!(meter(-200.0, -200.0)[0].content.chars().count(), 0);
     }
 
     #[test]

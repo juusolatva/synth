@@ -60,6 +60,9 @@ pub enum AudioView {
         fader_db: f32,
         /// Displayed peak in dBFS after ballistics, `METER_FLOOR_DB` when silent.
         peak_db: f32,
+        /// The peak-hold tick in dBFS: at or above `peak_db`, held 1.5 s, then
+        /// falling at 20 dB/s.
+        peak_hold_db: f32,
         /// Load as a fraction of the callback time (1.0 is 100 %).
         cpu: f32,
         xruns: u32,

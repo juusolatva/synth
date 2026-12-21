@@ -16,6 +16,7 @@ mod instrument;
 mod instrument_view;
 mod key;
 mod keymap;
+mod meter_ballistics;
 mod outbox;
 mod snapshot;
 mod song;
