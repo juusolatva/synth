@@ -357,8 +357,10 @@ impl App {
     /// The pitch auditioned on the edited track and not yet released.
     fn sounding_audition(&self) -> Option<u8> {
         let slot = self.edited_track()?.slot.0;
+        // The newest one: a second pitch may still overlap the first.
         self.auditions
             .iter()
+            .rev()
             .find(|a| a.track == slot)
             .map(|a| a.pitch)
     }

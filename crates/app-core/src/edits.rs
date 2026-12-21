@@ -13,7 +13,7 @@ use project::patch_param::rows_for;
 use project::timing::{Tick, bar_len_ticks, bar_ticks};
 use project::validate::{clamp_bpm, find_pattern};
 
-use crate::app::{App, Audition, AuditionReq, GATE_RANGE_MS};
+use crate::app::{App, Audition, AuditionReq, GATE_RANGE_MS, HOLD_BRIDGE_MS};
 use crate::command_line::{self, CommandLine};
 use crate::keymap::Mode;
 use crate::song::INIT_PATCH_NAME;
@@ -218,24 +218,26 @@ impl App {
             return false;
         };
         let (pitch, vel) = (req.pitch, req.vel);
-        let off_at_ms = self.now_ms + u64::from(req.gate_ms);
+        let now_ms = self.now_ms;
         let sounding = self
             .auditions
             .iter_mut()
             .find(|a| a.pitch == pitch && a.track == track);
         match sounding {
             Some(a) => {
-                a.off_at_ms = off_at_ms;
                 if req.retrigger {
                     self.outbox.push(Command::NoteOn { track, pitch, vel });
                 }
+                a.off_at_ms = next_off_at_ms(a, &req, now_ms);
+                a.held = !req.retrigger;
             }
             None => {
                 self.outbox.push(Command::NoteOn { track, pitch, vel });
                 self.auditions.push(Audition {
                     pitch,
                     track,
-                    off_at_ms,
+                    off_at_ms: now_ms + u64::from(first_gate_ms(&req)),
+                    held: !req.retrigger,
                 });
             }
         }
@@ -458,5 +460,30 @@ impl App {
     #[must_use]
     pub fn is_playing(&self) -> bool {
         self.playing
+    }
+}
+
+/// The note-off time of a sounding audition after `req`. A step toggle
+/// restarts the note with its own gate. A held key's repeat only extends the
+/// note (the first gate may be the longer hold bridge); a held key that takes
+/// over a step preview starts its hold, so it gets the bridge too.
+fn next_off_at_ms(a: &Audition, req: &AuditionReq, now_ms: u64) -> u64 {
+    if req.retrigger {
+        now_ms + u64::from(req.gate_ms)
+    } else if a.held {
+        a.off_at_ms.max(now_ms + u64::from(req.gate_ms))
+    } else {
+        a.off_at_ms.max(now_ms + u64::from(first_gate_ms(req)))
+    }
+}
+
+/// How long a new audition sounds before its first repeat must arrive: a
+/// held-key audition lasts at least [`HOLD_BRIDGE_MS`], so the desktop's key
+/// repeat delay does not end it (a step toggle keeps its own short gate).
+fn first_gate_ms(req: &AuditionReq) -> u32 {
+    if req.retrigger {
+        req.gate_ms
+    } else {
+        req.gate_ms.max(HOLD_BRIDGE_MS)
     }
 }

@@ -70,16 +70,17 @@ fn octave_keys_change_audition_pitch() {
 }
 
 #[test]
-fn gate_default_300ms_then_note_off() {
+fn a_tap_sounds_for_the_hold_bridge_then_note_off() {
+    // The 300 ms gate is shorter than the 700 ms bridge, so a tap lasts 700.
     let mut app = on_instrument();
     app.tick(1000);
     press(&mut app, "a");
-    app.tick(1299);
+    app.tick(1699);
     assert_eq!(note_offs(&app), 0, "still sounding");
-    app.tick(1300);
+    app.tick(1700);
     assert_eq!(note_offs(&app), 1);
     assert_eq!(app.view().instrument.unwrap().audition, None);
-    app.tick(1600);
+    app.tick(2000);
     assert_eq!(note_offs(&app), 1, "the note-off is sent once");
 }
 
@@ -89,14 +90,34 @@ fn repeat_extends_gate_without_second_note_on() {
     app.tick(1000);
     press(&mut app, "a");
     app.tick(1200);
-    press(&mut app, "a"); // key repeat: the gate now ends at 1500
-    app.tick(1400);
-    press(&mut app, "a"); // and now at 1700
-    app.tick(1650);
+    press(&mut app, "a"); // an early repeat does not shorten the bridge (1700)
+    app.tick(1600);
+    press(&mut app, "a"); // key repeat: the gate now ends at 1900
+    app.tick(1800);
+    press(&mut app, "a"); // and now at 2100
+    app.tick(2050);
     assert_eq!(note_ons(&app).len(), 1, "repeats do not retrigger");
     assert_eq!(note_offs(&app), 0, "the gate moved");
-    app.tick(1700);
+    app.tick(2100);
     assert_eq!(note_offs(&app), 1);
+}
+
+/// A held `a` on a desktop with a 500 ms repeat delay and 30 ms repeats
+/// (GNOME and Cinnamon defaults): the first note sustains until the last
+/// repeat plus the gate, and is never restarted.
+#[test]
+fn held_key_with_desktop_repeat_delay_sustains_the_first_note() {
+    let mut app = on_instrument();
+    app.tick(1000);
+    press(&mut app, "a");
+    for now in (1500..=2500).step_by(30) {
+        app.tick(now);
+        press(&mut app, "a");
+    }
+    assert_eq!(note_ons(&app).len(), 1, "the first note is never restarted");
+    assert_eq!(note_offs(&app), 0, "and never cut while the key repeats");
+    app.tick(2490 + 300);
+    assert_eq!(note_offs(&app), 1, "it ends one gate after the last repeat");
 }
 
 /// A held audition on a 5 s gate, then `chord` on the row `label`, then `a`
@@ -140,14 +161,18 @@ fn a_whole_patch_swap_ends_the_audition() {
 #[test]
 fn gate_command_sets_and_clamps() {
     let mut app = on_instrument();
-    type_command(&mut app, "gate 500");
+    type_command(&mut app, "gate 1000");
     app.tick(1000);
     press(&mut app, "a");
-    app.tick(1499);
+    app.tick(1999);
     assert_eq!(note_offs(&app), 0);
-    app.tick(1500);
-    assert_eq!(note_offs(&app), 1, ":gate 500 moves the note-off to 500 ms");
-    assert_eq!(app.view().instrument.unwrap().gate_ms, 500);
+    app.tick(2000);
+    assert_eq!(
+        note_offs(&app),
+        1,
+        ":gate 1000 moves the note-off to 1000 ms"
+    );
+    assert_eq!(app.view().instrument.unwrap().gate_ms, 1000);
     type_command(&mut app, "gate 1");
     assert_eq!(app.gate_ms, 20);
     type_command(&mut app, "gate 99999");
@@ -206,7 +231,7 @@ fn switching_screen_does_not_cut_the_note() {
     press(&mut app, "2");
     app.tick(1200);
     assert_eq!(note_offs(&app), 0);
-    app.tick(1300);
+    app.tick(1700);
     assert_eq!(note_offs(&app), 1, "it ends at the gate");
 }
 
@@ -244,4 +269,51 @@ fn step_audition_still_200ms_and_retriggers() {
     assert_eq!(note_offs(&app), 0);
     app.tick(1300);
     assert_eq!(note_offs(&app), 1);
+}
+
+/// A step preview of a pitch a held `a` still sounds restarts the note with
+/// the step's own 200 ms gate, not the held audition's longer one.
+#[test]
+fn step_preview_after_held_audition_keeps_its_own_gate() {
+    let mut app = on_instrument();
+    app.tick(1000);
+    press(&mut app, "a"); // held audition, due at 1700
+    press(&mut app, "2");
+    app.tick(1100);
+    press(&mut app, "enter"); // step on, same pitch: restarted, due at 1300
+    assert_eq!(note_ons(&app).len(), 2, "the step preview retriggers");
+    app.tick(1299);
+    assert_eq!(note_offs(&app), 0);
+    app.tick(1300);
+    assert_eq!(note_offs(&app), 1, "the step's gate, not the hold bridge");
+}
+
+/// A held `a` that takes over a step preview of the same pitch starts its
+/// hold, so it gets the bridge and survives until the first key repeat.
+#[test]
+fn held_audition_over_a_step_preview_gets_the_bridge() {
+    let mut app = App::recording(default_song());
+    app.tick(1000);
+    press(&mut app, "enter"); // step preview, due at 1200
+    press(&mut app, "3");
+    app.tick(1100);
+    press(&mut app, "a"); // held from here: due at 1800
+    app.tick(1600);
+    press(&mut app, "a"); // the first key repeat extends it to 1900
+    assert_eq!(note_ons(&app).len(), 1, "the note keeps sounding");
+    app.tick(1899);
+    assert_eq!(note_offs(&app), 0);
+    app.tick(1900);
+    assert_eq!(note_offs(&app), 1);
+}
+
+/// Two overlapping auditions on one track: the screen shows the newer pitch.
+#[test]
+fn the_newest_audition_pitch_is_shown() {
+    let mut app = on_instrument();
+    press(&mut app, "a");
+    press(&mut app, "K"); // an octave up
+    press(&mut app, "a");
+    assert_eq!(note_ons(&app), [(0, MIDDLE_C), (0, MIDDLE_C + 12)]);
+    assert_eq!(app.view().instrument.unwrap().audition, Some(MIDDLE_C + 12));
 }

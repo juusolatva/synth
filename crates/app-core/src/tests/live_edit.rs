@@ -89,7 +89,8 @@ fn edit_changes_output_for_every_section() {
             }
             press(&mut app, "a");
             let mut out = render(&mut engine, BLOCK);
-            app.tick(300); // the gate ends: the release (or its edit) shows
+            // The first gate ends: the release (or its edit) shows.
+            app.tick(u64::from(crate::app::HOLD_BRIDGE_MS));
             out.extend(render(&mut engine, 3 * BLOCK));
             out
         };
