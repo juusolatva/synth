@@ -6,7 +6,8 @@ use project::patch_param::{PatchParamId, desc};
 use super::instrument::{on_instrument, select_row};
 use super::press;
 use crate::App;
-use crate::instrument_view::{env_curves, format_value};
+use crate::instrument_view::env_curves;
+use crate::param_list::{ParamRow, format_value};
 
 fn env(release_s: f32) -> project::patch::AdsrSpec {
     project::patch::AdsrSpec {
@@ -53,7 +54,7 @@ fn low_values_keep_enough_digits() {
         (440.0, "440 Hz"),
         (12000.0, "12000 Hz"),
     ] {
-        let shown = format_value(hz, stored);
+        let shown = format_value(&ParamRow::from_patch(hz), stored);
         assert_eq!(shown, text);
         assert!(shown.len() <= 10, "{shown} fits the value column");
     }

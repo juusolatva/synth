@@ -9,11 +9,10 @@
 use dsp::adsr::{self, AdsrParams};
 use dsp::svf::{self, MagnitudeQuery};
 use project::patch::{AdsrSpec, FilterMode, OscSpec, PatchSpec, Wave};
-use project::patch_param::{
-    ParamScale, ParamUnit, PatchParamDesc, Section as ParamSection, rows_for,
-};
+use project::patch_param::{PatchParamDesc, Section as ParamSection, rows_for};
 
 use crate::app::App;
+use crate::param_list::{self, EntryTarget, ParamRow, fill, format_value, is_default};
 use crate::view::{Curve, InstrumentView, ParamRowView};
 
 /// Sample rate of the filter curve while no engine runs. Display-only
@@ -53,110 +52,9 @@ pub(crate) fn row_label(row: &PatchParamDesc) -> String {
     }
 }
 
-/// A stored value in the unit the row is shown and typed in.
-pub(crate) fn to_display(unit: ParamUnit, stored: f32) -> f32 {
-    match unit {
-        ParamUnit::Ms => stored * 1000.0,
-        _ => stored,
-    }
-}
-
-/// A value typed in the row's unit, in stored units.
-pub(crate) fn from_display(unit: ParamUnit, shown: f32) -> f32 {
-    match unit {
-        ParamUnit::Ms => shown / 1000.0,
-        _ => shown,
-    }
-}
-
-/// A time in ms: no decimals from 100 up, else one.
-fn compact_ms(v: f32) -> String {
-    if v.abs() >= 100.0 {
-        format!("{v:.0}")
-    } else {
-        format!("{v:.1}")
-    }
-}
-
-/// A frequency with about three significant digits: no decimals from 100 up,
-/// one from 10, two from 1 and three below 1, so an LFO rate of 0.01 Hz and
-/// its fine steps stay distinct. At most 5 digits up to 99999 Hz.
-fn compact_hz(v: f32) -> String {
-    let decimals = match v.abs() {
-        a if a >= 100.0 => 0,
-        a if a >= 10.0 => 1,
-        a if a >= 1.0 => 2,
-        _ => 3,
-    };
-    format!("{v:.decimals$}")
-}
-
-/// The name of choice `v` of `names`, clamped into the list.
-fn choice_name(names: &[&'static str], v: f32) -> &'static str {
-    let last = names.len().saturating_sub(1);
-    names
-        .get((v.max(0.0) as usize).min(last))
-        .copied()
-        .unwrap_or("")
-}
-
-/// A stored value as the list shows it, with its unit: `1500 Hz`, `12.5 ms`,
-/// `Saw`, `On`.
-pub(crate) fn format_value(row: &PatchParamDesc, stored: f32) -> String {
-    let shown = to_display(row.unit, stored);
-    match row.unit {
-        ParamUnit::Hz => format!("{} Hz", compact_hz(shown)),
-        ParamUnit::Ms | ParamUnit::StoredMs => format!("{} ms", compact_ms(shown)),
-        ParamUnit::Db => format!("{shown:.1} dB"),
-        ParamUnit::Semis => format!("{shown:.1} st"),
-        ParamUnit::Octaves => format!("{shown:.2} oct"),
-        ParamUnit::Cents => format!("{shown:.0} ct"),
-        ParamUnit::Choice(names) => choice_name(names, stored).to_owned(),
-        ParamUnit::Toggle => if stored >= 0.5 { "On" } else { "Off" }.to_owned(),
-        ParamUnit::None if row.scale == ParamScale::Stepped => format!("{shown:.0}"),
-        ParamUnit::None => format!("{shown:.2}"),
-    }
-}
-
-/// What the entry prompt says the row takes: its unit, or the range.
-fn unit_hint(row: &PatchParamDesc) -> String {
-    match row.unit {
-        ParamUnit::Hz => "Hz".to_owned(),
-        ParamUnit::Ms | ParamUnit::StoredMs => "ms".to_owned(),
-        ParamUnit::Db => "dB".to_owned(),
-        ParamUnit::Semis => "semitones".to_owned(),
-        ParamUnit::Octaves => "octaves".to_owned(),
-        ParamUnit::Cents => "cents".to_owned(),
-        ParamUnit::Choice(names) => format!("0-{} or name", names.len().saturating_sub(1)),
-        ParamUnit::Toggle => "0/1/on/off".to_owned(),
-        ParamUnit::None => format!("{}-{}", row.min, row.max),
-    }
-}
-
-/// The typed-entry prompt of a row, e.g. `Cutoff (Hz)> `.
+/// The typed-entry prompt of a patch row, e.g. `Cutoff (Hz)> `.
 pub(crate) fn prompt(row: &PatchParamDesc) -> String {
-    format!("{} ({})> ", row_label(row), unit_hint(row))
-}
-
-/// Where `stored` lies in the range of `row`, 0..=1 (log rows on a log axis).
-fn fill(row: &PatchParamDesc, stored: f32) -> f32 {
-    let span = row.max - row.min;
-    let f = if row.scale == ParamScale::Log && row.min > 0.0 {
-        (stored / row.min).ln() / (row.max / row.min).ln()
-    } else if span > 0.0 {
-        (stored - row.min) / span
-    } else {
-        0.0
-    };
-    if f.is_finite() {
-        f.clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
-}
-
-fn is_default(row: &PatchParamDesc, stored: f32) -> bool {
-    (stored - row.default).abs() <= f32::EPSILON * row.default.abs().max(1.0)
+    param_list::prompt(&row_label(row), &ParamRow::from_patch(row))
 }
 
 /// The list: a header at the start of each section, then its parameters.
@@ -178,15 +76,16 @@ fn param_rows(patch: &PatchSpec, selected: usize) -> (Vec<ParamRowView>, usize) 
             });
         }
         let stored = patch.get_param(row.id).unwrap_or(row.default);
+        let shown = ParamRow::from_patch(row);
         if i == selected {
             at = rows.len();
         }
         rows.push(ParamRowView {
             section: row.section,
             label: row_label(row),
-            value_text: format_value(row, stored),
-            fill: fill(row, stored),
-            is_default: is_default(row, stored),
+            value_text: format_value(&shown, stored),
+            fill: fill(&shown, stored),
+            is_default: is_default(&shown, stored),
             header: false,
         });
     }
@@ -332,11 +231,13 @@ impl App {
         };
         let (rows, selected) = param_rows(patch, ui.row);
         let current = rows_for(patch).nth(ui.row);
-        let entry = ui
+        let entry = self
+            .ui
             .entry
             .as_ref()
+            .filter(|e| e.target == EntryTarget::PatchParam)
             .zip(current)
-            .map(|(text, row)| format!("{}{text}", prompt(row)));
+            .map(|(e, row)| format!("{}{}", prompt(row), e.text));
         let (env_amp, env_filter) = env_curves(&patch.amp_env, &patch.filter_env);
         InstrumentView {
             patch_name: patch.name.clone(),

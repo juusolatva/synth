@@ -4,11 +4,14 @@
 use engine::Command;
 use project::ids::{ParamId, PatchId, synth};
 use project::patch::PatchSpec;
-use project::patch_param::{ParamUnit, PatchParamId, desc};
+use project::patch_param::{PatchParamId, desc};
 
 use super::{cleanup, press, sent, temp_path, type_command};
-use crate::instrument::{StepSize, parse_choice, parse_entry, parse_number, stepped_value};
-use crate::instrument_view::{format_value, from_display, prompt, to_display};
+use crate::instrument_view::prompt;
+use crate::param_list::{
+    ParamRow, StepSize, UnitKind, format_value, parse_choice, parse_entry, parse_number,
+    stepped_value,
+};
 use crate::{Action, App, Keymap, Mode, Scope, default_song};
 
 const CUTOFF: u16 = synth::FILTER_CUTOFF_HZ;
@@ -56,7 +59,7 @@ fn press_params(app: &mut App, chord: &str) -> Vec<(ParamId, f32)> {
     params_since(app, before)
 }
 
-fn type_text(app: &mut App, text: &str) {
+pub(super) fn type_text(app: &mut App, text: &str) {
     for c in text.chars() {
         app.dispatch_key(crate::KeyChord::char(c));
     }
@@ -134,15 +137,26 @@ fn stepping_clamps_at_the_ends_and_steps_whole_numbers() {
     assert!(press_params(&mut app, "right").is_empty(), "Square is last");
 }
 
+fn log_desc() -> &'static project::patch_param::PatchParamDesc {
+    desc(PatchParamId(CUTOFF)).unwrap()
+}
+
 #[test]
 fn stepped_value_follows_the_scale() {
     let linear = desc(PatchParamId(synth::FILTER_RESONANCE)).unwrap();
-    let up = stepped_value(linear, 0.5, StepSize::Coarse, 1.0);
+    let (lin, log_row) = (
+        ParamRow::from_patch(linear),
+        ParamRow::from_patch(log_desc()),
+    );
+    let up = stepped_value(&lin, 0.5, StepSize::Coarse, 1.0);
     assert!((up - (0.5 + linear.coarse)).abs() < 1e-6);
-    assert_eq!(stepped_value(linear, 0.0, StepSize::Fine, -1.0), linear.min);
-    let log = desc(PatchParamId(CUTOFF)).unwrap();
-    assert_eq!(stepped_value(log, log.max, StepSize::Coarse, 1.0), log.max);
-    let down = stepped_value(log, 1000.0, StepSize::Fine, -1.0);
+    assert_eq!(stepped_value(&lin, 0.0, StepSize::Fine, -1.0), linear.min);
+    let log = log_desc();
+    assert_eq!(
+        stepped_value(&log_row, log.max, StepSize::Coarse, 1.0),
+        log.max
+    );
+    let down = stepped_value(&log_row, 1000.0, StepSize::Fine, -1.0);
     assert!((down - 1000.0 * (-1.0f32 / 12.0).exp2()).abs() < 0.01);
 }
 
@@ -234,7 +248,7 @@ fn typed_entry_accepts_punctuation_in_choice_names() {
     select_row(&mut app, "Wave");
     press(&mut app, "enter");
     type_text(&mut app, "S&H");
-    assert_eq!(app.ui.instrument.entry.as_deref(), Some("S&H"));
+    assert_eq!(app.ui.entry.as_ref().map(|e| e.text.as_str()), Some("S&H"));
     press(&mut app, "enter");
     assert_eq!(value(&app, synth::LFO_WAVE), 4.0);
     let names = ["Sine", "Triangle", "Saw", "Square", "S&H"];
@@ -255,7 +269,7 @@ fn parse_helpers_accept_and_reject() {
         assert!(parse_choice(&names, bad).is_err(), "{bad:?}");
     }
     let attack = desc(PatchParamId(synth::AMP_ATTACK_S)).unwrap();
-    assert_eq!(parse_entry(attack, "10"), Ok(0.01));
+    assert_eq!(parse_entry(&ParamRow::from_patch(attack), "10"), Ok(0.01));
 }
 
 #[test]
@@ -272,10 +286,11 @@ fn revalidate_after_undo_clamps_row() {
     };
     let one = crate::Action::PickerOpen;
     app.dispatch(one);
-    app.ui.picker.as_mut().unwrap().items = vec![PatchSpec {
-        name: "One".into(),
-        ..one_osc
-    }];
+    app.ui.picker.as_mut().unwrap().purpose =
+        crate::ui_model::PickerPurpose::Patch(vec![PatchSpec {
+            name: "One".into(),
+            ..one_osc
+        }]);
     press(&mut app, "enter");
     let v = app.view().instrument.unwrap();
     assert!(v.rows.len() < full, "hidden oscillator rows");
@@ -351,11 +366,14 @@ fn view_value_text_formats() {
 
 #[test]
 fn display_units_convert_and_round_trip() {
-    assert_eq!(to_display(ParamUnit::Ms, 0.25), 250.0);
-    assert_eq!(from_display(ParamUnit::Ms, 250.0), 0.25);
-    assert_eq!(to_display(ParamUnit::Hz, 440.0), 440.0);
+    assert_eq!(UnitKind::Ms.to_display(0.25), 250.0);
+    assert_eq!(UnitKind::Ms.to_stored(250.0), 0.25);
+    assert_eq!(UnitKind::Hz.to_display(440.0), 440.0);
     let glide = desc(PatchParamId(synth::GLIDE_S)).unwrap();
-    assert_eq!(format_value(glide, 1500.0), "1500 ms");
+    assert_eq!(
+        format_value(&ParamRow::from_patch(glide), 1500.0),
+        "1500 ms"
+    );
     assert_eq!(prompt(glide), "Glide (ms)> ");
     let wave = desc(PatchParamId(synth::osc(1, synth::OSC_WAVE))).unwrap();
     assert_eq!(prompt(wave), "Osc 2 Wave (0-3 or name)> ");

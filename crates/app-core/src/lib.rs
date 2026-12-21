@@ -24,6 +24,7 @@ mod key;
 mod keymap;
 mod meter_ballistics;
 mod outbox;
+mod param_list;
 mod piano_roll;
 pub mod roll_math;
 mod roll_select;

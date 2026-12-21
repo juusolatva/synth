@@ -1,32 +1,55 @@
 //! UI-only state: what is shown and where the cursor is. Never saved.
 
-use project::ids::{PatternId, TrackId};
+use project::ids::{PatternId, StripId, TrackId};
 use project::patch::PatchSpec;
 
 use crate::arr_state::ArrUi;
 use crate::keymap::Mode;
+use crate::param_list::Entry;
 use crate::roll_state::{RollUi, Viewport};
 use crate::view::Screen;
 
 /// How long a status message stays, in milliseconds.
 pub const STATUS_MS: u64 = 4000;
 
-/// The open patch picker.
+/// What the open picker chooses for.
+#[derive(Debug, Clone, PartialEq)]
+// All but `Patch` are first constructed by the Mixer screen (M12 S9).
+#[allow(dead_code)]
+pub(crate) enum PickerPurpose {
+    /// A patch for the edited track; one spec per item, in item order.
+    Patch(Vec<PatchSpec>),
+    /// The kind of a new insert on the strip.
+    InsertKind(StripId),
+    /// The return a new send of the strip goes to.
+    SendTarget(StripId),
+    /// The key source of the compressor at `index` on the strip.
+    Sidechain { strip: StripId, index: u8 },
+}
+
+/// One line of a picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PickerItem {
+    pub label: String,
+    /// A second, dimmer text for the line (not drawn yet).
+    #[allow(dead_code)]
+    pub detail: String,
+}
+
+/// The open picker overlay.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Picker {
-    /// What can be chosen: "Init", then the factory presets.
-    pub items: Vec<PatchSpec>,
+    pub purpose: PickerPurpose,
+    pub items: Vec<PickerItem>,
     pub selected: usize,
 }
 
-/// The Instrument screen's cursor and typed entry.
+/// The Instrument screen's cursor.
 #[derive(Debug, Default)]
 pub(crate) struct InstrumentUi {
     /// The selected parameter, counted over the rows of the edited patch
     /// (section headers are not counted).
     pub row: usize,
-    /// The text typed so far; `Some` exactly while the mode is `Mode::Text`.
-    pub entry: Option<String>,
 }
 
 #[derive(Debug)]
@@ -44,6 +67,9 @@ pub(crate) struct UiModel {
     /// The explicitly edited track; `None` derives it from the pattern.
     pub track: Option<TrackId>,
     pub picker: Option<Picker>,
+    /// The typed entry in progress; `Some` exactly while the mode is
+    /// `Mode::Text`.
+    pub entry: Option<Entry>,
     pub help: bool,
     pub command_line: String,
     pub instrument: InstrumentUi,
@@ -65,6 +91,7 @@ impl UiModel {
             pattern: None,
             track: None,
             picker: None,
+            entry: None,
             help: false,
             command_line: String::new(),
             instrument: InstrumentUi::default(),

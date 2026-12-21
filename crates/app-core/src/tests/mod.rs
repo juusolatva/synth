@@ -22,6 +22,7 @@ mod mirror_roll;
 mod mixer_actions;
 mod navigation;
 mod overlays;
+mod param_list;
 mod piano_roll;
 mod recovery;
 mod recovery_resume;

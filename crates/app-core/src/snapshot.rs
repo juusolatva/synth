@@ -45,7 +45,7 @@ impl App {
                 .map_or_else(String::new, |p| p.name.clone()),
             instrument: (self.ui.screen == Screen::Instrument).then(|| self.instrument_view()),
             picker: self.ui.picker.as_ref().map(|p| PickerView {
-                items: p.items.iter().map(|i| i.name.clone()).collect(),
+                items: p.items.iter().map(|i| i.label.clone()).collect(),
                 selected: p.selected,
             }),
             help: self.ui.help.then(|| self.help_groups()),
