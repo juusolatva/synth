@@ -20,6 +20,7 @@ mod mirror_mixer_fx;
 mod mirror_patch_param;
 mod mirror_roll;
 mod mixer_actions;
+mod mixer_meters;
 mod navigation;
 mod overlays;
 mod param_list;

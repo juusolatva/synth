@@ -88,6 +88,7 @@ fn audio_line(view: &ViewSnapshot, width: usize) -> Line<'static> {
             cpu,
             xruns,
             stream_error,
+            ..
         } => {
             // The error comes first, and the device name last: the line is
             // clipped at the right edge, and a long name or a 3-digit xrun

@@ -9,26 +9,27 @@ use engine::{Command, EngineHandle, Event, TransportCmd};
 use project::compile::Compiler;
 use project::dirty::Dirty;
 use project::history::History;
-use project::ids::{ParamId, strip};
 use project::model::Project;
+use project::routing::{MASTER_INDEX, RETURN_BASE, STRIP_COUNT, TRACK_BASE};
 
 use crate::action::{Action, ActionKind};
 use crate::audio_supervisor::{Rebuilt, Recovery, RecoveryPolicy, Watchdog};
 use crate::key::{Key, KeyChord};
 use crate::keymap::{Keymap, Mode, Scope};
-use crate::meter_ballistics::MeterBallistics;
+use crate::meter_state::{LiveSlots, MeterState};
 use crate::outbox::Outbox;
 use crate::roll_state::Viewport;
 use crate::song::default_song;
 use crate::ui_model::{STATUS_MS, UiModel};
 use crate::view::Screen;
 
-/// Master fader range in dB (PLAN.md 5.2). The bottom of the range is silence.
-pub const FADER_MIN_DB: f32 = -60.0;
-pub const FADER_MAX_DB: f32 = 6.0;
+/// At or below this fader level the strip is silent (the engine gain is
+/// exactly 0) and the transport bar shows `-inf` (PLAN.md 5.2). The project
+/// accepts faders down to -120 dB (`project::validate::FADER_MIN_DB`).
+pub const FADER_MIN_DB: f32 = dsp::db::SILENCE_DB;
+pub const FADER_MAX_DB: f32 = project::validate::FADER_MAX_DB;
 
-/// Peak meter fall rate in dB per second (PLAN.md 5.5: the UI owns ballistics).
-const METER_FALL_DB_PER_S: f32 = 20.0;
+/// The lowest level a peak meter shows (PLAN.md 5.5: the UI owns ballistics).
 pub(crate) const METER_FLOOR_DB: f32 = -60.0;
 
 /// How long a step auditioned while stopped sounds.
@@ -48,10 +49,6 @@ pub(crate) const HOLD_BRIDGE_MS: u32 = 700;
 pub(crate) struct Audio {
     pub handle: EngineHandle,
     pub device: String,
-    pub fader_db: f32,
-    pub peak_db: f32,
-    /// The hold tick over `peak_db`.
-    pub hold: MeterBallistics,
     pub cpu: f32,
     /// Xruns of the streams this one replaced (the shown total is cumulative).
     pub xruns_base: u32,
@@ -65,9 +62,6 @@ impl Audio {
         Self {
             handle,
             device,
-            fader_db: 0.0,
-            peak_db: METER_FLOOR_DB,
-            hold: MeterBallistics::default(),
             cpu: 0.0,
             xruns_base: 0,
             watchdog: Watchdog::new(now_ms),
@@ -84,19 +78,6 @@ pub(crate) enum AudioState {
     Running(Box<Audio>),
     /// The stream was lost; the supervisor is reopening it.
     Recovering(Box<Recovery>),
-}
-
-/// Sets the master fader. The bottom of the fader is silence, not just -60 dB.
-pub(crate) fn master_fader_command(fader_db: f32) -> Command {
-    let value = if fader_db <= FADER_MIN_DB {
-        dsp::db::SILENCE_DB
-    } else {
-        fader_db
-    };
-    Command::SetParam {
-        id: ParamId::master(strip::FADER_DB),
-        value,
-    }
 }
 
 /// A note sounding for a step toggled on while stopped.
@@ -130,6 +111,8 @@ pub struct App {
     pub(crate) outbox: Outbox,
     pub(crate) keymap: Keymap,
     pub(crate) audio: AudioState,
+    /// Strip meters after ballistics; only `poll_meters` reads the engine.
+    pub(crate) meters: MeterState,
     pub(crate) ui: UiModel,
     pub(crate) song_path: Option<PathBuf>,
     /// Changed since load or save.
@@ -184,6 +167,7 @@ impl App {
             outbox: Outbox::new(),
             keymap: Keymap::default_keymap(),
             audio: AudioState::Disabled,
+            meters: MeterState::default(),
             ui: UiModel::new(),
             song_path: path,
             dirty: false,
@@ -235,6 +219,7 @@ impl App {
     /// mixer and the whole score.
     pub fn attach_audio(&mut self, handle: EngineHandle, device: String) {
         self.audio = AudioState::Running(Box::new(Audio::new(handle, device, self.now_ms)));
+        self.meters.reset();
         self.playing = false;
         self.auditions.clear();
         self.outbox.discard();
@@ -444,15 +429,6 @@ impl App {
         Screen::ALL[(current + step) % len]
     }
 
-    /// Temporary until the mixer arrives (M8).
-    fn nudge_master_fader(&mut self, db: f32) {
-        let AudioState::Running(a) = &mut self.audio else {
-            return;
-        };
-        a.fader_db = (a.fader_db + db).clamp(FADER_MIN_DB, FADER_MAX_DB);
-        self.outbox.push(master_fader_command(a.fader_db));
-    }
-
     // ---- transport -------------------------------------------------------
 
     fn play_stop(&mut self) {
@@ -531,10 +507,6 @@ impl App {
             }
             a.handle.collect_garbage(); // frees what the audio thread retired
             let shared = &a.handle.shared;
-            let new_peak = dsp::db::gain_to_db(shared.take_master_peak()).max(METER_FLOOR_DB);
-            let fallen = (a.peak_db - METER_FALL_DB_PER_S * dt_s).max(METER_FLOOR_DB);
-            a.peak_db = new_peak.max(fallen);
-            a.hold.step(a.peak_db, dt_s * 1000.0);
             let cpu = shared.take_cpu_load();
             a.cpu = if cpu > a.cpu {
                 cpu
@@ -542,7 +514,45 @@ impl App {
                 a.cpu + (cpu - a.cpu) * (dt_s * 4.0).min(1.0)
             };
         }
+        self.poll_meters(dt_s);
         self.flush();
+    }
+
+    /// Takes every live strip's meter once and advances the ballistics. The
+    /// only reader of the engine's meter slots: each `take` resets its peaks.
+    pub(crate) fn poll_meters(&mut self, dt_s: f32) {
+        let AudioState::Running(a) = &self.audio else {
+            return;
+        };
+        let live = self.live_slots();
+        let bank = &a.handle.shared.meters;
+        self.meters.poll(dt_s, &live, |i| match i {
+            0..RETURN_BASE => bank.track(i).take(),
+            RETURN_BASE..MASTER_INDEX => bank.return_(i - RETURN_BASE).take(),
+            _ => bank.master().take(),
+        });
+    }
+
+    /// The strips that exist, by routing-table index.
+    fn live_slots(&self) -> LiveSlots {
+        let mut live = [false; STRIP_COUNT];
+        let tracks = self
+            .project
+            .tracks
+            .iter()
+            .map(|t| TRACK_BASE + usize::from(t.slot.0));
+        let returns = self
+            .project
+            .mixer
+            .returns
+            .iter()
+            .map(|r| RETURN_BASE + usize::from(r.slot.0));
+        for i in tracks.chain(returns).chain([MASTER_INDEX]) {
+            if let Some(l) = live.get_mut(i) {
+                *l = true;
+            }
+        }
+        live
     }
 
     /// Sends what the engine queue has room for; without audio, discards.

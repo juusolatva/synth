@@ -114,11 +114,15 @@ impl App {
             AudioState::Failed(msg) => AudioView::Failed(msg.clone()),
             AudioState::Running(a) => {
                 let err = a.handle.shared.stream_error();
+                let master = self.meters.master();
+                let (peak_db, peak_hold_db) = master.loudest();
                 AudioView::Running {
                     device: a.device.clone(),
-                    fader_db: a.fader_db,
-                    peak_db: a.peak_db,
-                    peak_hold_db: a.hold.peak_hold_db,
+                    fader_db: self.project.mixer.master.fader_db,
+                    peak_db,
+                    peak_hold_db,
+                    master_peak_l_db: master.peak_db[0],
+                    master_peak_r_db: master.peak_db[1],
                     cpu: a.cpu,
                     xruns: a.xruns_base + a.handle.shared.xruns(),
                     stream_error: (err != StreamErrorCode::None).then_some(err),
