@@ -286,7 +286,7 @@ pub fn shape(params: AdsrParams, hold_s: f32, points: &mut [f32]) -> ShapeInfo {
     let release_start = if env.is_idle() {
         hold_start
     } else {
-        (hold_start + hold_steps).min(max_steps)
+        hold_start.saturating_add(hold_steps).min(max_steps)
     };
     while !env.is_idle() && levels.len() <= release_start {
         levels.push(env.next_value());
@@ -648,10 +648,14 @@ mod tests {
 
     #[test]
     fn shape_step_budget() {
+        let budget = (MAX_STAGE_S * SHAPE_RATE_HZ) as usize;
         let (info, _) = curve(params(30.0, 30.0, 0.5, 30.0), 30.0);
-        assert!(info.steps < 100_000, "{} steps", info.steps);
+        assert!(info.steps <= budget, "{} steps", info.steps);
         let (info, _) = curve(params(f32::NAN, 0.1, f32::NAN, 0.1), f32::NAN);
-        assert!(info.steps < 100_000);
+        assert!(info.steps <= budget, "{} steps", info.steps);
+        let (info, pts) = curve(params(0.01, 0.01, 0.5, 0.01), f32::INFINITY);
+        assert!(info.steps <= budget, "{} steps", info.steps);
+        assert!(pts.iter().all(|v| v.is_finite()));
     }
 
     #[test]

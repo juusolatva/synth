@@ -147,3 +147,41 @@ fn coalesce_keys_do_not_collide() {
         1
     );
 }
+
+#[test]
+fn clamp_params_fixes_out_of_range_and_keeps_in_range_bits() {
+    let mut spec = PatchSpec {
+        trim_db: 20.0,
+        glide_ms: 1.5,
+        ..PatchSpec::default()
+    };
+    spec.filter.cutoff_hz = f32::NAN;
+    spec.clamp_params();
+    let trim = desc(PatchParamId(p::TRIM_DB)).unwrap();
+    let cutoff = desc(PatchParamId(p::FILTER_CUTOFF_HZ)).unwrap();
+    assert_eq!(spec.trim_db, trim.clamp(20.0));
+    assert_eq!(spec.filter.cutoff_hz, cutoff.clamp(f32::NAN));
+    assert_eq!(spec.glide_ms.to_bits(), 1.5f32.to_bits());
+}
+
+#[test]
+fn edit_and_undo_restore_a_loaded_out_of_range_value() {
+    use crate::edit::Edit;
+    let mut project = crate::model::Project::default();
+    project.patches.push(PatchSpec {
+        trim_db: 20.0,
+        ..PatchSpec::default()
+    });
+    crate::validate::validate_and_normalize(&mut project).unwrap();
+    let loaded = project.clone();
+    assert!(loaded.patches[0].trim_db <= 12.0, "load clamps");
+    let (inverse, _) = project
+        .apply(Edit::SetPatchParam {
+            patch: loaded.patches[0].id,
+            id: PatchParamId(p::TRIM_DB),
+            value: -3.0,
+        })
+        .unwrap();
+    project.apply(inverse).unwrap();
+    assert_eq!(project, loaded);
+}

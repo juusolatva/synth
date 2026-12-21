@@ -787,6 +787,19 @@ impl PatchSpec {
         true
     }
 
+    /// Clamps every table parameter into its row's range (NaN takes the
+    /// default), so a loaded patch holds only values an edit can restore.
+    /// In-range values are left untouched, bit for bit.
+    pub fn clamp_params(&mut self) {
+        for row in PATCH_PARAMS {
+            if let Some(v) = self.get_param(row.id)
+                && row.clamp(v).to_bits() != v.to_bits()
+            {
+                self.set_param(row.id, v);
+            }
+        }
+    }
+
     fn store_index(&mut self, id: u16, v: f32) {
         if let Some((i, p::OSC_WAVE)) = p::split_osc(id) {
             if let Some(o) = self.oscs.get_mut(usize::from(i)) {

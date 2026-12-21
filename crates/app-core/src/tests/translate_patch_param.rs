@@ -142,3 +142,31 @@ fn group_of_set_patch_and_param_skips_stale_param() {
         }
     }
 }
+
+/// A knob turned before and after a queued whole-patch change (a preset
+/// load) while the engine queue is full: the newer `SetParam` must stay after
+/// the `SetPatch`, or the engine ends on the patch's older value.
+#[test]
+fn queued_set_param_does_not_merge_across_a_set_patch() {
+    use crate::outbox::{Outbox, Recorder};
+    use engine::PatchSwap;
+
+    let id = ParamId::synth(0, CUTOFF.0);
+    let cutoff = |value| Command::SetParam { id, value };
+    let swap = || {
+        Command::SetPatch(Box::new(PatchSwap {
+            track: 0,
+            patch: engine::synth::SynthPatch::default(),
+        }))
+    };
+    let mut ob = Outbox::new();
+    ob.push(cutoff(1500.0));
+    ob.push(swap());
+    ob.push(cutoff(1000.0));
+    let mut blocked = Recorder::unlimited();
+    blocked.room = 0;
+    assert_eq!(ob.flush(&mut blocked), 0);
+    let mut sink = Recorder::unlimited();
+    ob.flush(&mut sink);
+    assert_eq!(sink.sent, [cutoff(1500.0), swap(), cutoff(1000.0)]);
+}

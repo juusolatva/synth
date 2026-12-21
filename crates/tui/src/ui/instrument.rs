@@ -11,7 +11,7 @@ use ratatui::widgets::{Block, Paragraph};
 use super::braille::Plot;
 
 /// Width of the list column, borders included.
-const LIST_WIDTH: u16 = 46;
+pub(super) const LIST_WIDTH: u16 = 46;
 /// Cells of a value bar.
 const BAR_CELLS: usize = 8;
 /// Characters of the parameter name column.

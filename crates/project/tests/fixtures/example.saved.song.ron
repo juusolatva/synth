@@ -51,7 +51,7 @@
                     release_s: 0.25,
                 ),
                 filter_env: (
-                    attack_s: 0.0,
+                    attack_s: 0.001,
                     decay_s: 0.35,
                     sustain: 0.2,
                     release_s: 0.3,

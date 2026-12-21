@@ -37,6 +37,25 @@ fn has_braille(buf: &Buffer) -> bool {
     })
 }
 
+/// The braille cells of the plot column (right of the parameter list), with
+/// their positions, so a change in the list text cannot make plots "differ".
+fn plot_cells(buf: &Buffer) -> Vec<(u16, u16, String)> {
+    let area = buf.area;
+    let mut cells = Vec::new();
+    for y in area.top()..area.bottom() {
+        for x in area.left() + super::instrument::LIST_WIDTH..area.right() {
+            let symbol = buf[(x, y)].symbol();
+            if symbol
+                .chars()
+                .any(|ch| ('\u{2800}'..='\u{28ff}').contains(&ch))
+            {
+                cells.push((x, y, symbol.to_string()));
+            }
+        }
+    }
+    cells
+}
+
 fn text(buf: &Buffer) -> String {
     rows(buf).join("\n")
 }
@@ -100,26 +119,28 @@ fn instrument_uses_only_named_colours() {
     assert_named_colours(&render_min(&app.view()));
 }
 
+/// Selects `label`, presses `action` six times and checks that the braille
+/// plots changed (not just the list text).
+#[track_caller]
+fn assert_plots_react(label: &str, action: Action) {
+    let mut app = instrument_app();
+    select_row(&mut app, label);
+    let before = plot_cells(&render_min(&app.view()));
+    assert!(!before.is_empty(), "no plot drawn");
+    for _ in 0..6 {
+        app.dispatch(action);
+    }
+    assert_ne!(before, plot_cells(&render_min(&app.view())), "{label}");
+}
+
 #[test]
 fn envelope_plot_changes_when_attack_changes() {
-    let mut app = instrument_app();
-    let before = render_min(&app.view());
-    select_row(&mut app, "Amp attack");
-    for _ in 0..6 {
-        app.dispatch(Action::ParamCoarseUp);
-    }
-    assert_ne!(before, render_min(&app.view()));
+    assert_plots_react("Amp attack", Action::ParamCoarseUp);
 }
 
 #[test]
 fn filter_plot_changes_when_cutoff_changes() {
-    let mut app = instrument_app();
-    select_row(&mut app, "Cutoff");
-    let before = render_min(&app.view());
-    for _ in 0..6 {
-        app.dispatch(Action::ParamCoarseDown);
-    }
-    assert_ne!(before, render_min(&app.view()));
+    assert_plots_react("Cutoff", Action::ParamCoarseDown);
 }
 
 #[test]
