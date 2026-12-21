@@ -9,6 +9,7 @@ mod fake_backend;
 mod files;
 mod gaps;
 mod instrument;
+mod instrument_view;
 mod live_edit;
 mod mirror;
 mod mirror_patch_param;

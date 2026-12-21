@@ -69,6 +69,19 @@ fn patch_param_op_becomes_set_param_per_track() {
 }
 
 #[test]
+fn glide_knob_is_stored_in_ms_and_sent_in_seconds() {
+    let glide = PatchParamId(synth::GLIDE_S);
+    let mut app = App::recording(default_song());
+    let before = run(&mut app, knob(PatchId(1), glide, 250.0));
+    assert_eq!(app.project.patches[0].glide_ms, 250.0);
+    assert_eq!(since(&app, before), [&set(0, glide, 0.25)]);
+    // The sent value agrees with what a whole-patch swap compiles to.
+    assert_eq!(compile_patch(&app.project.patches[0]).glide_s, 0.25);
+    let before = run(&mut app, knob(PatchId(1), glide, 99_999.0));
+    assert_eq!(since(&app, before), [&set(0, glide, 10.0)]);
+}
+
+#[test]
 fn shared_patch_sends_one_set_param_per_track() {
     let mut app = App::recording(default_song());
     let t = second_track(&app);

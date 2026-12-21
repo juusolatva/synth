@@ -92,7 +92,11 @@ pub(crate) fn parse_entry(row: &PatchParamDesc, text: &str) -> Result<f32, Strin
 /// Whether `c` can start or continue a typed value of `row`.
 fn entry_accepts(row: &PatchParamDesc, c: char) -> bool {
     match row.unit {
-        ParamUnit::Choice(_) | ParamUnit::Toggle => c.is_ascii_alphanumeric(),
+        // Letters and digits, plus whatever the choice names use (`S&H`).
+        ParamUnit::Choice(names) => {
+            c.is_ascii_alphanumeric() || names.iter().any(|name| name.contains(c))
+        }
+        ParamUnit::Toggle => c.is_ascii_alphanumeric(),
         _ => c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'),
     }
 }

@@ -5,7 +5,7 @@ use engine::Command;
 use project::Project;
 
 use super::fake_backend::Rig;
-use super::instrument::on_instrument;
+use super::instrument::{on_instrument, select_row};
 use super::{press, sent, type_command};
 use crate::view::AudioView;
 use crate::{Action, App, default_song};
@@ -101,6 +101,44 @@ fn repeat_extends_gate_without_second_note_on() {
     assert_eq!(note_offs(&app), 0, "the gate moved");
     app.tick(1700);
     assert_eq!(note_offs(&app), 1);
+}
+
+/// A held audition on a 5 s gate, then `chord` on the row `label`, then `a`
+/// again: the number of note-ons and note-offs sent in all.
+fn audition_around_edit(label: &str, chord: &str) -> (usize, usize) {
+    let mut app = on_instrument();
+    type_command(&mut app, "gate 5000");
+    app.tick(1000);
+    press(&mut app, "a");
+    select_row(&mut app, label);
+    press(&mut app, chord);
+    app.tick(1100);
+    press(&mut app, "a");
+    (note_ons(&app).len(), note_offs(&app))
+}
+
+#[test]
+fn voices_change_ends_the_audition_so_the_next_a_sounds() {
+    // The engine releases every held note when the voice count changes.
+    let (ons, offs) = audition_around_edit("Voices", "h");
+    assert_eq!((ons, offs), (2, 1));
+}
+
+#[test]
+fn a_knob_edit_keeps_the_audition_going() {
+    let (ons, offs) = audition_around_edit("Cutoff", "h");
+    assert_eq!((ons, offs), (1, 0), "the repeat only extends the gate");
+}
+
+#[test]
+fn a_whole_patch_swap_ends_the_audition() {
+    let mut app = on_instrument();
+    app.tick(1000);
+    press(&mut app, "a");
+    let patch = app.project.patches[0].clone();
+    assert!(app.edit("swap", project::Edit::SetPatch { patch }, None));
+    press(&mut app, "a");
+    assert_eq!((note_ons(&app).len(), note_offs(&app)), (2, 1));
 }
 
 #[test]

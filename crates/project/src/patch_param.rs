@@ -3,10 +3,12 @@
 //! [`PatchSpec::get_param`] and [`PatchSpec::set_param`] over the same ids.
 //!
 //! Ids and values are the `ids::synth` ones, so an edit translates to a
-//! `SetParam` without conversion. Stored units differ from the model in one
-//! place: `PatchSpec` keeps `glide_ms`, the parameter is in seconds (the only
-//! conversion). Times are seconds here and shown in milliseconds by the UI
-//! ([`ParamUnit::Ms`]). Ranges are literal because `project` cannot depend on
+//! `SetParam` without conversion. The one exception is glide: `PatchSpec`
+//! keeps `glide_ms` and the row works in milliseconds too
+//! ([`ParamUnit::StoredMs`]), so an edit and its inverse restore the exact
+//! stored bits; [`PatchParamDesc::engine_value`] converts to the seconds the
+//! engine takes. Other times are seconds here and shown in milliseconds by
+//! the UI ([`ParamUnit::Ms`]). Ranges are literal because `project` cannot depend on
 //! `engine`; an engine test walks [`PATCH_PARAMS`] and checks them against
 //! `SynthPatch`. Fields without a `ParamId` (name, oscillator count, noise
 //! kind) are not in the table.
@@ -58,6 +60,9 @@ pub enum ParamUnit {
     Db,
     /// Shown and typed in milliseconds; the value is in seconds.
     Ms,
+    /// Shown, typed and stored in milliseconds (glide); the engine takes
+    /// seconds, see [`PatchParamDesc::engine_value`].
+    StoredMs,
     Semis,
     Octaves,
     Cents,
@@ -113,6 +118,16 @@ impl PatchParamDesc {
             v.round()
         } else {
             v
+        }
+    }
+
+    /// `value` of this row in the unit of the engine's `SetParam`: the same
+    /// number, except for a [`ParamUnit::StoredMs`] row (seconds there).
+    #[must_use]
+    pub fn engine_value(&self, value: f32) -> f32 {
+        match self.unit {
+            ParamUnit::StoredMs => value / 1000.0,
+            _ => value,
         }
     }
 
@@ -312,11 +327,11 @@ const GLOBAL_ROWS: [PatchParamDesc; 6] = [
         PatchParamId(p::GLIDE_S),
         Section::Global,
         "Glide",
-        ParamUnit::Ms,
+        ParamUnit::StoredMs,
     )
     .range(Range {
         min: 0.0,
-        max: 10.0,
+        max: 10_000.0,
         default: 0.0,
     }),
     PatchParamDesc::new(
@@ -683,17 +698,6 @@ fn flag(on: bool) -> f32 {
     f32::from(u8::from(on))
 }
 
-/// `glide_ms` for a value in seconds. The three nearest floats are tried so a
-/// value read with `get_param` writes back the same `glide_ms` whenever that
-/// is possible (seconds and milliseconds do not map one to one in `f32`).
-fn glide_ms_for(seconds: f32) -> f32 {
-    let nearest = seconds * 1000.0;
-    [nearest, nearest.next_down(), nearest.next_up()]
-        .into_iter()
-        .find(|ms| ms / 1000.0 == seconds)
-        .unwrap_or(nearest)
-}
-
 /// A reference to every parameter stored as a plain `f32`, shared and
 /// mutable (`$get_osc` is the matching `Vec` accessor).
 macro_rules! f32_slot {
@@ -712,6 +716,7 @@ macro_rules! f32_slot {
                 };
             }
             Some(match id {
+                p::GLIDE_S => &$($m)? self.glide_ms,
                 p::VEL_SENS => &$($m)? self.vel_sens,
                 p::PAN => &$($m)? self.pan,
                 p::TRIM_DB => &$($m)? self.trim_db,
@@ -764,7 +769,6 @@ impl PatchSpec {
         match id {
             p::VOICES => Some(f32::from(self.voices)),
             p::LEGATO => Some(flag(self.legato)),
-            p::GLIDE_S => Some(self.glide_ms / 1000.0),
             p::FILTER_MODE => Some(mode_index(self.filter.mode)),
             p::LFO_WAVE => Some(lfo_index(self.lfo.wave)),
             p::LFO_RETRIGGER => Some(flag(self.lfo.retrigger)),
@@ -810,7 +814,6 @@ impl PatchSpec {
         match id {
             p::VOICES => self.voices = v as u8,
             p::LEGATO => self.legato = v != 0.0,
-            p::GLIDE_S => self.glide_ms = glide_ms_for(v),
             p::FILTER_MODE => self.filter.mode = mode_from(v),
             p::LFO_WAVE => self.lfo.wave = lfo_from(v),
             p::LFO_RETRIGGER => self.lfo.retrigger = v != 0.0,

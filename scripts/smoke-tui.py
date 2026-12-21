@@ -28,7 +28,18 @@ ARGS = [a for a in ARGS if a not in ("--with-audio", "--unplug")]
 BIN = ARGS[0] if ARGS else "target/debug/synth"
 APP_ARGS = [] if WITH_AUDIO else ["--no-audio"]
 ENTER_ALT, LEAVE_ALT = b"\x1b[?1049h", b"\x1b[?1049l"
+NOT_RESTORED = "terminal not restored (no leave-alternate-screen)"
+NOT_RESTORED_BEFORE_PANIC = "terminal not restored before the panic message"
+PANIC_MSG = b"intentional panic"
 READY = b"q:quit"  # the key hints, drawn once the first frame is on screen
+
+
+def exit_code_msg(code):
+    return f"exit code {code}"
+
+
+def ui_failed_msg(out):
+    return f"UI did not start; got {out[-300:]!r}"
 
 
 def read_until(fd, needle, timeout):
@@ -110,7 +121,7 @@ def start_ui(label, extra_args):
     """Starts the app and waits until its UI is up. Returns (pid, fd, output)."""
     pid, fd = spawn(extra_args=extra_args)
     out = read_until(fd, READY, 10)
-    check(ENTER_ALT in out and READY in out, label, f"UI did not start; got {out[-300:]!r}", pid)
+    check(ENTER_ALT in out and READY in out, label, ui_failed_msg(out), pid)
     return pid, fd, out
 
 
@@ -134,8 +145,8 @@ def run_quit(keys, label, extra_args=(), refusal=None):
         os.write(fd, more_keys)
     out += read_until(fd, LEAVE_ALT, 5)
     code = finish(pid, fd, label)
-    check(code == 0, label, f"exit code {code}")
-    check(LEAVE_ALT in out, label, "terminal not restored (no leave-alternate-screen)")
+    check(code == 0, label, exit_code_msg(code))
+    check(LEAVE_ALT in out, label, NOT_RESTORED)
     check(not WITH_AUDIO or b"Output:" in out, label, "audio did not open (no 'Output:' line on screen)")
     print(f"[{label}] started{' with audio' if WITH_AUDIO else ''}, quit with exit 0, terminal restored")
 
@@ -148,7 +159,7 @@ def restored_before(out, msg):
 def run_panic(label):
     """Checks that a panic aborts the app and restores the terminal before the message."""
     pid, fd = spawn({"SYNTH_SMOKE_PANIC": "1"})  # aborts on its own after the first frame
-    msg = b"intentional panic"
+    msg = PANIC_MSG
     # The message is printed after the terminal is restored, so read until it
     # arrives; stopping at LEAVE_ALT raced with the message (seen in CI).
     out = read_through(fd, read_until(fd, READY, 10), msg)
@@ -156,7 +167,7 @@ def run_panic(label):
     os.close(fd)
     aborted = os.WIFSIGNALED(status) and os.WTERMSIG(status) == 6
     check(aborted, label, f"expected SIGABRT (panic = abort), got status {status}")
-    check(restored_before(out, msg), label, "terminal not restored before the panic message")
+    check(restored_before(out, msg), label, NOT_RESTORED_BEFORE_PANIC)
     print(f"[{label}] panic aborted the process and the terminal was restored first")
 
 
@@ -177,8 +188,8 @@ def run_instrument(label):
     os.write(fd, b"\x03")
     out += read_until(fd, LEAVE_ALT, 5)
     code = finish(pid, fd, label)
-    check(code == 0, label, f"exit code {code}")
-    check(LEAVE_ALT in out, label, "terminal not restored (no leave-alternate-screen)")
+    check(code == 0, label, exit_code_msg(code))
+    check(LEAVE_ALT in out, label, NOT_RESTORED)
     print(f"[{label}] instrument screen edited and auditioned, quit with exit 0, terminal restored")
 
 
@@ -203,13 +214,13 @@ def run_instrument_panic(label):
     out = read_until(fd, READY, 10)
     check(READY in out, label, f"UI did not start (it must not panic on screen 1); got {out[-300:]!r}", pid)
     os.write(fd, b"3")
-    msg = b"intentional panic"
+    msg = PANIC_MSG
     out = read_through(fd, out, msg)
     status = wait_or_kill(pid, label)
     os.close(fd)
     aborted = os.WIFSIGNALED(status) and os.WTERMSIG(status) == 6
     check(aborted, label, f"expected SIGABRT (panic = abort), got status {status}")
-    check(restored_before(out, msg), label, "terminal not restored before the panic message")
+    check(restored_before(out, msg), label, NOT_RESTORED_BEFORE_PANIC)
     print(f"[{label}] panic on the instrument screen aborted and the terminal was restored first")
 
 
@@ -228,7 +239,7 @@ def run_unplug(label):
     run loop must rebuild it, say so, and still quit cleanly with the terminal restored."""
     pid, fd = spawn({"SYNTH_SMOKE_AUDIO_LOSS_MS": "500"}, app_args=[])
     out = read_until(fd, READY, 10)
-    check(ENTER_ALT in out and READY in out, label, f"UI did not start; got {out[-300:]!r}", pid)
+    check(ENTER_ALT in out and READY in out, label, ui_failed_msg(out), pid)
     # The screen is drawn as a diff against the previous frame, so "Audio restored"
     # arrives split ("Audio " is already on screen from "Audio lost"). The tail of
     # the status line is sent in one piece and names the fifth (successful) open.
@@ -239,8 +250,8 @@ def run_unplug(label):
     os.write(fd, b"q")
     out = read_through(fd, out, LEAVE_ALT, 5)
     code = finish(pid, fd, label)
-    check(code == 0, label, f"exit code {code}")
-    check(LEAVE_ALT in out, label, "terminal not restored (no leave-alternate-screen)")
+    check(code == 0, label, exit_code_msg(code))
+    check(LEAVE_ALT in out, label, NOT_RESTORED)
     print(f"[{label}] device lost and rebuilt (banner seen: {lost}), quit with exit 0, terminal restored")
 
 
@@ -249,7 +260,7 @@ def run_no_device(label):
     state (what a runner without a sound device sees) and still quits cleanly."""
     pid, fd = spawn(app_args=["--device", "smoke-no-such-device"])
     out = read_until(fd, READY, 10)
-    check(ENTER_ALT in out and READY in out, label, f"UI did not start; got {out[-300:]!r}", pid)
+    check(ENTER_ALT in out and READY in out, label, ui_failed_msg(out), pid)
     out = expect_on_screen((pid, fd, label), out, b"NO AUDIO:")
     os.write(fd, b"q")
     out += read_until(fd, LEAVE_ALT, 5)

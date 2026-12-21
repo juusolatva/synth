@@ -274,6 +274,14 @@ pub struct ShapeInfo {
 /// note-off, release until idle. The curve is capped at [`MAX_STAGE_S`].
 /// For display only (UI thread): it allocates.
 pub fn shape(params: AdsrParams, hold_s: f32, points: &mut [f32]) -> ShapeInfo {
+    shape_to(params, hold_s, 0.0, points)
+}
+
+/// Like [`shape`], but the log time axis ends at `axis_end_s` when that is
+/// longer than the curve (the curve then reads 0 after its end), so several
+/// envelopes can share one axis. [`ShapeInfo::total_s`] is still the curve's
+/// own length.
+pub fn shape_to(params: AdsrParams, hold_s: f32, axis_end_s: f32, points: &mut [f32]) -> ShapeInfo {
     let max_steps = (MAX_STAGE_S * SHAPE_RATE_HZ) as usize;
     let mut env = Adsr::new(params, SHAPE_RATE_HZ);
     let mut levels = vec![0.0f32];
@@ -297,7 +305,7 @@ pub fn shape(params: AdsrParams, hold_s: f32, points: &mut [f32]) -> ShapeInfo {
     }
     let steps = levels.len() - 1;
     let total_s = steps as f32 / SHAPE_RATE_HZ;
-    fill_log_axis(&levels, total_s, points);
+    fill_log_axis(&levels, total_s.max(axis_end_s), points);
     ShapeInfo {
         total_s,
         hold_start_s: hold_start as f32 / SHAPE_RATE_HZ,
@@ -307,9 +315,9 @@ pub fn shape(params: AdsrParams, hold_s: f32, points: &mut [f32]) -> ShapeInfo {
 }
 
 /// Samples `levels` (one per `1 / SHAPE_RATE_HZ`) at log-spaced times.
-fn fill_log_axis(levels: &[f32], total_s: f32, points: &mut [f32]) {
+fn fill_log_axis(levels: &[f32], axis_end_s: f32, points: &mut [f32]) {
     let last = points.len().saturating_sub(1).max(1) as f32;
-    let span = (total_s / SHAPE_MIN_T_S).max(1.0);
+    let span = (axis_end_s / SHAPE_MIN_T_S).max(1.0);
     for (i, p) in points.iter_mut().enumerate() {
         let t = SHAPE_MIN_T_S * span.powf(i as f32 / last);
         let idx = (t * SHAPE_RATE_HZ).round() as usize;
@@ -665,5 +673,25 @@ mod tests {
         let mut one = [9.0];
         shape(p, 0.1, &mut one);
         assert!(one[0] <= 1.0);
+    }
+
+    #[test]
+    fn shape_to_extends_the_axis_and_keeps_the_curve() {
+        let p = params(0.01, 0.1, 0.5, 0.05);
+        let mut own = [0.0; 64];
+        let info = shape(p, 0.2, &mut own);
+        let mut same = [0.0; 64];
+        assert_eq!(shape_to(p, 0.2, 0.0, &mut same), info);
+        assert_eq!(own, same, "no axis end is the curve's own end");
+        let mut wide = [0.0; 64];
+        let wide_info = shape_to(p, 0.2, 10.0, &mut wide);
+        assert_eq!(wide_info, info, "the timeline is the curve's own");
+        assert_eq!(wide[63], 0.0, "idle after the curve's end");
+        let own_end = own.iter().rposition(|&v| v > 0.01).unwrap();
+        let wide_end = wide.iter().rposition(|&v| v > 0.01).unwrap();
+        assert!(
+            wide_end < own_end,
+            "the same curve ends earlier on a longer axis"
+        );
     }
 }

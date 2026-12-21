@@ -12,10 +12,12 @@ use engine::mixer::StripRef;
 use engine::synth::compile_patch;
 use engine::{Command, PatchSwap};
 use project::dirty::{Dirty, MixerOp, StripFlag, StripParam, StripSnapshot};
-use project::ids::{MAX_INSERTS, ParamId, PatchId, StripId, TrackId, insert, strip};
+use project::ids::{
+    MAX_INSERTS, ParamId, ParamKind, PatchId, StripId, TrackId, insert, strip, synth,
+};
 use project::model::{EffectKind, InstrumentRef, LimiterModel, Project, SendModel};
 use project::patch::PatchSpec;
-use project::patch_param::PatchParamId;
+use project::patch_param::{PatchParamId, desc};
 
 use crate::app::App;
 
@@ -113,12 +115,28 @@ fn patch_command(slot: u8, spec: &PatchSpec) -> Command {
 }
 
 /// The track a command replaces the instrument or patch of.
-fn instrument_track(cmd: &Command) -> Option<u8> {
+pub(crate) fn instrument_track(cmd: &Command) -> Option<u8> {
     match cmd {
         Command::SetPatch(swap) => Some(swap.track),
         Command::SetInstrument(swap) => Some(swap.track),
         _ => None,
     }
+}
+
+/// The tracks whose held notes the engine drops or releases when it applies
+/// `cmds`: a new instrument or patch, or a changed voice count (which
+/// releases every held key).
+fn reset_tracks(cmds: &[Command]) -> BTreeSet<u8> {
+    cmds.iter()
+        .filter_map(|cmd| match cmd {
+            Command::SetParam { id, .. }
+                if id.kind() == Some(ParamKind::Synth) && id.param() == synth::VOICES =>
+            {
+                Some(id.slot())
+            }
+            _ => instrument_track(cmd),
+        })
+        .collect()
 }
 
 /// Whether `cmd` (a `SetPatch`) equals the last command in `cmds` that sets
@@ -271,6 +289,7 @@ impl Translator<'_> {
         for track in &self.project.tracks {
             let InstrumentRef::Synth(used) = track.instrument;
             if used == patch {
+                let value = desc(id).map_or(value, |row| row.engine_value(value));
                 self.push(set(ParamId::synth(track.slot, id.0), value));
             }
         }
@@ -373,7 +392,11 @@ impl App {
             let score = self.compiler.compile(&self.project, dirty, sample_rate);
             t.cmds.push(Command::SetScore(Arc::new(score)));
         }
+        let reset = reset_tracks(&t.cmds);
         self.outbox.push_batch(t.cmds);
+        // After the batch, so the note-off follows the command that reset the
+        // voices; the next audition then starts a fresh note.
+        self.end_auditions_where(|a| reset.contains(&a.track));
     }
 
     /// One `SetRouting` for the end state (an error is impossible after the

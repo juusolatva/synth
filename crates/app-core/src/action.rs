@@ -215,7 +215,18 @@ impl Action {
     /// Whether the Instrument screen handles the action (`App::dispatch_instrument`).
     #[must_use]
     pub const fn is_instrument(self) -> bool {
-        self as usize >= Self::ParamNext as usize
+        matches!(
+            self,
+            Self::ParamNext
+                | Self::ParamPrev
+                | Self::ParamCoarseUp
+                | Self::ParamCoarseDown
+                | Self::ParamFineUp
+                | Self::ParamFineDown
+                | Self::ParamDefault
+                | Self::ParamEnterValue
+                | Self::InstrumentAudition
+        )
     }
 
     /// Every action, in declaration order.
@@ -292,6 +303,24 @@ mod tests {
         assert_eq!(Action::ALL.len(), TABLE.len());
         assert_eq!(Action::StepToggle as usize, 20, "ALL covers every variant");
         assert_eq!(Action::InstrumentAudition as usize, TABLE.len() - 1);
+    }
+
+    #[test]
+    fn exactly_the_instrument_actions_are_instrument() {
+        let expected = [
+            Action::ParamNext,
+            Action::ParamPrev,
+            Action::ParamCoarseUp,
+            Action::ParamCoarseDown,
+            Action::ParamFineUp,
+            Action::ParamFineDown,
+            Action::ParamDefault,
+            Action::ParamEnterValue,
+            Action::InstrumentAudition,
+        ];
+        for a in Action::ALL {
+            assert_eq!(a.is_instrument(), expected.contains(&a), "{a}");
+        }
     }
 
     #[test]

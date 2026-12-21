@@ -752,6 +752,30 @@ fn cutoff() -> PatchParamId {
 }
 
 #[test]
+fn glide_edit_and_undo_restore_the_exact_bits() {
+    let mut p = base();
+    p.patches[0].glide_ms = 1_000.000_06;
+    let before = p.clone();
+    let glide = PatchParamId(synth::GLIDE_S);
+    for value in [0.0, 80.0, 1234.5, 10_000.0] {
+        let (inverse, _) = p
+            .apply(Edit::SetPatchParam {
+                patch: PatchId(1),
+                id: glide,
+                value,
+            })
+            .unwrap();
+        assert_eq!(p.patches[0].glide_ms, value);
+        p.apply(inverse).unwrap();
+        assert_eq!(
+            p.patches[0].glide_ms.to_bits(),
+            before.patches[0].glide_ms.to_bits()
+        );
+        assert_eq!(p, before);
+    }
+}
+
+#[test]
 fn set_patch_param_inverse_restores_exact_value() {
     for d in PATCH_PARAMS {
         for value in [d.min, d.max, d.default, (d.min + d.max) / 3.0] {

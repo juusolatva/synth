@@ -447,10 +447,14 @@ impl App {
 
     /// Sends the note-off of every audition due at `now` and forgets it.
     fn end_auditions(&mut self, now: u64) {
-        let (due, kept): (Vec<Audition>, Vec<Audition>) =
-            self.auditions.drain(..).partition(|a| a.off_at_ms <= now);
+        self.end_auditions_where(|a| a.off_at_ms <= now);
+    }
+
+    /// Sends the note-off of every audition `due` selects and forgets it.
+    pub(crate) fn end_auditions_where(&mut self, due: impl Fn(&Audition) -> bool) {
+        let (ended, kept): (Vec<Audition>, Vec<Audition>) = self.auditions.drain(..).partition(due);
         self.auditions = kept;
-        for audition in due {
+        for audition in ended {
             self.outbox.push(Command::NoteOff {
                 track: audition.track,
                 pitch: audition.pitch,

@@ -230,6 +230,20 @@ fn entry_error_goes_to_status() {
 }
 
 #[test]
+fn typed_entry_accepts_punctuation_in_choice_names() {
+    let mut app = on_instrument();
+    select_row(&mut app, "Wave");
+    press(&mut app, "enter");
+    type_text(&mut app, "S&H");
+    assert_eq!(app.ui.instrument.entry.as_deref(), Some("S&H"));
+    press(&mut app, "enter");
+    assert_eq!(value(&app, synth::LFO_WAVE), 4.0);
+    let names = ["Sine", "Triangle", "Saw", "Square", "S&H"];
+    assert_eq!(parse_choice(&names, "S&"), Ok(4.0));
+    assert_eq!(parse_choice(&names, "s&h"), Ok(4.0));
+}
+
+#[test]
 fn parse_helpers_accept_and_reject() {
     assert_eq!(parse_number(" 12.5 "), Ok(12.5));
     for bad in ["", "nan", "inf"] {
@@ -342,7 +356,7 @@ fn display_units_convert_and_round_trip() {
     assert_eq!(from_display(ParamUnit::Ms, 250.0), 0.25);
     assert_eq!(to_display(ParamUnit::Hz, 440.0), 440.0);
     let glide = desc(PatchParamId(synth::GLIDE_S)).unwrap();
-    assert_eq!(format_value(glide, 1.5), "1500 ms");
+    assert_eq!(format_value(glide, 1500.0), "1500 ms");
     assert_eq!(prompt(glide), "Glide (ms)> ");
     let wave = desc(PatchParamId(synth::osc(1, synth::OSC_WAVE))).unwrap();
     assert_eq!(prompt(wave), "Osc 2 Wave (0-3 or name)> ");

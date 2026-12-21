@@ -55,44 +55,43 @@ fn get_set_round_trip_every_row() {
             assert!(patch.set_param(d.id, v), "{}", d.name);
             let want = d.clamp(v);
             let got = patch.get_param(d.id).unwrap();
-            if d.id.0 == p::GLIDE_S {
-                assert!(
-                    (got - want).abs() <= want * 1e-6,
-                    "{}: {got} vs {want}",
-                    d.name
-                );
-            } else {
-                assert_eq!(got, want, "{} at {v}", d.name);
-            }
+            assert_eq!(got, want, "{} at {v}", d.name);
         }
     }
 }
 
 #[test]
-fn glide_unit_conversion() {
+fn glide_is_stored_and_edited_in_milliseconds() {
+    let id = PatchParamId(p::GLIDE_S);
     let mut patch = PatchSpec {
         glide_ms: 250.0,
         ..PatchSpec::default()
     };
-    assert_eq!(patch.get_param(PatchParamId(p::GLIDE_S)), Some(0.25));
-    assert!(patch.set_param(PatchParamId(p::GLIDE_S), 0.5));
+    assert_eq!(patch.get_param(id), Some(250.0));
+    assert!(patch.set_param(id, 500.0));
     assert_eq!(patch.glide_ms, 500.0);
-    // A value read back writes the same milliseconds, also where one multiply
-    // and divide would be off by an ulp.
-    for ms in [3.3_f32, 80.0, 0.1, 1234.5678, 9999.0] {
-        patch.glide_ms = ms;
-        let s = patch.get_param(PatchParamId(p::GLIDE_S)).unwrap();
-        patch.glide_ms = 0.0;
-        patch.set_param(PatchParamId(p::GLIDE_S), s);
-        assert!(
-            (patch.glide_ms - ms).abs() <= ms * 2e-7,
-            "{ms} -> {}",
-            patch.glide_ms
-        );
-    }
     // Past the range the row clamps (10 s).
-    patch.set_param(PatchParamId(p::GLIDE_S), 99.0);
+    patch.set_param(id, 99_000.0);
     assert_eq!(patch.glide_ms, 10_000.0);
+    // The engine takes seconds.
+    let row = desc(id).unwrap();
+    assert_eq!(row.engine_value(250.0), 0.25);
+    assert_eq!(row.engine_value(0.0), 0.0);
+}
+
+#[test]
+fn glide_reads_and_writes_back_bit_exact() {
+    let id = PatchParamId(p::GLIDE_S);
+    for ms in [3.3_f32, 80.0, 0.1, 1_000.000_06, 1234.5678, 9999.0] {
+        let mut patch = PatchSpec {
+            glide_ms: ms,
+            ..PatchSpec::default()
+        };
+        let read = patch.get_param(id).unwrap();
+        patch.glide_ms = 0.0;
+        patch.set_param(id, read);
+        assert_eq!(patch.glide_ms.to_bits(), ms.to_bits(), "{ms}");
+    }
 }
 
 #[test]

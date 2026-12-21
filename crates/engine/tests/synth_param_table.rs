@@ -11,7 +11,7 @@ use project::patch_param::{PATCH_PARAMS, ParamScale, ParamUnit, PatchParamDesc};
 /// `SynthPatch::default()` with row `d` set to `v` (not sanitized).
 fn with(d: &PatchParamDesc, v: f32) -> (SynthPatch, bool) {
     let mut patch = SynthPatch::default();
-    let accepted = patch.set(d.id.0, v);
+    let accepted = patch.set(d.id.0, d.engine_value(v));
     (patch, accepted)
 }
 

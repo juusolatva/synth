@@ -6,7 +6,7 @@
 //! times), dB, semitones, cents, octaves. The curves are in model units; the
 //! frontend draws them.
 
-use dsp::adsr::{self, AdsrParams, ShapeInfo};
+use dsp::adsr::{self, AdsrParams};
 use dsp::svf::{self, MagnitudeQuery};
 use project::patch::{AdsrSpec, FilterMode, OscSpec, PatchSpec, Wave};
 use project::patch_param::{
@@ -69,13 +69,26 @@ pub(crate) fn from_display(unit: ParamUnit, shown: f32) -> f32 {
     }
 }
 
-/// `v` with no decimals from 100 up, else one.
-fn compact(v: f32) -> String {
+/// A time in ms: no decimals from 100 up, else one.
+fn compact_ms(v: f32) -> String {
     if v.abs() >= 100.0 {
         format!("{v:.0}")
     } else {
         format!("{v:.1}")
     }
+}
+
+/// A frequency with about three significant digits: no decimals from 100 up,
+/// one from 10, two from 1 and three below 1, so an LFO rate of 0.01 Hz and
+/// its fine steps stay distinct. At most 5 digits up to 99999 Hz.
+fn compact_hz(v: f32) -> String {
+    let decimals = match v.abs() {
+        a if a >= 100.0 => 0,
+        a if a >= 10.0 => 1,
+        a if a >= 1.0 => 2,
+        _ => 3,
+    };
+    format!("{v:.decimals$}")
 }
 
 /// The name of choice `v` of `names`, clamped into the list.
@@ -92,8 +105,8 @@ fn choice_name(names: &[&'static str], v: f32) -> &'static str {
 pub(crate) fn format_value(row: &PatchParamDesc, stored: f32) -> String {
     let shown = to_display(row.unit, stored);
     match row.unit {
-        ParamUnit::Hz => format!("{} Hz", compact(shown)),
-        ParamUnit::Ms => format!("{} ms", compact(shown)),
+        ParamUnit::Hz => format!("{} Hz", compact_hz(shown)),
+        ParamUnit::Ms | ParamUnit::StoredMs => format!("{} ms", compact_ms(shown)),
         ParamUnit::Db => format!("{shown:.1} dB"),
         ParamUnit::Semis => format!("{shown:.1} st"),
         ParamUnit::Octaves => format!("{shown:.2} oct"),
@@ -109,7 +122,7 @@ pub(crate) fn format_value(row: &PatchParamDesc, stored: f32) -> String {
 fn unit_hint(row: &PatchParamDesc) -> String {
     match row.unit {
         ParamUnit::Hz => "Hz".to_owned(),
-        ParamUnit::Ms => "ms".to_owned(),
+        ParamUnit::Ms | ParamUnit::StoredMs => "ms".to_owned(),
         ParamUnit::Db => "dB".to_owned(),
         ParamUnit::Semis => "semitones".to_owned(),
         ParamUnit::Octaves => "octaves".to_owned(),
@@ -180,32 +193,51 @@ fn param_rows(patch: &PatchSpec, selected: usize) -> (Vec<ParamRowView>, usize) 
     (rows, at)
 }
 
-/// Position of `t_s` on the log time axis from 1 ms to the end of `info`, 0..=1.
-fn env_x(info: &ShapeInfo, t_s: f32) -> f32 {
-    let span = (info.total_s / ENV_MIN_T_S).ln();
-    if span <= 0.0 {
-        return 1.0;
-    }
-    ((t_s.max(ENV_MIN_T_S) / ENV_MIN_T_S).ln() / span).clamp(0.0, 1.0)
+/// The log time axis of the envelope plot, from 1 ms to its end.
+#[derive(Clone, Copy)]
+struct TimeAxis {
+    end_s: f32,
 }
 
-/// The envelope of one note, marks at the start of the hold and of the release.
-fn env_curve(spec: &AdsrSpec) -> Curve {
-    let params = AdsrParams {
+impl TimeAxis {
+    /// Position of `t_s` on the axis, 0..=1.
+    fn x(self, t_s: f32) -> f32 {
+        let span = (self.end_s / ENV_MIN_T_S).ln();
+        if span <= 0.0 {
+            return 1.0;
+        }
+        ((t_s.max(ENV_MIN_T_S) / ENV_MIN_T_S).ln() / span).clamp(0.0, 1.0)
+    }
+}
+
+fn adsr_params(spec: &AdsrSpec) -> AdsrParams {
+    AdsrParams {
         attack_s: spec.attack_s,
         decay_s: spec.decay_s,
         sustain: spec.sustain,
         release_s: spec.release_s,
-    };
+    }
+}
+
+/// The envelope of one note on `axis`, marks at
+/// the start of the hold and of the release.
+fn env_curve(spec: &AdsrSpec, axis: TimeAxis) -> Curve {
     let mut points = vec![0.0; CURVE_POINTS];
-    let info = adsr::shape(params, ENV_HOLD_S, &mut points);
+    let info = adsr::shape_to(adsr_params(spec), ENV_HOLD_S, axis.end_s, &mut points);
     Curve {
         points,
-        marks: vec![
-            env_x(&info, info.hold_start_s),
-            env_x(&info, info.release_start_s),
-        ],
+        marks: vec![axis.x(info.hold_start_s), axis.x(info.release_start_s)],
     }
+}
+
+/// The amp and filter envelopes on one shared time axis, which ends with the
+/// longer of the two, so a column is the same time on both curves.
+pub(crate) fn env_curves(amp: &AdsrSpec, filter: &AdsrSpec) -> (Curve, Curve) {
+    let total = |spec| adsr::shape(adsr_params(spec), ENV_HOLD_S, &mut []).total_s;
+    let axis = TimeAxis {
+        end_s: total(amp).max(total(filter)),
+    };
+    (env_curve(amp, axis), env_curve(filter, axis))
 }
 
 fn dsp_mode(mode: FilterMode) -> svf::FilterMode {
@@ -305,6 +337,7 @@ impl App {
             .as_ref()
             .zip(current)
             .map(|(text, row)| format!("{}{text}", prompt(row)));
+        let (env_amp, env_filter) = env_curves(&patch.amp_env, &patch.filter_env);
         InstrumentView {
             patch_name: patch.name.clone(),
             track_name: track_name.unwrap_or_default(),
@@ -313,8 +346,8 @@ impl App {
             entry,
             audition: self.sounding_audition(),
             gate_ms: self.gate_ms,
-            env_amp: env_curve(&patch.amp_env),
-            env_filter: env_curve(&patch.filter_env),
+            env_amp,
+            env_filter,
             filter: filter_curve(patch, self.engine_rate().unwrap_or(DISPLAY_SAMPLE_RATE)),
             wave: wave_curve(patch, current.and_then(|r| r.osc)),
             shared_by_tracks: self.tracks_using(patch.id),
