@@ -139,15 +139,14 @@ fn mark_loop(buf: &mut Buffer, lanes: &Lanes, arr: &ArrangementView) {
 
 fn draw_header(buf: &mut Buffer, area: Rect, track: &TrackRowView) {
     let marker = if track.selected { '>' } else { ' ' };
-    let name: String = format!("{marker}{} {}", track.index + 1, track.name)
-        .chars()
-        .take(usize::from(HEADER_WIDTH) - 1)
-        .collect();
+    let name = format!("{marker}{} {}", track.index + 1, track.name);
     let mut style = Style::new().fg(palette(track.colour));
     if track.selected {
         style = style.add_modifier(Modifier::BOLD);
     }
-    buf.set_string(area.x, area.y, name, style);
+    // Limited by display width: wide characters must not spill into the lanes.
+    let width = usize::from(area.width.min(HEADER_WIDTH - 1));
+    buf.set_stringn(area.x, area.y, name, width, style);
     let flags = format!(
         "  {}{}",
         if track.muted { 'M' } else { ' ' },
@@ -277,7 +276,10 @@ fn mark_playhead_and_cursor(buf: &mut Buffer, lanes: &Lanes, arr: &ArrangementVi
             if let Some((x, y)) = playhead {
                 buf[(x, y)].modifier.insert(Modifier::REVERSED);
             }
-            let cursor = on_cursor_row.then(|| lanes.at(arr.cursor_col, y)).flatten();
+            let cursor = arr
+                .cursor_col
+                .filter(|_| on_cursor_row)
+                .and_then(|c| lanes.at(c, y));
             if let Some((x, y)) = cursor {
                 buf[(x, y)]
                     .modifier

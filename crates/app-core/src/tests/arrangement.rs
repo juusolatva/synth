@@ -143,7 +143,7 @@ fn the_cursor_cell_stays_on_screen() {
     for _ in 0..5 {
         press(&mut app, "l");
         let view = arr(&app);
-        let cell_end = i64::from(view.cursor_col) + 32;
+        let cell_end = i64::from(view.cursor_col.unwrap()) + 32;
         assert!(cell_end <= 40 + 1, "{view:?}");
     }
     assert!(app.ui.arr.scroll_tick > 0);
@@ -355,5 +355,21 @@ fn a_resize_keeps_the_arrangement_cursor_visible() {
         ..Viewport::default()
     });
     let view = arr(&app);
-    assert!(view.cursor_col < 40, "{view:?}");
+    assert!(view.cursor_col.unwrap() < 40, "{view:?}");
+}
+
+#[test]
+fn cursor_is_hidden_when_follow_scrolls_it_out_of_the_window() {
+    let (mut app, mut engine) = running(default_song());
+    app.set_viewport(Viewport {
+        arr_cols: 20,
+        ..Viewport::default()
+    });
+    press(&mut app, "1");
+    assert!(arr(&app).cursor_col.is_some());
+    press(&mut app, "space");
+    render(&mut engine, 3 * 24_000);
+    app.tick(16);
+    assert_eq!(app.ui.arr.scroll_tick, 2400);
+    assert_eq!(arr(&app).cursor_col, None);
 }

@@ -100,3 +100,18 @@ fn a_stop_pressed_after_the_callback_died_is_kept() {
         "recovery must not restart playback"
     );
 }
+
+#[test]
+fn loading_a_song_while_recovering_does_not_resume_the_old_one() {
+    let mut rig = Rig::start(three_tracks(), []);
+    press(&mut rig.app, "space");
+    rig.run(1500);
+    assert!(rig.playhead() > 0);
+    rig.fake.script.push_back(Err("gone".to_owned()));
+    rig.unplug();
+    rig.run_until(100, |r| r.is_recovering());
+    rig.app.load_project(one_bar_song(), None);
+    rig.run_until_rebuilt(3);
+    assert!(!rig.app.playing && !rig.shared().is_playing());
+    assert!(rig.playhead().abs() <= 3, "{}", rig.playhead());
+}

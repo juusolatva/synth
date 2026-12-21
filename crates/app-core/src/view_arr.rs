@@ -69,7 +69,8 @@ pub struct ArrangementView {
     pub row_top: usize,
     /// Index into the song's tracks.
     pub cursor_row: usize,
-    pub cursor_col: u16,
+    /// `None` when the cursor tick is scrolled out of the window (follow).
+    pub cursor_col: Option<u16>,
     pub playhead_col: Option<u16>,
     /// The loop as window columns `(start, end)`, end exclusive. Not
     /// clamped: a start below 0 or an end past `cols` is off screen.
@@ -239,7 +240,10 @@ impl App {
             tracks,
             row_top: ui.row_top,
             cursor_row: ui.row,
-            cursor_col: columns.col(ui.cursor_tick),
+            cursor_col: columns
+                .shown()
+                .contains(&ui.cursor_tick)
+                .then(|| columns.col(ui.cursor_tick)),
             playhead_col: columns
                 .shown()
                 .contains(&playhead)

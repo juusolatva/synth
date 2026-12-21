@@ -19,8 +19,10 @@ impl App {
         self.end_auditions_where(|_| true);
         self.outbox.discard();
         self.playing = false;
+        self.forget_resume();
         self.loops_wrapped = 0;
         self.project = project;
+        self.sync_display_fader();
         self.history = project::history::History::new();
         self.compiler = project::compile::Compiler::new();
         self.ui = UiModel {

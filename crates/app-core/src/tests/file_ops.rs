@@ -5,9 +5,11 @@ use std::path::{Path, PathBuf};
 use engine::{Command, TransportCmd};
 use project::file::load_project;
 
+use super::fake_backend::Rig;
 use super::mirror::{mirror, settle};
 use super::tracks::names_since;
 use super::{cleanup, press, sent, status, temp_path, type_command};
+use crate::view::AudioView;
 use crate::{App, default_song};
 
 /// A song file holding the default song plus one more track, and its directory's path.
@@ -371,4 +373,43 @@ fn load_project_rewinds_the_engine_to_zero() {
         .collect();
     // Stop alone returns to the old play start; the Seek zeroes it too.
     assert_eq!(transport, [TransportCmd::Stop, TransportCmd::Seek(0)]);
+}
+
+fn master_db(rig: &Rig) -> f32 {
+    rig.engine().mixer_state().master.fader_db
+}
+
+fn displayed_db(rig: &Rig) -> f32 {
+    match rig.audio_view() {
+        AudioView::Running { fader_db, .. } => fader_db,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn new_resets_the_displayed_fader_with_the_engine() {
+    let mut rig = Rig::start(default_song(), []);
+    for _ in 0..20 {
+        rig.press("-");
+    }
+    rig.run(50);
+    assert_eq!(displayed_db(&rig), -20.0);
+    rig.app.load_project(default_song(), None);
+    rig.run(50);
+    assert_eq!(master_db(&rig), 0.0);
+    assert_eq!(displayed_db(&rig), 0.0);
+    rig.press("=");
+    rig.run(50);
+    assert_eq!(master_db(&rig), 1.0);
+}
+
+#[test]
+fn loading_a_song_shows_its_master_fader() {
+    let mut rig = Rig::start(default_song(), []);
+    let mut song = default_song();
+    song.mixer.master.fader_db = -6.0;
+    rig.app.load_project(song, None);
+    rig.run(50);
+    assert_eq!(master_db(&rig), -6.0);
+    assert_eq!(displayed_db(&rig), -6.0);
 }

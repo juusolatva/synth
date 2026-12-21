@@ -154,7 +154,7 @@ fn cursor_is_a_reversed_cell_on_the_cursor_track() {
     let mut app = arr_app(120, 36);
     press(&mut app, "l");
     let (view, buffer) = render(&app);
-    let col = view.arrangement.unwrap().cursor_col;
+    let col = view.arrangement.unwrap().cursor_col.unwrap();
     assert_eq!(col, 32);
     assert!(
         buffer[(x_of(col), CLIP_ROW)]
@@ -220,4 +220,21 @@ fn arrangement_with_a_tiny_window_does_not_panic() {
     let app = arr_app(120, 36);
     render_view(&app.view(), 1, 1);
     render_view(&app.view(), 16, 6);
+}
+
+#[test]
+fn wide_track_names_stay_inside_the_header() {
+    let lanes_of = |name: &str| {
+        let mut project = app_core::default_song();
+        project.tracks[0].name = name.to_owned();
+        let mut app = App::with_project(project, None);
+        app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
+        app.dispatch(Action::ScreenArrangement);
+        let (_, buffer) = render(&app);
+        (x_of(0)..x_of(30))
+            .map(|x| buffer[(x, CLIP_ROW)].clone())
+            .collect::<Vec<_>>()
+    };
+    let wide = "\u{6f22}".repeat(12);
+    assert_eq!(lanes_of(&wide), lanes_of("x"));
 }
