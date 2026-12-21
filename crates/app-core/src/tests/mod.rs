@@ -6,6 +6,7 @@ mod arrangement;
 mod audio;
 mod audition;
 mod command_line;
+mod compose_song;
 mod editing;
 mod fake_backend;
 mod file_ops;
