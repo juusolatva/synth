@@ -164,3 +164,45 @@ fn quit_keys_quit_and_fade_the_engine_out() {
     press(&mut app, "ctrl-c");
     assert!(app.should_quit());
 }
+
+/// The status line of an app whose body is `width` columns wide.
+fn footer(app: &mut App, width: u16) -> String {
+    let mut viewport = crate::Viewport::default();
+    viewport.body.w = width;
+    app.set_viewport(viewport);
+    app.view().status
+}
+
+#[test]
+fn footer_hints_fit_the_width_with_wide_names() {
+    use unicode_width::UnicodeWidthStr;
+    let mut app = App::new();
+    press(&mut app, "1");
+    app.project.patterns[0].name = "\u{97f3}\u{697d}\u{97f3}\u{697d}".to_owned();
+    let line = footer(&mut app, 100);
+    assert!(line.ends_with("?:help  q:quit"), "{line}");
+    assert!(line.contains("n:new clip"), "{line}");
+    assert!(line.width() <= 100, "{} columns: {line}", line.width());
+}
+
+#[test]
+fn footer_follows_a_remapped_key() {
+    let mut app = App::new();
+    let old = app.keymap.to_toml();
+    let toml = old.replace("\nq = \"quit\"\n", "\nQ = \"quit\"\n");
+    assert_ne!(toml, old, "the quit key was remapped");
+    app.keymap = crate::Keymap::from_toml(&toml).unwrap();
+    let line = footer(&mut app, 100);
+    assert!(line.ends_with("?:help  Q:quit"), "{line}");
+}
+
+#[test]
+fn footer_offers_solo_only_where_it_works() {
+    let mut app = App::new();
+    press(&mut app, "4");
+    assert!(footer(&mut app, 120).contains("s:solo"));
+    press(&mut app, "o");
+    assert!(!footer(&mut app, 120).contains("s:solo"), "key-only track");
+    press(&mut app, "R");
+    assert!(!footer(&mut app, 120).contains("s:solo"), "return");
+}

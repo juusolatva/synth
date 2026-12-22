@@ -1,6 +1,7 @@
 //! Building the [`ViewSnapshot`].
 
 use project::timing::{Tick, frame_of, tempo_segments};
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, AudioState};
 use crate::key::KeyChord;
@@ -104,7 +105,7 @@ impl App {
             line.push_str(&format!("  | {m}"));
         }
         line.push_str("    ");
-        line.push_str(&self.hint_line(line.chars().count()));
+        line.push_str(&self.hint_line(line.width()));
         line
     }
 

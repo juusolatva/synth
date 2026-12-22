@@ -119,7 +119,7 @@ Rules, checkable with `cargo tree`:
             | instance), builds heavy objects, drops big data  |      +-----------+
             +--------------------------------------------------+
 ```
-The `cpal::Stream` is kept on the main thread and dropped after the terminal is restored. The engine is moved into the data callback closure (`FnMut + Send + 'static`) and is never recovered. A rebuild creates a fresh `Engine` (2.6). The old stream is closed on the UI thread (`AudioBackend::close`, never in the error callback, because ALSA's `Drop` joins its worker) before the new one is opened, and the old `EngineHandle` is dropped after that.
+The `cpal::Stream` is kept on the main thread and dropped after the terminal is restored. The one exception is the exit watchdog (`tui/src/signals.rs`): when the main thread is stuck 2 s after a termination signal it ends the process without these drops, and the OS closes the stream. The engine is moved into the data callback closure (`FnMut + Send + 'static`) and is never recovered. A rebuild creates a fresh `Engine` (2.6). The old stream is closed on the UI thread (`AudioBackend::close`, never in the error callback, because ALSA's `Drop` joins its worker) before the new one is opened, and the old `EngineHandle` is dropped after that.
 
 ### 2.4 Data flow for one edit
 ```

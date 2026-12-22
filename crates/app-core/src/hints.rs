@@ -2,7 +2,9 @@
 //! has the focus right now, most useful first. The chords come from the
 //! keymap, so a hint never names a key that does something else.
 
+use project::dirty::StripFlag;
 use project::ids::StripId;
+use unicode_width::UnicodeWidthStr;
 
 use crate::action::Action;
 use crate::app::App;
@@ -12,7 +14,7 @@ use crate::mixer_ui::Area;
 use crate::view::Screen;
 
 /// The hints that end the status line while no overlay has the keys.
-const GENERAL: &str = "?:help  q:quit";
+const GENERAL: &[Hint] = &[(&[Action::HelpToggle], "help"), (&[Action::Quit], "quit")];
 /// Between two hints.
 const GAP: &str = "  ";
 
@@ -114,23 +116,29 @@ impl App {
     /// columns, then the general ones.
     pub(crate) fn hint_line(&self, used: usize) -> String {
         let overlay = self.ui.picker.is_some() || self.ui.help;
-        let general = if overlay { "" } else { GENERAL };
+        let general: Vec<String> = GENERAL
+            .iter()
+            .filter(|_| !overlay)
+            .filter_map(|hint| self.hint_text(hint))
+            .collect();
+        let general = general.join(GAP);
         let mut room = usize::from(self.ui.viewport.body.w)
             .saturating_sub(used)
-            .saturating_sub(general.len());
+            .saturating_sub(general.width());
         let mut line = String::new();
-        for (actions, label) in self.context_hints() {
-            let Some(chords) = self.chords_text(actions) else {
+        for hint in self.context_hints() {
+            let Some(text) = self.hint_text(&hint) else {
                 continue;
             };
-            let hint = format!("{chords}:{label}{GAP}");
-            if hint.chars().count() > room {
+            let width = text.width() + GAP.len();
+            if width > room {
                 break;
             }
-            room -= hint.chars().count();
-            line.push_str(&hint);
+            room -= width;
+            line.push_str(&text);
+            line.push_str(GAP);
         }
-        line.push_str(general);
+        line.push_str(&general);
         line.trim_end().to_owned()
     }
 
@@ -158,10 +166,18 @@ impl App {
         let strip = self.ui.mixer.cursor;
         match self.ui.mixer.area {
             Area::Level if strip == StripId::Master => MASTER_LEVEL.to_vec(),
-            Area::Level => MIXER_LEVEL.to_vec(),
+            Area::Level => self.level_hints(strip),
             Area::Inserts => self.insert_hints(strip),
             Area::Sends => self.send_hints(strip),
         }
+    }
+
+    /// Without solo where it is refused (returns, key-only tracks).
+    fn level_hints(&self, strip: StripId) -> Vec<Hint> {
+        let no_solo = self.flag_refusal(strip, StripFlag::Solo, true).is_some();
+        let mut hints = MIXER_LEVEL.to_vec();
+        hints.retain(|(actions, _)| !(no_solo && actions.contains(&Action::MixerSolo)));
+        hints
     }
 
     fn insert_hints(&self, strip: StripId) -> Vec<Hint> {
@@ -187,10 +203,10 @@ impl App {
         hints
     }
 
-    /// `j/k` for the chords of `actions`, or `None` if one has no key here.
-    fn chords_text(&self, actions: &[Action]) -> Option<String> {
+    /// `j/k:fader`, or `None` if one of the actions has no key here.
+    fn hint_text(&self, (actions, label): &Hint) -> Option<String> {
         let chords: Option<Vec<String>> = actions.iter().map(|a| self.chord_of(*a)).collect();
-        chords.map(|c| c.join("/"))
+        chords.map(|c| format!("{}:{label}", c.join("/")))
     }
 
     /// The shortest chord that runs `action` now (`x`, not `backspace`).
