@@ -38,8 +38,12 @@ fn scores(app: &App) -> usize {
         .count()
 }
 
+/// On the Instrument screen, the one without gestures of its own: a press
+/// there opens the test-only `Probe` gesture.
 fn app() -> App {
-    App::recording(default_song())
+    let mut app = App::recording(default_song());
+    press(&mut app, "3");
+    app
 }
 
 #[test]

@@ -63,6 +63,9 @@ pub(crate) struct InstrumentUi {
     /// The selected parameter, counted over the rows of the edited patch
     /// (section headers are not counted).
     pub row: usize,
+    /// The first list row shown (headers counted). The keys that move the
+    /// selection centre it; the wheel and a click leave it where it is.
+    pub first: usize,
 }
 
 #[derive(Debug)]

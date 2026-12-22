@@ -7,17 +7,22 @@
 //! one step. Cancel and a net no-op roll the gesture back instead of undoing:
 //! no "Undo:" status, no redo entry, and the dirty flag as it was.
 
-use project::ids::TrackId;
-use project::model::Project;
+use std::collections::BTreeSet;
+
+use project::ids::{NoteId, PatternId, TrackId};
+use project::model::{Pattern, Project};
+use project::timing::Tick;
 
 use crate::app::App;
+use crate::keymap::Mode;
 use crate::pointer::{Button, Pointer};
 use crate::pointer_arr::{ClipDrag, LoopDrag};
+use crate::pointer_inst::ParamBarDrag;
 use crate::pointer_mixer::{FaderDrag, PanDrag};
+use crate::pointer_roll::{NoteDrag, RectDrag};
 use crate::view::Screen;
 
-/// What a drag does. The screens' gestures arrive stage by stage (M12b S3:
-/// the Mixer's fader and pan).
+/// What a drag does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DragKind {
     /// The fader of a strip follows the pointer row.
@@ -30,6 +35,16 @@ pub(crate) enum DragKind {
     ClipResize(ClipDrag),
     /// A loop marker follows the pointer column.
     LoopMarker(LoopDrag),
+    /// A note (or the selection it belongs to) follows the pointer in time
+    /// and pitch.
+    NoteMove(NoteDrag),
+    /// A note's end (or the selection's) follows the pointer column.
+    NoteResize(NoteDrag),
+    /// A rectangle selection: Visual mode, the cursor follows the pointer.
+    Rect(RectDrag),
+    /// The value of an Instrument parameter follows the pointer column on its
+    /// bar.
+    ParamBar(ParamBarDrag),
     /// Test gesture: the tempo follows the pointer column.
     #[cfg(test)]
     Probe,
@@ -37,16 +52,15 @@ pub(crate) enum DragKind {
 
 impl DragKind {
     /// Whether the gesture edits the project (and so needs a history gesture
-    /// and a snapshot). Every drag does: selection-only clicks open none.
-    #[allow(clippy::unused_self)]
+    /// and a snapshot). Only the rectangle selection does not.
     fn edits_project(self) -> bool {
-        true
+        !matches!(self, Self::Rect(_))
     }
 
     /// Whether the press itself sets the value under the pointer (a fader
     /// jumps to the row), as opposed to waiting for the first move.
     fn updates_on_press(self) -> bool {
-        matches!(self, Self::Fader(_) | Self::Pan(_))
+        matches!(self, Self::Fader(_) | Self::Pan(_) | Self::ParamBar(_))
     }
 }
 
@@ -55,8 +69,19 @@ impl DragKind {
 #[derive(Debug, Clone, Copy)]
 struct CursorAtPress {
     row: usize,
-    tick: project::timing::Tick,
+    tick: Tick,
     track: Option<TrackId>,
+}
+
+/// The Pattern cursor, selection and mode at the press, restored when the
+/// gesture is discarded (a note drag moves the cursor along with the notes,
+/// a rectangle select enters Visual).
+#[derive(Debug, Clone)]
+struct RollAtPress {
+    cursor: (Tick, u8),
+    anchor: Option<(Tick, u8)>,
+    selected: Option<BTreeSet<NoteId>>,
+    mode: Mode,
 }
 
 /// An open drag.
@@ -73,6 +98,8 @@ pub(crate) struct DragState {
     dirty_at_press: bool,
     /// The Arrangement cursor at the press (Arrangement drags only).
     cursor_at_press: Option<CursorAtPress>,
+    /// The Pattern cursor and selection at the press (Pattern drags only).
+    roll_at_press: Option<RollAtPress>,
 }
 
 /// The first gesture key; the counter stays below 2^60, the range no
@@ -93,34 +120,25 @@ impl App {
     }
 
     /// The gesture a press starts (clicks that start none act here).
-    #[allow(unused_variables)]
     fn press_gesture(
         &mut self,
         pointer: Pointer,
         button: Button,
         double: bool,
     ) -> Option<DragKind> {
-        if button != Button::Left {
-            return None;
+        #[cfg(test)]
+        if button == Button::Left && self.ui.viewport.body == crate::CellRect::default() {
+            // No frontend reported a body, so no screen has a target: the
+            // tests of the drag machinery use their own gesture.
+            return Some(DragKind::Probe);
         }
-        match self.ui.screen {
-            Screen::Mixer => self.mixer_press(pointer),
-            Screen::Arrangement => self.arr_press(pointer),
-            _ => self.other_press(),
+        match (self.ui.screen, button) {
+            (Screen::Pattern, _) => self.roll_press(pointer, button, double),
+            (_, Button::Right | Button::Middle) => None,
+            (Screen::Mixer, _) => self.mixer_press(pointer),
+            (Screen::Arrangement, _) => self.arr_press(pointer),
+            (Screen::Instrument, _) => self.inst_press(pointer),
         }
-    }
-
-    /// The screens without gestures yet (M12b S4 onwards).
-    #[cfg(not(test))]
-    #[allow(clippy::unused_self)]
-    fn other_press(&self) -> Option<DragKind> {
-        None
-    }
-
-    #[cfg(test)]
-    #[allow(clippy::unused_self)]
-    fn other_press(&self) -> Option<DragKind> {
-        Some(DragKind::Probe)
     }
 
     fn next_gesture_key(&mut self) -> u64 {
@@ -147,6 +165,7 @@ impl App {
             snapshot: edits.then(|| self.project.clone()),
             dirty_at_press: self.dirty,
             cursor_at_press: self.cursor_at_press(),
+            roll_at_press: self.roll_at_press(),
         });
     }
 
@@ -158,6 +177,24 @@ impl App {
             track: self.ui.track,
         };
         (self.ui.screen == Screen::Arrangement).then_some(at)
+    }
+
+    /// The Pattern cursor and selection, for a drag that may move them.
+    fn roll_at_press(&self) -> Option<RollAtPress> {
+        let roll = &self.ui.roll;
+        (self.ui.screen == Screen::Pattern).then(|| RollAtPress {
+            cursor: (roll.cursor_tick, roll.cursor_pitch),
+            anchor: roll.anchor,
+            selected: roll.selected.clone(),
+            mode: self.ui.mode,
+        })
+    }
+
+    /// The pattern as it was at the press of the open edit drag: the
+    /// absolute targets of a note drag are computed from it.
+    pub(crate) fn drag_snapshot_pattern(&self, id: PatternId) -> Option<&Pattern> {
+        let snapshot = self.ui.drag.as_ref()?.snapshot.as_ref()?;
+        snapshot.patterns.iter().find(|p| p.id == id)
     }
 
     /// Applies the stored drag position, once. Every entry that must see the
@@ -181,6 +218,10 @@ impl App {
             DragKind::ClipMove(drag) => self.clip_move_update(drag, pointer),
             DragKind::ClipResize(drag) => self.clip_resize_update(drag, pointer),
             DragKind::LoopMarker(drag) => self.loop_marker_update(drag, pointer),
+            DragKind::NoteMove(drag) => self.note_move_update(drag, pointer),
+            DragKind::NoteResize(drag) => self.note_resize_update(drag, pointer),
+            DragKind::Rect(drag) => self.rect_update(drag, pointer),
+            DragKind::ParamBar(drag) => self.param_bar_update(drag, pointer),
             #[cfg(test)]
             DragKind::Probe => self.probe_update(pointer),
         }
@@ -223,6 +264,9 @@ impl App {
             self.ui.arr.cursor_tick = c.tick;
             self.ui.track = c.track;
         }
+        if let Some(r) = &drag.roll_at_press {
+            self.restore_roll(r);
+        }
         match self.history.rollback_gesture(&mut self.project) {
             Ok(Some(dirty)) => {
                 self.revalidate_ui();
@@ -232,6 +276,14 @@ impl App {
             Err(e) => self.set_error(format!("Cancel failed: {e}")),
         }
         self.dirty = drag.dirty_at_press;
+    }
+
+    fn restore_roll(&mut self, at: &RollAtPress) {
+        self.ui.mode = at.mode;
+        let roll = &mut self.ui.roll;
+        (roll.cursor_tick, roll.cursor_pitch) = at.cursor;
+        roll.anchor = at.anchor;
+        roll.selected.clone_from(&at.selected);
     }
 
     /// Whether the view must stay where it is: an open drag works on a map

@@ -21,16 +21,6 @@ const BAR: Color = Color::Cyan;
 /// Foreground of the bar of the note under the cursor.
 const SELECTED_BAR: Color = Color::Yellow;
 
-/// Rows the lane needs below the roll: its separator and its bars.
-#[must_use]
-pub fn height(lane: &LaneView) -> u16 {
-    if lane.rows == 0 {
-        0
-    } else {
-        1 + u16::from(lane.rows)
-    }
-}
-
 /// The glyph of the bar `eighths` high in the lane row `row_from_bottom`
 /// (0 is the lowest row).
 fn glyph(eighths: u8, row_from_bottom: u8) -> &'static str {
@@ -86,14 +76,5 @@ mod tests {
         assert_eq!(glyph(12, 2), " ");
         assert_eq!(glyph(0, 0), " ");
         assert_eq!(glyph(1, 0), "\u{2581}");
-    }
-
-    #[test]
-    fn the_lane_height_counts_the_separator() {
-        let lane = |rows| LaneView {
-            rows,
-            ..LaneView::default()
-        };
-        assert_eq!((height(&lane(0)), height(&lane(3))), (0, 4));
     }
 }

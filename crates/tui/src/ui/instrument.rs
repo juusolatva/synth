@@ -1,7 +1,10 @@
 //! The Instrument screen: the parameter list on the left, three braille
 //! plots (envelopes, filter response, waveform) on the right.
 
-use app_core::{Curve, InstrumentView, ParamRowView, ViewSnapshot, note_name};
+use app_core::{
+    BAR_CELLS, Curve, InstGeom, InstrumentView, LABEL_CHARS, ParamRowView, VALUE_CHARS,
+    ViewSnapshot, note_name,
+};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -9,26 +12,22 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
 use super::braille::Plot;
+use super::{cell_rect, rect_of};
 
-/// Width of the list column, borders included.
-pub(super) const LIST_WIDTH: u16 = 46;
-/// Cells of a value bar.
-const BAR_CELLS: usize = 8;
-/// Characters of the parameter name column.
-const LABEL_CHARS: usize = 20;
-/// Characters of the value column.
-const VALUE_CHARS: usize = 10;
+#[cfg(test)]
+pub(super) use app_core::LIST_WIDTH;
 
 pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
     let Some(inst) = &view.instrument else {
         return;
     };
-    let [header, body] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
-    frame.render_widget(header_line(inst, view.roll.cursor.pitch), header);
-    let [list, plots] =
-        Layout::horizontal([Constraint::Length(LIST_WIDTH), Constraint::Fill(1)]).areas(body);
-    draw_list(frame, list, inst);
-    draw_plots(frame, plots, inst);
+    let geom = InstGeom::new(cell_rect(area));
+    frame.render_widget(
+        header_line(inst, view.roll.cursor.pitch),
+        rect_of(geom.header()),
+    );
+    draw_list(frame, rect_of(geom.list()), inst);
+    draw_plots(frame, rect_of(geom.plots()), inst);
 }
 
 /// Patch, the track it belongs to, the audition pitch and the shared note.
@@ -51,23 +50,16 @@ fn header_line(inst: &InstrumentView, cursor_pitch: u8) -> Line<'static> {
     Line::styled(text, Style::new().add_modifier(Modifier::BOLD))
 }
 
-/// The first visible row so that `selected` is in view, centred when it can be.
-pub(super) fn scroll_offset(total: usize, selected: usize, height: usize) -> usize {
-    let max = total.saturating_sub(height);
-    selected.saturating_sub(height / 2).min(max)
-}
-
 fn draw_list(frame: &mut Frame, area: Rect, inst: &InstrumentView) {
     let block = Block::bordered().title(" Parameters ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let height = usize::from(inner.height);
-    let first = scroll_offset(inst.rows.len(), inst.selected, height);
     let lines: Vec<Line> = inst
         .rows
         .iter()
         .enumerate()
-        .skip(first)
+        .skip(inst.first)
         .take(height)
         .map(|(i, row)| row_line(row, i == inst.selected))
         .collect();

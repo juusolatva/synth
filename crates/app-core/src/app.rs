@@ -624,6 +624,7 @@ impl App {
             roll_cols: viewport.roll_cols.max(1),
             arr_cols: viewport.arr_cols.max(1),
             arr_tracks: viewport.arr_tracks.max(1),
+            inst_rows: viewport.inst_rows.max(1),
             mixer: MixerViewport {
                 strips: viewport.mixer.strips.max(1),
                 strips_with_editor: viewport.mixer.strips_with_editor.max(1),
@@ -640,6 +641,7 @@ impl App {
             self.ensure_cursor_visible();
             self.ensure_arr_visible();
             self.revalidate_mixer();
+            self.instrument_reveal();
         }
     }
 

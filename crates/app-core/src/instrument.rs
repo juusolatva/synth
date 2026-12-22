@@ -7,7 +7,8 @@ use project::patch_param::{PatchParamDesc, rows_for};
 
 use crate::action::Action;
 use crate::app::{App, AuditionReq};
-use crate::instrument_view::{prompt, row_label};
+use crate::geom_inst::scroll_offset;
+use crate::instrument_view::{list_shape, prompt, row_label};
 use crate::param_list::{
     EntryTarget, ParamRow, StepSize, format_value, parse_entry, stepped_value,
 };
@@ -21,7 +22,7 @@ pub(crate) struct Selected {
     patch: PatchId,
     desc: &'static PatchParamDesc,
     pub(crate) row: ParamRow,
-    value: f32,
+    pub(crate) value: f32,
 }
 
 impl App {
@@ -56,6 +57,39 @@ impl App {
         let rows = self.edited_patch_spec().map_or(0, |p| rows_for(p).count());
         let at = self.ui.instrument.row.saturating_add_signed(delta);
         self.ui.instrument.row = at.min(rows.saturating_sub(1));
+        self.instrument_reveal();
+    }
+
+    /// The list's rows (headers included) and where the selected parameter
+    /// is among them; zeros while the track has no patch.
+    fn instrument_list_shape(&self) -> (usize, usize) {
+        self.edited_patch_spec()
+            .map_or((0, 0), |p| list_shape(p, self.ui.instrument.row))
+    }
+
+    /// Scrolls the list so the selected row is in the middle, as far as the
+    /// list allows. What a key that moves the selection and a resize do.
+    pub(crate) fn instrument_reveal(&mut self) {
+        let (total, at) = self.instrument_list_shape();
+        let rows = usize::from(self.ui.viewport.inst_rows);
+        self.ui.instrument.first = scroll_offset(total, at, rows);
+    }
+
+    /// Keeps the list offset inside the list after the rows changed (another
+    /// patch, a smaller list), without moving it otherwise.
+    pub(crate) fn instrument_fit_list(&mut self) {
+        let (total, _) = self.instrument_list_shape();
+        let last = total.saturating_sub(usize::from(self.ui.viewport.inst_rows));
+        self.ui.instrument.first = self.ui.instrument.first.min(last);
+    }
+
+    /// Wheel and `view.scroll_up/down`: the list moves `delta` rows, the
+    /// selection stays.
+    pub(crate) fn instrument_scroll(&mut self, delta: isize) {
+        let (total, _) = self.instrument_list_shape();
+        let last = total.saturating_sub(usize::from(self.ui.viewport.inst_rows));
+        let first = self.ui.instrument.first.saturating_add_signed(delta);
+        self.ui.instrument.first = first.min(last);
     }
 
     fn param_step(&mut self, size: StepSize, dir: f32) {
@@ -73,7 +107,7 @@ impl App {
     /// Sets the selected parameter through the undo history. One undo step
     /// while the same knob is turned (see `PatchParamId::coalesce_key`). A
     /// value that clamps to the current one is not an edit.
-    fn set_param_value(&mut self, sel: &Selected, value: f32) {
+    pub(crate) fn set_param_value(&mut self, sel: &Selected, value: f32) {
         let value = sel.row.clamp(value);
         if value == sel.value {
             return;
