@@ -13,6 +13,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, Paragraph};
+use unicode_width::UnicodeWidthChar;
 
 use super::palette::{LABEL_FG, track_colour};
 use super::ruler;
@@ -166,6 +167,25 @@ fn left_edge(start: i32) -> Option<&'static str> {
     }
 }
 
+/// The label as one char per terminal cell. `set_symbol` skips ratatui's
+/// control-character filtering and the buffer diff assumes a one-cell glyph, so
+/// control chars become spaces and chars that are not exactly one cell wide
+/// (wide, zero-width, combining) become `?`.
+fn clean_label(label: &str) -> Vec<char> {
+    label
+        .chars()
+        .map(|c| {
+            if c.is_control() {
+                ' '
+            } else if c.width() == Some(1) {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect()
+}
+
 /// How the cells of one clip look: its block style, edge style and label.
 struct ClipCells<'a> {
     clip: &'a ClipView,
@@ -185,7 +205,7 @@ impl<'a> ClipCells<'a> {
             clip,
             body,
             edge: Style::new().fg(bg),
-            label: clip.label.chars().collect(),
+            label: clean_label(&clip.label),
         }
     }
 

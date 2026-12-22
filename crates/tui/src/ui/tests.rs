@@ -191,6 +191,31 @@ fn command_line_replaces_the_status_line() {
 }
 
 #[test]
+fn a_long_command_line_shows_its_tail_and_the_cursor() {
+    let mut app = App::new();
+    app.dispatch(Action::CommandOpen);
+    let typed = format!("{}END", "x".repeat(150));
+    for c in typed.chars() {
+        app.dispatch_key(app_core::KeyChord::char(c));
+    }
+    let out = render_view(&app.view(), MIN_WIDTH, MIN_HEIGHT);
+    let last = out.lines().last().unwrap();
+    assert!(last.starts_with(":xxx"), "the prompt stays: {last}");
+    assert!(last.ends_with("xxxEND\u{2588}"), "tail and cursor: {last}");
+    assert_eq!(last.chars().count(), usize::from(MIN_WIDTH) - 1 + 1);
+}
+
+#[test]
+fn tail_columns_counts_display_width() {
+    assert_eq!(tail_columns("abcdef", 3), "def");
+    assert_eq!(tail_columns("abc", 10), "abc");
+    assert_eq!(tail_columns("abc", 0), "");
+    // A wide char is two columns; one that would straddle the cut is dropped.
+    assert_eq!(tail_columns("a\u{6f22}b", 2), "b");
+    assert_eq!(tail_columns("a\u{6f22}b", 3), "\u{6f22}b");
+}
+
+#[test]
 fn status_message_is_shown() {
     let mut app = App::new();
     app.dispatch(Action::TransportPlayStop);

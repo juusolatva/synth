@@ -1,6 +1,6 @@
 # The default keymap (PLAN.md 6.5). One table per "<mode>.<scope>"; each entry
 # is chord = "action". Chords: a character ("j", "L", "?"), a name (space,
-# enter, esc, tab, backtab, backspace, left, right, up, down, home, end,
+# enter, esc, tab, backtab, backspace, delete, left, right, up, down, home, end,
 # pageup, pagedown, f1..f12) and the modifiers ctrl-, alt- (and shift- for
 # named keys; shifted characters are written as the character).
 # Lookup: an open overlay (picker, help) uses only its own scope; otherwise
@@ -50,6 +50,7 @@
 "enter" = "note.toggle"
 "x" = "step.delete"
 "backspace" = "step.delete"
+"delete" = "step.delete"
 "[" = "step.velocity_down"
 "]" = "step.velocity_up"
 "<" = "note.shorter"
@@ -100,6 +101,7 @@
 "i" = "clip.open"
 "x" = "clip.delete"
 "backspace" = "clip.delete"
+"delete" = "clip.delete"
 "d" = "clip.duplicate"
 "c" = "clip.set_pattern"
 "S" = "clip.split"
@@ -143,6 +145,7 @@
 "v" = "select.toggle"
 "x" = "select.delete"
 "backspace" = "select.delete"
+"delete" = "select.delete"
 "y" = "select.yank"
 "enter" = "noop"
 "ctrl-p" = "noop"
@@ -212,6 +215,7 @@
 "ctrl-a" = "mixer.add"
 "x" = "mixer.remove"
 "backspace" = "mixer.remove"
+"delete" = "mixer.remove"
 "b" = "mixer.bypass"
 "<" = "mixer.move_earlier"
 ">" = "mixer.move_later"

@@ -100,6 +100,12 @@ fn delete_removes_the_note_at_the_cursor() {
     press(&mut app, "enter");
     press(&mut app, "backspace");
     assert!(note_pitches(&app).is_empty());
+    press(&mut app, "enter");
+    press(&mut app, "delete");
+    assert!(
+        note_pitches(&app).is_empty(),
+        "Delete deletes like Backspace"
+    );
 }
 
 #[test]

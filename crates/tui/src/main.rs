@@ -6,9 +6,11 @@ mod devices;
 mod input;
 #[cfg(debug_assertions)]
 mod null_audio;
+mod signals;
 mod terminal;
 mod ui;
 
+use std::io::IsTerminal;
 use std::time::{Duration, Instant};
 
 use app_core::{App, AudioBackend, Fallback, Screen};
@@ -35,8 +37,22 @@ fn main() -> std::io::Result<()> {
         }
     };
 
+    require_terminal();
+    let stop = signals::register_termination()?;
+    // The backend owns the stream. It is created before the terminal and
+    // declared first, so it is dropped last: the terminal is restored before
+    // audio shuts down (PLAN.md 2.3). `--no-audio` keeps it unopened.
+    let mut backend = make_backend(&args);
+    let mut app = build_app(&args, backend.as_mut());
     let mouse = !args.no_mouse;
-    // A song that cannot be loaded is reported before the terminal is set up.
+    app.init_mouse(mouse);
+    let mut term = terminal::TerminalGuard::new(mouse)?;
+    run(&mut app, backend.as_mut(), &mut term, &stop)
+}
+
+/// The app on the song of `args`, with audio opened unless `--no-audio`. A
+/// song that cannot be loaded is reported before the terminal is set up.
+fn build_app(args: &args::RunArgs, backend: &mut dyn AudioBackend) -> App {
     let song = match &args.song {
         Some(path) => match app_core::load_song(path) {
             Ok(song) => song,
@@ -47,25 +63,28 @@ fn main() -> std::io::Result<()> {
         },
         None => app_core::default_song(),
     };
-
-    // The backend owns the stream. It is created before the terminal and
-    // declared first, so it is dropped last: the terminal is restored before
-    // audio shuts down (PLAN.md 2.3). `--no-audio` keeps it unopened.
-    let mut backend = make_backend(&args);
+    let path = args.song.clone();
     let mut app = if args.no_audio {
-        App::with_project(song, args.song)
+        App::with_project(song, path)
     } else {
         match backend.open(Fallback::Requested) {
-            Ok(opened) => App::with_audio(song, args.song, opened.handle, opened.label),
-            Err(e) => App::with_audio_error(song, args.song, e),
+            Ok(opened) => App::with_audio(song, path, opened.handle, opened.label),
+            Err(e) => App::with_audio_error(song, path, e),
         }
     };
     if args.output.device.is_some() || args.output.host.is_some() {
         app.pin_output();
     }
-    app.init_mouse(mouse);
-    let mut term = terminal::TerminalGuard::new(mouse);
-    run(&mut app, backend.as_mut(), &mut term)
+    app
+}
+
+/// Exits 1 with a message unless stdin and stdout are terminals. Runs before
+/// audio is opened.
+fn require_terminal() {
+    if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
+        eprintln!("synth: needs an interactive terminal (stdin and stdout must be a tty)");
+        std::process::exit(1);
+    }
 }
 
 /// The audio backend: the real device, or in debug builds the scripted null
@@ -108,22 +127,28 @@ fn dispatch_event(app: &mut App, event: &Event, now_ms: u64) {
     }
 }
 
+/// Debug builds only: lets scripts/smoke-tui.py check that a panic still
+/// restores the terminal. Release builds ignore the variable.
+fn smoke_panic_mode() -> Option<String> {
+    if cfg!(debug_assertions) {
+        std::env::var("SYNTH_SMOKE_PANIC").ok()
+    } else {
+        None
+    }
+}
+
 fn run(
     app: &mut App,
     backend: &mut dyn AudioBackend,
     term: &mut terminal::TerminalGuard,
+    stop: &signals::StopFlag,
 ) -> std::io::Result<()> {
-    // Debug builds only: lets scripts/smoke-tui.py check that a panic still
-    // restores the terminal. Release builds ignore the variable.
-    let smoke_panic = if cfg!(debug_assertions) {
-        std::env::var("SYNTH_SMOKE_PANIC").ok()
-    } else {
-        None
-    };
+    let smoke_panic = smoke_panic_mode();
     let mut next_frame = Instant::now();
     let start = Instant::now();
     let elapsed_ms = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    while !app.should_quit() {
+    // A termination signal leaves the loop like a quit: the guards drop in order.
+    while !app.should_quit() && !stop.is_set() {
         let size = term.terminal().size()?;
         app.set_viewport(ui::viewport(Rect::new(0, 0, size.width, size.height)));
         let view = app.view();

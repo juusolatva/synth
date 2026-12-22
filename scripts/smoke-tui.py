@@ -20,6 +20,7 @@ SYNTH_SMOKE_AUDIO_LOSS_MS, which release builds ignore.
 import os
 import re
 import shutil
+import signal
 import sys
 import tempfile
 import time
@@ -40,6 +41,8 @@ smoke_common.configure(ARGS[0] if ARGS else "target/debug/synth", [] if WITH_AUD
 NOT_RESTORED_BEFORE_PANIC = "terminal not restored before the panic message"
 MOUSE_NOT_DISABLED_BEFORE_PANIC = "mouse capture not switched off before the panic message"
 PANIC_MSG = b"intentional panic"
+SHOW_CURSOR = b"\x1b[?25h"
+CURSOR_NOT_SHOWN_BEFORE_PANIC = "cursor not shown before the panic message"
 NOTE_BLOCK = "\u2588"  # a note start in the piano roll
 TRACK1_ROW = "1 Track 1"  # the first track row of the Arrangement
 # The debug null device succeeds again on its 5th open (crates/tui/src/null_audio.rs).
@@ -100,6 +103,9 @@ def check_panic_aborted(pid, fd, cap, label):
     check(restored_before(cap.raw, PANIC_MSG), label, NOT_RESTORED_BEFORE_PANIC)
     # Capture is on by default, and the panic hook switches it off first.
     check(smoke_mouse.disabled_before(cap.raw, PANIC_MSG), label, MOUSE_NOT_DISABLED_BEFORE_PANIC)
+    # Drawing hides the cursor and ratatui's restore does not show it again.
+    shown_at = cap.raw.rfind(SHOW_CURSOR, 0, cap.raw.index(PANIC_MSG))
+    check(shown_at >= 0, label, CURSOR_NOT_SHOWN_BEFORE_PANIC)
 
 
 def run_panic(label):
@@ -371,6 +377,29 @@ def run_refuses_bad_song(label):
     print(f"[{label}] a missing song exits 1 before the UI starts")
 
 
+def run_sigterm(label, sig, name):
+    """A signal (not a key) ends the app through the normal exit path: exit 0 and the terminal restored."""
+    pid, fd, cap = start_ui(label, ())
+    os.kill(pid, sig)
+    quit_cleanly((pid, fd, label), cap)
+    check(SHOW_CURSOR in cap.raw[cap.raw.rindex(ENTER_ALT):], label, "cursor not shown on exit", None)
+    print(f"[{label}] {name} quit with exit 0, terminal restored")
+
+
+def run_not_a_tty(label):
+    """With stdout a pipe the app says so on stderr and exits 1 (no panic, no escape sequences)."""
+    import subprocess
+
+    done = subprocess.run(
+        [smoke_common.BIN, *smoke_common.APP_ARGS],
+        stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False,
+    )
+    ok = done.returncode == 1 and done.stderr.startswith(b"synth:") and b"panicked" not in done.stderr
+    check(ok, label, f"expected exit 1 with a 'synth:' message; got {done.returncode}, {done.stderr!r}")
+    check(ENTER_ALT not in done.stdout, label, "the UI started without a terminal")
+    print(f"[{label}] no tty exits 1 with a message")
+
+
 def run_unplug(label):
     """The null device dies 500 ms in and comes back about 1.75 s later; the real
     run loop must rebuild it, say so, and still quit cleanly with the terminal restored."""
@@ -420,6 +449,9 @@ run_quit(b"q", "demo-song", ["songs/demo.song.ron"])
 run_refuses_bad_song("bad-song")
 run_no_device("no-device")
 run_panic("panic")
+run_sigterm("sigterm", signal.SIGTERM, "SIGTERM")
+run_sigterm("sighup", signal.SIGHUP, "SIGHUP")
+run_not_a_tty("not-a-tty")
 run_instrument("instrument")
 run_too_small("too-small")
 run_instrument_panic("instrument-panic")

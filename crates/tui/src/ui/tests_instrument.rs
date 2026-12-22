@@ -155,6 +155,23 @@ fn entry_prompt_visible_in_text_mode() {
 }
 
 #[test]
+fn a_long_entry_keeps_its_tail_cursor_and_hint() {
+    let mut app = instrument_app();
+    select_row(&mut app, "Cutoff");
+    app.dispatch(Action::ParamEnterValue);
+    let mut view = app.view();
+    let entry = view
+        .instrument
+        .as_mut()
+        .and_then(|i| i.entry.as_mut())
+        .unwrap();
+    *entry = format!("{}9876", "1".repeat(200));
+    let out = render_view(&view, MIN_WIDTH, MIN_HEIGHT);
+    let last = out.lines().last().unwrap();
+    assert!(last.ends_with("9876_  enter:set esc:cancel"), "{last}");
+}
+
+#[test]
 fn too_small_message_at_99x30_on_instrument() {
     let out = render_view(&instrument_app().view(), 99, 30);
     assert!(out.contains("Terminal too small: 99x30"), "{out}");
