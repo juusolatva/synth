@@ -1,14 +1,14 @@
 //! The insert editor: a bordered panel right of the master, listing the
 //! parameters of the insert being edited in the Instrument screen's style.
 
-use app_core::{InsertEditorView, MixerView};
+use app_core::{InsertEditorView, MixerView, scroll_offset};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::instrument::{row_line, scroll_offset};
+use super::instrument::row_line;
 
 /// The panel's rectangle inside `area` (the screen's block), when the
 /// editor is open and fits.

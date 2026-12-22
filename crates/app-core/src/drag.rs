@@ -17,12 +17,12 @@ use crate::app::App;
 use crate::keymap::Mode;
 use crate::pointer::{Button, Pointer};
 use crate::pointer_arr::{ClipDrag, LoopDrag};
+use crate::pointer_inst::ParamBarDrag;
 use crate::pointer_mixer::{FaderDrag, PanDrag};
 use crate::pointer_roll::{NoteDrag, RectDrag};
 use crate::view::Screen;
 
-/// What a drag does. The screens' gestures arrive stage by stage (M12b S3:
-/// the Mixer's fader and pan).
+/// What a drag does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DragKind {
     /// The fader of a strip follows the pointer row.
@@ -42,6 +42,9 @@ pub(crate) enum DragKind {
     NoteResize(NoteDrag),
     /// A rectangle selection: Visual mode, the cursor follows the pointer.
     Rect(RectDrag),
+    /// The value of an Instrument parameter follows the pointer column on its
+    /// bar.
+    ParamBar(ParamBarDrag),
     /// Test gesture: the tempo follows the pointer column.
     #[cfg(test)]
     Probe,
@@ -57,7 +60,7 @@ impl DragKind {
     /// Whether the press itself sets the value under the pointer (a fader
     /// jumps to the row), as opposed to waiting for the first move.
     fn updates_on_press(self) -> bool {
-        matches!(self, Self::Fader(_) | Self::Pan(_))
+        matches!(self, Self::Fader(_) | Self::Pan(_) | Self::ParamBar(_))
     }
 }
 
@@ -123,26 +126,19 @@ impl App {
         button: Button,
         double: bool,
     ) -> Option<DragKind> {
+        #[cfg(test)]
+        if button == Button::Left && self.ui.viewport.body == crate::CellRect::default() {
+            // No frontend reported a body, so no screen has a target: the
+            // tests of the drag machinery use their own gesture.
+            return Some(DragKind::Probe);
+        }
         match (self.ui.screen, button) {
             (Screen::Pattern, _) => self.roll_press(pointer, button, double),
             (_, Button::Right | Button::Middle) => None,
             (Screen::Mixer, _) => self.mixer_press(pointer),
             (Screen::Arrangement, _) => self.arr_press(pointer),
-            (Screen::Instrument, _) => self.other_press(),
+            (Screen::Instrument, _) => self.inst_press(pointer),
         }
-    }
-
-    /// The screens without gestures yet (M12b S7).
-    #[cfg(not(test))]
-    #[allow(clippy::unused_self)]
-    fn other_press(&self) -> Option<DragKind> {
-        None
-    }
-
-    #[cfg(test)]
-    #[allow(clippy::unused_self)]
-    fn other_press(&self) -> Option<DragKind> {
-        Some(DragKind::Probe)
     }
 
     fn next_gesture_key(&mut self) -> u64 {
@@ -225,6 +221,7 @@ impl App {
             DragKind::NoteMove(drag) => self.note_move_update(drag, pointer),
             DragKind::NoteResize(drag) => self.note_resize_update(drag, pointer),
             DragKind::Rect(drag) => self.rect_update(drag, pointer),
+            DragKind::ParamBar(drag) => self.param_bar_update(drag, pointer),
             #[cfg(test)]
             DragKind::Probe => self.probe_update(pointer),
         }

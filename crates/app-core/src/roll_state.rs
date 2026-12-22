@@ -17,6 +17,8 @@ const DEFAULT_ROLL_COLS: u16 = 80;
 /// Arrangement columns and track rows assumed until the frontend reports.
 const DEFAULT_ARR_COLS: u16 = 80;
 const DEFAULT_ARR_TRACKS: u16 = 8;
+/// The list rows of the Instrument screen at the minimum terminal size.
+const DEFAULT_INST_ROWS: u16 = 22;
 
 /// One note of the roll's clipboard, relative to the selection's top-left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +45,8 @@ pub struct Viewport {
     pub arr_tracks: u16,
     /// What the Mixer screen can show.
     pub mixer: MixerViewport,
+    /// Rows of the Instrument screen's parameter list.
+    pub inst_rows: u16,
     /// The screen body in absolute terminal cells (the block of the current
     /// screen, border included), for the pointer's geometry. Zero-sized
     /// until the frontend reports it.
@@ -98,6 +102,7 @@ impl Default for Viewport {
             arr_cols: DEFAULT_ARR_COLS,
             arr_tracks: DEFAULT_ARR_TRACKS,
             mixer: MixerViewport::default(),
+            inst_rows: DEFAULT_INST_ROWS,
             body: CellRect::default(),
             too_small: false,
         }

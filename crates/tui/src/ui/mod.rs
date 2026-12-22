@@ -29,11 +29,13 @@ mod tests_pointer_arr;
 #[cfg(test)]
 mod tests_pointer_common;
 #[cfg(test)]
+mod tests_pointer_inst;
+#[cfg(test)]
 mod tests_pointer_mixer;
 #[cfg(test)]
 mod tests_pointer_roll;
 
-use app_core::{ArrGeom, CellRect, MixerViewport, Mode, Screen, ViewSnapshot, Viewport};
+use app_core::{ArrGeom, CellRect, InstGeom, MixerViewport, Mode, Screen, ViewSnapshot, Viewport};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -90,6 +92,7 @@ pub fn viewport(area: Rect) -> Viewport {
         arr_cols,
         arr_tracks,
         mixer: MixerViewport::fit(body),
+        inst_rows: InstGeom::new(body).rows(),
         body,
         too_small: too_small(area),
         ..piano_roll::viewport(rect_of(body))

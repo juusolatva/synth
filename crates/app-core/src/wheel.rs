@@ -57,9 +57,13 @@ impl App {
                 let delta = -i32::try_from(notches).unwrap_or(0) * WHEEL_ROWS as i32;
                 self.ui.roll.scroll_pitch(delta, rows);
             }
-            // The Instrument list's scrolling arrives with its gestures
-            // (M12b S7).
-            Screen::Instrument => return,
+            // The list offset is its own state: the keys that move the
+            // selection reset it, nothing else scrolls it, so nothing is
+            // pinned.
+            Screen::Instrument => {
+                self.instrument_scroll(notches * WHEEL_ROWS);
+                return;
+            }
         }
         self.ui.view_pinned = true;
     }
