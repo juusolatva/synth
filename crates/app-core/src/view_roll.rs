@@ -104,7 +104,7 @@ pub struct RollView {
     pub ruler: Vec<RulerMark>,
     /// The column where the pattern ends, if that is inside the window.
     pub end_col: Option<u16>,
-    /// The notes that touch the window, in pattern order.
+    /// The notes that touch the window, sorted by (column, pitch).
     pub notes: Vec<RollNote>,
     pub cursor: CursorView,
     pub selection: Option<SelectionView>,

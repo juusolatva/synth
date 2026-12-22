@@ -13,7 +13,8 @@ import time
 
 from smoke_screen import Screen
 
-BIN = "target/debug/synth"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the repository root
+BIN = os.path.join(ROOT, "target/debug/synth")
 APP_ARGS = ["--no-audio"]
 ENTER_ALT, LEAVE_ALT = b"\x1b[?1049h", b"\x1b[?1049l"
 NOT_RESTORED = "terminal not restored (no leave-alternate-screen)"
@@ -26,10 +27,18 @@ MOUSE_DISABLE = b"\x1b[?1000l"
 SGR_FLAG_BITS = {"motion": 32, "shift": 4, "alt": 8, "ctrl": 16}
 
 
+def resolve_bin(arg, default):
+    """The binary to run: `arg` made absolute against the current directory (call
+    this before `configure` changes it), else `default` under the repository root."""
+    return os.path.abspath(arg) if arg else os.path.join(ROOT, default)
+
+
 def configure(bin_path, app_args):
-    """Sets the binary and the arguments `spawn` starts it with (default: --no-audio)."""
+    """Sets the binary and the arguments `spawn` starts it with (default: --no-audio),
+    and runs from the repository root so relative paths (songs/...) resolve."""
     global BIN, APP_ARGS
     BIN, APP_ARGS = bin_path, list(app_args)
+    os.chdir(ROOT)
 
 
 def sgr(button, cell, press=True, **flags):

@@ -1,6 +1,7 @@
 """Tests for the helpers the TUI smoke scripts share."""
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -38,12 +39,35 @@ class SgrTest(unittest.TestCase):
 class ConfigureTest(unittest.TestCase):
     def test_configure_sets_the_binary_and_arguments(self):
         old = (smoke_common.BIN, smoke_common.APP_ARGS)
+        cwd = os.getcwd()
         try:
             smoke_common.configure("x/synth", ["--no-mouse"])
             self.assertEqual(smoke_common.BIN, "x/synth")
             self.assertEqual(smoke_common.APP_ARGS, ["--no-mouse"])
+            self.assertEqual(os.getcwd(), smoke_common.ROOT, "configure runs from the root")
         finally:
             smoke_common.configure(*old)
+            os.chdir(cwd)
+
+
+class ResolveBinTest(unittest.TestCase):
+    def test_an_explicit_binary_is_made_absolute_and_the_default_is_under_the_root(self):
+        # Run from outside the repository, so a binary resolved against the
+        # root instead of the current directory would fail.
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as outside:
+            os.chdir(outside)
+            try:
+                here = os.getcwd()
+                self.assertEqual(
+                    smoke_common.resolve_bin("x/synth", "d/synth"), os.path.join(here, "x/synth")
+                )
+                self.assertEqual(
+                    smoke_common.resolve_bin(None, "d/synth"),
+                    os.path.join(smoke_common.ROOT, "d/synth"),
+                )
+            finally:
+                os.chdir(cwd)
 
 
 class RawMatchTest(unittest.TestCase):

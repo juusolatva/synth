@@ -2,7 +2,7 @@
 """Smoke test: start the TUI in a pseudo-terminal, quit it, and check that it
 exits cleanly and restores the terminal (PLAN.md M0 "done when").
 
-usage: scripts/smoke-tui.py [--with-audio] [--unplug] [path/to/synth]   (default: target/debug/synth)
+usage: scripts/smoke-tui.py [--with-audio] [--unplug] [path/to/synth]   (default: target/debug/synth); runs from any directory
 
 By default the app runs with --no-audio so the test works without a sound
 device (CI). --with-audio opens the real default device (nothing is played).
@@ -37,7 +37,7 @@ ARGS = sys.argv[1:]
 WITH_AUDIO = "--with-audio" in ARGS
 UNPLUG = "--unplug" in ARGS
 ARGS = [a for a in ARGS if a not in ("--with-audio", "--unplug")]
-smoke_common.configure(ARGS[0] if ARGS else "target/debug/synth", [] if WITH_AUDIO else ["--no-audio"])
+smoke_common.configure(smoke_common.resolve_bin(ARGS[0] if ARGS else None, "target/debug/synth"), [] if WITH_AUDIO else ["--no-audio"])
 NOT_RESTORED_BEFORE_PANIC = "terminal not restored before the panic message"
 MOUSE_NOT_DISABLED_BEFORE_PANIC = "mouse capture not switched off before the panic message"
 PANIC_MSG = b"intentional panic"
@@ -445,7 +445,7 @@ run_quit(b"\r:q!\r", "edit-:q!")
 run_quit(b":q\r", "clean-:q")
 # `q` refuses with unsaved changes (and says so); Ctrl-c then quits at once.
 run_quit(b"\rq", "edit-q-refuses", refusal=("Unsaved changes", b"\x03"))
-run_quit(b"q", "demo-song", ["songs/demo.song.ron"])
+run_quit(b"q", "demo-song", [os.path.join(smoke_common.ROOT, "songs", "demo.song.ron")])
 run_refuses_bad_song("bad-song")
 run_no_device("no-device")
 run_panic("panic")
