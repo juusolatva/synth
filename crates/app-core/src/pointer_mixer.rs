@@ -158,7 +158,7 @@ impl App {
                 .mixer
                 .visible_strips(self.ui.mixer.editor.is_some()),
         );
-        let scrolling = self.mixer_strip_ids().len() - 1;
+        let scrolling = self.mixer_strip_ids().len().saturating_sub(1);
         let last = scrolling.saturating_sub(shown);
         let first = self.ui.mixer.first.saturating_add_signed(delta);
         self.ui.mixer.first = first.min(last);

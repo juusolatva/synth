@@ -122,6 +122,47 @@ fn gesture_first_push_survives_limit_eviction() {
     assert_eq!(p.tracks[0].name, "n499");
 }
 
+/// A history filled to the limit, named `n0..`.
+fn full_history() -> (Project, History) {
+    let mut p = base();
+    let mut h = History::new();
+    for i in 0..project::history::HISTORY_LIMIT {
+        rename(&mut p, &mut h, &format!("n{i}"), (None, i as u64));
+    }
+    (p, h)
+}
+
+#[test]
+fn rollback_on_full_history_keeps_the_oldest_step() {
+    let (mut p, mut h) = full_history();
+    let before = p.clone();
+    h.begin_gesture(1);
+    rename(&mut p, &mut h, "g1", (None, 0));
+    rename(&mut p, &mut h, "g2", (None, 0));
+    h.rollback_gesture(&mut p).unwrap();
+    assert_eq!(p, before);
+    assert_eq!(h.undo_len(), project::history::HISTORY_LIMIT);
+    for _ in 0..project::history::HISTORY_LIMIT {
+        h.undo(&mut p).unwrap().unwrap();
+    }
+    assert_eq!(p.tracks[0].name, base().tracks[0].name, "n0 was kept");
+    assert_eq!(h.undo_len(), 0);
+}
+
+#[test]
+fn commit_on_full_history_evicts_exactly_one() {
+    let (mut p, mut h) = full_history();
+    h.begin_gesture(1);
+    rename(&mut p, &mut h, "g1", (None, 0));
+    rename(&mut p, &mut h, "g2", (None, 0));
+    h.end_gesture();
+    assert_eq!(h.undo_len(), project::history::HISTORY_LIMIT);
+    for _ in 0..project::history::HISTORY_LIMIT {
+        h.undo(&mut p).unwrap().unwrap();
+    }
+    assert_eq!(p.tracks[0].name, "n0", "only n0's step was evicted");
+}
+
 mod props {
     use proptest::prelude::*;
 
