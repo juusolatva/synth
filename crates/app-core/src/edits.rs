@@ -178,6 +178,7 @@ impl App {
 
     pub(crate) fn undo(&mut self) {
         self.leave_visual();
+        self.close_insert_editor();
         let label = self.history.undo_label().map(str::to_owned);
         match self.history.undo(&mut self.project) {
             None => self.set_status("Nothing to undo"),
@@ -191,6 +192,7 @@ impl App {
 
     pub(crate) fn redo(&mut self) {
         self.leave_visual();
+        self.close_insert_editor();
         let label = self.history.redo_label().map(str::to_owned);
         match self.history.redo(&mut self.project) {
             None => self.set_status("Nothing to redo"),
@@ -200,6 +202,13 @@ impl App {
             }
             Some(Err(e)) => self.set_error(format!("Redo failed: {e}")),
         }
+    }
+
+    /// The Mixer's insert editor addresses an insert by index, which undo or
+    /// redo may have moved or removed: it closes rather than point at
+    /// another effect.
+    fn close_insert_editor(&mut self) {
+        self.ui.mixer.editor = None;
     }
 
     fn project_changed(&mut self, dirty: &Dirty) {

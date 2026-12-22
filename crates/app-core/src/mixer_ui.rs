@@ -250,6 +250,7 @@ impl App {
             Some(at) => at,
             None => self.ui.mixer.cursor_index.min(ids.len() - 1),
         };
+        let repaired = ids[at] != cursor;
         let cursor = ids[at];
         let view = self.ui.viewport.mixer;
         let strips = usize::from(view.visible_strips(self.ui.mixer.editor.is_some()));
@@ -258,6 +259,11 @@ impl App {
         let ui = &mut self.ui.mixer;
         ui.cursor = cursor;
         ui.cursor_index = at;
+        if repaired {
+            // A different strip: its selection and windows start afresh,
+            // as after an explicit move.
+            (ui.insert, ui.insert_first, ui.send, ui.send_first) = (0, 0, 0, 0);
+        }
         if !Self::strip_has_area(cursor, ui.area) {
             ui.area = Area::Level;
         }

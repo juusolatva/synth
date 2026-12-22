@@ -23,6 +23,7 @@ mod mirror_roll;
 mod mixer_actions;
 mod mixer_inserts;
 mod mixer_meters;
+mod mixer_repairs;
 mod mixer_screen;
 mod mixer_sends;
 mod mixer_song;

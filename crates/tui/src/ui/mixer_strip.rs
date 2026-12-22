@@ -2,7 +2,7 @@
 //! gives. Nothing is ever written outside the strip's own columns.
 
 use app_core::{
-    InsertSlotView, MeterView, MixerLayout, SendView, StripKind, StripView, fader_cap_row,
+    InsertSlotView, MeterView, MixerLayout, PanThumb, SendView, StripKind, StripView, fader_cap_row,
 };
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -111,17 +111,12 @@ fn draw_flags(canvas: &mut Canvas, strip: &StripView, layout: &MixerLayout) {
     }
 }
 
-/// The thumb's cell, 0..=4, of a pan of -1..=1.
-pub(super) fn pan_thumb(pan: f32) -> u16 {
-    ((pan.clamp(-1.0, 1.0) + 1.0) * 2.0).round() as u16
-}
-
 fn draw_pan(canvas: &mut Canvas, strip: &StripView, layout: &MixerLayout) {
     if strip.kind == StripKind::Master {
         return;
     }
     let (first, last) = layout.pan_cols;
-    let thumb = pan_thumb(strip.pan);
+    let thumb = u16::from(PanThumb::of(strip.pan).0);
     for (i, col) in (u16::from(first)..=u16::from(last)).enumerate() {
         let i = u16::try_from(i).unwrap_or(0);
         let (symbol, style) = match i {

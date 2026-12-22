@@ -530,6 +530,9 @@ impl App {
     /// only reader of the engine's meter slots: each `take` resets its peaks.
     pub(crate) fn poll_meters(&mut self, dt_s: f32) {
         let AudioState::Running(a) = &self.audio else {
+            // No engine to read: the strips go dark rather than freeze at
+            // their last levels (a new engine starts afresh anyway).
+            self.meters.reset();
             return;
         };
         let live = self.live_slots();

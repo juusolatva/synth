@@ -31,6 +31,7 @@ mod mixer_edit;
 mod mixer_editor_view;
 mod mixer_inserts;
 mod mixer_layout;
+mod mixer_pan;
 mod mixer_sends;
 mod mixer_ui;
 mod mixer_view;
@@ -68,6 +69,7 @@ pub use mixer_layout::{
     EDITOR_WIDTH, FlagCells, MixerLayout, MixerRows, RED_DB, SCALE_MAX_DB, SCALE_MIN_DB,
     STRIP_PITCH, STRIP_WIDTH, YELLOW_DB, fader_cap_row, fader_db_at_row, scale_eighths, scale_fill,
 };
+pub use mixer_pan::PanThumb;
 pub use mixer_ui::Area;
 pub use mixer_view::{InsertSlotView, MeterView, MixerView, SendView, StripKind, StripView};
 pub use outbox::{CommandSink, Outbox};

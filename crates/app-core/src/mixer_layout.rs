@@ -31,15 +31,24 @@ pub fn scale_fill(db: f32) -> f32 {
 /// `db` in eighths of a cell over a column of `rows` cells.
 #[must_use]
 pub fn scale_eighths(db: f32, rows: u8) -> u16 {
-    (scale_fill(db) * f32::from(rows) * 8.0).round() as u16
+    fill_eighths(scale_fill(db), rows)
+}
+
+/// `fill` (0..=1) in eighths of a cell over a column of `rows` cells: the one
+/// rounding rule the meter bars and the fader cap share.
+fn fill_eighths(fill: f32, rows: u8) -> u16 {
+    (fill.clamp(0.0, 1.0) * f32::from(rows) * 8.0).round() as u16
 }
 
 /// The row of a fader cap at `fill` in a column of `rows` cells, counted
-/// from the top of the column.
+/// from the top of the column. It is the row of the meter's top lit cell for
+/// the same level (the cell holding the last eighth), so a 0 dB fader sits
+/// level with a 0 dB meter peak whatever the height.
 #[must_use]
 pub fn fader_cap_row(fill: f32, rows: u8) -> u8 {
     let rows = rows.max(1);
-    let from_bottom = (fill.clamp(0.0, 1.0) * f32::from(rows)).floor() as u8;
+    let lit = fill_eighths(fill, rows).max(1) - 1;
+    let from_bottom = u8::try_from(lit / 8).unwrap_or(u8::MAX);
     rows - 1 - from_bottom.min(rows - 1)
 }
 
@@ -183,5 +192,24 @@ mod tests {
             "the top of the scale is the top row"
         );
         assert_eq!(fader_cap_row(0.0, 12), 11);
+    }
+
+    /// The row from the top of the highest lit meter cell for `db`.
+    fn meter_top_row(db: f32, rows: u8) -> u8 {
+        let lit = scale_eighths(db, rows).max(1) - 1;
+        rows - 1 - u8::try_from(lit / 8).unwrap().min(rows - 1)
+    }
+
+    #[test]
+    fn zero_db_fader_row_is_the_meters_zero_db_row_for_every_height() {
+        // 11 and 22 rows put 0 dB exactly on a cell boundary.
+        for rows in 1..=64u8 {
+            assert_eq!(
+                fader_cap_row(scale_fill(0.0), rows),
+                meter_top_row(0.0, rows),
+                "{rows} rows"
+            );
+        }
+        assert_eq!(fader_cap_row(scale_fill(0.0), 11), 1);
     }
 }

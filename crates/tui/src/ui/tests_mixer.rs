@@ -317,10 +317,11 @@ fn fader_cap_and_zero_tick_positions() {
         let app = mixer_app(size, 1);
         let mut at_zero = Probe::new(&app, size);
         let cap = row_of(&at_zero, 4, "\u{25c6}").unwrap();
-        // A meter just above 0 dB tops out on the same row as the cap.
+        // A meter at 0 dB tops out on the same row as the cap, also where 0 dB
+        // falls on a cell boundary (11 bar rows).
         let mut view = at_zero.view.clone();
         let rows = meter(&mut view).rows;
-        let e = scale_eighths(0.5, rows);
+        let e = scale_eighths(0.0, rows);
         meter(&mut view).fill_eighths = [e, e];
         at_zero = Probe::of(view, size);
         let top = (e - 1) / 8;
@@ -494,6 +495,21 @@ fn editor_panel_lists_param_rows() {
 }
 
 #[test]
+fn editor_panel_leaves_the_detail_line_whole() {
+    let mut app = mixer_app(T100, 2);
+    add_compressor(&mut app);
+    press(&mut app, &["e"]);
+    let probe = Probe::new(&app, T100);
+    let m = probe.mixer();
+    let detail = m.detail.clone();
+    assert!(detail.contains("rms"), "{detail}");
+    let row = m.layout.origin.1 + m.layout.rows.meter_top + m.layout.rows.meter_rows;
+    let drawn = probe.rows()[usize::from(BODY_Y + row)].clone();
+    let detail: String = detail.chars().take(usize::from(T100.w) - 4).collect();
+    assert!(drawn.contains(&detail), "{drawn:?} lacks {detail:?}");
+}
+
+#[test]
 fn mixer_uses_only_named_colours() {
     let mut app = mixer_app(T120, 3);
     add_compressor(&mut app);
@@ -550,5 +566,5 @@ fn help_overlay_fits_with_editor_group_open_at_100x30() {
     let (lines, capacity) = help_overflow(&mut app);
     assert!(lines <= capacity, "{lines} lines, room for {capacity}");
     let out = render_view(&app.view(), MIN_WIDTH, MIN_HEIGHT);
-    assert_shows(&out, &["mixer_editor", "Clear clip latch"]);
+    assert_shows(&out, &["mixer_editor", "Close the insert"]);
 }

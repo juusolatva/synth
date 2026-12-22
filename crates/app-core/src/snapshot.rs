@@ -183,14 +183,11 @@ impl App {
     /// screen also lists its Visual-mode and velocity-lane bindings after its
     /// Normal ones.
     fn help_groups(&self) -> Vec<HelpGroup> {
-        let screen = self.ui.screen.scope();
+        let screen = self.help_screen_scope();
         let mut tables = vec![(Mode::Normal, screen)];
         if screen == Scope::Pattern {
             tables.push((Mode::Visual, screen));
             tables.push((Mode::Normal, Scope::Lane));
-        }
-        if screen == Scope::Mixer && self.ui.mixer.editor.is_some() {
-            tables.push((Mode::Normal, Scope::MixerEditor));
         }
         tables.push((Mode::Normal, Scope::Global));
         tables
@@ -231,12 +228,22 @@ impl App {
         entries
     }
 
-    /// A global chord that the current screen's scope binds too.
+    /// The scope that takes the keys before Global: the insert editor's while
+    /// it is open (it replaces the Mixer table), else the screen's.
+    fn help_screen_scope(&self) -> Scope {
+        if self.ui.screen == Screen::Mixer && self.ui.mixer.editor.is_some() {
+            Scope::MixerEditor
+        } else {
+            self.ui.screen.scope()
+        }
+    }
+
+    /// A global chord that the scope in front of it binds too.
     fn shadowed_by_screen(&self, mode: Mode, scope: Scope, chord: KeyChord) -> bool {
         scope == Scope::Global
             && self
                 .keymap
-                .lookup(mode, &[self.ui.screen.scope()], chord)
+                .lookup(mode, &[self.help_screen_scope()], chord)
                 .is_some()
     }
 }

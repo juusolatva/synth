@@ -22,7 +22,8 @@ fn panel_rect(area: Rect, mixer: &MixerView) -> Option<Rect> {
         x,
         y: area.y + 1,
         width: mixer.layout.editor_width.min(right - x),
-        height: area.height.saturating_sub(2),
+        // Stops above the detail line, which stays readable in full.
+        height: mixer.layout.rows.meter_top + mixer.layout.rows.meter_rows,
     })
 }
 

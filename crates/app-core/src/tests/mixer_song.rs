@@ -16,6 +16,7 @@ use engine::Engine;
 use engine::offline::{RenderOptions, RenderRange, VecSink, render_project};
 use engine::state::MixerState;
 use project::compile::compile_all;
+use project::edit::Edit;
 use project::file::project_to_ron;
 use project::history::COALESCE_WINDOW_MS;
 use project::ids::{StripId, TrackId};
@@ -24,7 +25,7 @@ use project::model::{EffectKind, Output, Project, SidechainModel, Tap};
 use super::mirror::fresh_state;
 use super::mixer_screen::press_keys;
 use super::{cleanup, press, render, running, temp_path, type_command};
-use crate::{App, KeyChord, MixerViewport, Viewport, default_song};
+use crate::{App, Area, KeyChord, MixerViewport, Viewport, default_song};
 
 /// Low, so the debug-build offline renders stay fast.
 const SR: u32 = 22_050;
@@ -386,6 +387,55 @@ fn assert_ducking_in_render(r: &mut Rig) {
             .chain(&open)
             .all(|x| x.is_finite() && x.abs() <= 1.0)
     );
+}
+
+/// Removes every note of the patterns the Bass track plays, so only the
+/// kick's key can make the Bass compressor work.
+fn silence_bass(r: &mut Rig) {
+    let patterns: Vec<_> = r.app.project.tracks[0]
+        .clips
+        .iter()
+        .map(|c| c.pattern)
+        .collect();
+    for pattern in patterns {
+        let notes: Vec<_> = {
+            let p = r.app.project.patterns.iter().find(|p| p.id == pattern);
+            p.expect("the clip's pattern")
+                .notes
+                .iter()
+                .map(|n| n.id)
+                .collect()
+        };
+        assert!(!notes.is_empty(), "the bass had notes");
+        for id in notes {
+            assert!(r.app.edit("Clear", Edit::RemoveNote { pattern, id }, None));
+        }
+    }
+    r.check_mirror();
+}
+
+/// The duck comes from the kick's key, not from the bass squashing itself:
+/// with the Bass silent the compressor can only react to the key, so GR
+/// shows while the key is set and is exactly 0 once the key is removed
+/// through the UI (the compressor then listens to the silent bass).
+#[test]
+fn only_the_kick_key_makes_the_silent_bass_compressor_work() {
+    let mut r = Rig::new();
+    compose(&mut r);
+    build_mixer(&mut r);
+    silence_bass(&mut r);
+    r.step("space", 0);
+    let keyed = r.max_gr("Bass", 100);
+    r.step("space", 0);
+    r.play_to_silence();
+    assert!(keyed > 0, "the kick alone ducks the silent bass: {keyed}");
+    let bass = StripId::Track(r.track("Bass"));
+    r.cursor_to(bass);
+    r.app.mixer_select(bass, Area::Inserts);
+    r.step("S k enter", 1);
+    assert!(r.app.project.tracks[0].strip.inserts[0].sidechain.is_none());
+    r.step("space", 0);
+    assert_eq!(r.max_gr("Bass", 100), 0, "no key: nothing to react to");
 }
 
 #[test]

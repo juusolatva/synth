@@ -3,7 +3,7 @@
 //! reverts it and the engine translation needs nothing new.
 
 use project::edit::Edit;
-use project::ids::{ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, TrackId};
+use project::ids::{ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, StripId, TrackId};
 use project::model::{Clip, InstrumentRef, Pattern, Track};
 use project::patch::PatchSpec;
 use project::timing::{Tick, snap_floor};
@@ -12,6 +12,7 @@ use crate::app::App;
 use crate::command_line::MAX_PATTERN_BARS;
 use crate::names::first_unused_name;
 use crate::song::{DEFAULT_PATTERN_BARS, INIT_PATCH_NAME};
+use crate::view::Screen;
 
 /// Palette entries a new track's colour cycles through.
 const TRACK_COLORS: usize = 8;
@@ -94,6 +95,9 @@ impl App {
         if self.edit("New track", Edit::Group(edits), None) {
             self.ui.track = Some(id);
             self.ui.arr.row = index;
+            if self.ui.screen == Screen::Mixer {
+                self.mixer_set_cursor(StripId::Track(id));
+            }
             self.revalidate_ui();
         }
     }

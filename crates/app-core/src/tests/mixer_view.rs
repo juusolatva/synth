@@ -160,7 +160,10 @@ fn layout_geometry_for_hit_testing() {
     let cap = fader_cap_row(s.fader_fill, bar_rows);
     let zero = fader_cap_row(s.zero_db_fill, bar_rows);
     assert_eq!(cap, zero, "a 0 dB fader sits on the 0 dB tick row");
-    assert_eq!(zero, 0, "0 dB is in the top row: 6 dB per row over 11 rows");
+    assert_eq!(
+        zero, 1,
+        "0 dB lights the second row of 11, as the meter does"
+    );
 }
 
 #[test]

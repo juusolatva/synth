@@ -20,6 +20,7 @@ SYNTH_SMOKE_AUDIO_LOSS_MS, which release builds ignore.
 import fcntl
 import os
 import pty
+import re
 import select
 import shutil
 import struct
@@ -126,6 +127,26 @@ def check(ok, label, message, pid=None):
     if pid is not None:
         os.kill(pid, 9)
     sys.exit(f"[{label}] {message}")
+
+
+def track_flags(cap, name):
+    """The two flag cells ("M", "S") under the Arrangement header of track `name`
+    (a row like ">1 Track 1"), or None while that header is not on screen."""
+    lines = cap.screen.text().splitlines()
+    header = re.compile(rf"[> ]{re.escape(name)}")
+    for above, below in zip(lines, lines[1:]):
+        found = header.search(above)
+        if found:
+            return below[found.start() + 2 : found.start() + 4]
+    return None
+
+
+def expect_track_flags(app, cap, name, flags):
+    """Reads until the header of track `name` shows exactly `flags` in its flag cells."""
+    pid, fd, label = app
+    cap.pump(fd, lambda c: track_flags(c, name) == flags, 5)
+    got = track_flags(cap, name)
+    check(got == flags, label, f"expected flags {flags!r} under {name!r}, got {got!r}; got {cap.describe()}", pid)
 
 
 def expect_on_screen(app, cap, text):
@@ -382,8 +403,10 @@ def run_compose_save_reload(label):
 
 
 def run_mixer_unplug(label):
-    """The null device dies with the Mixer open: it is rebuilt, the Mixer still
-    draws and no clip latch (`!`) survives the new engine."""
+    """The null device dies with the Mixer open: it is rebuilt and the Mixer still
+    draws. Only drawing is checked: nothing plays and the null device cannot clip,
+    so no latch could exist here; that the latch does not survive a rebuild is
+    covered by the app-core test meter_state_resets_on_rebuild."""
     pid, fd, cap = start_ui(label, (), {"env": {"SYNTH_SMOKE_AUDIO_LOSS_MS": "500"}, "app_args": []})
     os.write(fd, b"4")
     expect_on_screen((pid, fd, label), cap, "Mixer")
@@ -393,11 +416,9 @@ def run_mixer_unplug(label):
     cap.pump(fd, lambda c: False, 0.3)
     screen = cap.screen.text()
     check("Mixer" in screen and "Master" in screen, label, f"the Mixer stopped drawing; got {cap.describe()}", pid)
-    latched = [row for row in screen.splitlines() if "!" in row and "Audio" not in row]
-    check(not latched, label, f"a clip latch survived the rebuild: {latched}; got {cap.describe()}", pid)
     os.write(fd, b"q")
     quit_cleanly((pid, fd, label), cap)
-    print(f"[{label}] device rebuilt with the Mixer open, it still draws, no latched clip, terminal restored")
+    print(f"[{label}] device rebuilt with the Mixer open, it still draws, terminal restored")
 
 
 def run_arrangement_mute_solo(label):
@@ -406,10 +427,11 @@ def run_arrangement_mute_solo(label):
     app = (pid, fd, label)
     os.write(fd, b"1")
     expect_on_screen(app, cap, "Arrangement")
+    expect_track_flags(app, cap, "1 Track 1", "  ")
     os.write(fd, b"M")
-    expect_on_screen(app, cap, "M ")
+    expect_track_flags(app, cap, "1 Track 1", "M ")
     os.write(fd, b"s")
-    expect_on_screen(app, cap, "MS")
+    expect_track_flags(app, cap, "1 Track 1", "MS")
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
     print(f"[{label}] arrangement mute and solo flags shown, quit with exit 0, terminal restored")

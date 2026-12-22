@@ -290,6 +290,15 @@ impl App {
         let Some(id) = self.target_return() else {
             return self.set_status("no return to rename");
         };
+        let same = self
+            .project
+            .mixer
+            .returns
+            .iter()
+            .any(|r| r.id == id && r.name == name);
+        if same {
+            return self.set_status(format!("Return already named {name}"));
+        }
         let edit = Edit::SetReturnName {
             id,
             name: name.to_owned(),
@@ -299,6 +308,9 @@ impl App {
 
     /// `:panlaw 0|-3|-4.5|-6`.
     pub(crate) fn set_pan_law(&mut self, law: PanLaw) {
+        if law == self.project.mixer.pan_law {
+            return self.set_status(format!("Pan law already {} dB", pan_law_text(law)));
+        }
         if self.edit("Pan law", Edit::SetPanLaw { law }, None) {
             self.set_status(format!("Pan law {} dB", pan_law_text(law)));
         }
