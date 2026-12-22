@@ -99,8 +99,12 @@ impl Engine {
     /// missing or full.
     pub(super) fn insert_effect(&mut self, mut swap: Box<InsertSwap>) {
         let sr = self.sample_rate as f32;
-        if let Some(strip) = self.mixer.strip_mut(swap.strip) {
-            place_insert(strip, &mut swap, sr);
+        let placed = self
+            .mixer
+            .strip_mut(swap.strip)
+            .and_then(|strip| place_insert(strip, &mut swap, sr));
+        if let Some(pos) = placed {
+            self.mixer.adopt_insert_key(swap.strip, pos);
         }
         self.garbage
             .retire(Garbage::InsertSwap(Retire::new(swap)), &self.shared);
@@ -168,13 +172,12 @@ impl Engine {
 
 /// Moves the effect of `swap` into the strip, unless the strip is full or the
 /// effect is already gone (then `swap` stays whole for retirement).
-fn place_insert(strip: &mut Strip, swap: &mut InsertSwap, sample_rate: f32) {
+/// Returns the position it took.
+fn place_insert(strip: &mut Strip, swap: &mut InsertSwap, sample_rate: f32) -> Option<usize> {
     if strip.insert_count() >= MAX_INSERTS {
-        return;
+        return None;
     }
-    let Some(effect) = swap.effect.take() else {
-        return;
-    };
+    let effect = swap.effect.take()?;
     debug_assert_eq!(
         effect.0.latency(),
         0,
@@ -186,6 +189,8 @@ fn place_insert(strip: &mut Strip, swap: &mut InsertSwap, sample_rate: f32) {
         params: swap.params,
     };
     let slot = InsertSlot::new(effect, config, sample_rate);
-    let placed = strip.add_insert(usize::from(swap.slot), slot);
+    let at = usize::from(swap.slot).min(strip.insert_count());
+    let placed = strip.add_insert(at, slot);
     debug_assert!(placed.is_ok());
+    placed.ok().map(|()| at)
 }

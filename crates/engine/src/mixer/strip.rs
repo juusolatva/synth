@@ -7,6 +7,7 @@ use dsp::ramp::{BlockRamp, BlockSpan, LinearRamp};
 use dsp::{BLOCK, StereoBuf};
 use project::ids::{MAX_INSERTS, MAX_RETURNS, strip};
 use project::model::{EffectKind, Tap};
+use project::routing::KeyRoute;
 
 use super::level::{clamp_level_db, clamp_pan, clamp_trim_db, fader_gain, send_gain, trim_gain};
 use super::swap::EffectBox;
@@ -88,6 +89,8 @@ pub struct InsertSlot {
     ramps_with_latency: bool,
     was_bypassed: bool,
     pub(crate) params: [f32; MAX_EFFECT_PARAMS],
+    /// The key route last applied to this insert; it moves with the insert.
+    key: Option<KeyRoute>,
 }
 
 /// Static configuration of an insert slot.
@@ -116,6 +119,7 @@ impl InsertSlot {
             wet: LinearRamp::new(wet, BYPASS_RAMP_S, sample_rate),
             was_bypassed: bypass,
             params,
+            key: None,
         }
     }
 
@@ -147,11 +151,16 @@ impl InsertSlot {
         self.effect.0.accepts_sidechain()
     }
 
-    /// Clears the state of a key-taking effect whose key route changed
-    /// under it (PLAN 5.8). Any other effect keeps its tail, e.g. a reverb
-    /// shifted into a keyed position by a removed compressor.
-    pub(crate) fn reset_keyed_effect(&mut self) {
-        if self.accepts_sidechain() {
+    /// Records the key route now in force. Unless `quiet`, a key-taking
+    /// effect whose own route changed is reset (PLAN 5.8); any other effect
+    /// keeps its tail, e.g. a reverb shifted into a keyed position by a
+    /// removed compressor.
+    pub(crate) fn apply_key(&mut self, key: Option<KeyRoute>, quiet: bool) {
+        if self.key == key {
+            return;
+        }
+        self.key = key;
+        if !quiet && self.accepts_sidechain() {
             self.effect.0.reset();
         }
     }

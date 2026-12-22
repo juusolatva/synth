@@ -268,6 +268,9 @@ fn parse_helpers_accept_and_reject() {
     for bad in ["5", "s", "x", " "] {
         assert!(parse_choice(&names, bad).is_err(), "{bad:?}");
     }
+    for text in ["x", "0", ""] {
+        assert!(parse_choice(&[], text).is_err(), "{text:?}");
+    }
     let attack = desc(PatchParamId(synth::AMP_ATTACK_S)).unwrap();
     assert_eq!(parse_entry(&ParamRow::from_patch(attack), "10"), Ok(0.01));
 }

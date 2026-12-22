@@ -297,6 +297,60 @@ fn move_insert_moves_the_key() {
     close(measure(&mut e, &h).peak_l, ducked(KEY_LEVEL));
 }
 
+/// Moving a settled keyed compressor past an Eq keeps its key, so it keeps
+/// its gain reduction (a slow attack would make a reset audible as a jump).
+#[test]
+fn moving_a_keyed_compressor_keeps_its_gain_reduction() {
+    let mut comp = keyed_comp(Tap::PreFader);
+    for (k, v) in [("attack_ms", 200.0), ("release_ms", 2000.0)] {
+        comp.params.insert(k.to_owned(), v);
+    }
+    let eq = InsertModel::default();
+    let before = keyed_project(vec![vec![eq.clone(), comp.clone()]]);
+    let after = keyed_project(vec![vec![comp.clone(), eq.clone()]]);
+    let mv = Command::MoveInsert {
+        strip: StripRef::Track(1),
+        from: 1,
+        to: 0,
+    };
+    let (mut e, mut h) = body_rig(&[eq, comp], table_of(&before));
+    render_blocks(&mut e, 400);
+    gr_of(&h, 1);
+    render_blocks(&mut e, 4);
+    let settled = gr_of(&h, 1);
+    assert!(settled > 10.0, "settled gr {settled}");
+    send(&mut h, vec![mv, table_of(&after)]);
+    render_blocks(&mut e, 4);
+    let kept = gr_of(&h, 1);
+    assert!(kept > settled - 1.0, "the move reset the detector: {kept}");
+}
+
+/// A table that changes the moved compressor's own key still resets it.
+#[test]
+fn moving_a_keyed_compressor_to_another_key_resets_it() {
+    let mut comp = keyed_comp(Tap::PreFader);
+    for (k, v) in [("attack_ms", 200.0), ("release_ms", 2000.0)] {
+        comp.params.insert(k.to_owned(), v);
+    }
+    let eq = InsertModel::default();
+    let before = keyed_project(vec![vec![eq.clone(), comp.clone()]]);
+    let mut after = build_routing(&keyed_project(vec![vec![comp.clone(), eq.clone()]])).unwrap();
+    after.keys.fill(None);
+    let mv = Command::MoveInsert {
+        strip: StripRef::Track(1),
+        from: 1,
+        to: 0,
+    };
+    let (mut e, mut h) = body_rig(&[eq, comp], table_of(&before));
+    render_blocks(&mut e, 400);
+    gr_of(&h, 1);
+    render_blocks(&mut e, 4);
+    assert!(gr_of(&h, 1) > 10.0);
+    send(&mut h, vec![mv, Command::SetRouting(after)]);
+    render_blocks(&mut e, 4);
+    assert!(gr_of(&h, 1) < 1.0, "key removed: detector reset");
+}
+
 #[test]
 fn remove_insert_clears_the_key() {
     let comp = keyed_comp(Tap::PreFader);

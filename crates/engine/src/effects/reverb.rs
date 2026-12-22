@@ -26,7 +26,8 @@ const INPUT_GAIN: f32 = 0.015;
 /// The wet gain of the reference implementation.
 const WET_SCALE: f32 = 3.0;
 const SMOOTH_S: f32 = 0.005;
-/// The tail is counted until the repeats fall below -100 dB.
+/// The tail is counted until the repeats of a sustained (steady-state)
+/// input fall below -100 dB.
 const TAIL_LEVEL: f32 = 1e-5;
 const MAX_TAIL_S: f32 = 30.0;
 /// An input below this magnitude (-180 dB) counts as silence.
@@ -167,7 +168,10 @@ impl Reverb {
         for c in &mut self.chans {
             c.set_tone(tone);
         }
-        let repeats = (TAIL_LEVEL.ln() / fb.ln()).ceil().max(1.0);
+        // A comb fed by a constant input settles at 1/(1 - fb) times its
+        // input, so the tail is sized from that stored energy and not from
+        // a single impulse.
+        let repeats = ((TAIL_LEVEL * (1.0 - fb)).ln() / fb.ln()).ceil().max(1.0);
         let frames = repeats * self.chans[1].longest_comb() as f32;
         let tail_len = frames.min(MAX_TAIL_S * self.sr) as usize;
         if tail_len < self.tail_len {
@@ -179,7 +183,7 @@ impl Reverb {
     }
 
     /// Counts silent input; once the tail has run out the state is cleared
-    /// (a step of about -130 dB) and the wet path is skipped until sound
+    /// (a step below -100 dB, `TAIL_LEVEL`, even after sustained input) and the wet path is skipped until sound
     /// returns, which also reaches an exact zero.
     #[inline]
     fn track_silence(&mut self, frame: Frame) {
@@ -459,6 +463,30 @@ mod tests {
                 let case = format!("sr {sr} size {size}: measured {measured}, tail {tail}");
                 assert!(measured <= tail, "tail too short: {case}");
                 assert!(tail <= 2 * measured, "tail grossly too long: {case}");
+            }
+        }
+    }
+
+    /// Sustained input leaves the combs with up to 1/(1 - feedback) times an
+    /// impulse's energy; the tail must still cover its natural decay.
+    #[test]
+    fn natural_decay_after_sustained_input_is_below_the_tail_level_at_tail_samples() {
+        let sine: Vec<f32> = (0..3 * SR as usize)
+            .map(|i| (i as f32 * 2.0 * std::f32::consts::PI * 20.0 / SR).sin())
+            .collect();
+        let dc = vec![1.0; 3 * SR as usize];
+        for size in [0.0f32, 0.5, 1.0] {
+            for (name, input) in [("dc", &dc), ("20 Hz", &sine)] {
+                let mut fx = reverb_at(SR, &[(SIZE, size), (DAMPING, 0.0), (WET, 1.0), (DRY, 0.0)]);
+                let tail = fx.tail_samples();
+                fx.tail_len = usize::MAX;
+                render(&mut fx, (input, input), input.len());
+                let (l, r) = render(&mut fx, (&[], &[]), tail + 4800);
+                let above = last_above(&l, &r, TAIL_LEVEL);
+                assert!(
+                    above.is_none_or(|p| p <= tail),
+                    "{name} size {size}: still {above:?} above the level at tail {tail}"
+                );
             }
         }
     }

@@ -533,23 +533,23 @@ impl App {
         });
     }
 
-    /// The strips that exist, by routing-table index.
+    /// The strips that exist, by routing-table index, with their ids.
     fn live_slots(&self) -> LiveSlots {
-        let mut live = [false; STRIP_COUNT];
+        let mut live = [None; STRIP_COUNT];
         let tracks = self
             .project
             .tracks
             .iter()
-            .map(|t| TRACK_BASE + usize::from(t.slot.0));
+            .map(|t| (TRACK_BASE + usize::from(t.slot.0), t.id.0));
         let returns = self
             .project
             .mixer
             .returns
             .iter()
-            .map(|r| RETURN_BASE + usize::from(r.slot.0));
-        for i in tracks.chain(returns).chain([MASTER_INDEX]) {
+            .map(|r| (RETURN_BASE + usize::from(r.slot.0), r.id.0));
+        for (i, id) in tracks.chain(returns).chain([(MASTER_INDEX, 0)]) {
             if let Some(l) = live.get_mut(i) {
-                *l = true;
+                *l = Some(id);
             }
         }
         live

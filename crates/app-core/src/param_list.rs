@@ -316,7 +316,10 @@ pub(crate) fn parse_choice(names: &[&str], text: &str) -> Result<f32, String> {
     if text.chars().all(|c| c.is_ascii_digit()) {
         return match text.parse::<usize>() {
             Ok(i) if i < names.len() => Ok(i as f32),
-            _ => Err(format!("No choice {text} (0 to {})", names.len() - 1)),
+            _ => Err(format!(
+                "No choice {text} (0 to {})",
+                names.len().saturating_sub(1)
+            )),
         };
     }
     let lower = text.to_lowercase();

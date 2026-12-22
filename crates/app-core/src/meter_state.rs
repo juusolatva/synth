@@ -16,8 +16,10 @@ const FALL_DB_PER_S: f32 = 20.0;
 const RMS_TAU_S: f32 = 0.3;
 
 /// Which strips exist, indexed like the routing table (tracks 0-63, returns
-/// 64-71, master 72).
-pub(crate) type LiveSlots = [bool; STRIP_COUNT];
+/// 64-71, master 72). The value is the strip's unique id (the master's is 0),
+/// so a strip replaced between two polls is told apart from the old one even
+/// when it reuses the slot.
+pub(crate) type LiveSlots = [Option<u32>; STRIP_COUNT];
 
 /// The displayed meter values of one strip. Channel 0 is left, 1 is right.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -106,8 +108,8 @@ pub(crate) struct MeterState {
 
 impl Default for MeterState {
     fn default() -> Self {
-        let mut live = [false; STRIP_COUNT];
-        live[MASTER_INDEX] = true;
+        let mut live = [None; STRIP_COUNT];
+        live[MASTER_INDEX] = Some(0);
         Self {
             slots: [StripMeter::default(); STRIP_COUNT],
             live,
@@ -123,20 +125,21 @@ impl MeterState {
     }
 
     /// Calls `read` once per live slot and advances that slot by `dt_s`
-    /// seconds. A slot whose strip appeared or vanished since the last poll
-    /// starts over, so a reused slot never inherits the old strip's meter.
+    /// seconds. A slot whose strip appeared, vanished or was replaced by
+    /// another one since the last poll starts over, so a reused slot never
+    /// inherits the old strip's meter.
     pub fn poll(
         &mut self,
         dt_s: f32,
         live: &LiveSlots,
         mut read: impl FnMut(usize) -> MeterReading,
     ) {
-        for (i, (slot, is_live)) in self.slots.iter_mut().zip(live).enumerate() {
-            if *is_live != self.live[i] {
+        for (i, (slot, id)) in self.slots.iter_mut().zip(live).enumerate() {
+            if *id != self.live[i] {
                 *slot = StripMeter::default();
-                self.live[i] = *is_live;
+                self.live[i] = *id;
             }
-            if *is_live {
+            if id.is_some() {
                 slot.advance(dt_s, &read(i));
             }
         }
@@ -169,10 +172,10 @@ mod tests {
     use super::*;
 
     fn live_with(slots: &[usize]) -> LiveSlots {
-        let mut live = [false; STRIP_COUNT];
-        live[MASTER_INDEX] = true;
+        let mut live = [None; STRIP_COUNT];
+        live[MASTER_INDEX] = Some(0);
         for &s in slots {
-            live[s] = true;
+            live[s] = Some(s as u32 + 1);
         }
         live
     }
@@ -323,6 +326,20 @@ mod tests {
         poll_one(&mut state, 0.016, clips(5));
         assert_eq!(state.slots[0].last_clip, Some(5));
         assert!(!state.slots[0].clip_latched);
+    }
+
+    #[test]
+    fn a_strip_replaced_between_polls_starts_fresh() {
+        let mut state = MeterState::default();
+        poll_one(&mut state, 0.016, clips(1));
+        poll_one(&mut state, 0.016, clips(2));
+        assert!(state.slots[0].clip_latched);
+        // Another strip (id 99) took slot 0 before the next poll.
+        let mut live = live_with(&[0]);
+        live[0] = Some(99);
+        state.poll(0.016, &live, |_| clips(7));
+        assert!(!state.slots[0].clip_latched);
+        assert_eq!(state.slots[0].last_clip, Some(7));
     }
 
     #[test]
