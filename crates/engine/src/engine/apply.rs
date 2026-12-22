@@ -16,17 +16,19 @@ use crate::instrument::NoteEvent;
 use crate::mixer::StripRef;
 use crate::{Command, Event, TransportCmd};
 
-/// `frame` of the tempo map `from`, as the frame of the same tick in `to`.
-/// A frame inside a tick rounds up to the next tick, so events already played
-/// are not played again (events sit on whole ticks).
+/// `frame` of the tempo map `from`, as the frame of the same musical position
+/// in `to`. A frame inside a tick keeps its fraction of that tick (rounded to
+/// the nearest frame), so the position is neither pushed to the next tick nor
+/// dropped back: it stays at or after every event already played.
 fn retime(frame: i64, from: &[TempoSeg], to: &[TempoSeg]) -> i64 {
     let tick = tick_of(frame, from);
-    let tick = if frame_of(tick, from) < frame {
-        tick.saturating_add(1)
-    } else {
-        tick
-    };
-    frame_of(tick, to)
+    let (start, end) = (frame_of(tick, from), frame_of(tick.saturating_add(1), from));
+    let (new_start, new_end) = (frame_of(tick, to), frame_of(tick.saturating_add(1), to));
+    if frame <= start || end <= start {
+        return new_start;
+    }
+    let fraction = (frame - start) as f64 / (end - start) as f64;
+    new_start.saturating_add((fraction * (new_end - new_start) as f64).round() as i64)
 }
 
 impl Engine {
@@ -78,15 +80,14 @@ impl Engine {
             return;
         }
         let version = score.version;
-        // Positions are frame counts of one tempo map: carry them across the
-        // swap by tick, or the playhead and the Stop target jump.
-        let (position, play_start) = (self.sequencer.position(), self.play_start);
-        let (position, play_start) = (
-            retime(position, self.tempo(), &score.tempo),
-            retime(play_start, self.tempo(), &score.tempo),
-        );
-        self.play_start = play_start;
-        self.sequencer.set_position_keep_armed(position);
+        // Positions are frame counts of one tempo map: carry them across a
+        // changed map by musical position, or the playhead and the Stop target
+        // jump. An equal map leaves them alone.
+        if self.tempo() != score.tempo.as_slice() {
+            let position = retime(self.sequencer.position(), self.tempo(), &score.tempo);
+            self.play_start = retime(self.play_start, self.tempo(), &score.tempo);
+            self.sequencer.set_position_keep_armed(position);
+        }
         let old = self.score.replace(score);
         if let Some(score) = &self.score {
             self.sequencer.rederive(score);
@@ -176,5 +177,37 @@ impl Engine {
         let old = self.mixer.replace_routing(table);
         self.garbage
             .retire(Garbage::Routing(Retire::new(old)), &self.shared);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use project::model::TempoPoint;
+    use project::timing::tempo_segments;
+
+    fn map(bpm: f32) -> Vec<TempoSeg> {
+        tempo_segments(&[TempoPoint { tick: 0, bpm }], 48_000)
+    }
+
+    #[test]
+    fn a_tempo_change_mid_tick_keeps_the_musical_position_within_a_frame() {
+        let (from, to) = (map(120.0), map(240.0));
+        // 25 frames per tick at 120 bpm: frame 1012 is 12/25 into tick 40.
+        let frame = 40 * 25 + 12;
+        let new = retime(frame, &from, &to);
+        let exact = (40.0 + 12.0 / 25.0) * 12.5;
+        assert!((new as f64 - exact).abs() <= 1.0, "{new} vs {exact}");
+        // Never earlier than the tick start, never past the next tick.
+        assert!((frame_of(40, &to)..=frame_of(41, &to)).contains(&new));
+    }
+
+    #[test]
+    fn retime_keeps_whole_tick_frames_exact_and_round_trips() {
+        let (a, b) = (map(120.0), map(90.0));
+        for tick in [0, 1, 960, 12_345] {
+            assert_eq!(retime(frame_of(tick, &a), &a, &b), frame_of(tick, &b));
+        }
+        assert_eq!(retime(1012, &a, &a), 1012);
     }
 }
