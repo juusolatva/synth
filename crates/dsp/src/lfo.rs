@@ -1,8 +1,9 @@
 //! Low-frequency oscillator (PLAN.md 3.5). Runs at control rate, so it uses
 //! plain `f64` maths. Output is bipolar `-1.0..=1.0`.
 //!
-//! Every shape is 0 at phase 0 (sample-and-hold excepted), so a retriggered
-//! LFO starts without a step.
+//! Sine, triangle and saw are 0 at phase 0, so a retriggered LFO starts
+//! without a step from zero. Square starts at +1 and sample-and-hold at its
+//! last drawn value.
 
 use crate::noise::WhiteNoise;
 

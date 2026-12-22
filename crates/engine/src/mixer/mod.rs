@@ -281,6 +281,18 @@ impl Mixer {
         }
     }
 
+    /// A strip was installed into a previously empty slot: zeroes the slot's
+    /// levels, so the totals of an earlier strip (published before it was
+    /// removed, and never taken since because nobody polls an empty slot) do
+    /// not show on the new one.
+    pub(crate) fn clear_slot_levels(target: StripRef, bank: &MeterBank) {
+        match target {
+            StripRef::Track(s) => bank.track(usize::from(s)).clear_levels(),
+            StripRef::Return(s) => bank.return_(usize::from(s)).clear_levels(),
+            StripRef::Master => {}
+        }
+    }
+
     /// Whether some audible track soloes (key-only tracks never count).
     fn refresh_any_solo(&mut self) {
         let outputs = &self.routing.outputs;

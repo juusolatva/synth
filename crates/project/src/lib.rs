@@ -23,8 +23,8 @@ pub mod validate;
 pub use dirty::Dirty;
 pub use edit::{Edit, EditError};
 pub use file::{
-    PROJECT_FORMAT, PROJECT_VERSION, ProjectError, load_project, project_from_ron, project_to_ron,
-    save_project,
+    MAX_PROJECT_FILE_BYTES, PROJECT_FORMAT, PROJECT_VERSION, ProjectError, load_project,
+    project_from_ron, project_to_ron, save_project,
 };
 pub use history::History;
 pub use model::Project;

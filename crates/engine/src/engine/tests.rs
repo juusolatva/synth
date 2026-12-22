@@ -369,6 +369,22 @@ fn panic_and_zero_velocity_release() {
 }
 
 #[test]
+fn a_panic_after_more_than_a_block_limit_of_batched_events_still_lands() {
+    let (mut e, mut h) = engine();
+    h.send(Command::BatchBegin).unwrap();
+    for _ in 0..600 {
+        h.send(note_on(60)).unwrap();
+    }
+    h.send(Command::Panic).unwrap();
+    h.send(Command::BatchEnd).unwrap();
+    let mut out = vec![0.0; 2 * 4800];
+    e.process(&mut out);
+    e.process(&mut out);
+    e.process(&mut out);
+    assert!(out.iter().all(|&x| x == 0.0), "the Panic was not dropped");
+}
+
+#[test]
 fn notes_for_other_tracks_are_ignored_until_the_mixer() {
     let (mut e, mut h) = engine();
     for track in [1u8, 7, 255] {

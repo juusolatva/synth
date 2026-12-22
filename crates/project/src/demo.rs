@@ -1,7 +1,7 @@
 //! The embedded demo song (`songs/demo.song.ron`): eight bars on the Warm Pad
-//! preset, one track in slot 0 (until M8 only slot 0 sounds), with a loop over
-//! bars 3 to 6. Two patterns are reused by four clips, one of them with a
-//! non-zero offset, and both patterns carry swing.
+//! preset, one track in slot 0, with a loop over bars 3 to 6. Two patterns are
+//! reused by four clips, one of them with a non-zero offset, and both patterns
+//! carry swing.
 
 use crate::file::project_from_ron;
 use crate::model::Project;

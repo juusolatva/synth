@@ -34,7 +34,8 @@ pub struct Limiter {
     avg_pos: usize,
     avg_sum: f64,
     // Release smoothing.
-    env: f32,
+    // f64: an f32 release step rounds back to `env` near 1.0 and stalls.
+    env: f64,
     release_coeff: f32,
     rounding_clamps: u32,
     sample_rate: f32,
@@ -117,7 +118,7 @@ impl Limiter {
     /// Current gain reduction as a linear gain (1.0 = none).
     #[must_use]
     pub fn gain(&self) -> f32 {
-        self.env
+        self.env as f32
     }
 
     /// Times the final clamp caught an overshoot larger than float rounding
@@ -143,16 +144,26 @@ impl Limiter {
             self.avg_pos = (self.avg_pos + 1) % self.window;
             let target = ((self.avg_sum / self.window as f64) as f32).min(1.0);
 
-            self.env = if target < self.env {
-                target
-            } else {
-                self.env + (target - self.env) * self.release_coeff
-            };
+            self.env = self.smooth(target);
+            let gain = self.env as f32;
 
             let (dl, dr) = self.delay(*xl, *xr);
-            *xl = self.clamp(dl * self.env);
-            *xr = self.clamp(dr * self.env);
+            *xl = self.clamp(dl * gain);
+            *xr = self.clamp(dr * gain);
             self.ceiling_grace_samples = self.ceiling_grace_samples.saturating_sub(1);
+        }
+    }
+
+    /// Instant attack, one-pole release. Snaps onto the target once the gap
+    /// is negligible (or below `env`) so the gain settles at exactly 1.0 after a peak.
+    #[inline]
+    fn smooth(&self, target: f32) -> f64 {
+        let target = f64::from(target);
+        let gap = target - self.env;
+        if gap < 1e-9 {
+            target
+        } else {
+            self.env + gap * f64::from(self.release_coeff)
         }
     }
 
@@ -324,10 +335,35 @@ mod tests {
         r.copy_from_slice(&l);
         run(&mut lim, &mut l, &mut r);
         assert!(
-            lim.gain() > 0.999,
-            "gain recovers within one second at 80 ms release"
+            lim.gain() > 0.999_99,
+            "gain recovers fully within one second at 80 ms release"
         );
         assert!((l[47_999] - 0.5).abs() < 1e-3);
+    }
+
+    /// Gain after one peak followed by `seconds` of silence.
+    fn gain_after_peak(sample_rate: f32, release_s: f32, seconds: f32) -> f32 {
+        let mut lim = Limiter::new(LimiterConfig {
+            sample_rate,
+            lookahead_s: 0.003,
+            release_s,
+            ceiling_db: -1.0,
+        });
+        let n = (sample_rate * seconds) as usize;
+        let (mut l, mut r) = (vec![0.0f32; n], vec![0.0f32; n]);
+        l[100] = 10.0;
+        run(&mut lim, &mut l, &mut r);
+        lim.gain()
+    }
+
+    #[test]
+    fn gain_returns_to_unity_at_long_releases_and_high_rates() {
+        // 14 time constants of a 2 s release: the exact curve is within 1e-6
+        // of unity. An f32 step stalls at 0.9971 (48 kHz) and 0.977 (384 kHz).
+        for sr in [48_000.0, 192_000.0, 384_000.0] {
+            let gain = gain_after_peak(sr, 2.0, 28.0);
+            assert!(gain > 0.999_99, "{sr} Hz: gain stuck at {gain}");
+        }
     }
 
     #[test]

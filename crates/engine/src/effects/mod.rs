@@ -480,25 +480,86 @@ mod tests {
         );
     }
 
+    /// Position in `ALL`. The match has no wildcard, so a new `EffectKind`
+    /// does not compile until it is listed here and in `ALL`.
+    fn all_position(kind: EffectKind) -> usize {
+        match kind {
+            EffectKind::Eq => 0,
+            EffectKind::Filter => 1,
+            EffectKind::Compressor => 2,
+            EffectKind::Delay => 3,
+            EffectKind::Reverb => 4,
+            EffectKind::Drive => 5,
+        }
+    }
+
     #[test]
-    fn set_param_clamps_and_ignores_nan() {
-        let mut buf = StereoBuf::SILENT;
-        buf.l[0] = 0.5;
+    fn all_lists_every_kind_once_in_order() {
+        for (i, kind) in ALL.iter().enumerate() {
+            assert_eq!(all_position(*kind), i);
+        }
+    }
+
+    /// Four blocks of a loud, busy signal through `fx`, as raw bits.
+    fn render_bits(fx: &mut Box<dyn Effect>) -> Vec<u32> {
         let ctx = ProcessCtx {
             sidechain: None,
             bpm: 120.0,
             playing: false,
         };
+        let mut bits = Vec::new();
+        for block in 0..4 {
+            let mut b = StereoBuf::SILENT;
+            for i in 0..64 {
+                let t = (block * 64 + i) as f32;
+                b.l[i] = 0.7 * (t * 0.37).sin() + 0.2 * (t * 1.9).sin();
+                b.r[i] = 0.6 * (t * 0.29).sin();
+            }
+            fx.process(&mut b, &ctx, 64);
+            bits.extend(b.l.iter().chain(b.r.iter()).map(|x| x.to_bits()));
+        }
+        bits
+    }
+
+    /// A fresh effect with parameter `id` set to `value` (if any).
+    fn rendered_with(kind: EffectKind, id: usize, values: &[f32]) -> Vec<u32> {
+        let mut fx = create(kind, 48_000.0);
+        for v in values {
+            fx.set_param(id as u16, *v);
+        }
+        render_bits(&mut fx)
+    }
+
+    #[test]
+    fn set_param_clamps_and_ignores_nan() {
         for kind in ALL {
-            let mut fx = create(kind, 48_000.0);
-            for id in 0..20u16 {
-                for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -1e30] {
-                    fx.set_param(id, v);
+            for (id, d) in param_descs(kind).iter().enumerate() {
+                let what = format!("{kind:?} {}", d.key);
+                let untouched = rendered_with(kind, id, &[]);
+                // NaN changes nothing, even after a real value was set.
+                assert_eq!(rendered_with(kind, id, &[f32::NAN]), untouched, "{what}");
+                let set_max = rendered_with(kind, id, &[d.max]);
+                assert_eq!(
+                    rendered_with(kind, id, &[d.max, f32::NAN]),
+                    set_max,
+                    "{what}: NaN after a value"
+                );
+                // Out of range lands on the ends of the range.
+                for hi in [f32::INFINITY, 1e30] {
+                    assert_eq!(rendered_with(kind, id, &[hi]), set_max, "{what} {hi}");
+                }
+                let set_min = rendered_with(kind, id, &[d.min]);
+                for lo in [f32::NEG_INFINITY, -1e30] {
+                    assert_eq!(rendered_with(kind, id, &[lo]), set_min, "{what} {lo}");
                 }
             }
-            let mut b = buf;
-            fx.process(&mut b, &ctx, 64);
-            assert!(b.l.iter().chain(b.r.iter()).all(|x| x.is_finite()));
+            // Unknown ids are ignored.
+            let mut fx = create(kind, 48_000.0);
+            let untouched = rendered_with(kind, 0, &[]);
+            for id in param_descs(kind).len()..20 {
+                fx.set_param(id as u16, 1e30);
+            }
+            assert_eq!(render_bits(&mut fx), untouched, "{kind:?} unknown ids");
         }
     }
 

@@ -1,10 +1,11 @@
-//! Clamping and checking shared by loading a file and (later) applying edits.
+//! Clamping and checking shared by loading a file and applying edits.
 //!
 //! Two kinds of problem are handled differently. Out-of-range *numbers* are
 //! clamped (NaN becomes the default), since they are easy to repair and a
 //! hand-edited file should still open. *Structural* problems (duplicate ids,
 //! dangling references, overlapping clips, ...) are reported by name and
-//! never silently fixed.
+//! not fixed. The one exception is a return's output: a return cannot be
+//! key-only, so [`clamp_return_strip`] forces it to the master.
 
 use std::collections::BTreeSet;
 
@@ -375,6 +376,20 @@ fn check_timing(p: &Project, problems: &mut Vec<String>) {
     check_loop(p.loop_region.as_ref(), problems);
 }
 
+/// `u32::MAX` is reserved: `next_id` saturates there, so it would never move past it.
+fn check_reserved_ids(p: &Project, problems: &mut Vec<String>) {
+    let ids = p
+        .tracks
+        .iter()
+        .map(|t| ("track", t.id.0))
+        .chain(p.patterns.iter().map(|x| ("pattern", x.id.0)))
+        .chain(p.patches.iter().map(|x| ("patch", x.id.0)))
+        .chain(p.mixer.returns.iter().map(|x| ("return", x.id.0)));
+    for (kind, id) in ids.filter(|&(_, id)| id == u32::MAX) {
+        problems.push(format!("{kind} id {id} is reserved"));
+    }
+}
+
 fn check_all_duplicates(p: &Project, problems: &mut Vec<String>) {
     check_duplicates(
         "track",
@@ -407,6 +422,7 @@ fn check_structure(p: &Project, problems: &mut Vec<String>) {
         ));
     }
     check_all_duplicates(p, problems);
+    check_reserved_ids(p, problems);
 
     let patterns: BTreeSet<PatternId> = p.patterns.iter().map(|x| x.id).collect();
     let patches: BTreeSet<PatchId> = p.patches.iter().map(|x| x.id).collect();

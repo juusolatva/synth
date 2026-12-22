@@ -28,7 +28,7 @@ pub struct KeyRoute {
 }
 
 /// Everything the engine needs to route and order tracks. One fixed-size
-/// struct (about 1.9 KB), built on the UI thread and boxed to ship.
+/// struct (about 1.3 KB, see the size assert below), built on the UI thread and boxed to ship.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoutingTable {
     /// Per track slot; unused slots are `Master`.
@@ -43,6 +43,9 @@ pub struct RoutingTable {
     pub order: [u8; MAX_TRACKS],
     pub order_len: u8,
 }
+
+// The table is boxed to ship, but keep it small enough that copying it stays cheap.
+const _: () = assert!(std::mem::size_of::<RoutingTable>() <= 1536);
 
 impl Default for RoutingTable {
     fn default() -> Self {

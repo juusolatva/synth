@@ -49,8 +49,14 @@ pub struct StripInit {
 pub(crate) struct SendState {
     pub(crate) level_db: f32,
     level: BlockRamp,
-    pub(crate) pre_fader: bool,
+    /// Where the send taps the strip; read through [`Self::pre_fader`].
+    pre_fader: bool,
+    /// Weight of the pre-fader tap: 1 for a pre-fader send, 0 for a post-fader
+    /// one. A flip crossfades the two taps over the gain ramp time, so it
+    /// does not step the send by the fader, pan and mute difference.
+    pre_mix: BlockRamp,
     span: BlockSpan,
+    pre_span: BlockSpan,
 }
 
 impl SendState {
@@ -59,8 +65,52 @@ impl SendState {
             level_db: dsp::db::SILENCE_DB,
             level: BlockRamp::new(0.0, GAIN_SMOOTH_S, block_rate(sample_rate)),
             pre_fader: false,
+            pre_mix: BlockRamp::new(0.0, GAIN_SMOOTH_S, block_rate(sample_rate)),
             span: BlockSpan::default(),
+            pre_span: BlockSpan::default(),
         }
+    }
+
+    pub(crate) fn pre_fader(&self) -> bool {
+        self.pre_fader
+    }
+
+    /// Moves the tap, crossfading when the send is live.
+    fn set_pre_fader(&mut self, pre: bool) {
+        self.pre_fader = pre;
+        self.pre_mix.set_target(if pre { 1.0 } else { 0.0 });
+    }
+
+    /// Sets the tap with no crossfade (a strip that is built settled).
+    fn snap_pre_fader(&mut self, pre: bool) {
+        self.pre_fader = pre;
+        self.pre_mix.snap(if pre { 1.0 } else { 0.0 });
+    }
+
+    /// The gain of the tap at `pre` (true: pre-fader) over this block, or
+    /// `None` when the send is silent there. Exactly the level span while the
+    /// send sits at that tap.
+    fn tap_gain(&self, pre: bool) -> Option<[f32; BLOCK]> {
+        let w = if pre {
+            self.pre_span
+        } else {
+            BlockSpan {
+                start: 1.0 - self.pre_span.start,
+                end: 1.0 - self.pre_span.end,
+            }
+        };
+        if self.is_silent() || w == BlockSpan::default() {
+            return None;
+        }
+        let level = self.span.values();
+        if w == (BlockSpan {
+            start: 1.0,
+            end: 1.0,
+        }) {
+            return Some(level);
+        }
+        let w = w.values();
+        Some(std::array::from_fn(|i| level[i] * w[i]))
     }
 
     fn set_level_db(&mut self, db: f32) {
@@ -335,7 +385,7 @@ impl Strip {
         for &(slot, level_db, pre) in &init.sends {
             if let Some(send) = s.sends.get_mut(usize::from(slot)) {
                 send.snap_level_db(level_db);
-                send.pre_fader = pre;
+                send.snap_pre_fader(pre);
             }
         }
         s
@@ -444,7 +494,7 @@ impl Strip {
         if let Some(r) = send(strip::SEND_LEVEL_DB_BASE) {
             self.sends[usize::from(r)].set_level_db(value);
         } else if let Some(r) = send(strip::SEND_PRE_BASE) {
-            self.sends[usize::from(r)].pre_fader = value != 0.0;
+            self.sends[usize::from(r)].set_pre_fader(value != 0.0);
         }
     }
 
@@ -463,6 +513,7 @@ impl Strip {
         };
         for s in &mut self.sends {
             s.span = s.level.next_block();
+            s.pre_span = s.pre_mix.next_block();
         }
     }
 
@@ -565,12 +616,10 @@ impl Strip {
     /// Adds the sends of one position (pre or post fader) into the returns.
     fn add_sends(&self, returns: &mut ReturnBank, pre: bool, mute: Option<&[f32; BLOCK]>) {
         for (send, ret) in self.sends.iter().zip(returns.iter_mut()) {
-            if send.pre_fader != pre || send.is_silent() {
+            let (Some(gain), Some(ret)) = (send.tap_gain(pre), ret.as_deref_mut()) else {
                 continue;
-            }
-            if let Some(ret) = ret.as_deref_mut() {
-                add_scaled(&mut ret.input, &self.input, send.span, mute);
-            }
+            };
+            add_scaled(&mut ret.input, &self.input, gain, mute);
         }
     }
 
@@ -602,8 +651,12 @@ fn scale_channel(ch: &mut [f32; BLOCK], span: BlockSpan) {
     }
 }
 
-fn add_scaled(dst: &mut StereoBuf, src: &StereoBuf, span: BlockSpan, mute: Option<&[f32; BLOCK]>) {
-    let mut gain = span.values();
+fn add_scaled(
+    dst: &mut StereoBuf,
+    src: &StereoBuf,
+    mut gain: [f32; BLOCK],
+    mute: Option<&[f32; BLOCK]>,
+) {
     if let Some(m) = mute {
         for (g, &m) in gain.iter_mut().zip(m) {
             *g *= m;

@@ -79,25 +79,26 @@ impl Svf {
 
     /// Sets the cutoff and resonance without touching the state. The cutoff is
     /// clamped to [`MIN_CUTOFF_HZ`]..[`MAX_CUTOFF_RATIO`] times the sample rate
-    /// before the `tan`; a NaN cutoff keeps the previous coefficients, a NaN
-    /// resonance counts as 0. Not for the audio rate: it calls `tan`.
+    /// before the `tan`; a NaN cutoff keeps the previous coefficients and
+    /// resonance, a NaN resonance counts as 0. Not for the audio rate: it calls `tan`.
     pub fn set(&mut self, cutoff_hz: f32, resonance: f32) {
         let q = if resonance.is_nan() {
             0.0
         } else {
             resonance.clamp(0.0, MAX_RESONANCE)
         };
-        let k = 2.0 - 2.0 * f64::from(q);
-        if !cutoff_hz.is_nan() {
-            let max_hz = MAX_CUTOFF_RATIO * self.sample_rate;
-            let fc = cutoff_hz.clamp(MIN_CUTOFF_HZ, max_hz.max(MIN_CUTOFF_HZ));
-            let g = (std::f64::consts::PI * f64::from(fc) / f64::from(self.sample_rate)).tan();
-            let a1 = 1.0 / (1.0 + g * (g + k));
-            let a2 = g * a1;
-            self.a1 = a1 as f32;
-            self.a2 = a2 as f32;
-            self.a3 = (g * a2) as f32;
+        if cutoff_hz.is_nan() {
+            return;
         }
+        let k = 2.0 - 2.0 * f64::from(q);
+        let max_hz = MAX_CUTOFF_RATIO * self.sample_rate;
+        let fc = cutoff_hz.clamp(MIN_CUTOFF_HZ, max_hz.max(MIN_CUTOFF_HZ));
+        let g = (std::f64::consts::PI * f64::from(fc) / f64::from(self.sample_rate)).tan();
+        let a1 = 1.0 / (1.0 + g * (g + k));
+        let a2 = g * a1;
+        self.a1 = a1 as f32;
+        self.a2 = a2 as f32;
+        self.a3 = (g * a2) as f32;
         self.k = k as f32;
     }
 
@@ -424,7 +425,7 @@ mod tests {
     fn nan_cutoff_keeps_previous_coefficients() {
         let mut a = filter(48_000.0, FilterMode::LowPass, 2000.0, 0.3);
         let mut b = a.clone();
-        b.set(f32::NAN, 0.3);
+        b.set(f32::NAN, 0.9); // a different resonance must be ignored too
         for i in 0..200 {
             let x = (i as f32 * 0.37).sin();
             assert_eq!(a.process(x).to_bits(), b.process(x).to_bits());

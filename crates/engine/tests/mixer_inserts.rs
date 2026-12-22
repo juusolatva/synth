@@ -233,7 +233,7 @@ fn command_handling_table() {
     for (name, cmds, garbage) in rows {
         let freed = send_and_collect(&mut e, &mut h, cmds);
         assert_eq!(freed, garbage, "{name}");
-        assert_eq!(e.mixer_state().tracks[1], before.tracks[1], "{name}");
+        assert_eq!(e.mixer_state(), before, "{name}");
     }
     assert_eq!(h.shared.leaked_garbage(), 0);
 }

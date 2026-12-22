@@ -10,6 +10,22 @@ use audio_io::{OutputOptions, list_devices, open};
 use engine::Command;
 use project::ids::{ParamId, strip};
 
+/// Longest `--seconds` accepted (an hour; `Duration` would panic far later).
+const MAX_SECONDS: f32 = 3600.0;
+
+/// A finite number within `range`, or a message naming the option.
+fn checked(name: &str, value: f32, range: std::ops::RangeInclusive<f32>) -> Result<f32, String> {
+    if range.contains(&value) {
+        Ok(value)
+    } else {
+        Err(format!(
+            "{name} must be between {} and {}, got {value}",
+            range.start(),
+            range.end()
+        ))
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut opts = OutputOptions::default();
     let mut gain_db = -12.0f32;
@@ -18,8 +34,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
-            "--gain-db" => gain_db = value()?.parse()?,
-            "--seconds" => seconds = value()?.parse()?,
+            "--gain-db" => gain_db = checked("--gain-db", value()?.parse()?, -120.0..=12.0)?,
+            "--seconds" => seconds = checked("--seconds", value()?.parse()?, 0.0..=MAX_SECONDS)?,
             "--host" => opts.host = Some(value()?),
             "--device" => opts.device = Some(value()?),
             "--buffer" => opts.buffer_frames = Some(value()?.parse()?),
@@ -78,4 +94,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     drop(output);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_rejects_nan_infinite_and_out_of_range() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, 1e9] {
+            assert!(
+                checked("--seconds", bad, 0.0..=MAX_SECONDS).is_err(),
+                "{bad}"
+            );
+        }
+        assert_eq!(checked("--seconds", 2.0, 0.0..=MAX_SECONDS), Ok(2.0));
+        let err = checked("--gain-db", 99.0, -120.0..=12.0).unwrap_err();
+        assert!(err.contains("--gain-db"), "{err}");
+    }
 }

@@ -6,8 +6,8 @@
 //!
 //! Without a song it plays the embedded demo, once: it stops 2 s after the song
 //! end. With `--loop` it plays the song's loop region until you press Ctrl-C.
-//! Until M8 only the track in slot 0 sounds. The terminal is not put in raw
-//! mode, so Ctrl-C works as usual. A status line shows the position
+//! Every strip of the song plays. The terminal is not put in raw mode, so
+//! Ctrl-C works as usual. A status line shows the position
 //! (bar.beat.tick), the audio callback load and the xrun count.
 
 use std::io::Write;

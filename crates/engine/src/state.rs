@@ -83,7 +83,7 @@ impl StripState {
             .iter()
             .enumerate()
             .filter(|(_, s)| !send_is_off(s.level_db))
-            .map(|(r, s)| (r as u8, s.level_db, s.pre_fader))
+            .map(|(r, s)| (r as u8, s.level_db, s.pre_fader()))
             .collect();
         sends.sort_by_key(|s| s.0);
         Self {

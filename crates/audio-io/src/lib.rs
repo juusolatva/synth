@@ -6,21 +6,24 @@
 //! with the `pipewire` feature) and falls back to ALSA. `--host alsa` or
 //! `--host pipewire` overrides it.
 
+mod devices;
+mod render;
+
 use std::time::Instant;
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{
-    BufferSize, Device, ErrorKind, FromSample, Host, HostId, I24, SampleFormat, SizedSample,
-    StreamConfig, SupportedBufferSize, SupportedStreamConfig,
+    BufferSize, Device, ErrorKind, FromSample, I24, SampleFormat, SizedSample, StreamConfig,
+    SupportedStreamConfig,
 };
+pub use devices::{DeviceEntry, available_hosts, enumerate, list_devices};
+use devices::{buffer_range, device_label, select_output};
+use render::{MAX_CHUNK_FRAMES, render_callback};
+
 use engine::{Engine, EngineConfig, EngineHandle, EngineShared, StreamErrorCode};
 
 /// Requested device buffer when the device allows it (PLAN.md 11.11).
 pub const DEFAULT_BUFFER_FRAMES: u32 = 256;
-
-/// Largest chunk handed to the engine at once. Longer device buffers are
-/// processed in several chunks, so the scratch buffer is allocated only once.
-const MAX_CHUNK_FRAMES: usize = 4096;
 
 /// What to open. `None` means "the default".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -126,137 +129,6 @@ impl std::fmt::Display for AudioError {
 
 impl std::error::Error for AudioError {}
 
-/// Names of the hosts compiled in and usable on this machine.
-#[must_use]
-pub fn available_hosts() -> Vec<String> {
-    cpal::available_hosts()
-        .iter()
-        .map(|id| id.name().to_owned())
-        .collect()
-}
-
-fn select_host(name: Option<&str>) -> Result<Host, AudioError> {
-    match name {
-        None => Ok(cpal::default_host()),
-        Some(name) => {
-            let id: HostId = name.parse().map_err(|_| {
-                AudioError::new(
-                    "select host",
-                    format!(
-                        "unknown host {name:?} (available: {})",
-                        available_hosts().join(", ")
-                    ),
-                )
-            })?;
-            cpal::host_from_id(id).map_err(|e| AudioError::from_cpal("open host", &e))
-        }
-    }
-}
-
-fn select_device(host: &Host, id: Option<&str>) -> Result<Device, AudioError> {
-    match id {
-        None => host
-            .default_output_device()
-            .ok_or_else(|| AudioError::new("open device", "no default output device")),
-        Some(id) => {
-            let parsed = id
-                .parse()
-                .map_err(|e| AudioError::from_cpal("parse device id", &e))?;
-            host.device_by_id(&parsed)
-                .ok_or_else(|| AudioError::new("open device", format!("no device with id {id}")))
-        }
-    }
-}
-
-fn device_label(device: &Device) -> String {
-    match (device.id(), device.description()) {
-        (Ok(id), Ok(desc)) => format!("{desc} ({id})"),
-        (Ok(id), Err(_)) => id.to_string(),
-        (Err(_), Ok(desc)) => desc.to_string(),
-        (Err(_), Err(_)) => "unknown device".to_owned(),
-    }
-}
-
-/// One output device as listed by [`enumerate`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DeviceEntry {
-    pub host: String,
-    /// Pass this to `--device`.
-    pub id: String,
-    pub name: String,
-    pub is_default: bool,
-    pub sample_rate: Option<u32>,
-    /// Supported fixed buffer sizes in frames, when the device reports them.
-    pub buffer_range: Option<(u32, u32)>,
-}
-
-fn buffer_range(config: &SupportedStreamConfig) -> Option<(u32, u32)> {
-    match config.buffer_size() {
-        SupportedBufferSize::Range { min, max } => Some((*min, *max)),
-        SupportedBufferSize::Unknown => None,
-    }
-}
-
-fn device_entry(
-    host_name: &str,
-    device: &Device,
-    default_id: Option<&cpal::DeviceId>,
-) -> DeviceEntry {
-    let id = device.id().ok();
-    let config = device.default_output_config().ok();
-    DeviceEntry {
-        host: host_name.to_owned(),
-        id: id
-            .as_ref()
-            .map_or_else(|| "?".to_owned(), ToString::to_string),
-        name: device
-            .description()
-            .map_or_else(|_| String::new(), |d| d.to_string()),
-        is_default: id.is_some() && id.as_ref() == default_id,
-        sample_rate: config.as_ref().map(SupportedStreamConfig::sample_rate),
-        buffer_range: config.as_ref().and_then(buffer_range),
-    }
-}
-
-fn host_entries(host_id: HostId, host: &Host) -> Result<Vec<DeviceEntry>, AudioError> {
-    let default_id = host.default_output_device().and_then(|d| d.id().ok());
-    let devices = host
-        .output_devices()
-        .map_err(|e| AudioError::from_cpal("list devices", &e))?;
-    Ok(devices
-        .map(|d| device_entry(host_id.name(), &d, default_id.as_ref()))
-        .collect())
-}
-
-/// Lists the output devices of one host, or of every usable host when `host`
-/// is `None` (hosts that fail to open or list are skipped then).
-pub fn enumerate(host: Option<&str>) -> Result<Vec<DeviceEntry>, AudioError> {
-    if let Some(name) = host {
-        let chosen = select_host(Some(name))?;
-        return host_entries(chosen.id(), &chosen);
-    }
-    let mut entries = Vec::new();
-    for host_id in cpal::available_hosts() {
-        let Ok(opened) = cpal::host_from_id(host_id) else {
-            continue;
-        };
-        entries.extend(host_entries(host_id, &opened).unwrap_or_default());
-    }
-    Ok(entries)
-}
-
-/// Lists hosts and their output devices as `host: id — description` lines.
-pub fn list_devices() -> Vec<String> {
-    let entries = enumerate(None).unwrap_or_default();
-    entries
-        .iter()
-        .map(|e| {
-            let mark = if e.is_default { " (default)" } else { "" };
-            format!("{}: {} — {}{mark}", e.host, e.id, e.name)
-        })
-        .collect()
-}
-
 /// What the error callback does with a cpal error kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ErrorAction {
@@ -284,7 +156,11 @@ pub(crate) fn classify_error(kind: ErrorKind) -> ErrorAction {
 
 /// Buffer sizes to try in order. A size inside the reported range (or any size
 /// when the range is unknown) is tried first and `Default` is the fallback.
+/// A request of 0 frames is never valid, so it goes straight to `Default`.
 pub(crate) fn buffer_plan(range: Option<(u32, u32)>, requested: u32) -> Vec<BufferSize> {
+    if requested == 0 {
+        return vec![BufferSize::Default];
+    }
     match range {
         Some((min, max)) if !(min..=max).contains(&requested) => vec![BufferSize::Default],
         _ => vec![BufferSize::Fixed(requested), BufferSize::Default],
@@ -306,8 +182,7 @@ pub fn open_engine(
     opts: &OutputOptions,
     mut make_engine: impl FnMut(u32) -> (Engine, EngineHandle),
 ) -> Result<(AudioOutput, EngineHandle), AudioError> {
-    let host = select_host(opts.host.as_deref())?;
-    let device = select_device(&host, opts.device.as_deref())?;
+    let (host, device) = select_output(opts)?;
     let supported = device
         .default_output_config()
         .map_err(|e| AudioError::from_cpal("query device config", &e))?;
@@ -417,13 +292,7 @@ where
 
     let data_fn = move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
         let start = Instant::now();
-        let frames = data.len() / channels;
-        for chunk in data.chunks_mut(MAX_CHUNK_FRAMES * channels) {
-            let n = chunk.len() / channels;
-            let stereo = &mut scratch[..n * 2];
-            engine.process(stereo);
-            write_frames(chunk, stereo, channels);
-        }
+        let frames = render_callback(&mut engine, &mut scratch, data, channels);
         if frames > 0 {
             let budget = frames as f32 / sample_rate;
             shared.publish_cpu_load(start.elapsed().as_secs_f32() / budget);
@@ -439,59 +308,9 @@ where
         .map_err(|e| AudioError::from_cpal("build stream", &e))
 }
 
-/// Writes interleaved stereo `src` into a device buffer with `channels`
-/// channels: mono gets the average, stereo is copied, extra channels are silent.
-fn write_frames<T: SizedSample + FromSample<f32>>(dst: &mut [T], src: &[f32], channels: usize) {
-    let silence = T::from_sample(0.0f32);
-    for (out, lr) in dst.chunks_exact_mut(channels).zip(src.as_chunks::<2>().0) {
-        match out {
-            [mono] => *mono = T::from_sample(0.5 * (lr[0] + lr[1])),
-            [l, r, rest @ ..] => {
-                *l = T::from_sample(lr[0]);
-                *r = T::from_sample(lr[1]);
-                rest.fill(silence);
-            }
-            [] => {}
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn channel_mapping() {
-        let src = [0.5f32, -0.25, 1.0, 0.0];
-        let mut mono = [0.0f32; 2];
-        write_frames(&mut mono, &src, 1);
-        assert_eq!(mono, [0.125, 0.5]);
-
-        let mut stereo = [0.0f32; 4];
-        write_frames(&mut stereo, &src, 2);
-        assert_eq!(stereo, src);
-
-        let mut quad = [9.0f32; 8];
-        write_frames(&mut quad, &src, 4);
-        assert_eq!(quad, [0.5, -0.25, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
-    }
-
-    #[test]
-    fn integer_formats_convert_full_scale() {
-        let src = [1.0f32, -1.0];
-        let mut out = [0i16; 2];
-        write_frames(&mut out, &src, 2);
-        assert_eq!(out[0], i16::MAX);
-        assert_eq!(out[1], i16::MIN);
-    }
-
-    #[test]
-    fn unknown_host_is_an_error() {
-        let Err(err) = select_host(Some("no-such-host")) else {
-            panic!("expected an error")
-        };
-        assert_eq!(err.context, "select host");
-    }
 
     #[test]
     fn classify_error_table() {
@@ -551,54 +370,13 @@ mod tests {
             (Some((256, 512)), 256, vec![Fixed(256), Auto]),
             (Some((128, 256)), 256, vec![Fixed(256), Auto]),
             (Some((257, 512)), 256, vec![Auto]),
+            // cpal rejects a 0-frame request, so it is never tried.
+            (None, 0, vec![Auto]),
+            (Some((0, 8192)), 0, vec![Auto]),
         ];
         for (range, requested, expected) in table {
             assert_eq!(buffer_plan(range, requested), expected, "{range:?}");
         }
-    }
-
-    #[test]
-    fn enumerate_without_devices_is_ok_and_empty() {
-        // On a machine with devices the list is non-empty; either way it is Ok.
-        let entries = enumerate(None).expect("enumerating all hosts never fails");
-        assert!(entries.iter().all(|e| !e.host.is_empty()));
-    }
-
-    #[test]
-    fn select_unknown_device_names_the_id() {
-        let Some(host) = cpal::available_hosts()
-            .into_iter()
-            .find_map(|id| cpal::host_from_id(id).ok())
-        else {
-            return; // no usable host on this machine
-        };
-        let id = format!("{}:no-such-device", host.id().name());
-        let Err(err) = select_device(&host, Some(&id)) else {
-            panic!("expected an error")
-        };
-        assert!(err.message.contains(&format!("no device with id {id}")));
-    }
-
-    #[test]
-    fn host_unavailable_is_an_error_not_a_panic() {
-        // CI has no PipeWire daemon; a developer machine may, so accept Ok.
-        let _ = enumerate(Some("pipewire"));
-    }
-
-    #[test]
-    fn unknown_host_lists_available_hosts() {
-        let Err(err) = select_host(Some("no-such-host")) else {
-            panic!("expected an error")
-        };
-        let all = available_hosts();
-        assert!(all.iter().all(|h| err.message.contains(h.as_str())));
-        assert!(err.message.contains("no-such-host"));
-    }
-
-    #[test]
-    fn enumerate_unknown_host_is_error() {
-        let err = enumerate(Some("no-such-host")).unwrap_err();
-        assert_eq!(err.context, "select host");
     }
 
     #[test]

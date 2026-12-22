@@ -238,3 +238,39 @@ fn a_master_high_pass_removes_a_low_tone() {
     assert!(plain > 0.2, "the tone is there: {plain}");
     assert!(filtered < plain * 0.05, "removed: {filtered} vs {plain}");
 }
+
+#[test]
+fn flipping_a_send_between_pre_and_post_fader_crossfades() {
+    // DC 0.1 at fader -6.0206 dB (x0.5). The pre send adds 0.1, the post send
+    // 0.05, on top of the direct 0.05, so a flip steps the master by 0.05
+    // unless it is crossfaded (audit M1).
+    let pre_flag = ParamId::track_strip(0, strip::SEND_PRE_BASE);
+    let init = StripInit {
+        fader_db: -6.0206,
+        sends: vec![(0, 0.0, true)],
+        ..neutral()
+    };
+    let (mut e, mut h) = bare();
+    send_batch(
+        &mut h,
+        vec![
+            strip_cmd(StripRef::Return(0), &neutral()),
+            strip_cmd(StripRef::Track(0), &init),
+            dc_cmd(0, 0.1),
+        ],
+    );
+    close(settled_peaks(&mut e, &h), (0.15, 0.15));
+    for (to_pre, level) in [(false, 0.1), (true, 0.15)] {
+        send(
+            &mut h,
+            vec![track_param(pre_flag, f32::from(u8::from(to_pre)))],
+        );
+        let out = left(&render_blocks(&mut e, 60));
+        let step = max_step(&out);
+        assert!(step < 0.05 / 20.0, "to_pre {to_pre}: step {step}");
+        assert!(
+            (out[out.len() - 1] - level).abs() < 2e-4,
+            "settles at {level}"
+        );
+    }
+}

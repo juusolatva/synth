@@ -331,12 +331,24 @@ mod tests {
         v.iter().fold(0.0, |m, y| m.max(y.abs()))
     }
 
-    /// Checks one rendered channel: no subnormals, quiet after the tail, an
-    /// exactly silent final window.
+    /// Checks one rendered channel: no subnormals and quiet after the tail.
     fn assert_clean_tail(ch: &[f32], tail: usize, window: usize) {
         assert!(ch.iter().all(|y| !y.is_subnormal()));
         assert!(ch[tail..].chunks(window).all(|w| peak(w) < 1e-5));
-        assert!(ch[ch.len() - window..].iter().all(|&y| y == 0.0));
+    }
+
+    /// With the idle clear on, the output after the tail is exactly zero.
+    #[test]
+    fn the_idle_clear_silences_the_output_after_the_tail() {
+        for sr in RATES {
+            let mut fx = reverb_at(sr, &[(SIZE, 1.0), (DAMPING, 0.5), (WET, 1.0)]);
+            let tail = fx.tail_samples();
+            let (l, r) = render_impulse(&mut fx, tail + sr as usize);
+            let window = (sr / 10.0) as usize;
+            for ch in [&l, &r] {
+                assert!(ch[ch.len() - window..].iter().all(|&y| y == 0.0));
+            }
+        }
     }
 
     #[test]
@@ -347,6 +359,7 @@ mod tests {
         for (sr, damping) in cases {
             let mut fx = reverb_at(sr, &[(SIZE, 1.0), (DAMPING, damping), (WET, 1.0)]);
             let tail = fx.tail_samples();
+            fx.tail_len = usize::MAX; // the network's own decay, no idle clear
             let (l, r) = render_impulse(&mut fx, tail + sr as usize);
             assert_clean_tail(&l, tail, (sr / 10.0) as usize);
             assert_clean_tail(&r, tail, (sr / 10.0) as usize);
@@ -432,6 +445,7 @@ mod tests {
         for size in [0.0f32, 0.5, 1.0] {
             let mut fx = reverb_at(SR, &[(SIZE, size), (DAMPING, 0.5), (WET, 1.0), (DRY, 0.0)]);
             let tail = fx.tail_samples();
+            fx.tail_len = usize::MAX; // the network's own decay, no idle clear
             let (l, r) = render_impulse(&mut fx, tail + 4800);
             let last_audible = l
                 .iter()

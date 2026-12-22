@@ -141,7 +141,8 @@ pub enum Edit {
     SetMeta {
         meta: Meta,
     },
-    /// Replaces the mixer data (placeholder until M8 splits it).
+    /// Replaces the whole mixer (returns and master), checked like a load. The
+    /// finer mixer edits below are what the UI uses for single changes.
     SetMixer {
         mixer: MixerModel,
     },
@@ -251,6 +252,28 @@ pub enum EditError {
     Invalid(String),
 }
 
+/// The id [`Project::alloc_id`] can never move past, so no edit may use it:
+/// `next_id` would stay on it and hand out an id that is already taken.
+const RESERVED_ID: u32 = u32::MAX;
+
+fn reject_reserved_id(edit: &Edit) -> Result<(), EditError> {
+    let (kind, id) = match edit {
+        Edit::AddTrack { track, .. } => ("track", track.id.0),
+        Edit::AddPattern { pattern } => ("pattern", pattern.id.0),
+        Edit::AddPatch { patch } => ("patch", patch.id.0),
+        Edit::AddReturn { ret, .. } => ("return", ret.id.0),
+        Edit::SetMixer { mixer } => (
+            "return",
+            mixer.returns.iter().map(|r| r.id.0).max().unwrap_or(0),
+        ),
+        _ => return Ok(()),
+    };
+    if id == RESERVED_ID {
+        return Err(EditError::Invalid(format!("{kind} id {id} is reserved")));
+    }
+    Ok(())
+}
+
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -295,6 +318,7 @@ impl Project {
     /// Applies `edit` and returns its inverse and the parts it dirtied. On an
     /// error the project is unchanged.
     pub fn apply(&mut self, edit: Edit) -> Applied {
+        reject_reserved_id(&edit)?;
         match edit {
             Edit::AddNote { pattern, note } => self.add_note(pattern, note),
             Edit::RemoveNote { pattern, id } => self.remove_note(pattern, id),
@@ -785,7 +809,8 @@ impl Project {
 
     // ---- patches ----
 
-    fn add_patch(&mut self, patch: PatchSpec) -> Applied {
+    fn add_patch(&mut self, mut patch: PatchSpec) -> Applied {
+        patch.clamp_params();
         if self.patches.iter().any(|p| p.id == patch.id) {
             return Err(EditError::Duplicate(format!("patch {}", patch.id.0)));
         }
@@ -812,7 +837,8 @@ impl Project {
         Ok((Edit::AddPatch { patch }, patch_dirty(id)))
     }
 
-    fn set_patch(&mut self, patch: PatchSpec) -> Applied {
+    fn set_patch(&mut self, mut patch: PatchSpec) -> Applied {
+        patch.clamp_params();
         let pi = self.patch_index(patch.id)?;
         let id = patch.id;
         let old = std::mem::replace(&mut self.patches[pi], patch);
