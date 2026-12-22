@@ -37,9 +37,14 @@ pub struct MeterReading {
     /// RMS of the latest published callback.
     pub rms_l: f32,
     pub rms_r: f32,
-    /// Samples at or over full scale since the engine started (monotonic).
+    /// Samples over full scale since the engine started: strips count
+    /// `|x| > 1.0`, the master `|x| >= 1.0`. Only ever grows, but it is a
+    /// `u32` and wraps (after about 12 h of constant clipping at 96 kHz,
+    /// stereo), so compare two readings with `!=`, never with `>`.
     pub clip_count: u32,
-    /// Largest limiter gain reduction since the previous `take`, in dB.
+    /// Largest gain reduction since the previous `take`, in dB: the strip's
+    /// loudest compressor insert on a track or return, and on the master the
+    /// larger of the limiter and the master's inserts (sampled per block).
     pub gr_db: f32,
 }
 

@@ -284,6 +284,13 @@ impl Sequencer {
         self.release_all();
     }
 
+    /// Moves the position without touching the active notes or the armed
+    /// flag: a score swap changes the time base, not what is sounding. Call
+    /// [`Self::rederive`] afterwards.
+    pub fn set_position_keep_armed(&mut self, frame: i64) {
+        self.position = frame;
+    }
+
     /// Forgets all active notes without emitting events (stop, pause, seek).
     pub fn release_all(&mut self) {
         for s in &mut self.slots {

@@ -24,12 +24,16 @@ pub struct PatchSwap {
 pub enum TransportCmd {
     /// Starts advancing from the current position. No-op if already playing.
     Play,
-    /// Stops, releases all notes and returns to where the last `Play` started.
-    /// If already stopped, returns to tick 0 instead.
+    /// Stops, releases all notes and returns to the play start: the position
+    /// of the last `Play` or the target of the last `Seek` (a `Seek` sets it,
+    /// also while playing), whichever came later. If already stopped, returns
+    /// to tick 0 instead and the play start is reset to 0. A score swap keeps
+    /// the play start at the same tick.
     Stop,
     /// Stops and releases all notes but keeps the position.
     Pause,
-    /// Moves the position to this tick (negative is a count-in). Notes that
+    /// Moves the position to this tick (negative is a count-in) and makes it
+    /// the play start that `Stop` returns to, also while playing. Notes that
     /// start before it do not sound.
     Seek(Tick),
 }

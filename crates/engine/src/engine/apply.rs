@@ -6,7 +6,7 @@ use std::sync::Arc;
 use project::compile::Score;
 use project::ids::{MAX_TRACKS, NO_INSERT, ParamId, ParamKind, strip};
 use project::routing::RoutingTable;
-use project::timing::frame_of;
+use project::timing::{TempoSeg, frame_of, tick_of};
 use project::validate::MAX_TICK;
 
 use super::Engine;
@@ -15,6 +15,19 @@ use crate::garbage::{Garbage, Retire};
 use crate::instrument::NoteEvent;
 use crate::mixer::StripRef;
 use crate::{Command, Event, TransportCmd};
+
+/// `frame` of the tempo map `from`, as the frame of the same tick in `to`.
+/// A frame inside a tick rounds up to the next tick, so events already played
+/// are not played again (events sit on whole ticks).
+fn retime(frame: i64, from: &[TempoSeg], to: &[TempoSeg]) -> i64 {
+    let tick = tick_of(frame, from);
+    let tick = if frame_of(tick, from) < frame {
+        tick.saturating_add(1)
+    } else {
+        tick
+    };
+    frame_of(tick, to)
+}
 
 impl Engine {
     fn transport(&mut self, cmd: TransportCmd) {
@@ -65,6 +78,15 @@ impl Engine {
             return;
         }
         let version = score.version;
+        // Positions are frame counts of one tempo map: carry them across the
+        // swap by tick, or the playhead and the Stop target jump.
+        let (position, play_start) = (self.sequencer.position(), self.play_start);
+        let (position, play_start) = (
+            retime(position, self.tempo(), &score.tempo),
+            retime(play_start, self.tempo(), &score.tempo),
+        );
+        self.play_start = play_start;
+        self.sequencer.set_position_keep_armed(position);
         let old = self.score.replace(score);
         if let Some(score) = &self.score {
             self.sequencer.rederive(score);
