@@ -125,7 +125,7 @@ impl App {
                 self.roll_leave_selection();
                 self.roll_set_cursor(tick, pitch);
                 if double {
-                    self.roll_add_note_at_cursor();
+                    self.keep_view(Self::roll_add_note_at_cursor);
                 }
                 return Some(DragKind::Rect(self.rect_drag(pointer)));
             }
@@ -140,11 +140,20 @@ impl App {
             (Button::Right, Target::RollNote { id, pitch, .. }) => {
                 self.roll_leave_selection();
                 self.roll_cursor_on_note(id, pitch);
-                self.roll_delete_note(id);
+                self.keep_view(|app| app.roll_delete_note(id));
             }
             _ => {}
         }
         None
+    }
+
+    /// Runs a press's edit with the view pinned: a press never scrolls, so
+    /// the cell under the pointer stays under it (the edit's own
+    /// cursor-visible scroll is skipped, as during a drag).
+    fn keep_view(&mut self, edit: impl FnOnce(&mut Self)) {
+        let pinned = std::mem::replace(&mut self.ui.view_pinned, true);
+        edit(self);
+        self.ui.view_pinned = pinned;
     }
 
     /// A left press on a note. On a note of the selection (in Visual mode)
@@ -252,8 +261,14 @@ impl App {
     /// grid and every note shifts by the same ticks and semitones, all or
     /// nothing (one that would leave the pattern keeps the last position).
     pub(crate) fn note_move_update(&mut self, drag: NoteDrag, pointer: Pointer) {
-        let raw = drag.start0 + drag.map.tick_at(pointer.col) - drag.press_tick;
-        let dt = snap_nearest(raw, drag.map.snap) - drag.start0;
+        let pointer_dt = drag.map.tick_at(pointer.col) - drag.press_tick;
+        // Back at the press column the notes keep their exact span, even off
+        // the snap grid: dragging away and back is a net no-op.
+        let dt = if pointer_dt == 0 {
+            0
+        } else {
+            snap_nearest(drag.start0 + pointer_dt, drag.map.snap) - drag.start0
+        };
         let dpitch = i32::from(drag.map.pitch_at(pointer.row)) - i32::from(drag.press_pitch);
         let length = self
             .drag_snapshot_pattern(drag.pattern)
@@ -289,9 +304,14 @@ impl App {
     /// note).
     pub(crate) fn note_resize_update(&mut self, drag: NoteDrag, pointer: Pointer) {
         let snap = drag.map.snap;
-        let raw_end = drag.start0 + drag.length0 + drag.map.tick_at(pointer.col) - drag.press_tick;
-        let grabbed = (snap_nearest(raw_end, snap) - drag.start0).max(snap);
-        let delta = grabbed - drag.length0;
+        let pointer_dt = drag.map.tick_at(pointer.col) - drag.press_tick;
+        // Back at the press column every note keeps its exact length.
+        let delta = if pointer_dt == 0 {
+            0
+        } else {
+            let raw_end = drag.start0 + drag.length0 + pointer_dt;
+            (snap_nearest(raw_end, snap) - drag.start0).max(snap) - drag.length0
+        };
         let Some(pattern) = self.drag_snapshot_pattern(drag.pattern) else {
             return;
         };
@@ -348,7 +368,9 @@ impl App {
     }
 
     /// Puts the cursor on the start of note `id` (exactly, even off the snap
-    /// grid, so the note is under the cursor).
+    /// grid, so the note is under the cursor). A note cut at the left edge
+    /// puts it on the first shown column instead: still on the note, and the
+    /// press does not scroll.
     fn roll_cursor_on_note(&mut self, id: NoteId, pitch: u8) {
         let start = self
             .edited_pattern()
@@ -357,7 +379,7 @@ impl App {
         let Some(start) = start else {
             return;
         };
-        self.ui.roll.cursor_tick = start;
+        self.ui.roll.cursor_tick = start.max(self.ui.roll.scroll_tick);
         self.ui.roll.cursor_pitch = pitch.min(127);
         self.ui.roll.selected = None;
     }

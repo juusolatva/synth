@@ -22,8 +22,9 @@ pub(crate) const WHEEL_ROWS: isize = 3;
 pub(crate) const WHEEL_COLS: i64 = 4;
 
 impl App {
-    /// A wheel notch. Ignored during a drag (the drag's map is frozen) and on
-    /// screens whose gestures are not built yet.
+    /// A wheel notch. Ignored during a drag (the drag's map is frozen);
+    /// Ctrl-wheel and horizontal scroll act only on the screens that have a
+    /// time axis.
     pub(crate) fn pointer_wheel(&mut self, pointer: Pointer, wheel: Wheel) {
         if self.ui.drag.is_some() {
             return;

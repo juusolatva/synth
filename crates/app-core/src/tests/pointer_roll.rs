@@ -219,6 +219,44 @@ fn roll_double_click_adds_one_snap_note_like_enter() {
 }
 
 #[test]
+fn roll_double_click_at_the_window_edge_does_not_scroll() {
+    let mut app = roll_app(vec![]);
+    app.set_now_ms(1_000);
+    let roll = &app.ui.roll;
+    let last_col =
+        roll.scroll_tick + Tick::from(app.ui.viewport.roll_cols - 1) * roll.ticks_per_col();
+    let top = app.ui.roll.pitch_top;
+    for (tick, pitch) in [(last_col, 60), (480, top), (last_col, top)] {
+        let at = cell(&app, tick, pitch);
+        let view = (app.ui.roll.scroll_tick, app.ui.roll.pitch_top);
+        double_click(&mut app, at, 100);
+        assert!(
+            notes_of(&app).iter().any(|n| n.2 == pitch),
+            "added at {tick}, {pitch}"
+        );
+        assert_eq!((app.ui.roll.scroll_tick, app.ui.roll.pitch_top), view);
+        assert!(!app.ui.view_pinned, "the pin is scoped to the press");
+        app.set_now_ms(app.now_ms + 1_000);
+    }
+}
+
+#[test]
+fn roll_press_on_a_cut_left_note_keeps_the_view_and_a_usable_cursor() {
+    let mut app = roll_app(vec![note(1, 0, 960, 60)]);
+    app.ui.roll.scroll_tick = 480;
+    let view = (app.ui.roll.scroll_tick, app.ui.roll.pitch_top);
+    left_at(&mut app, 600, 60);
+    assert_eq!((app.ui.roll.scroll_tick, app.ui.roll.pitch_top), view);
+    // The cursor is on the first shown column, still on the note.
+    assert_eq!(app.ui.roll.cursor_tick, 480);
+    assert_eq!(app.note_under_cursor().map(|n| n.id), Some(NoteId(1)));
+
+    right_at(&mut app, 600, 60);
+    assert!(notes_of(&app).is_empty(), "deleted");
+    assert_eq!((app.ui.roll.scroll_tick, app.ui.roll.pitch_top), view);
+}
+
+#[test]
 fn roll_double_click_window_is_350_ms() {
     for (gap, added) in [(350, 1), (351, 0)] {
         let mut app = roll_app(vec![]);

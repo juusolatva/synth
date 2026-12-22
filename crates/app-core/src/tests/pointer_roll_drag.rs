@@ -63,7 +63,10 @@ fn roll_note_move_snaps_absolute_at_every_snap_incl_off_grid_note() {
             seen.push(notes_of(&app)[0].0);
         }
         up(&mut app, (press_at.0 + 10, press_at.1));
-        assert!(seen.iter().all(|s| s % SNAP == 0), "{start}: {seen:?}");
+        // At the press column the note keeps its exact start; elsewhere it
+        // snaps.
+        assert_eq!(seen[0], start, "{start}");
+        assert!(seen[1..].iter().all(|s| s % SNAP == 0), "{start}: {seen:?}");
         // Absolute: ten columns right is 1200 ticks from the press column.
         let raw = start + 10 * COL;
         let want = (raw + SNAP / 2) / SNAP * SNAP;
@@ -313,6 +316,53 @@ fn roll_drag_to_start_leaves_no_step_keeps_visual_and_redo() {
     // Project, cursor, mode, no step and the dirty flag, all as before.
     assert_eq!(outcome(&app), (before, state, 0, dirty));
     assert_eq!(app.history.redo_label(), Some("Add note"), "redo kept");
+}
+
+/// Drags `from` to `cols` columns away and back, releasing at `from`, with
+/// a redo entry kept; the gesture must change nothing at all.
+fn assert_away_and_back_is_a_no_op(notes: Vec<Note>, press_at: (Tick, u8), cols: u16) {
+    let cursor = (notes[0].start, notes[0].pitch);
+    let mut app = roll_app(notes);
+    on_note(&mut app, 3_000, 70);
+    press(&mut app, "enter");
+    press(&mut app, "u");
+    // A press puts the cursor on the note's start.
+    on_note(&mut app, cursor.0, cursor.1);
+    let before = outcome(&app);
+    let from = cell(&app, press_at.0, press_at.1);
+    down(&mut app, from);
+    drag(&mut app, (from.0 + cols, from.1));
+    assert_ne!(app.project, before.0, "the drag changed something");
+    drag(&mut app, from);
+    up(&mut app, from);
+    assert_eq!(outcome(&app), before);
+    assert_eq!(app.history.redo_label(), Some("Add note"), "redo kept");
+}
+
+#[test]
+fn roll_off_grid_move_away_and_back_is_a_no_op() {
+    // Snap 240: a note at 100 is off the grid; a selection too.
+    assert_away_and_back_is_a_no_op(vec![note(1, 100, 480, 60)], (100, 60), 2);
+    let mut app = roll_app(vec![note(1, 100, 480, 60), note(2, 700, 240, 62)]);
+    on_note(&mut app, 100, 60);
+    press(&mut app, "v");
+    for k in ["l", "l", "l", "l", "l", "l", "k", "k"] {
+        press(&mut app, k);
+    }
+    let before = outcome(&app);
+    let from = cell(&app, 100, 60);
+    down(&mut app, from);
+    drag(&mut app, (from.0 + 3, from.1));
+    assert_ne!(app.project, before.0);
+    drag(&mut app, from);
+    up(&mut app, from);
+    assert_eq!(outcome(&app), before);
+}
+
+#[test]
+fn roll_off_grid_resize_away_and_back_is_a_no_op() {
+    // Ends at 500, off the snap-240 grid; the end cell is the one at 499.
+    assert_away_and_back_is_a_no_op(vec![note(1, 0, 500, 60)], (499, 60), 3);
 }
 
 #[test]
