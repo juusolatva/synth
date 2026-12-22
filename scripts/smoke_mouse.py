@@ -306,3 +306,40 @@ def run_mouse_pattern(label):
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
     print(f"[{label}] a grid click placed the cursor, a double click added a note, a drag moved it, two u undid both, a third found nothing to undo")
+
+
+VELOCITY_ROW = re.compile(r"Velocity sens\s+(\S+) ([█░]{8})")
+
+
+def velocity_bar(cap):
+    """`(value text, bar)` of the Instrument's "Velocity sens" row, or None."""
+    found = VELOCITY_ROW.search(cap.screen.text())
+    return found.groups() if found else None
+
+
+def run_mouse_instrument(label):
+    """Pressing the value bar of "Velocity sens" on its last cell and dragging to
+    its first changes the value (the bar follows), `u` restores the exact text,
+    and a second `u` finds nothing to undo (the drag was one step)."""
+    pid, fd, cap = start_ui(label, ())
+    app = (pid, fd, label)
+    os.write(fd, b"3")
+    expect_on_screen(app, cap, "Velocity sens")
+    before = velocity_bar(cap)
+    check(before is not None, label, f"no Velocity sens row; got {cap.describe()}", pid)
+    row = next(i for i, line in enumerate(cap.screen.text().split("\n")) if "Velocity sens" in line)
+    line = cap.screen.text().split("\n")[row]
+    first = line.index(before[1])
+    last = first + len(before[1]) - 1
+    drag_cells(app, cap, (last, row), (first, row))
+    cap.pump(fd, lambda c: velocity_bar(c) not in (None, before), 5)
+    moved = velocity_bar(cap)
+    check(moved not in (None, before), label, f"the bar drag did not change {before}; got {cap.describe()}", pid)
+    os.write(fd, b"u")
+    cap.pump(fd, lambda c: velocity_bar(c) == before, 5)
+    check(velocity_bar(cap) == before, label, f"u did not restore {before}; got {cap.describe()}", pid)
+    os.write(fd, b"u")
+    expect_on_screen(app, cap, "Nothing to undo")
+    os.write(fd, b"\x03")
+    quit_cleanly(app, cap)
+    print(f"[{label}] a value bar drag changed the parameter, one u restored it, the next found nothing to undo")
