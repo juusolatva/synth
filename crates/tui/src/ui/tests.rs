@@ -139,6 +139,24 @@ fn picker_overlay_lists_the_presets() {
 }
 
 #[test]
+fn long_picker_keeps_the_selected_row_visible() {
+    let items: Vec<String> = (0..40).map(|i| format!("Source {i}")).collect();
+    for selected in [0, 27, 28, 39] {
+        let mut view = App::new().view();
+        view.picker = Some(app_core::PickerView {
+            title: "Key",
+            items: items.clone(),
+            selected,
+        });
+        let out = render_view(&view, 100, 30);
+        assert!(
+            out.contains(&format!("> Source {selected}")),
+            "selected {selected} must be drawn"
+        );
+    }
+}
+
+#[test]
 fn help_overlay_groups_the_bindings() {
     let mut app = App::new();
     app.dispatch(Action::HelpToggle);

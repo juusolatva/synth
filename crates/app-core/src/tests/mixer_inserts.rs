@@ -383,6 +383,24 @@ fn editor_coalesces_held_key() {
 }
 
 #[test]
+fn editor_reset_after_a_step_is_its_own_undo_step() {
+    let mut app = editing_app();
+    press(&mut app, "l");
+    let stepped = param(&app, "threshold_db");
+    press(&mut app, "l");
+    let stepped_twice = param(&app, "threshold_db");
+    assert_ne!(stepped, stepped_twice);
+    press(&mut app, "0");
+    assert_eq!(param(&app, "threshold_db"), None);
+    press(&mut app, "u");
+    assert_eq!(
+        param(&app, "threshold_db"),
+        stepped_twice,
+        "undo only the reset"
+    );
+}
+
+#[test]
 fn editor_bypass_and_sidechain_keys_and_close() {
     let mut app = editing_app();
     press(&mut app, "b");

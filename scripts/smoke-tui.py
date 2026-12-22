@@ -43,6 +43,7 @@ NOT_RESTORED = "terminal not restored (no leave-alternate-screen)"
 NOT_RESTORED_BEFORE_PANIC = "terminal not restored before the panic message"
 PANIC_MSG = b"intentional panic"
 NOTE_BLOCK = "\u2588"  # a note start in the piano roll
+TRACK1_ROW = "1 Track 1"  # the first track row of the Arrangement
 READY = "q:quit"  # the key hints, drawn once the first frame is on screen
 DEFAULT_SIZE = (36, 120)  # pty size (rows, cols)
 # The debug null device succeeds again on its 5th open (crates/tui/src/null_audio.rs).
@@ -427,11 +428,11 @@ def run_arrangement_mute_solo(label):
     app = (pid, fd, label)
     os.write(fd, b"1")
     expect_on_screen(app, cap, "Arrangement")
-    expect_track_flags(app, cap, "1 Track 1", "  ")
+    expect_track_flags(app, cap, TRACK1_ROW, "  ")
     os.write(fd, b"M")
-    expect_track_flags(app, cap, "1 Track 1", "M ")
+    expect_track_flags(app, cap, TRACK1_ROW, "M ")
     os.write(fd, b"s")
-    expect_track_flags(app, cap, "1 Track 1", "MS")
+    expect_track_flags(app, cap, TRACK1_ROW, "MS")
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
     print(f"[{label}] arrangement mute and solo flags shown, quit with exit 0, terminal restored")

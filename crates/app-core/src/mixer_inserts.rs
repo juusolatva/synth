@@ -303,14 +303,15 @@ impl App {
             return;
         };
         if let Some(p) = self.editor_param(target) {
-            self.set_insert_param(target, Some(stepped_value(&p.row, p.value, size, dir)));
+            let value = stepped_value(&p.row, p.value, size, dir);
+            self.set_insert_param(target, Some(value), true);
         }
     }
 
     /// `0` in the editor: the default, which removes the saved key.
     pub(crate) fn mixer_editor_default(&mut self) {
         if let Some(target) = self.editor_target() {
-            self.set_insert_param(target, None);
+            self.set_insert_param(target, None, false);
         }
     }
 
@@ -327,8 +328,15 @@ impl App {
     }
 
     /// Sets a parameter (clamped), or with `None` returns it to the default
-    /// by removing its key. A value that changes nothing is not an edit.
-    pub(crate) fn set_insert_param(&mut self, target: ParamTarget, value: Option<f32>) {
+    /// by removing its key. A value that changes nothing is not an edit. Only
+    /// repeated step actions (`coalesce`) merge into one undo step; resets and
+    /// typed values are always their own step.
+    pub(crate) fn set_insert_param(
+        &mut self,
+        target: ParamTarget,
+        value: Option<f32>,
+        coalesce: bool,
+    ) {
         let Some(p) = self.editor_param(target) else {
             return;
         };
@@ -351,7 +359,7 @@ impl App {
             value: saved,
         };
         let key = insert_param_key(target.at.strip, target.at.index, target.param);
-        self.edit(&label, edit, Some(key));
+        self.edit(&label, edit, coalesce.then_some(key));
     }
 
     /// Sets the typed value, or leaves the parameter and says why not.
@@ -360,7 +368,7 @@ impl App {
             return;
         };
         match parse_entry(&p.row, text) {
-            Ok(value) => self.set_insert_param(target, Some(value)),
+            Ok(value) => self.set_insert_param(target, Some(value), false),
             Err(message) => self.set_status(format!("{}: {message}", p.desc.name)),
         }
     }

@@ -58,13 +58,11 @@ impl<'a> Canvas<'a> {
     pub(super) fn text(&mut self, at: (u16, u16), text: &str, style: Style) {
         let (col, row) = at;
         for (i, c) in text.chars().enumerate() {
-            let c = if Span::raw(c.to_string()).width() == 1 {
-                c
-            } else {
-                '?'
-            };
+            let mut buf = [0; 4];
+            let s: &str = c.encode_utf8(&mut buf);
+            let s = if Span::raw(s).width() == 1 { s } else { "?" };
             let at = col.saturating_add(u16::try_from(i).unwrap_or(u16::MAX));
-            self.put((at, row), c.encode_utf8(&mut [0; 4]), style);
+            self.put((at, row), s, style);
         }
     }
 }

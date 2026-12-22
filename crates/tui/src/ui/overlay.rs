@@ -29,10 +29,15 @@ pub fn picker(frame: &mut Frame, area: Rect, picker: &PickerView) {
         .unwrap_or(u16::MAX)
         .saturating_add(2);
     let rect = centered(area, 36, height);
+    // Show the window of rows that keeps the selected one in view.
+    let visible = usize::from(rect.height.saturating_sub(2)).max(1);
+    let offset = picker.selected.saturating_sub(visible - 1);
     let lines: Vec<Line> = picker
         .items
         .iter()
         .enumerate()
+        .skip(offset)
+        .take(visible)
         .map(|(i, name)| {
             if i == picker.selected {
                 Line::styled(
