@@ -38,6 +38,7 @@ mod pointer;
 mod pointer_arr;
 mod pointer_mixer;
 mod pointer_roll;
+mod pointer_roll_drag;
 mod recovery;
 mod recovery_resume;
 mod recovery_watchdog;

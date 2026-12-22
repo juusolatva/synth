@@ -256,8 +256,10 @@ def pitch_row(cap, name):
 def run_mouse_pattern(label):
     """A grid click puts the cursor on its column and pitch (the status line
     follows). After settling past the double-click window, a double click (four
-    events in one write) adds a note: the cursor readout shows its velocity, `u`
-    restores the screen exactly and a second `u` finds nothing to undo."""
+    events in one write) adds a note: the cursor readout shows its velocity.
+    Dragging the note one cell right moves it (and the cursor with it); `u`
+    undoes the drag (one step, `h` returns the cursor), the next `u` restores the screen from before the note exactly, and a third
+    finds nothing to undo."""
     pid, fd, cap = start_ui(label, ())
     app = (pid, fd, label)
     expect_on_screen(app, cap, "Pattern 1")
@@ -284,6 +286,18 @@ def run_mouse_pattern(label):
     cap.pump(fd, lambda c: pattern_cursor(c) not in (None, ("E4", "9", "-")), 5)
     added = pattern_cursor(cap)
     check(added is not None and added[:2] == ("E4", "9") and added[2] != "-", label, f"double click gave {added}; got {cap.describe()}", pid)
+    with_note = pattern_body(cap)
+    # Dragging the note one cell right moves it one snap: one more step.
+    drag_cells(app, cap, target, (target[0] + 1, target[1]))
+    cap.pump(fd, lambda c: pattern_body(c) != with_note, 5)
+    check(pattern_body(cap) != with_note, label, f"the drag did not move the note; got {cap.describe()}", pid)
+    os.write(fd, b"u")
+    cap.pump(fd, lambda c: pattern_body(c) == with_note, 5)
+    # The cursor moved with the note, as after the keys' move, and `u` leaves it
+    # there: `h` puts it back, then the screen is the one from before the drag.
+    os.write(fd, b"h")
+    cap.pump(fd, lambda c: pattern_body(c) == with_note, 5)
+    check(pattern_body(cap) == with_note, label, f"u did not undo the drag; got {cap.describe()}", pid)
     os.write(fd, b"u")
     cap.pump(fd, lambda c: pattern_body(c) == before, 5)
     check(pattern_body(cap) == before, label, f"u did not restore the screen; got {cap.describe()}", pid)
@@ -291,4 +305,4 @@ def run_mouse_pattern(label):
     expect_on_screen(app, cap, "Nothing to undo")
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
-    print(f"[{label}] a grid click placed the cursor, a double click added a note, one u removed it, the next found nothing to undo")
+    print(f"[{label}] a grid click placed the cursor, a double click added a note, a drag moved it, two u undid both, a third found nothing to undo")

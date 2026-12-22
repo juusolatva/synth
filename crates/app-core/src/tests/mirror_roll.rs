@@ -58,3 +58,35 @@ proptest! {
         }
     }
 }
+
+/// Pointer drags of the roll keep the engine's score equal to a full
+/// compile: a move, a resize, a cancelled drag, and the undo of each.
+#[test]
+fn roll_pointer_drags_mirror_matches_full_compile() {
+    use super::pointer_arr::{down, drag, gesture, up};
+    use super::pointer_roll::{cell, set_roll_body};
+
+    let mut app = start_app();
+    press(&mut app, "2");
+    set_roll_body(&mut app, super::hit::body_of(100, 30));
+    press(&mut app, "enter");
+    check(&mut app);
+    let from = cell(&app, 0, app.ui.roll.cursor_pitch);
+    gesture(&mut app, from, &[(from.0 + 4, from.1 - 1)]);
+    assert_eq!(app.edited_pattern().unwrap().notes[0].start, 480);
+    check(&mut app);
+    // Resize from the new last cell is a move or a resize depending on the
+    // width; either way the mirror follows.
+    let end = (from.0 + 4 + 1, from.1 - 1);
+    gesture(&mut app, end, &[(end.0 + 2, end.1)]);
+    check(&mut app);
+    down(&mut app, (from.0 + 4, from.1 - 1));
+    drag(&mut app, (from.0 + 8, from.1 - 1));
+    press(&mut app, "esc");
+    check(&mut app);
+    up(&mut app, (from.0 + 8, from.1 - 1));
+    for _ in 0..3 {
+        press(&mut app, "u");
+        check(&mut app);
+    }
+}

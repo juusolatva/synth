@@ -27,9 +27,14 @@ pub(super) fn roll_app_sized(notes: Vec<Note>, (w, h): (u16, u16)) -> App {
     p.patterns[0].notes = notes;
     p.next_session_id = 1000;
     let mut app = App::recording(p);
-    let body = body_of(w, h);
-    let geom = RollGeom::new(body, LANE_ROWS);
-    let (roll_cols, roll_rows) = geom.viewport_counts();
+    set_roll_body(&mut app, body_of(w, h));
+    app.history.clear();
+    app
+}
+
+/// Reports a Pattern screen body to `app`, as the renderer does.
+pub(super) fn set_roll_body(app: &mut App, body: crate::CellRect) {
+    let (roll_cols, roll_rows) = RollGeom::new(body, LANE_ROWS).viewport_counts();
     app.set_viewport(Viewport {
         roll_cols,
         roll_rows,
@@ -37,8 +42,6 @@ pub(super) fn roll_app_sized(notes: Vec<Note>, (w, h): (u16, u16)) -> App {
         body,
         ..Viewport::default()
     });
-    app.history.clear();
-    app
 }
 
 pub(super) fn roll_app(notes: Vec<Note>) -> App {
@@ -92,7 +95,7 @@ fn target(app: &App, at: (u16, u16)) -> Option<Target> {
     hit_roll(&RollGeom::new(vp.body, vp.lane_rows), &app.view().roll, at)
 }
 
-fn notes_of(app: &App) -> Vec<(Tick, Tick, u8)> {
+pub(super) fn notes_of(app: &App) -> Vec<(Tick, Tick, u8)> {
     let pattern = app.edited_pattern().unwrap();
     pattern
         .notes

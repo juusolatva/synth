@@ -28,12 +28,15 @@ enum Gesture {
     RollCursor,
     RollAddNote,
     RollDeleteNote,
+    RollNoteMove,
+    RollNoteResize,
+    RollRectSelect,
     #[cfg(test)]
     Probe,
 }
 
 impl Gesture {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 16] = [
         Self::MixerSelectStrip,
         Self::MixerFader,
         Self::MixerPan,
@@ -46,6 +49,9 @@ impl Gesture {
         Self::RollCursor,
         Self::RollAddNote,
         Self::RollDeleteNote,
+        Self::RollNoteMove,
+        Self::RollNoteResize,
+        Self::RollRectSelect,
         Self::Probe,
     ];
 
@@ -65,8 +71,11 @@ impl Gesture {
             Self::RollCursor => 9,
             Self::RollAddNote => 10,
             Self::RollDeleteNote => 11,
+            Self::RollNoteMove => 12,
+            Self::RollNoteResize => 13,
+            Self::RollRectSelect => 14,
             #[cfg(test)]
-            Self::Probe => 12,
+            Self::Probe => 15,
         }
     }
 
@@ -79,6 +88,7 @@ impl Gesture {
                 | Self::ArrSelectTrack
                 | Self::ArrRulerSeek
                 | Self::RollCursor
+                | Self::RollRectSelect
         )
     }
 
@@ -102,6 +112,12 @@ const GESTURES: &[(Gesture, &str)] = &[
     (Gesture::RollCursor, "h j k l"),
     (Gesture::RollAddNote, "enter"),
     (Gesture::RollDeleteNote, "x"),
+    (
+        Gesture::RollNoteMove,
+        "shift-left shift-right shift-up shift-down",
+    ),
+    (Gesture::RollNoteResize, "< >"),
+    (Gesture::RollRectSelect, "v h j k l"),
     (Gesture::Probe, "(test gesture)"),
 ];
 
@@ -113,6 +129,9 @@ fn gesture_of(kind: &DragKind) -> Gesture {
         DragKind::ClipMove(_) => Gesture::ArrClipMove,
         DragKind::ClipResize(_) => Gesture::ArrClipResize,
         DragKind::LoopMarker(_) => Gesture::ArrLoopMarker,
+        DragKind::NoteMove(_) => Gesture::RollNoteMove,
+        DragKind::NoteResize(_) => Gesture::RollNoteResize,
+        DragKind::Rect(_) => Gesture::RollRectSelect,
         DragKind::Probe => Gesture::Probe,
     }
 }
@@ -163,27 +182,34 @@ fn mixer_setup(gesture: Gesture) -> Setup {
     (app, press, via)
 }
 
-/// The Pattern's click gestures: a press (a double click or a right click
-/// where the gesture needs one) and the history depth it leaves.
+/// The Pattern's gestures: a press (a double click, a right click or a drag
+/// where the gesture needs one); returns the drag the first press opened and
+/// the history depth afterwards.
 fn perform_roll(gesture: Gesture) -> (Option<Gesture>, usize) {
     let mut app = roll_app(vec![crate::tests::note(1, 480, 480, 60)]);
     let (tick, pitch) = match gesture {
-        Gesture::RollDeleteNote => (480, 60),
+        Gesture::RollDeleteNote | Gesture::RollNoteMove => (480, 60),
+        Gesture::RollNoteResize => (840, 60),
         _ => (1_920, 64),
     };
     let at = roll_cell(&app, tick, pitch);
+    let mut opened = None;
     match gesture {
-        Gesture::RollCursor => roll_click(&mut app, crate::Button::Left, at),
-        Gesture::RollAddNote => {
+        Gesture::RollCursor | Gesture::RollAddNote => {
             roll_click(&mut app, crate::Button::Left, at);
-            roll_click(&mut app, crate::Button::Left, at);
+            if gesture == Gesture::RollAddNote {
+                roll_click(&mut app, crate::Button::Left, at);
+            }
+        }
+        Gesture::RollNoteMove | Gesture::RollNoteResize | Gesture::RollRectSelect => {
+            super::pointer_arr::down(&mut app, at);
+            opened = app.ui.drag.as_ref().map(|d| gesture_of(&d.kind));
+            super::pointer_arr::drag(&mut app, (at.0 + 4, at.1));
+            super::pointer_arr::up(&mut app, (at.0 + 4, at.1));
         }
         _ => roll_click(&mut app, crate::Button::Right, at),
     }
-    (
-        app.ui.drag.as_ref().map(|d| gesture_of(&d.kind)),
-        app.history.undo_len(),
-    )
+    (opened, app.history.undo_len())
 }
 
 /// Presses, drags and releases; returns the gesture the press opened (`None`
@@ -191,7 +217,12 @@ fn perform_roll(gesture: Gesture) -> (Option<Gesture>, usize) {
 fn perform(gesture: Gesture) -> (Option<Gesture>, usize) {
     if matches!(
         gesture,
-        Gesture::RollCursor | Gesture::RollAddNote | Gesture::RollDeleteNote
+        Gesture::RollCursor
+            | Gesture::RollAddNote
+            | Gesture::RollDeleteNote
+            | Gesture::RollNoteMove
+            | Gesture::RollNoteResize
+            | Gesture::RollRectSelect
     ) {
         return perform_roll(gesture);
     }
@@ -228,7 +259,7 @@ fn gestures_table_exhaustive() {
     }
     assert_eq!(GESTURES.len(), Gesture::ALL.len());
     let selecting: Vec<_> = Gesture::ALL.iter().filter(|g| g.selects_only()).collect();
-    assert_eq!(selecting.len(), 5);
+    assert_eq!(selecting.len(), 6);
 }
 
 #[test]
@@ -238,11 +269,12 @@ fn every_gesture_row_matches_a_real_press_and_its_history_depth() {
             continue;
         }
         let (opened, depth) = perform(gesture);
-        if gesture.selects_only() {
-            assert_eq!(opened, None, "{gesture:?} opens no drag");
+        if gesture == Gesture::RollRectSelect {
+            assert_eq!(opened, Some(gesture), "{gesture:?} opens its own drag");
+            assert_eq!(depth, 0, "{gesture:?} leaves no undo step");
+        } else if gesture.selects_only() {
             assert_eq!(depth, 0, "{gesture:?} leaves no undo step");
         } else if gesture.click_edit() {
-            assert_eq!(opened, None, "{gesture:?} opens no drag");
             assert_eq!(depth, 1, "{gesture:?} is one undo step");
         } else {
             assert_eq!(opened, Some(gesture), "{gesture:?} opens its own drag");
