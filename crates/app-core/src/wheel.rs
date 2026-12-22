@@ -12,6 +12,7 @@ use project::timing::Tick;
 use crate::app::App;
 use crate::arrangement::MAX_CURSOR_BARS;
 use crate::geom_arr::ArrGeom;
+use crate::geom_roll::RollGeom;
 use crate::pointer::{Pointer, Wheel};
 use crate::view::Screen;
 
@@ -51,9 +52,14 @@ impl App {
                 self.ui.arr.scroll_rows(delta, rows, tracks);
             }
             Screen::Mixer => self.mixer_scroll_strips(notches),
-            // The Pattern and Instrument screens' scrolling arrives with
-            // their gestures (M12b S5, S7).
-            Screen::Pattern | Screen::Instrument => return,
+            Screen::Pattern => {
+                let rows = self.ui.viewport.roll_rows;
+                let delta = -i32::try_from(notches).unwrap_or(0) * WHEEL_ROWS as i32;
+                self.ui.roll.scroll_pitch(delta, rows);
+            }
+            // The Instrument list's scrolling arrives with its gestures
+            // (M12b S7).
+            Screen::Instrument => return,
         }
         self.ui.view_pinned = true;
     }
@@ -63,7 +69,8 @@ impl App {
         match self.ui.screen {
             Screen::Arrangement => self.arr_scroll_cols(i64::try_from(notches).unwrap_or(0)),
             Screen::Mixer => self.mixer_scroll_strips(notches),
-            Screen::Pattern | Screen::Instrument => return,
+            Screen::Pattern => self.roll_scroll_cols(i64::try_from(notches).unwrap_or(0)),
+            Screen::Instrument => return,
         }
         self.ui.view_pinned = true;
     }
@@ -83,12 +90,43 @@ impl App {
         self.ui.arr.scroll_tick = target.clamp(0, self.arr_max_scroll());
     }
 
+    /// The last scroll position of the piano roll: the pattern's end at the
+    /// window's right edge, in whole columns.
+    fn roll_max_scroll(&self) -> Tick {
+        let window = self.roll_window();
+        let length = self.edited_pattern().map_or(0, |p| p.length);
+        let per_col = window.ticks_per_col.max(1);
+        ((length - window.ticks()).max(0) / per_col) * per_col
+    }
+
+    fn roll_scroll_cols(&mut self, notches: i64) {
+        let target = self.ui.roll.scroll_tick + notches * WHEEL_COLS * self.ui.roll.ticks_per_col();
+        self.ui.roll.scroll_tick = target.clamp(0, self.roll_max_scroll());
+    }
+
+    /// Ctrl-wheel on the Pattern: the tick under the pointer column stays.
+    fn roll_wheel_zoom(&mut self, pointer: Pointer, zoom_in: bool) {
+        let geom = RollGeom::new(self.ui.viewport.body, self.ui.viewport.lane_rows);
+        let window = self.roll_window();
+        let last_col = i64::from(window.cols) - 1;
+        let col = i64::from(pointer.col.saturating_sub(geom.grid().x)).min(last_col);
+        let pivot = self.ui.roll.scroll_tick + col * window.ticks_per_col;
+        self.ui.roll.step_zoom_at(zoom_in, pivot);
+        self.set_status(format!("Zoom {} ticks/col", self.ui.roll.ticks_per_col()));
+    }
+
     /// Ctrl-wheel: zoom in or out keeping the tick under the pointer column
     /// in place. Same zoom steps and status as `z` / `Z`.
     fn wheel_zoom(&mut self, pointer: Pointer, zoom_in: bool) {
-        if self.ui.screen != Screen::Arrangement {
-            return;
+        match self.ui.screen {
+            Screen::Arrangement => self.arr_wheel_zoom(pointer, zoom_in),
+            Screen::Pattern => self.roll_wheel_zoom(pointer, zoom_in),
+            Screen::Mixer | Screen::Instrument => return,
         }
+        self.ui.view_pinned = true;
+    }
+
+    fn arr_wheel_zoom(&mut self, pointer: Pointer, zoom_in: bool) {
         let geom = ArrGeom::new(self.ui.viewport.body);
         let window = self.arr_window();
         let last_col = i64::from(window.cols) - 1;
@@ -96,6 +134,5 @@ impl App {
         let pivot = self.ui.arr.scroll_tick + col * window.ticks_per_col;
         self.ui.arr.step_zoom_at(zoom_in, pivot);
         self.set_status(format!("Zoom {} ticks/col", self.ui.arr.ticks_per_col()));
-        self.ui.view_pinned = true;
     }
 }

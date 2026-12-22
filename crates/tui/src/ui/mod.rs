@@ -30,6 +30,8 @@ mod tests_pointer_arr;
 mod tests_pointer_common;
 #[cfg(test)]
 mod tests_pointer_mixer;
+#[cfg(test)]
+mod tests_pointer_roll;
 
 use app_core::{ArrGeom, CellRect, MixerViewport, Mode, Screen, ViewSnapshot, Viewport};
 use ratatui::Frame;

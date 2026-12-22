@@ -227,3 +227,68 @@ def run_mouse_arrangement(label):
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
     print(f"[{label}] a lane click, a clip move and a resize drag, u, and Ctrl/Alt-wheel behave")
+
+
+CURSOR_READOUT = re.compile(r"(\S+) step (\d+)/\d+ vel (\S+)")
+ROLL_TOP_ROW = 4
+ROLL_BOTTOM_ROW = 35
+
+
+def pattern_cursor(cap):
+    """`(pitch name, step, velocity)` of the Pattern status line, or None."""
+    found = CURSOR_READOUT.search(cap.screen.text())
+    return found.groups() if found else None
+
+
+def pattern_body(cap):
+    """The Pattern screen between the tabs and the status line."""
+    return cap.screen.text().split("\n")[ROLL_TOP_ROW:ROLL_BOTTOM_ROW]
+
+
+def pitch_row(cap, name):
+    """The screen row of the piano key `name` (like "C4") in the Pattern."""
+    for row, line in enumerate(cap.screen.text().split("\n")):
+        if line[1:6].rstrip() == name:
+            return row
+    return None
+
+
+def run_mouse_pattern(label):
+    """A grid click puts the cursor on its column and pitch (the status line
+    follows). After settling past the double-click window, a double click (four
+    events in one write) adds a note: the cursor readout shows its velocity, `u`
+    restores the screen exactly and a second `u` finds nothing to undo."""
+    pid, fd, cap = start_ui(label, ())
+    app = (pid, fd, label)
+    expect_on_screen(app, cap, "Pattern 1")
+    cap.pump(fd, lambda c: pitch_row(c, "C4") is not None, 5)
+    c4 = pitch_row(cap, "C4")
+    check(c4 is not None, label, f"no C4 key on screen; got {cap.describe()}", pid)
+    grid_x = 6  # the border and the five-cell key column
+    # Column 8 is tick 960 (step 5 of the 1/16 grid); D4 is two rows above C4.
+    cell = (grid_x + 8, c4 - 2)
+    os.write(fd, sgr(0, cell))
+    os.write(fd, sgr(0, cell, press=False))
+    cap.pump(fd, lambda c: pattern_cursor(c) == ("D4", "5", "-"), 5)
+    check(pattern_cursor(cap) == ("D4", "5", "-"), label, f"click gave {pattern_cursor(cap)}; got {cap.describe()}", pid)
+    # Another cell, clicked once, then left alone past the 350 ms window.
+    target = (grid_x + 16, c4 - 4)
+    os.write(fd, sgr(0, target))
+    os.write(fd, sgr(0, target, press=False))
+    cap.pump(fd, lambda c: pattern_cursor(c) == ("E4", "9", "-"), 5)
+    check(pattern_cursor(cap) == ("E4", "9", "-"), label, f"click gave {pattern_cursor(cap)}; got {cap.describe()}", pid)
+    settle(app, cap, 0.6)
+    before = pattern_body(cap)
+    # One write: press, release, press, release, so the pair is read in one drain.
+    os.write(fd, sgr(0, target) + sgr(0, target, press=False) + sgr(0, target) + sgr(0, target, press=False))
+    cap.pump(fd, lambda c: pattern_cursor(c) not in (None, ("E4", "9", "-")), 5)
+    added = pattern_cursor(cap)
+    check(added is not None and added[:2] == ("E4", "9") and added[2] != "-", label, f"double click gave {added}; got {cap.describe()}", pid)
+    os.write(fd, b"u")
+    cap.pump(fd, lambda c: pattern_body(c) == before, 5)
+    check(pattern_body(cap) == before, label, f"u did not restore the screen; got {cap.describe()}", pid)
+    os.write(fd, b"u")
+    expect_on_screen(app, cap, "Nothing to undo")
+    os.write(fd, b"\x03")
+    quit_cleanly(app, cap)
+    print(f"[{label}] a grid click placed the cursor, a double click added a note, one u removed it, the next found nothing to undo")

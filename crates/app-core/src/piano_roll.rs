@@ -2,7 +2,7 @@
 //! (PLAN.md 6.4, 6.5). Selection edits live in `roll_select.rs`.
 
 use project::edit::Edit;
-use project::ids::NoteId;
+use project::ids::{NoteId, PatternId};
 use project::model::Note;
 use project::timing::{Tick, snap_floor};
 
@@ -92,6 +92,9 @@ impl App {
 
     /// Scrolls the least that keeps the cursor inside the window.
     pub(crate) fn ensure_cursor_visible(&mut self) {
+        if self.scroll_frozen() {
+            return;
+        }
         let roll = &self.ui.roll;
         // The cursor cell is as wide as the snap, and at least one column of
         // context stays between the cursor and the window edge.
@@ -201,7 +204,7 @@ impl App {
     // ---- notes at the cursor ---------------------------------------------
 
     /// The note under the roll's cursor.
-    fn note_under_cursor(&self) -> Option<&Note> {
+    pub(crate) fn note_under_cursor(&self) -> Option<&Note> {
         let roll = &self.ui.roll;
         note_under(self.edited_pattern()?, roll.cursor_tick, roll.cursor_pitch)
     }
@@ -211,11 +214,17 @@ impl App {
             self.set_status("No pattern to edit");
             return;
         };
-        let (start, pitch) = (self.ui.roll.cursor_tick, self.ui.roll.cursor_pitch);
         if let Some(id) = self.note_under_cursor().map(|n| n.id) {
             self.edit("Remove note", Edit::RemoveNote { pattern, id }, None);
             return;
         }
+        self.note_add(pattern);
+    }
+
+    /// Adds a note of one snap at the cursor (`Enter` on an empty cell, and
+    /// the double click).
+    pub(crate) fn note_add(&mut self, pattern: PatternId) {
+        let (start, pitch) = (self.ui.roll.cursor_tick, self.ui.roll.cursor_pitch);
         let Some(length) = self.new_note_length() else {
             self.set_status("Note blocked");
             return;

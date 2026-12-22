@@ -93,24 +93,22 @@ impl App {
     }
 
     /// The gesture a press starts (clicks that start none act here).
-    #[allow(unused_variables)]
     fn press_gesture(
         &mut self,
         pointer: Pointer,
         button: Button,
         double: bool,
     ) -> Option<DragKind> {
-        if button != Button::Left {
-            return None;
-        }
-        match self.ui.screen {
-            Screen::Mixer => self.mixer_press(pointer),
-            Screen::Arrangement => self.arr_press(pointer),
-            _ => self.other_press(),
+        match (self.ui.screen, button) {
+            (Screen::Pattern, _) => self.roll_press(pointer, button, double),
+            (_, Button::Right | Button::Middle) => None,
+            (Screen::Mixer, _) => self.mixer_press(pointer),
+            (Screen::Arrangement, _) => self.arr_press(pointer),
+            (Screen::Instrument, _) => self.other_press(),
         }
     }
 
-    /// The screens without gestures yet (M12b S4 onwards).
+    /// The screens without gestures yet (M12b S7).
     #[cfg(not(test))]
     #[allow(clippy::unused_self)]
     fn other_press(&self) -> Option<DragKind> {

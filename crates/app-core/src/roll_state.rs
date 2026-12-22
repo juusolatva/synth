@@ -8,7 +8,7 @@ use project::timing::{Tick, snap_floor};
 
 use crate::geom::CellRect;
 use crate::grid::DEFAULT_PITCH;
-use crate::roll_math::zoom_scroll;
+use crate::roll_math::zoom_scroll_at;
 use crate::snap::{DEFAULT_ROLL_ZOOM_INDEX, DEFAULT_SNAP_INDEX, ROLL_ZOOMS_TICKS_PER_COL, SNAPS};
 
 /// Pitch rows and columns assumed until the frontend reports its own.
@@ -185,6 +185,11 @@ impl RollUi {
     /// Zooms in (fewer ticks per column) or out and keeps the cursor on the
     /// same column. Returns whether the zoom changed.
     pub fn step_zoom(&mut self, zoom_in: bool) -> bool {
+        self.step_zoom_at(zoom_in, self.cursor_tick)
+    }
+
+    /// [`Self::step_zoom`] keeping the column of `pivot_tick` in place.
+    pub fn step_zoom_at(&mut self, zoom_in: bool, pivot_tick: Tick) -> bool {
         let last = ROLL_ZOOMS_TICKS_PER_COL.len() - 1;
         let index = self.zoom_index.min(last);
         let next = if zoom_in {
@@ -196,8 +201,16 @@ impl RollUi {
         let old = self.ticks_per_col();
         self.zoom_index = next;
         let new = self.ticks_per_col();
-        self.scroll_tick = zoom_scroll(self.cursor_tick, self.scroll_tick, old, new);
+        self.scroll_tick = zoom_scroll_at(pivot_tick, self.scroll_tick, old, new);
         changed
+    }
+
+    /// Scrolls the pitch rows by `delta` (positive: towards higher pitches),
+    /// keeping the top row in `[rows - 1, 127]` so no row falls below pitch 0.
+    pub fn scroll_pitch(&mut self, delta: i32, rows: u8) {
+        let lowest = i32::from(rows.max(1) - 1).min(127);
+        let top = (i32::from(self.pitch_top) + delta).clamp(lowest, 127);
+        self.pitch_top = u8::try_from(top).unwrap_or(127);
     }
 
     /// Scrolls so the cursor row is in the middle (used when it jumps).
