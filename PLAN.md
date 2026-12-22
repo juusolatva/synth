@@ -865,7 +865,7 @@ Since M12 the example uses real effect keys, a Drive on the bass, a Delay on the
 | `ron` 0.12.3 | project/preset files | used (M4) |
 | `hound` | WAV export | 3.5.1, used since M6 |
 | `ratatui`, `crossterm` | TUI, input, kitty keyboard flags, mouse | verified |
-| `signal-hook` 0.3 | `tui` only: SIGTERM/SIGHUP/SIGINT set an `AtomicBool` via `flag::register` (6) | verified (Context7) |
+| `signal-hook` 0.3 | `tui` only: SIGTERM/SIGHUP/SIGINT set an `AtomicBool` via `flag::register` (6); a watchdog thread (`iterator::Signals`) ends the process 2 s after the signal if the main loop has not, because crossterm 0.29's `event::poll` spins forever on a closed terminal | verified (Context7) |
 | `unicode-width` 0.2 | `tui` only: display width of text for layout and clipping (`UnicodeWidthChar`, `UnicodeWidthStr`) | verified (Context7) |
 | `toml` | keymap and config files | verified (M7, Context7) |
 | `midir` | MIDI input (M14) | **unverified** |
