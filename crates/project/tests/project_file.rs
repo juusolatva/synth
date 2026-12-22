@@ -806,21 +806,16 @@ fn error_text_and_source() {
 }
 
 #[test]
-fn a_stale_tmp_file_is_replaced_or_removed() {
+fn a_failed_save_removes_its_own_tmp_file_only() {
     let dir = temp_dir("stale");
-    let path = dir.join("a.song.ron");
-    let tmp = dir.join("a.song.ron.tmp");
-    std::fs::write(&tmp, "junk").unwrap();
-    save_project(&path, &base()).unwrap();
-    assert!(!tmp.exists());
-    assert_eq!(load_project(&path).unwrap(), base());
-    // A failed save also removes it.
+    let bystander = dir.join("target.song.ron.tmp");
+    std::fs::write(&bystander, "junk").unwrap();
     let bad = dir.join("target.song.ron");
     std::fs::create_dir(&bad).unwrap();
-    let bad_tmp = dir.join("target.song.ron.tmp");
-    std::fs::write(&bad_tmp, "junk").unwrap();
     assert!(save_project(&bad, &base()).is_err());
-    assert!(!bad_tmp.exists());
+    assert_eq!(std::fs::read_to_string(&bystander).unwrap(), "junk");
+    let leftovers = std::fs::read_dir(&dir).unwrap().count();
+    assert_eq!(leftovers, 2, "only the bystander and the directory remain");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

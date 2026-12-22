@@ -262,7 +262,7 @@ pub struct SendModel {
     pub pre_fader: bool,
 }
 
-/// A mixer channel strip (data only; behaviour arrives with the mixer, M8).
+/// A mixer channel strip (the data of one track; the engine plays it as a mixer strip).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StripModel {

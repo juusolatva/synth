@@ -37,9 +37,14 @@ pub struct MeterReading {
     /// RMS of the latest published callback.
     pub rms_l: f32,
     pub rms_r: f32,
-    /// Samples at or over full scale since the engine started (monotonic).
+    /// Samples over full scale since the engine started: strips count
+    /// `|x| > 1.0`, the master `|x| >= 1.0`. Only ever grows, but it is a
+    /// `u32` and wraps (after about 12 h of constant clipping at 96 kHz,
+    /// stereo), so compare two readings with `!=`, never with `>`.
     pub clip_count: u32,
-    /// Largest limiter gain reduction since the previous `take`, in dB.
+    /// Largest gain reduction since the previous `take`, in dB: the strip's
+    /// loudest compressor insert on a track or return, and on the master the
+    /// larger of the limiter and the master's inserts (sampled per block).
     pub gr_db: f32,
 }
 
@@ -124,7 +129,24 @@ impl MeterSlot {
         *acc = MeterAcc::default();
     }
 
-    /// Audio thread: a removed strip shows silence (RMS 0).
+    /// Audio thread: zeroes peaks, gain reduction and RMS (plain stores; a
+    /// race with the UI's `take` only loses a reading). `clip_count` stays
+    /// monotonic.
+    pub(crate) fn clear_levels(&self) {
+        for a in [
+            &self.peak_l,
+            &self.peak_r,
+            &self.gr_db,
+            &self.rms_l,
+            &self.rms_r,
+        ] {
+            a.store(0, Relaxed);
+        }
+    }
+
+    /// Audio thread: a removed strip shows silence (RMS 0). Its last peak and
+    /// gain reduction stay readable (the retire publish), and are cleared by
+    /// `clear_levels` when a strip is installed into the slot.
     pub(crate) fn publish_silent(&self) {
         self.rms_l.store(0, Relaxed);
         self.rms_r.store(0, Relaxed);
@@ -261,6 +283,20 @@ mod tests {
         slot.publish_silent();
         let r = slot.take();
         assert_eq!((r.rms_l, r.rms_r), (0.0, 0.0));
+    }
+
+    #[test]
+    fn clear_levels_leaves_no_stale_peak_gain_reduction_or_rms() {
+        let slot = MeterSlot::default();
+        let mut acc = acc_of(0.5, 0.25, 1);
+        acc.note_gr_db(6.0);
+        slot.publish(&mut acc);
+        slot.clear_levels();
+        let r = slot.take();
+        assert_eq!(
+            (r.peak_l, r.peak_r, r.gr_db, r.rms_l, r.rms_r),
+            (0.0, 0.0, 0.0, 0.0, 0.0)
+        );
     }
 
     #[test]

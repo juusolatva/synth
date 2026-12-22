@@ -110,42 +110,41 @@ fn frames_per_tick(bpm: f32, sample_rate: u32) -> f64 {
     60.0 * f64::from(sample_rate) / (f64::from(bpm) * PPQ as f64)
 }
 
+/// Exact (unrounded) frames `ticks` ticks long at a tempo.
+fn exact_frames(bpm: f32, sample_rate: u32, ticks: Tick) -> f64 {
+    // Whole-song f64 math: |tick| <= 2^40 keeps the product well inside 2^53 precision
+    // for the sample rates in use.
+    ticks as f64 * 60.0 * f64::from(sample_rate) / (f64::from(bpm) * PPQ as f64)
+}
+
 /// Frames from the segment origin to `tick`, rounded to the nearest frame.
 fn frames_from(seg: &TempoSeg, tick: Tick) -> i64 {
-    // Whole-song f64 math: |tick| <= 2^40 keeps the product well inside 2^53 precision
-    // for the sample rates in use, so this never drifts.
-    let d = (tick - seg.tick) as f64 * 60.0 * f64::from(seg.sample_rate)
-        / (f64::from(seg.bpm) * PPQ as f64);
-    d.round() as i64
+    exact_frames(seg.bpm, seg.sample_rate, tick - seg.tick).round() as i64
 }
 
 /// Builds the segment list for `points` (sorted by tick, as validation guarantees).
 ///
-/// Each segment's `start_frame` is computed from the previous segment's origin
-/// with the same formula as [`frame_of`], so segments never accumulate drift.
-/// Tempos are clamped to `20..=999` bpm. An empty `points` gives an empty list.
+/// Each segment origin is the exact (f64) running sum of the previous
+/// segments' lengths, rounded once. Rounding never feeds into the next
+/// origin, so the error of any `start_frame` stays within half a frame
+/// however many tempo points there are, and [`frame_of`] adds at most half a
+/// frame more. Tempos are clamped to `20..=999` bpm. An empty `points` gives
+/// an empty list.
 #[must_use]
 pub fn tempo_segments(points: &[TempoPoint], sample_rate: u32) -> Vec<TempoSeg> {
     let mut segs: Vec<TempoSeg> = Vec::with_capacity(points.len());
+    // Exact origin (in frames) of the last segment.
+    let mut origin = 0.0_f64;
     for p in points {
         let bpm = clamp_bpm(p.bpm);
-        let start_frame = segs.last().map_or_else(
-            || {
-                frames_from(
-                    &TempoSeg {
-                        tick: 0,
-                        start_frame: 0,
-                        bpm,
-                        sample_rate,
-                    },
-                    p.tick,
-                )
-            },
-            |prev| prev.start_frame.saturating_add(frames_from(prev, p.tick)),
-        );
+        origin = match segs.last() {
+            // Before the first point the first point's own tempo extrapolates from tick 0.
+            None => exact_frames(bpm, sample_rate, p.tick),
+            Some(prev) => origin + exact_frames(prev.bpm, sample_rate, p.tick - prev.tick),
+        };
         segs.push(TempoSeg {
             tick: p.tick,
-            start_frame,
+            start_frame: origin.round() as i64,
             bpm,
             sample_rate,
         });
@@ -297,11 +296,21 @@ mod tests {
             let direct =
                 (t_end as f64 * 60.0 * f64::from(sr) / (137.0 * PPQ as f64)).round() as i64;
             assert_eq!(frame_of(t_end, &one), direct);
-            // Each split point rounds once, so the error stays under half a frame per segment boundary
-            // and does not grow with song length beyond that.
+            // Segment origins are exact sums rounded once, so splitting never adds error.
             let diff = (frame_of(t_end, &many) - direct).abs();
-            assert!(diff <= 1000, "sr {sr}: drift {diff}");
+            assert!(diff <= 1, "sr {sr}: drift {diff}");
         }
+    }
+
+    #[test]
+    fn many_close_tempo_points_do_not_accumulate_rounding() {
+        // 100,000 points 7 ticks apart: the old per-segment rounding drifted by ~26,000 frames.
+        let many: Vec<_> = (0..100_000).map(|i| (i * 7, 137.0)).collect();
+        let segs = tempo_segments(&pts(&many), 48_000);
+        let t_end: Tick = 99_999 * 7 + 3;
+        let direct = (t_end as f64 * 60.0 * 48_000.0 / (137.0 * PPQ as f64)).round() as i64;
+        let diff = (frame_of(t_end, &segs) - direct).abs();
+        assert!(diff <= 1, "drift {diff}");
     }
 
     #[test]

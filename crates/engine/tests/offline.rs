@@ -309,6 +309,37 @@ fn other_sample_rates_work_and_zero_is_refused() {
     ));
 }
 
+/// Records the progress value at every sink write.
+struct WriteProgressSink<'a> {
+    progress: &'a AtomicU32,
+    seen: Vec<u32>,
+}
+
+impl AudioSink for WriteProgressSink<'_> {
+    fn write(&mut self, _: &[f32]) -> std::io::Result<()> {
+        self.seen.push(self.progress.load(Ordering::Relaxed));
+        Ok(())
+    }
+    fn finish(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn an_empty_range_reports_full_progress_while_the_tail_renders() {
+    let progress = AtomicU32::new(0);
+    let mut sink = WriteProgressSink {
+        progress: &progress,
+        seen: Vec::new(),
+    };
+    render_project(&Project::default(), &opts(), &mut sink, Some(&progress)).unwrap();
+    // The first write still sees the initial 0; progress is reported after
+    // each chunk's write.
+    assert!(sink.seen.len() > 2, "{:?}", sink.seen);
+    assert!(sink.seen[1..].iter().all(|&v| v == 1000), "{:?}", sink.seen);
+    assert_eq!(progress.load(Ordering::Relaxed), 1000);
+}
+
 #[derive(Debug)]
 struct FailingSink;
 

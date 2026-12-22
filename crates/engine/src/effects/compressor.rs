@@ -23,8 +23,11 @@ const MIX: u16 = 6;
 const KEY_HPF: u16 = 7;
 const KEY_LISTEN: u16 = 8;
 
-/// Below this the key high-pass is off (0 is the "off" sentinel).
-const HPF_MIN_HZ: f32 = 20.0;
+/// Only exactly 0 turns the key high-pass off; any other value filters (the
+/// design clamps the corner up to 10 Hz), so no key press is a dead step.
+fn hpf_on(hz: f32) -> bool {
+    hz > 0.0
+}
 /// Makeup and mix glide over this long, so edits do not click.
 const SMOOTH_S: f32 = 0.005;
 /// Detector floor: a silent key reads -120 dB, far below any threshold.
@@ -96,7 +99,7 @@ impl Compressor {
     /// Retunes the key high-pass. The filters freeze while it is off, so
     /// switching it on starts them from silence, not from stale state.
     fn set_key_hpf(&mut self, hz: f32) {
-        if self.key_hpf_hz < HPF_MIN_HZ && hz >= HPF_MIN_HZ {
+        if !hpf_on(self.key_hpf_hz) && hpf_on(hz) {
             for f in &mut self.hpf {
                 f.reset();
             }
@@ -120,7 +123,7 @@ impl Compressor {
             Some(k) => (sanitize(k.l[i]), sanitize(k.r[i])),
             None => own,
         };
-        if self.key_hpf_hz >= HPF_MIN_HZ {
+        if hpf_on(self.key_hpf_hz) {
             (self.hpf[0].process(kl), self.hpf[1].process(kr))
         } else {
             (kl, kr)
@@ -464,9 +467,21 @@ mod tests {
     fn key_hpf_off_is_bit_exact() {
         let input = sine(60.0, 0.9, 9600);
         let a = render(&mut comp(&[(0, -30.0), (7, 0.0)]), &input, None);
-        let b = render(&mut comp(&[(0, -30.0), (7, 10.0)]), &input, None);
-        // Both sentinels are "off"; a key HPF of 0 never touches the key.
+        let b = render(&mut comp(&[(0, -30.0)]), &input, None);
+        // 0 is "off" and the default: the key is never touched.
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn any_key_hpf_above_zero_filters() {
+        // The first keypress from 0 (10 Hz) and a value under 20 Hz used to
+        // do nothing (audit D5).
+        let input = sine(60.0, 0.9, 9600);
+        let off = render(&mut comp(&[(0, -30.0)]), &input, None);
+        for hz in [1.0, 10.0, 19.99, 20.0] {
+            let on = render(&mut comp(&[(0, -30.0), (7, hz)]), &input, None);
+            assert_ne!(on, off, "{hz} Hz");
+        }
     }
 
     #[test]

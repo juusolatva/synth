@@ -35,7 +35,7 @@ songs/       the demo song (*.song.ron)
 
 ## Building and running
 
-Linux only. You need a stable Rust toolchain (edition 2024, so Rust 1.85 or newer); `rust-toolchain.toml` selects stable with rustfmt and clippy. cpal needs the ALSA headers, and its native PipeWire backend needs the PipeWire headers and libclang:
+Linux only. You need a stable Rust toolchain (edition 2024, so Rust 1.95 or newer); `rust-toolchain.toml` selects stable with rustfmt and clippy. cpal needs the ALSA headers, and its native PipeWire backend needs the PipeWire headers and libclang:
 
 ```sh
 sudo dnf install alsa-lib-devel pipewire-devel clang-libs                 # Fedora

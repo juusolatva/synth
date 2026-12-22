@@ -9,8 +9,8 @@ use project::model::EffectKind;
 use super::{Effect, ProcessCtx, param_descs};
 
 const PARAMS: usize = 14;
-const HP_OFF_HZ: f32 = 20.5;
-const LP_OFF_HZ: f32 = 19_500.0;
+const HP_OFF_HZ: f32 = 20.0;
+const LP_OFF_HZ: f32 = 20_000.0;
 const BAND_ACTIVE_DB: f32 = 0.01;
 const HP: u16 = 0;
 const LP: u16 = 1;
@@ -490,6 +490,38 @@ mod tests {
         let mut silent = StereoBuf::SILENT;
         eq.process(&mut silent, &ctx(), 64);
         assert_eq!(silent, StereoBuf::SILENT);
+    }
+
+    #[test]
+    fn pass_filters_are_off_only_at_the_ends_of_their_range() {
+        // At 96 kHz 19.8 kHz is a usable low-pass, and 20.2 Hz a usable
+        // high-pass; both used to count as "off" (audit B3).
+        let nyquist_tone = || {
+            let mut b = StereoBuf::SILENT;
+            for (i, x) in b.l.iter_mut().enumerate() {
+                *x = if i % 2 == 0 { 1.0 } else { -1.0 };
+            }
+            b.r = b.l;
+            b
+        };
+        let mut eq = Eq::new(96_000.0);
+        let mut b = nyquist_tone();
+        eq.process(&mut b, &ctx(), 64);
+        assert_eq!(b, nyquist_tone(), "ends of the range: identity");
+        set(&mut eq, &[("lp_hz", 19_800.0)]);
+        let mut b = nyquist_tone();
+        for _ in 0..8 {
+            b = nyquist_tone();
+            eq.process(&mut b, &ctx(), 64);
+        }
+        assert!(b.l[63].abs() < 0.5, "19.8 kHz low-pass runs: {}", b.l[63]);
+
+        let mut eq = Eq::new(96_000.0);
+        set(&mut eq, &[("hp_hz", 20.2)]);
+        let mut b = StereoBuf::SILENT;
+        b.l = [1.0; 64];
+        eq.process(&mut b, &ctx(), 64);
+        assert!(b.l[0] != 1.0 || b.l[63] != 1.0, "20.2 Hz high-pass runs");
     }
 
     #[test]

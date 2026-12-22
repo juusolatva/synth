@@ -31,9 +31,15 @@ use events::{ALL, LiveEvent, fill_track_events};
 /// Tempo used for seeks while no score is installed.
 const FALLBACK_BPM: f32 = 120.0;
 
-/// Room in the per-block event list: live events (one per command at most)
-/// plus one track's sequencer events.
-const EVENT_LIST_LEN: usize = MAX_COMMANDS_PER_BLOCK + crate::sequencer::EVENTS_PER_TRACK;
+/// Room for the live events of one block. A command makes at most one live
+/// event and a block drains at most this many commands (an open batch is
+/// finished past `MAX_COMMANDS_PER_BLOCK`, up to the queue capacity), so no
+/// event, `Panic` included, is ever dropped.
+const LIVE_LEN: usize = MAX_COMMANDS_PER_BLOCK + COMMAND_QUEUE_CAPACITY;
+
+/// Room in the per-block event list: live events plus one track's sequencer
+/// events.
+const EVENT_LIST_LEN: usize = LIVE_LEN + crate::sequencer::EVENTS_PER_TRACK;
 
 /// The slot [`Engine::new`] pre-populates with a strip and a synth, and the
 /// track app-core auditions on. Every other slot is empty until a strip and an
@@ -137,7 +143,7 @@ impl Engine {
             shared: Arc::clone(&shared),
             mixer: Mixer::new(sr),
             instruments: Box::new(std::array::from_fn(|_| None)),
-            live: vec![LiveEvent::EMPTY; MAX_COMMANDS_PER_BLOCK].into_boxed_slice(),
+            live: vec![LiveEvent::EMPTY; LIVE_LEN].into_boxed_slice(),
             live_count: 0,
             track_events: vec![
                 TimedEvent {

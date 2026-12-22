@@ -541,6 +541,62 @@ fn patch_edits() {
     ));
 }
 
+fn wild_patch(id: PatchId) -> PatchSpec {
+    let mut patch = PatchSpec {
+        id,
+        ..PatchSpec::default()
+    };
+    patch.filter.cutoff_hz = 1e9;
+    patch.amp_env.sustain = 5.0;
+    patch
+}
+
+fn clamped(id: PatchId) -> PatchSpec {
+    let mut patch = wild_patch(id);
+    patch.clamp_params();
+    assert_ne!(patch, wild_patch(id), "the fixture is out of range");
+    patch
+}
+
+#[test]
+fn add_patch_and_set_patch_clamp_out_of_range_values() {
+    let mut p = base();
+    p.apply(Edit::AddPatch {
+        patch: wild_patch(PatchId(30)),
+    })
+    .unwrap();
+    let stored = p.patches.iter().find(|x| x.id == PatchId(30)).unwrap();
+    assert_eq!(*stored, clamped(PatchId(30)));
+
+    let before = p.clone();
+    let (inverse, _) = p
+        .apply(Edit::SetPatch {
+            patch: wild_patch(PatchId(1)),
+        })
+        .unwrap();
+    assert_eq!(p.patches[0], clamped(PatchId(1)));
+    p.apply(inverse).unwrap();
+    assert_eq!(p, before, "undo restores the earlier patch exactly");
+}
+
+#[test]
+fn clamp_params_is_a_bit_identical_no_op_on_every_factory_preset() {
+    for preset in project::patch::presets::factory() {
+        let mut clamped = preset.clone();
+        clamped.clamp_params();
+        for row in PATCH_PARAMS {
+            assert_eq!(
+                preset.get_param(row.id).map(f32::to_bits),
+                clamped.get_param(row.id).map(f32::to_bits),
+                "{} / {}",
+                preset.name,
+                row.name
+            );
+        }
+        assert_eq!(preset, clamped, "{}", preset.name);
+    }
+}
+
 #[test]
 fn timing_loop_meta_and_mixer() {
     let tempo = vec![

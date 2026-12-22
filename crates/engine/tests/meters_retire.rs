@@ -55,3 +55,18 @@ fn a_replaced_strip_publishes_its_peak() {
     let peak = callback_with_late(&mut e, &mut h, replace);
     assert!(peak > 0.4, "{peak}");
 }
+
+#[test]
+fn a_strip_installed_into_a_reused_slot_reads_no_stale_peak() {
+    let (mut e, mut h) = running();
+    let mut out = vec![0.0; 2 * 64];
+    e.process(&mut out);
+    h.send(Command::RemoveStrip(StripRef::Track(0))).unwrap();
+    e.process(&mut out);
+    e.process(&mut out);
+    // The slot is empty and unpolled: the removed strip's peak still sits in it.
+    send_batch(&mut h, vec![strip_cmd(StripRef::Track(0), &neutral())]);
+    e.process(&mut out);
+    let m = h.shared.meters.track(0).take();
+    assert_eq!((m.peak_l, m.peak_r, m.gr_db), (0.0, 0.0, 0.0), "{m:?}");
+}

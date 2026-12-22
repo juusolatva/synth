@@ -160,7 +160,9 @@ pub mod synth {
     pub const VOICES: u16 = 0x0000;
     /// Mono only: overlapping notes change pitch without retriggering.
     pub const LEGATO: u16 = 0x0001;
-    /// Mono only: pitch glide time constant in seconds (0 = off).
+    /// Mono only: pitch glide time constant (0 = off). Stored in the project
+    /// in milliseconds (`glide_ms`, [`ParamUnit::StoredMs`](crate::patch_param::ParamUnit::StoredMs));
+    /// only `engine_value` converts to the engine's seconds.
     pub const GLIDE_S: u16 = 0x0002;
     /// Velocity sensitivity 0..1: `amp = lerp(1, velocity, vel_sens)`.
     pub const VEL_SENS: u16 = 0x0003;

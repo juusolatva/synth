@@ -465,12 +465,12 @@ impl Project {
 
     fn remove_send(&mut self, track: TrackId, index: usize) -> Applied {
         let ti = self.track_index(track)?;
-        let sends = &mut self.tracks[ti].strip.sends;
-        if index >= sends.len() {
-            return Err(out_of_range("send", index, sends.len()));
-        }
-        let send = sends.remove(index);
+        let sends = &self.tracks[ti].strip.sends;
+        let send = *sends
+            .get(index)
+            .ok_or_else(|| out_of_range("send", index, sends.len()))?;
         let slot = self.return_slot(send.to)?;
+        self.tracks[ti].strip.sends.remove(index);
         let op = MixerOp::SendSet {
             track,
             to: send.to,

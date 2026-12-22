@@ -5,11 +5,12 @@ use dsp::limiter::{Limiter, LimiterConfig};
 use dsp::smoothed::Smoothed;
 use dsp::{BLOCK, StereoBuf};
 
+use crate::mixer::level::clamp_level_db;
+
 const LOOKAHEAD_S: f32 = 0.003;
 const RELEASE_S: f32 = 0.080;
 const CEILING_DB: f32 = -1.0;
 const FADER_SMOOTH_S: f32 = 0.010;
-const FADER_MAX_DB: f32 = 6.0;
 const CEILING_MIN_DB: f32 = -24.0;
 const CEILING_MAX_DB: f32 = 0.0;
 const RELEASE_MIN_MS: f32 = 1.0;
@@ -64,13 +65,14 @@ impl MasterChain {
         self.limiter.latency()
     }
 
-    /// Fader in dB, clamped to `-inf..=+6`; at or below -90 dB is silence.
+    /// Fader in dB, clamped like a strip fader to `-120..=+6`; at or below
+    /// -90 dB is silence.
     /// NaN is ignored (the single NaN rule, PLAN.md 5.3).
     pub(crate) fn set_fader_db(&mut self, db: f32) {
         if db.is_nan() {
             return;
         }
-        self.fader_db = db.min(FADER_MAX_DB);
+        self.fader_db = clamp_level_db(db);
         self.fader.set_target(dsp::db::db_to_gain(self.fader_db));
     }
 
@@ -291,14 +293,13 @@ mod tests {
             (6.0, 0.0, 1.0)
         );
         m.set_fader_db(f32::NEG_INFINITY);
+        assert_eq!(m.fader_db(), -120.0, "the strip floor, not -inf");
+        m.set_fader_db(-500.0);
+        assert_eq!(m.fader_db(), -120.0);
         m.set_limiter_ceiling_db(-100.0);
         m.set_limiter_release_ms(1.0e9);
         assert_eq!(
-            (
-                m.fader_db() == f32::NEG_INFINITY,
-                m.ceiling_db(),
-                m.release_ms()
-            ),
+            (m.fader_db() == -120.0, m.ceiling_db(), m.release_ms()),
             (true, -24.0, 2000.0)
         );
     }
@@ -349,6 +350,35 @@ mod tests {
         }
         assert!(stats.gr_db > 2.0, "{}", stats.gr_db);
         assert_eq!(stats.clips, 0);
+    }
+
+    /// Output level 100 ms after a loud burst ends, with `release_ms` set.
+    fn level_after_burst(release_ms: f32) -> f32 {
+        let mut m = MasterChain::new(48_000.0);
+        m.set_limiter_ceiling_db(-12.0);
+        m.set_limiter_release_ms(release_ms);
+        let mut level = 0.0;
+        for k in 0..180 {
+            let v = if k < 50 { 0.9 } else { 0.1 };
+            let mut b = StereoBuf {
+                l: [v; BLOCK],
+                r: [v; BLOCK],
+            };
+            m.process(&mut b);
+            level = b.l[BLOCK - 1];
+        }
+        level
+    }
+
+    #[test]
+    fn the_release_setting_is_in_milliseconds() {
+        // The burst holds the gain near ceiling / 0.9; the quiet input then
+        // recovers to 0.1 at a speed set by the release. 100 ms later 10 ms
+        // is fully back and 2000 ms has barely moved, so a release given in
+        // seconds by mistake (or ignored) fails one of the two.
+        let (fast, slow) = (level_after_burst(10.0), level_after_burst(2000.0));
+        assert!((fast - 0.1).abs() < 0.002, "10 ms release recovers: {fast}");
+        assert!(slow < 0.07, "2000 ms release is still recovering: {slow}");
     }
 
     #[test]

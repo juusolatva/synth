@@ -249,6 +249,17 @@ pub struct PresetFile {
     pub patch: PatchSpec,
 }
 
+/// The first thing read from a preset: serde skips every other field, so a
+/// newer preset with an unknown `patch` shape still reports `TooNew`. It is
+/// named `PresetFile` so a hand-written file that spells the outer struct
+/// name is accepted (ron checks the name).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, rename = "PresetFile")]
+struct PresetHeader {
+    format: String,
+    version: u32,
+}
+
 /// Why a preset could not be loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PresetError {
@@ -310,17 +321,22 @@ pub fn preset_to_ron(patch: &PatchSpec) -> String {
     text
 }
 
-/// Reads a preset file. The format must be [`PATCH_FORMAT`]; a missing or 0
-/// version counts as 1; a newer one is [`PresetError::TooNew`]. The patch is
-/// not clamped (the engine's `compile_patch` does that) and its id is 0.
+/// Reads a preset file (a leading UTF-8 byte order mark is ignored). Only the
+/// header is parsed first: the format must be [`PATCH_FORMAT`]; a missing or 0
+/// version counts as 1; a newer one is [`PresetError::TooNew`], whatever the
+/// rest of the file looks like. The patch is not clamped (the engine's
+/// `compile_patch` does that) and its id is 0.
 pub fn preset_from_ron(text: &str) -> Result<PatchSpec, PresetError> {
-    let file: PresetFile = ron::from_str(text).map_err(|e| PresetError::Parse(e.to_string()))?;
-    if file.format != PATCH_FORMAT {
-        return Err(PresetError::WrongFormat(file.format));
+    let parse = |e: ron::error::SpannedError| PresetError::Parse(e.to_string());
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let header: PresetHeader = ron::from_str(text).map_err(parse)?;
+    if header.format != PATCH_FORMAT {
+        return Err(PresetError::WrongFormat(header.format));
     }
-    if file.version > PATCH_VERSION {
-        return Err(PresetError::TooNew(file.version));
+    if header.version > PATCH_VERSION {
+        return Err(PresetError::TooNew(header.version));
     }
+    let file: PresetFile = ron::from_str(text).map_err(parse)?;
     Ok(PatchSpec {
         id: PatchId(0),
         ..file.patch
@@ -507,7 +523,7 @@ mod tests {
             "((((",
             "[1, 2",
             "\u{0}\u{1}",
-            "(patch: 5)",
+            r#"(format: "synth-patch", patch: 5)"#,
         ] {
             assert!(
                 matches!(preset_from_ron(junk), Err(PresetError::Parse(_))),
@@ -516,6 +532,22 @@ mod tests {
         }
         let msg = preset_from_ron("(format: )").unwrap_err().to_string();
         assert!(msg.contains("cannot parse preset"));
+    }
+
+    #[test]
+    fn newer_preset_with_an_unknown_shape_is_too_new_not_a_parse_error() {
+        let text = r#"(format: "synth-patch", version: 2, patch: (voices: "many", oscs: 5))"#;
+        assert_eq!(preset_from_ron(text), Err(PresetError::TooNew(2)));
+    }
+
+    #[test]
+    fn byte_order_mark_and_outer_struct_name_are_accepted() {
+        let text = preset_to_ron(&PatchSpec::default());
+        let bom = format!("\u{feff}{text}");
+        assert_eq!(preset_from_ron(&bom), preset_from_ron(&text));
+        let named = text.replacen('(', "PresetFile(", 1);
+        assert_eq!(preset_from_ron(&named), preset_from_ron(&text));
+        assert!(preset_from_ron(&named).is_ok());
     }
 
     #[test]

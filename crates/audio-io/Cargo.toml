@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+rust-version.workspace = true
 
 [lints]
 workspace = true
@@ -22,3 +23,7 @@ crossterm = "0.29"
 [[example]]
 name = "keyboard"
 test = true # runs the piano-logic unit tests under `cargo test`
+
+[[example]]
+name = "beep"
+test = true # runs the argument-validation unit tests under `cargo test`
