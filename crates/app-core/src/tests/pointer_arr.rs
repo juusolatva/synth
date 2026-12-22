@@ -106,7 +106,7 @@ pub(super) fn gesture(app: &mut App, from: (u16, u16), via: &[(u16, u16)]) {
 }
 
 /// `(start, length)` of the clips of track `row`.
-fn spans(app: &App, row: usize) -> Vec<(i64, i64)> {
+pub(super) fn spans(app: &App, row: usize) -> Vec<(i64, i64)> {
     let clips = &app.project.tracks[row].clips;
     clips.iter().map(|c| (c.start, c.length)).collect()
 }
@@ -273,6 +273,54 @@ fn arr_clip_drag_cancel_restores_and_keeps_redo() {
     assert_eq!(app.project, before);
 }
 
+fn cursor_of(app: &App) -> (usize, i64, Option<project::ids::TrackId>) {
+    (app.ui.arr.row, app.ui.arr.cursor_tick, app.ui.track)
+}
+
+/// Presses a clip on track 0 and drags it to track 2, three bars right.
+fn cross_track_drag(app: &mut App) -> ((u16, u16), (usize, i64, Option<project::ids::TrackId>)) {
+    let from = cell(app, 0, 100);
+    down(app, from);
+    let at_press = cursor_of(app);
+    let to = cell(app, 2, 100 + 3 * BAR);
+    drag(app, to);
+    assert_ne!(cursor_of(app), at_press, "the drag moved the cursor");
+    assert_eq!(app.ui.arr.row, 2);
+    (from, at_press)
+}
+
+#[test]
+fn arr_drag_cancel_restores_cursor_row_and_track() {
+    for cancel in ["esc", "mouse-off", "new-press"] {
+        let mut app = arr_app(vec![clip(1, 0, BAR)], 2);
+        let (from, at_press) = cross_track_drag(&mut app);
+        match cancel {
+            "esc" => press(&mut app, "esc"),
+            "mouse-off" => app.set_mouse(false),
+            // The lost release: pressing the same cell again.
+            _ => down(&mut app, from),
+        }
+        assert_eq!(cursor_of(&app), at_press, "{cancel}");
+        let kept = (app.ui.arr.scroll_tick, spans(&app, 0));
+        assert_eq!(kept, (0, vec![(0, BAR)]), "{cancel}: view and clip");
+    }
+}
+
+#[test]
+fn arr_resize_cancel_restores_cursor() {
+    let mut app = arr_app(vec![clip(1, 0, 2 * BAR)], 0);
+    app.ui.arr.cursor_tick = 0;
+    let end = cell(&app, 0, 2 * BAR - COL);
+    down(&mut app, end);
+    let at_press = cursor_of(&app);
+    let to = cell(&app, 0, BAR);
+    drag(&mut app, to);
+    assert_ne!(cursor_of(&app), at_press, "the resize moved the cursor");
+    press(&mut app, "esc");
+    assert_eq!(cursor_of(&app), at_press);
+    assert_eq!(spans(&app, 0), [(0, 2 * BAR)]);
+}
+
 #[test]
 fn arr_ruler_click_seeks_like_g() {
     let mut mouse_app = arr_app(vec![clip(1, 0, BAR)], 0);
@@ -290,9 +338,9 @@ fn arr_ruler_click_seeks_like_g() {
 }
 
 /// Columns of a bar at the loop tests' zoom (240 ticks per column).
-const LOOP_BAR_COLS: u16 = 16;
+pub(super) const LOOP_BAR_COLS: u16 = 16;
 
-fn loop_app(start: i64, end: i64) -> App {
+pub(super) fn loop_app(start: i64, end: i64) -> App {
     let mut app = arr_app(vec![clip(1, 0, BAR)], 0);
     app.project.loop_region = Some(LoopRegion { start, end });
     press(&mut app, "Z"); // 240 ticks per column: a bar is 16 columns
@@ -303,7 +351,7 @@ fn loop_of(app: &App) -> Option<(i64, i64)> {
     app.project.loop_region.map(|l| (l.start, l.end))
 }
 
-fn marker_cell(app: &App, end: LoopEnd) -> (u16, u16) {
+pub(super) fn marker_cell(app: &App, end: LoopEnd) -> (u16, u16) {
     let view = app.view().arrangement.unwrap();
     let markers = loop_marker_cols(&view);
     let col = match end {
@@ -392,7 +440,7 @@ fn arr_marker_click_without_move_seeks() {
 }
 
 #[test]
-fn arr_hit_roundtrip_100x30_120x36() {
+fn arr_hit_inverts_the_geometry_100x30_120x36() {
     for (w, h) in SIZES {
         let mut app = App::recording(song(vec![clip(1, BAR, BAR)]));
         set_body(&mut app, body_of(w, h));

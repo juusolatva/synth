@@ -68,8 +68,9 @@ impl TerminalGuard {
             terminal,
             mouse: false,
         };
-        // A failed switch leaves capture off, which the app then reports as on:
-        // the pointer simply never arrives.
+        // A failed switch leaves `mouse` false while the app says capture is
+        // on; the main loop sees the difference on its first frame and retries,
+        // and a failure there ends the app with that error.
         let _ = guard.set_mouse(mouse);
         guard
     }

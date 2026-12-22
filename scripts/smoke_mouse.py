@@ -49,13 +49,27 @@ def run_mouse_capture(label):
     os.write(fd, b":mouse off\r")
     expect_on_screen(app, cap, OFF_TEXT)
     wait_capture(app, cap, False)
-    os.write(fd, sgr(0, (10, 10)))  # a click while off reaches nobody
-    os.write(fd, sgr(0, (10, 10), press=False))
-    os.write(fd, b"2")
-    expect_on_screen(app, cap, "Pattern")
+    # A click the app would act on: a lane click on the Arrangement moves the
+    # cursor off the clip, so the `clip:` readout disappears. While capture is
+    # off the app must ignore it (crossterm parses the bytes either way).
+    os.write(fd, b"1ZZ")
+    expect_on_screen(app, cap, "zoom 480/col")
+    cap.pump(fd, lambda c: clip_status(c) is not None, 5)
+    before = clip_status(cap)
+    check(before is not None, label, f"no clip readout to observe; got {cap.describe()}", pid)
+    ruler, _ = arrangement_rows(cap)
+    away = (16 + 40, ruler + 1)  # an empty lane cell past the clip
+    os.write(fd, sgr(0, away))
+    os.write(fd, sgr(0, away, press=False))
+    settle(app, cap, 0.5)
+    check(clip_status(cap) == before, label, f"a click while off changed {before!r}; got {cap.describe()}", pid)
     os.write(fd, b":mouse on\r")
     wait_capture(app, cap, True)
     expect_on_screen(app, cap, "Mouse on")
+    os.write(fd, sgr(0, away))
+    os.write(fd, sgr(0, away, press=False))
+    cap.pump(fd, lambda c: clip_status(c) is None, 5)
+    check(clip_status(cap) is None, label, f"a click after :mouse on did not move the cursor; got {cap.describe()}", pid)
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
     ok = MOUSE_DISABLE in cap.raw and cap.raw.rindex(MOUSE_DISABLE) < cap.raw.rindex(LEAVE_ALT)

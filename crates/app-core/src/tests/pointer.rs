@@ -280,8 +280,10 @@ fn a_second_press_on_the_same_cell_within_350_ms_is_a_double_click() {
         !double(&mut app, 1400, 4),
         "a double click clears the record"
     );
-    assert!(!double(&mut app, 1800, 4), "351 ms is outside");
-    assert!(!double(&mut app, 1900, 5), "another cell");
+    assert!(!double(&mut app, 1751, 4), "351 ms after 1400 is outside");
+    assert!(double(&mut app, 2101, 4), "350 ms after 1751 is inside");
+    assert!(!double(&mut app, 2200, 4), "the record was cleared");
+    assert!(!double(&mut app, 2300, 5), "another cell");
 }
 
 #[test]

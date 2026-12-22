@@ -14,14 +14,14 @@ use crate::{
 };
 
 /// Where the first strips' parts are, in absolute cells.
-struct Geo {
+pub(super) struct Geo {
     x0: u16,
     y0: u16,
     layout: MixerLayout,
 }
 
 impl Geo {
-    fn of(app: &App) -> Self {
+    pub(super) fn of(app: &App) -> Self {
         let layout = app.view().mixer.unwrap().layout;
         let (x0, y0) = layout.absolute_origin(app.ui.viewport.body);
         Self { x0, y0, layout }
@@ -35,18 +35,18 @@ impl Geo {
         (self.x0 + x + col, self.y0 + row)
     }
 
-    fn fader(&self, strip: Option<u16>, row: u8) -> (u16, u16) {
+    pub(super) fn fader(&self, strip: Option<u16>, row: u8) -> (u16, u16) {
         let rows = &self.layout.rows;
         let col = u16::from(self.layout.fader_col);
         self.at(strip, col, rows.meter_top + 1 + u16::from(row))
     }
 
-    fn pan(&self, strip: Option<u16>, cell: u8) -> (u16, u16) {
+    pub(super) fn pan(&self, strip: Option<u16>, cell: u8) -> (u16, u16) {
         let col = u16::from(self.layout.pan_cols.0) + u16::from(cell);
         self.at(strip, col, self.layout.rows.pan)
     }
 
-    fn name(&self, strip: Option<u16>) -> (u16, u16) {
+    pub(super) fn name(&self, strip: Option<u16>) -> (u16, u16) {
         self.at(strip, 2, self.layout.rows.name)
     }
 
@@ -70,26 +70,26 @@ fn mouse(app: &mut App, kind: PointerKind, (col, row): (u16, u16)) {
     });
 }
 
-fn down(app: &mut App, cell: (u16, u16)) {
+pub(super) fn down(app: &mut App, cell: (u16, u16)) {
     mouse(app, PointerKind::Down(Button::Left), cell);
 }
 
-fn drag(app: &mut App, cell: (u16, u16)) {
+pub(super) fn drag(app: &mut App, cell: (u16, u16)) {
     mouse(app, PointerKind::Drag(Button::Left), cell);
 }
 
-fn up(app: &mut App, cell: (u16, u16)) {
+pub(super) fn up(app: &mut App, cell: (u16, u16)) {
     mouse(app, PointerKind::Up(Button::Left), cell);
 }
 
 /// A Mixer with `tracks` tracks and `returns` returns, laid out in `body`.
-fn app_in(tracks: usize, returns: usize, body: CellRect) -> App {
+pub(super) fn app_in(tracks: usize, returns: usize, body: CellRect) -> App {
     let mut app = mixer_app(tracks, returns, 8);
     set_body(&mut app, body);
     app
 }
 
-fn default_app() -> App {
+pub(super) fn default_app() -> App {
     app_in(1, 0, body_of(100, 30))
 }
 
@@ -102,7 +102,7 @@ fn pan_of(app: &App, id: StripId) -> f32 {
 }
 
 /// Press at `from`, drag through `via`, release at the last one.
-fn gesture(app: &mut App, from: (u16, u16), via: &[(u16, u16)]) {
+pub(super) fn gesture(app: &mut App, from: (u16, u16), via: &[(u16, u16)]) {
     down(app, from);
     for cell in via {
         drag(app, *cell);

@@ -7,6 +7,7 @@
 //! one step. Cancel and a net no-op roll the gesture back instead of undoing:
 //! no "Undo:" status, no redo entry, and the dirty flag as it was.
 
+use project::ids::TrackId;
 use project::model::Project;
 
 use crate::app::App;
@@ -49,6 +50,15 @@ impl DragKind {
     }
 }
 
+/// The Arrangement cursor and selected track at the press, restored when the
+/// gesture is discarded (a clip drag moves the cursor along with the clip).
+#[derive(Debug, Clone, Copy)]
+struct CursorAtPress {
+    row: usize,
+    tick: project::timing::Tick,
+    track: Option<TrackId>,
+}
+
 /// An open drag.
 #[derive(Debug)]
 pub(crate) struct DragState {
@@ -61,6 +71,8 @@ pub(crate) struct DragState {
     snapshot: Option<Project>,
     /// The dirty flag at the press, restored when the gesture is discarded.
     dirty_at_press: bool,
+    /// The Arrangement cursor at the press (Arrangement drags only).
+    cursor_at_press: Option<CursorAtPress>,
 }
 
 /// The first gesture key; the counter stays below 2^60, the range no
@@ -134,7 +146,18 @@ impl App {
             moved: false,
             snapshot: edits.then(|| self.project.clone()),
             dirty_at_press: self.dirty,
+            cursor_at_press: self.cursor_at_press(),
         });
+    }
+
+    /// The Arrangement cursor, for a drag that may move it.
+    fn cursor_at_press(&self) -> Option<CursorAtPress> {
+        let at = CursorAtPress {
+            row: self.ui.arr.row,
+            tick: self.ui.arr.cursor_tick,
+            track: self.ui.track,
+        };
+        (self.ui.screen == Screen::Arrangement).then_some(at)
     }
 
     /// Applies the stored drag position, once. Every entry that must see the
@@ -194,6 +217,12 @@ impl App {
     /// `App::undo`: no `leave_visual`, no status, no editor close, and the
     /// redo stack stays.
     fn discard_gesture(&mut self, drag: &DragState) {
+        // Before the revalidation, which scrolls to reveal the cursor.
+        if let Some(c) = drag.cursor_at_press {
+            self.ui.arr.row = c.row;
+            self.ui.arr.cursor_tick = c.tick;
+            self.ui.track = c.track;
+        }
         match self.history.rollback_gesture(&mut self.project) {
             Ok(Some(dirty)) => {
                 self.revalidate_ui();
