@@ -21,6 +21,43 @@ use crate::song::INIT_PATCH_NAME;
 use crate::ui_model::{Picker, PickerItem, PickerPurpose};
 use crate::view::Screen;
 
+/// The clips of `pattern` spanning `old` ticks, grown to `new` ticks, when
+/// that overlaps no other clip as it ends up (decided in start order), and how
+/// many could not grow.
+fn grow_followers(
+    track_clips: &[project::model::Clip],
+    pattern: PatternId,
+    (old, new): (Tick, Tick),
+) -> (Vec<project::model::Clip>, usize) {
+    let mut clips = track_clips.to_vec();
+    clips.sort_by_key(|c| c.start);
+    let (mut grown, mut skipped) = (Vec::new(), 0);
+    for i in 0..clips.len() {
+        if clips[i].pattern != pattern || clips[i].length != old {
+            continue;
+        }
+        let candidate = project::model::Clip {
+            length: new,
+            ..clips[i].clone()
+        };
+        let fits = clips
+            .iter()
+            .all(|other| other.id == candidate.id || !spans_overlap(other, &candidate));
+        if fits {
+            clips[i] = candidate.clone();
+            grown.push(candidate);
+        } else {
+            skipped += 1;
+        }
+    }
+    (grown, skipped)
+}
+
+/// Whether two clips of one track share some ticks (touching is fine).
+fn spans_overlap(a: &project::model::Clip, b: &project::model::Clip) -> bool {
+    a.start < b.start.saturating_add(b.length) && b.start < a.start.saturating_add(a.length)
+}
+
 impl App {
     // ---- queries over the project ----------------------------------------
 
@@ -144,6 +181,7 @@ impl App {
         self.ui.pattern = Some(ids[next]);
         if self.ui.screen != Screen::Arrangement {
             self.ui.track = self.rederived_track();
+            self.arr_row_to_edited_track();
         }
         self.revalidate_ui();
         let name = self.edited_pattern().map(|p| p.name.clone());
@@ -323,59 +361,70 @@ impl App {
             length,
             swing: pattern.swing,
         }];
-        edits.extend(self.follow_pattern_length(id, old, length));
+        let (follow, skipped) = self.follow_pattern_length(id, old, length);
+        edits.extend(follow);
         let label = format!("Pattern length: {bars} bars");
         if self.edit(&label, Edit::Group(edits), None) {
             self.move_cursor(0, 0);
-            self.report_notes_past_end(&label);
+            self.report_pattern_length_effects(&label, skipped);
         }
     }
 
-    /// Adds how many notes lie past the edited pattern's end to the status:
-    /// they are kept but silent.
-    fn report_notes_past_end(&mut self, label: &str) {
+    /// Adds to the status how many notes lie past the edited pattern's end
+    /// (they are kept but silent) and how many clips could not follow.
+    fn report_pattern_length_effects(&mut self, label: &str, skipped: usize) {
         let past = self.edited_pattern().map_or(0, |p| {
             p.notes.iter().filter(|n| n.start >= p.length).count()
         });
+        let mut message = label.to_owned();
         if past > 0 {
-            self.set_status(format!("{label}; {past} notes are past the new end"));
+            message.push_str(&format!("; {past} notes are past the new end"));
+        }
+        if skipped > 0 {
+            message.push_str(&format!("; {skipped} clips not extended"));
+        }
+        if message != label {
+            self.set_status(message);
         }
     }
 
     /// The clip and loop edits that make clips of `pattern` spanning exactly
     /// `old` ticks span `new` instead, and move a loop that spanned exactly
-    /// one of those clips (the first such clip).
-    fn follow_pattern_length(&self, pattern: PatternId, old: Tick, new: Tick) -> Vec<Edit> {
-        let followers = self.project.tracks.iter().flat_map(|track| {
-            track
-                .clips
-                .iter()
-                .filter(move |c| c.pattern == pattern && c.length == old)
-                .map(move |clip| (track.id, clip))
-        });
+    /// one of those clips (the first such clip). A clip whose longer span
+    /// would overlap another clip of its track (as that clip ends up) stays
+    /// as it is; the second value counts those.
+    fn follow_pattern_length(
+        &self,
+        pattern: PatternId,
+        old: Tick,
+        new: Tick,
+    ) -> (Vec<Edit>, usize) {
         let mut edits = Vec::new();
-        let mut loop_region = None;
-        for (track, clip) in followers {
-            let span = Some(LoopRegion {
-                start: clip.start,
-                end: clip.start + old,
-            });
-            if loop_region.is_none() && self.project.loop_region == span {
-                loop_region = Some(LoopRegion {
-                    start: clip.start,
-                    end: clip.start + new,
-                });
-            }
-            let clip = project::model::Clip {
-                length: new,
-                ..clip.clone()
-            };
-            edits.push(Edit::SetClip { track, clip });
+        let mut skipped = 0;
+        let mut grown_all = Vec::new();
+        for track in &self.project.tracks {
+            let (grown, left) = grow_followers(&track.clips, pattern, (old, new));
+            skipped += left;
+            edits.extend(grown.iter().map(|clip| Edit::SetClip {
+                track: track.id,
+                clip: clip.clone(),
+            }));
+            grown_all.extend(grown);
         }
-        edits.extend(loop_region.map(|region| Edit::SetLoop {
+        let old_loop = |c: &project::model::Clip| {
+            Some(LoopRegion {
+                start: c.start,
+                end: c.start + old,
+            }) == self.project.loop_region
+        };
+        let moved_loop = grown_all.iter().find(|c| old_loop(c)).map(|c| LoopRegion {
+            start: c.start,
+            end: c.start + new,
+        });
+        edits.extend(moved_loop.map(|region| Edit::SetLoop {
             region: Some(region),
         }));
-        edits
+        (edits, skipped)
     }
 
     // ---- patch picker ----------------------------------------------------

@@ -285,3 +285,24 @@ fn help_fits_two_columns_below_100_columns() {
     render_view(&app.view(), 80, 24);
     render_view(&app.view(), 99, 30);
 }
+
+#[test]
+fn roll_draws_no_cursor_or_selection_when_scrolled_away() {
+    let mut app = App::new();
+    app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
+    app.dispatch(Action::SelectToggle);
+    let mut view = app.view();
+    // The model reports a window the cursor and the selection left.
+    view.roll.cursor.col = None;
+    view.roll.selection = None;
+    let buffer = render_buffer(&view, 120, 36);
+    let cols = view.roll.cols;
+    for col in [0, cols - 1] {
+        let cell = &buffer[(x_of(col), y_of(&view, 60))];
+        assert!(
+            !cell.modifier.contains(Modifier::REVERSED),
+            "cursor at {col}"
+        );
+        assert_ne!(cell.bg, Color::Blue, "selection at {col}");
+    }
+}

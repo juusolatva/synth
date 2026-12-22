@@ -52,6 +52,16 @@ impl App {
         })
     }
 
+    /// Keeps the selected row inside the edited patch's list; called when the
+    /// edited track (and so maybe the patch) changed.
+    pub(crate) fn clamp_instrument_row(&mut self) {
+        let Some(rows) = self.edited_patch_spec().map(|p| rows_for(p).count()) else {
+            return;
+        };
+        let row = &mut self.ui.instrument.row;
+        *row = (*row).min(rows.saturating_sub(1));
+    }
+
     fn param_move(&mut self, delta: isize) {
         let rows = self.edited_patch_spec().map_or(0, |p| rows_for(p).count());
         let at = self.ui.instrument.row.saturating_add_signed(delta);

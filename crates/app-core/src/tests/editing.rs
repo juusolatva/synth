@@ -238,7 +238,7 @@ fn shortening_keeps_notes_past_the_end_and_clamps_the_cursor() {
 }
 
 #[test]
-fn bars_leaves_other_clips_and_loops_alone_and_reports_failures() {
+fn bars_leaves_other_clips_and_loops_alone_and_skips_overlapping_ones() {
     // A clip that does not span the whole pattern keeps its length, and a loop
     // that is not the clip's span stays.
     let mut p = default_song();
@@ -258,16 +258,22 @@ fn bars_leaves_other_clips_and_loops_alone_and_reports_failures() {
         app.view().status_message.as_deref(),
         Some("The pattern is already 2 bars")
     );
-    // Growing a clip into the next one fails as a whole and changes nothing.
+    // A clip that cannot grow into the next one stays; the rest follows.
     let mut p = default_song();
     let mut next = p.tracks[0].clips[0].clone();
     next.id = project::ids::ClipId(p.alloc_session_id());
     next.start = 4 * 3840;
     p.tracks[0].clips.push(next);
     let mut app = App::recording(p);
-    let before = project::project_to_ron(&app.project);
     type_command(&mut app, "bars 5");
-    assert_eq!(project::project_to_ron(&app.project), before);
-    assert!(app.view().status_message.is_some());
-    assert!(!app.is_dirty());
+    let lengths: Vec<_> = app.project.tracks[0]
+        .clips
+        .iter()
+        .map(|c| c.length)
+        .collect();
+    assert_eq!(app.edited_pattern().unwrap().length, 5 * 3840);
+    assert_eq!(lengths, [4 * 3840, 5 * 3840]);
+    let status = app.view().status_message.unwrap_or_default();
+    assert!(status.contains("1 clips not extended"), "{status}");
+    assert!(app.is_dirty());
 }

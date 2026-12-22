@@ -6,7 +6,7 @@ use project::dirty::StripFlag;
 use project::edit::Edit;
 use project::ids::{ClipId, TrackId};
 use project::model::{Clip, Track};
-use project::timing::Tick;
+use project::timing::{Tick, snap_floor};
 use project::validate::find_pattern;
 
 use crate::action::Action;
@@ -30,6 +30,11 @@ fn overlaps_other(track: &Track, clip: &Clip) -> bool {
         .iter()
         .filter(|c| c.id != clip.id)
         .any(|c| c.start < end && clip.start < c.start.saturating_add(c.length))
+}
+
+/// The last snap-grid tick inside `clip`.
+fn last_snap_in(clip: &Clip, snap: Tick) -> Tick {
+    snap_floor(clip.start + clip.length - 1, snap)
 }
 
 impl App {
@@ -279,7 +284,12 @@ impl App {
         }
         let key = Some(clip_len_key(target.clip.id));
         target.clip.length = length;
-        self.set_clip("Resize clip", &target, key);
+        let (start, snap_floor_end) = (target.clip.start, last_snap_in(&target.clip, snap));
+        if self.set_clip("Resize clip", &target, key) && dt < 0 {
+            // Keep the cursor on the clip so the next press finds it again.
+            let cursor = self.ui.arr.cursor_tick.min(snap_floor_end.max(start));
+            self.arr_cursor_to(cursor);
+        }
     }
 
     fn clip_mute(&mut self) {

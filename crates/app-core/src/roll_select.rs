@@ -9,7 +9,7 @@ use project::timing::Tick;
 use crate::app::App;
 use crate::coalesce::note_move_key;
 use crate::keymap::Mode;
-use crate::roll_math::{SelRect, moved, notes_in};
+use crate::roll_math::{SelRect, moved, notes_in, placement_blocked, same_pitch_overlap};
 use crate::roll_state::ClipNote;
 
 impl App {
@@ -112,7 +112,8 @@ impl App {
     }
 
     /// Pastes the clipboard with its top-left corner at the cursor. Notes whose
-    /// pitch leaves 0..=127 or whose start leaves the pattern are dropped.
+    /// pitch leaves 0..=127, whose start leaves the pattern or that would
+    /// overlap a note of the same pitch are dropped.
     pub(crate) fn paste(&mut self) {
         let (Some(pattern), Some(length)) =
             (self.ui.pattern, self.edited_pattern().map(|p| p.length))
@@ -123,25 +124,14 @@ impl App {
             self.set_status("Nothing to paste");
             return;
         }
-        let at = (
-            self.ui.roll.cursor_tick,
-            i16::from(self.ui.roll.cursor_pitch),
-        );
         let clip = self.ui.roll.clipboard.clone();
         let mut edits = Vec::new();
+        let mut placed: Vec<Note> = Vec::new();
         for cn in &clip {
-            let start: Tick = at.0 + cn.dt_ticks;
-            let pitch = u8::try_from(at.1 + cn.dpitch).ok().filter(|p| *p <= 127);
-            let Some(pitch) = pitch.filter(|_| (0..length).contains(&start)) else {
+            let Some(note) = self.pasted_note(cn, length, &placed) else {
                 continue;
             };
-            let note = Note {
-                id: NoteId(self.project.alloc_session_id()),
-                start,
-                length: cn.length_ticks,
-                pitch,
-                velocity: cn.velocity,
-            };
+            placed.push(note.clone());
             edits.push(Edit::AddNote { pattern, note });
         }
         let (pasted, dropped) = (edits.len(), clip.len() - edits.len());
@@ -150,10 +140,38 @@ impl App {
         }
     }
 
+    /// The note `cn` makes when pasted at the cursor, unless it leaves the
+    /// pitch range or the pattern (`length`) or overlaps a note of its pitch
+    /// in the pattern or in `placed`.
+    fn pasted_note(&mut self, cn: &ClipNote, length: Tick, placed: &[Note]) -> Option<Note> {
+        let roll = &self.ui.roll;
+        let start: Tick = roll.cursor_tick + cn.dt_ticks;
+        let pitch = u8::try_from(i16::from(roll.cursor_pitch) + cn.dpitch)
+            .ok()
+            .filter(|p| *p <= 127)?;
+        if !(0..length).contains(&start) {
+            return None;
+        }
+        let note = Note {
+            id: NoteId(self.project.alloc_session_id()),
+            start,
+            length: cn.length_ticks,
+            pitch,
+            velocity: cn.velocity,
+        };
+        let existing = self.edited_pattern().map_or(&[][..], |p| &p.notes[..]);
+        let taken = existing
+            .iter()
+            .chain(placed)
+            .any(|n| same_pitch_overlap(n, &note));
+        (!taken).then_some(note)
+    }
+
     /// Moves the note under the cursor or the selection by `dt` ticks and
     /// `dpitch` semitones, and the cursor (and anchor) with it, so the next
     /// press moves the same notes. All or nothing: one note that would leave
-    /// the pattern or the pitch range blocks the move.
+    /// the pattern or the pitch range, or land on a note of its pitch that
+    /// stays, blocks the move.
     pub(crate) fn note_move(&mut self, dt: Tick, dpitch: i32) {
         let targets = self.edit_targets();
         if targets.is_empty() {
@@ -165,7 +183,11 @@ impl App {
             .iter()
             .map(|n| moved(n, dt, dpitch, length))
             .collect();
-        let Some(notes) = moved_notes else {
+        let blocked = |notes: &[Note]| {
+            self.edited_pattern()
+                .is_some_and(|p| placement_blocked(p, notes))
+        };
+        let Some(notes) = moved_notes.filter(|notes| !blocked(notes)) else {
             self.set_status("Note blocked");
             return;
         };

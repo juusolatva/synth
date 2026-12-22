@@ -148,3 +148,18 @@ fn a_removed_track_is_dropped_from_the_ui() {
     app.revalidate_ui();
     assert_eq!(app.ui.track, None);
 }
+
+#[test]
+fn a_scrolled_away_cursor_and_selection_have_no_columns() {
+    let mut app = app_with_notes(vec![note(1, 0, 240, 60)], 40);
+    app.ui.roll.cursor_pitch = 60;
+    press(&mut app, "v");
+    let view = app.view().roll;
+    assert_eq!(view.cursor.col, Some(0));
+    assert!(view.selection.is_some());
+    // The window moves on, the cursor and the anchor stay.
+    app.ui.roll.scroll_tick = 1200;
+    let view = app.view().roll;
+    assert_eq!(view.cursor.col, None, "no cursor at column 0");
+    assert_eq!(view.selection, None, "no stripe at column 0");
+}

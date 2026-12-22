@@ -324,6 +324,59 @@ fn resize_clip_hold_is_one_undo_step() {
 }
 
 #[test]
+fn shortening_a_clip_keeps_the_cursor_on_it_for_the_next_press() {
+    let mut app = arr_app(default_song());
+    presses(&mut app, &["l", "l", "l"]);
+    assert_eq!(app.ui.arr.cursor_tick, 3 * BAR);
+    press(&mut app, "-");
+    press(&mut app, "-");
+    assert_eq!(spans(&app, 0), [(0, 2 * BAR)], "both presses shortened it");
+    assert_eq!(
+        app.ui.arr.cursor_tick, BAR,
+        "the cursor is on the last snap"
+    );
+}
+
+#[test]
+fn a_clip_moved_past_the_cursor_limit_keeps_the_cursor_on_a_horizontal_move() {
+    let mut app = arr_app(default_song());
+    app.project.tracks[0].clips = vec![clip(1, 998 * BAR, BAR, 0)];
+    app.ui.arr.cursor_tick = 998 * BAR;
+    presses(&mut app, &[">", ">", ">"]);
+    assert_eq!(spans(&app, 0), [(1001 * BAR, BAR)]);
+    assert_eq!(app.ui.arr.cursor_tick, 1001 * BAR);
+    press(&mut app, "l");
+    assert_eq!(
+        app.ui.arr.cursor_tick,
+        1001 * BAR,
+        "no jump back to bar 999"
+    );
+    press(&mut app, "h");
+    assert_eq!(app.ui.arr.cursor_tick, 1000 * BAR);
+}
+
+#[test]
+fn bars_skips_a_clip_that_would_overlap_its_neighbour_and_says_so() {
+    let mut app = arr_app(song(&[], vec![clip(1, 0, CLIP, 0), clip(2, CLIP, CLIP, 0)]));
+    app.project.patterns[0].length = CLIP;
+    type_command(&mut app, "bars 8");
+    assert_eq!(
+        app.project.patterns[0].length,
+        8 * BAR,
+        "the length changed"
+    );
+    assert_eq!(spans(&app, 0), [(0, CLIP), (CLIP, 8 * BAR)]);
+    assert!(
+        status(&app).contains("1 clips not extended"),
+        "{}",
+        status(&app)
+    );
+    press(&mut app, "u");
+    assert_eq!(app.project.patterns[0].length, CLIP);
+    assert_eq!(spans(&app, 0), [(0, CLIP), (CLIP, CLIP)]);
+}
+
+#[test]
 fn mute_clip_removes_events_from_score() {
     let mut app = arr_app(song(&[(0, 240, 60)], vec![clip(500, 0, BAR, 0)]));
     let count = |app: &App| {

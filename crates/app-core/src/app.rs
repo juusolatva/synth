@@ -429,7 +429,13 @@ impl App {
         if self.ui.screen == Screen::Mixer && screen != Screen::Mixer {
             self.ui.mixer.editor = None;
         }
+        let entering_arrangement =
+            screen == Screen::Arrangement && self.ui.screen != Screen::Arrangement;
         self.ui.screen = screen;
+        if entering_arrangement {
+            self.arr_row_to_edited_track();
+            self.ensure_arr_visible();
+        }
         if entering_mixer {
             self.mixer_enter_screen();
         }

@@ -190,7 +190,10 @@ impl<'a> Grid<'a> {
     fn on_cursor(&self, at: Pos) -> bool {
         let Pos { col, pitch } = at;
         let cursor = self.roll.cursor;
-        pitch == cursor.pitch && (cursor.col..cursor.col + cursor.width_cols).contains(&col)
+        let Some(start) = cursor.col else {
+            return false;
+        };
+        pitch == cursor.pitch && (start..start + cursor.width_cols).contains(&col)
     }
 
     /// Past the pattern end nothing is drawn but notes and the cursor.
