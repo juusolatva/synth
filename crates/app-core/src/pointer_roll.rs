@@ -84,6 +84,20 @@ pub(crate) struct RectDrag {
     anchor: (Tick, u8),
 }
 
+/// A selected note's length after a resize drag of `delta` ticks: at least
+/// one snap, capped by `room` (a note already longer than its room may shrink,
+/// not grow), and, as `<` and `>` act, never moved against the drag, so a
+/// shortening drag leaves a note shorter than a snap as it is.
+fn resized_length(note: &Note, delta: Tick, snap: Tick, room: Tick) -> Tick {
+    let cap = room.max(note.length);
+    let length = (note.length + delta).clamp(snap.min(cap), cap);
+    match delta.signum() {
+        -1 => length.min(note.length),
+        1 => length.max(note.length),
+        _ => note.length,
+    }
+}
+
 impl App {
     /// What the pointer's cell is over on the Pattern screen, hit against the
     /// view the screen draws.
@@ -318,14 +332,9 @@ impl App {
         let targets: Vec<Note> = self
             .drag_originals(&drag)
             .into_iter()
-            .map(|n| {
-                // A note already longer than its room may shrink, not grow.
-                let cap = room_after(pattern, n.start, n.pitch).max(n.length);
-                let length = (n.length + delta).clamp(snap.min(cap), cap);
-                Note {
-                    length: if delta == 0 { n.length } else { length },
-                    ..n
-                }
+            .map(|n| Note {
+                length: resized_length(&n, delta, snap, room_after(pattern, n.start, n.pitch)),
+                ..n
             })
             .collect();
         self.apply_drag_notes("Resize note", targets);

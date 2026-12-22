@@ -15,6 +15,8 @@ CAPTURE_MODES = (1000, 1002, 1003, 1015, 1006)
 HINT = "Mouse on: :mouse off to select text"
 OFF_TEXT = "Mouse off: terminal"
 
+NOTHING_TO_UNDO = "Nothing to undo"
+
 
 def capture_on(cap):
     """True while every mouse mode crossterm sets is set on the screen model."""
@@ -140,7 +142,7 @@ def run_mouse_mixer(label):
     cap.pump(fd, lambda c: fader_readout(c) == before, 5)
     check(fader_readout(cap) == before, label, f"u did not restore {before!r}; got {cap.describe()}", pid)
     os.write(fd, b"u")
-    expect_on_screen(app, cap, "Nothing to undo")
+    expect_on_screen(app, cap, NOTHING_TO_UNDO)
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
     print(f"[{label}] a fader drag changed the level, one u restored it, the next found nothing to undo")
@@ -216,7 +218,7 @@ def run_mouse_arrangement(label):
     cap.pump(fd, lambda c: clip_status(c) == start, 5)
     check(clip_status(cap) == start, label, f"u did not restore {start!r}; got {cap.describe()}", pid)
     os.write(fd, b"u")
-    expect_on_screen(app, cap, "Nothing to undo")
+    expect_on_screen(app, cap, NOTHING_TO_UNDO)
     # Ctrl-wheel up zooms in; Alt-wheel down scrolls the ruler sideways.
     os.write(fd, sgr(64, (16 + 10, clip_row), ctrl=True))
     expect_on_screen(app, cap, "zoom 240/col")
@@ -229,7 +231,7 @@ def run_mouse_arrangement(label):
     print(f"[{label}] a lane click, a clip move and a resize drag, u, and Ctrl/Alt-wheel behave")
 
 
-CURSOR_READOUT = re.compile(r"(\S+) step (\d+)/\d+ vel (\S+)")
+CURSOR_READOUT = re.compile(r"([A-G]#?-?\d) step (\d+)/\d+ vel (\d+|-)")
 ROLL_TOP_ROW = 4
 ROLL_BOTTOM_ROW = 35
 
@@ -302,7 +304,7 @@ def run_mouse_pattern(label):
     cap.pump(fd, lambda c: pattern_body(c) == before, 5)
     check(pattern_body(cap) == before, label, f"u did not restore the screen; got {cap.describe()}", pid)
     os.write(fd, b"u")
-    expect_on_screen(app, cap, "Nothing to undo")
+    expect_on_screen(app, cap, NOTHING_TO_UNDO)
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
     print(f"[{label}] a grid click placed the cursor, a double click added a note, a drag moved it, two u undid both, a third found nothing to undo")
@@ -339,7 +341,7 @@ def run_mouse_instrument(label):
     cap.pump(fd, lambda c: velocity_bar(c) == before, 5)
     check(velocity_bar(cap) == before, label, f"u did not restore {before}; got {cap.describe()}", pid)
     os.write(fd, b"u")
-    expect_on_screen(app, cap, "Nothing to undo")
+    expect_on_screen(app, cap, NOTHING_TO_UNDO)
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
     print(f"[{label}] a value bar drag changed the parameter, one u restored it, the next found nothing to undo")

@@ -222,6 +222,31 @@ fn roll_selection_resize_applies_delta_per_note() {
     }
 }
 
+/// A shortening drag on a mixed selection never lengthens a note shorter
+/// than a snap (snap 240: the 480 note shrinks, the 120 note stays), as `<`.
+#[test]
+fn roll_selection_shorten_never_lengthens_a_short_note() {
+    let notes = vec![note(1, 0, 480, 60), note(2, 960, 120, 64)];
+    let make = || {
+        let mut app = roll_app(notes.clone());
+        on_note(&mut app, 0, 60);
+        press(&mut app, "v");
+        for k in ["l", "l", "l", "l", "k", "k", "k", "k"] {
+            press(&mut app, k);
+        }
+        app
+    };
+    let mut mouse = make();
+    let end = cell(&mouse, 360, 60);
+    gesture_to(&mut mouse, end, -2, 0);
+    let lengths: Vec<Tick> = notes_of(&mouse).iter().map(|n| n.1).collect();
+    assert_eq!(lengths, [240, 120], "the short note keeps its length");
+
+    let mut keys = make();
+    press(&mut keys, "<");
+    assert_eq!(mouse.project, keys.project);
+}
+
 #[test]
 fn roll_width_one_note_has_no_resize_zone() {
     let mut app = roll_app(vec![note(1, 480, COL, 60)]);

@@ -55,7 +55,9 @@ fn window_row(app: &mut App, label: &str) -> u16 {
         .unwrap_or_else(|| panic!("no row {label}"));
     let rows = usize::from(app.ui.viewport.inst_rows);
     if !(view.first..view.first + rows).contains(&at) {
-        app.ui.instrument.first = at.saturating_sub(rows / 2).min(view.rows.len() - rows);
+        app.ui.instrument.first = at
+            .saturating_sub(rows / 2)
+            .min(view.rows.len().saturating_sub(rows));
     }
     u16::try_from(at - app.ui.instrument.first).expect("the row is in the window")
 }
