@@ -290,6 +290,36 @@ pub(crate) fn fill(row: &ParamRow, stored: f32) -> f32 {
     }
 }
 
+/// The value a bar cell at `fill` (0..=1) of the range stands for: the
+/// range's ends exactly, between them the point on the row's axis (log rows
+/// on a log one) rounded to the row's fine step, so a pointer value is one
+/// the fine keys can also reach. A stepped row rounds to a whole number, so a
+/// choice row picks an index.
+pub(crate) fn value_at_fill(row: &ParamRow, fill: f32) -> f32 {
+    if fill.is_nan() || fill <= 0.0 {
+        return row.min;
+    }
+    if fill >= 1.0 {
+        return row.max;
+    }
+    let value = match row.scale {
+        ScaleKind::Log if row.min > 0.0 => {
+            let octaves = (row.max / row.min).log2() * fill;
+            let octaves = if row.fine > 0.0 {
+                (octaves / row.fine).round() * row.fine
+            } else {
+                octaves
+            };
+            row.min * octaves.exp2()
+        }
+        ScaleKind::Linear if row.fine > 0.0 => {
+            row.min + ((row.max - row.min) * fill / row.fine).round() * row.fine
+        }
+        _ => row.min + (row.max - row.min) * fill,
+    };
+    row.clamp(value)
+}
+
 pub(crate) fn is_default(row: &ParamRow, stored: f32) -> bool {
     (stored - row.default).abs() <= f32::EPSILON * row.default.abs().max(1.0)
 }

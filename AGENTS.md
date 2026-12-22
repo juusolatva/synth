@@ -15,6 +15,7 @@ Guidance for coding agents working in this repository.
 - `audio-io`: the only crate that uses `cpal`.
 - `app-core`: never imports `ratatui`, `crossterm` or `egui`.
 - `tui` / `gui`: rendering and native-input translation only. Application logic belongs in `app-core`.
+- Mouse (PLAN.md 6.7): geometry (`geom*.rs`, `mixer_layout.rs`), hit-tests (`hit*.rs`) and gestures (`pointer*.rs`, `drag.rs`, `wheel.rs`) live in `app-core` on a crossterm-free `Pointer`; `tui` only maps `MouseEvent` to `Pointer`, owns capture and draws from the same geometry structs. A gesture makes no new `Edit` or `Command`: it calls what a key calls, inside a `History` gesture so a drag is one undo step, and gets a row in `tests/gestures.rs`.
 
 ## Real-time rules (audio thread: `Engine::process` and everything it calls)
 
@@ -29,7 +30,7 @@ Guidance for coding agents working in this repository.
 
 ## Testing
 
-- Before committing, run the same checks as CI: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `scripts/check-deps.sh` (crate boundaries), `cargo build -p tui && scripts/smoke-tui.py` (TUI starts, quits and restores the terminal, including on panic), `scripts/smoke-tui.py --unplug` (debug null device is lost and rebuilt), `cargo test -p engine --release --test cpu_budget -- --ignored` (CPU budget gate; `SYNTH_CPU_BUDGET` overrides the 0.25 default; the effects gate measures the reference and the reference plus effects, requires the latter under 0.35 (`SYNTH_FX_CPU_BUDGET`) and the added load under 0.12, see PLAN.md section 10), and `cargo build -p audio-io --example keyboard && scripts/smoke-keyboard.py` (the same for the keyboard example, in kitty and fallback modes).
+- Before committing, run the same checks as CI: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `scripts/check-deps.sh` (crate boundaries), `python3 -m unittest discover -s scripts -p 'test_*.py'` (smoke helpers), `cargo build -p tui && scripts/smoke-tui.py` (TUI starts, quits and restores the terminal, including on panic; mouse capture, clicks, drags and wheel through `scripts/smoke_mouse.py`), `scripts/smoke-tui.py --unplug` (debug null device is lost and rebuilt), `cargo test -p engine --release --test cpu_budget -- --ignored` (CPU budget gate; `SYNTH_CPU_BUDGET` overrides the 0.25 default; the effects gate measures the reference and the reference plus effects, requires the latter under 0.35 (`SYNTH_FX_CPU_BUDGET`) and the added load under 0.12, see PLAN.md section 10), and `cargo build -p audio-io --example keyboard && scripts/smoke-keyboard.py` (the same for the keyboard example, in kitty and fallback modes).
 - When adding a crate dependency that a boundary rule covers, keep `scripts/check-deps.sh` in sync with the rules above.
 - Every DSP component gets unit tests (see PLAN.md section 10).
 - The allocation-guard test and the callback-size invariance test (sizes 1, 17, 64, 512, 1021) must stay green.

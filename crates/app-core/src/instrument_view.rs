@@ -57,6 +57,13 @@ pub(crate) fn prompt(row: &PatchParamDesc) -> String {
     param_list::prompt(&row_label(row), &ParamRow::from_patch(row))
 }
 
+/// How many list rows (headers included) the patch has, and the position of
+/// parameter `selected` among them.
+pub(crate) fn list_shape(patch: &PatchSpec, selected: usize) -> (usize, usize) {
+    let (rows, at) = param_rows(patch, selected);
+    (rows.len(), at)
+}
+
 /// The list: a header at the start of each section, then its parameters.
 /// Returns the rows and the index in them of parameter `selected`.
 fn param_rows(patch: &PatchSpec, selected: usize) -> (Vec<ParamRowView>, usize) {
@@ -219,6 +226,7 @@ impl App {
                 track_name: track_name.unwrap_or_default(),
                 rows: Vec::new(),
                 selected: 0,
+                first: 0,
                 entry: None,
                 audition: None,
                 gate_ms: self.gate_ms,
@@ -244,6 +252,7 @@ impl App {
             track_name: track_name.unwrap_or_default(),
             rows,
             selected,
+            first: ui.first,
             entry,
             audition: self.sounding_audition(),
             gate_ms: self.gate_ms,

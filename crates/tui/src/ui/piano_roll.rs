@@ -3,23 +3,17 @@
 //! draws the window the view model describes (`RollView`); scrolling and
 //! zoom belong to app-core.
 
-use app_core::{RollNote, RollView, RulerKind, ViewSnapshot, Viewport, note_name};
+use app_core::{
+    KEY_WIDTH, LANE_ROWS, RollGeom, RollNote, RollView, RulerKind, ViewSnapshot, Viewport,
+    note_name,
+};
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
-use super::{ruler, velocity_lane};
-
-/// Width of the piano-key column ("C#-1 ").
-const KEY_WIDTH: u16 = 5;
-/// Columns taken by the border.
-const BORDER_COLS: u16 = 2;
-/// Rows used by the border (2) and the ruler (1).
-const CHROME_ROWS: u16 = 3;
-/// Bar rows of the velocity lane (its separator line comes on top).
-const LANE_ROWS: u8 = 3;
+use super::{cell_rect, rect_of, ruler, velocity_lane};
 
 // Only the 16 named colours and attributes: terminal themes remap those and
 // keep them readable on their own background, while fixed 256-colour indexes
@@ -44,12 +38,10 @@ const CURSOR_NOTE: &str = "\u{2592}";
 
 /// The viewport of a body area of this size.
 pub fn viewport(body: Rect) -> Viewport {
-    let rows = body
-        .height
-        .saturating_sub(CHROME_ROWS + 1 + u16::from(LANE_ROWS));
+    let (roll_cols, roll_rows) = RollGeom::new(cell_rect(body), LANE_ROWS).viewport_counts();
     Viewport {
-        roll_cols: body.width.saturating_sub(BORDER_COLS + KEY_WIDTH),
-        roll_rows: u8::try_from(rows).unwrap_or(u8::MAX).max(1),
+        roll_cols,
+        roll_rows,
         lane_rows: LANE_ROWS,
         ..Viewport::default()
     }
@@ -68,18 +60,12 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
         " {name}  {} ticks  snap {}  zoom {}/col ",
         roll.length_ticks, roll.snap_label, roll.ticks_per_col
     );
-    let block = Block::bordered().title(title);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
-    let lane_height = velocity_lane::height(&roll.lane).min(inner.height.saturating_sub(2));
-    let [roll_area, lane_area] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(lane_height)]).areas(inner);
-    let cols = roll.cols.min(inner.width.saturating_sub(KEY_WIDTH));
-    let rows = usize::from(
-        roll.rows
-            .min(u8::try_from(roll_area.height.saturating_sub(1)).unwrap_or(u8::MAX)),
-    );
+    frame.render_widget(Block::bordered().title(title), area);
+    let geom = RollGeom::new(cell_rect(area), roll.lane.rows);
+    let (roll_area, lane_area) = (rect_of(geom.roll_area()), rect_of(geom.lane_area()));
+    let avail = geom.grid();
+    let cols = roll.cols.min(avail.w);
+    let rows = usize::from(roll.rows.min(u8::try_from(avail.h).unwrap_or(u8::MAX)));
     let grid = Grid::new(roll, cols);
     let mut lines = vec![ruler::line(&roll.ruler, cols, KEY_WIDTH)];
     for i in 0..rows {

@@ -164,6 +164,7 @@ impl App {
         }
         let rows = self.edited_patch_spec().map_or(0, |p| rows_for(p).count());
         self.ui.instrument.row = self.ui.instrument.row.min(rows.saturating_sub(1));
+        self.instrument_fit_list();
     }
 
     pub(crate) fn cycle_pattern(&mut self, dir: isize) {
