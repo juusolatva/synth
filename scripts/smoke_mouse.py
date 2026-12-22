@@ -130,3 +130,86 @@ def run_mouse_mixer(label):
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
     print(f"[{label}] a fader drag changed the level, one u restored it, the next found nothing to undo")
+
+
+CLIP_STATUS = re.compile(r"clip: Pattern 1 \(bar (\d+)\.1, (\d+) bars?\)")
+
+
+def clip_status(cap):
+    """The arrangement's `clip:` readout, or None while it says `no clip`."""
+    found = CLIP_STATUS.search(cap.screen.text())
+    return found.group(0) if found else None
+
+
+def arrangement_rows(cap):
+    """`(ruler row index, text lines)` of the Arrangement under its title."""
+    lines = cap.screen.text().split("\n")
+    title = next(i for i, row in enumerate(lines) if "Arrangement" in row and "snap" in row)
+    return title + 1, lines
+
+
+def drag_cells(app, cap, start, end):
+    """Presses at `start`, drags to `end` and releases, as three ordered writes."""
+    fd = app[1]
+    os.write(fd, sgr(0, start))
+    settle(app, cap)
+    os.write(fd, sgr(0, end, motion=True))
+    settle(app, cap)
+    os.write(fd, sgr(0, end, press=False))
+    settle(app, cap)
+
+
+def run_mouse_arrangement(label):
+    """At 480 ticks a column the default clip is 32 cells wide: a lane click moves
+    the cursor (the `clip:` readout follows), dragging the clip one bar right and
+    dragging its last cell one bar left each change the readout, `u` restores it
+    exactly, and after both are undone a further `u` finds nothing to undo. Ctrl-wheel
+    changes the zoom text and Alt-wheel scrolls the ruler."""
+    pid, fd, cap = start_ui(label, ())
+    app = (pid, fd, label)
+    os.write(fd, b"1ZZ")
+    expect_on_screen(app, cap, "zoom 480/col")
+    cap.pump(fd, lambda c: clip_status(c) is not None, 5)
+    ruler, lines = arrangement_rows(cap)
+    start = clip_status(cap)
+    check(start is not None and "4 bars" in start, label, f"no 4-bar clip readout; got {cap.describe()}", pid)
+    clip_row = ruler + 1
+    # The ruler's bar marks: bar 1 at column 16, a bar is 8 cells.
+    check(lines[ruler][16:17] == "1" and lines[ruler][24:25] == "2", label, f"unexpected ruler {lines[ruler]!r}", pid)
+    # An empty lane cell past the clip: the cursor leaves the clip.
+    os.write(fd, sgr(0, (16 + 40, clip_row)))
+    os.write(fd, sgr(0, (16 + 40, clip_row), press=False))
+    cap.pump(fd, lambda c: clip_status(c) is None, 5)
+    check(clip_status(cap) is None, label, f"a lane click did not move the cursor; got {cap.describe()}", pid)
+    os.write(fd, sgr(0, (16 + 4, clip_row)))
+    os.write(fd, sgr(0, (16 + 4, clip_row), press=False))
+    cap.pump(fd, lambda c: clip_status(c) == start, 5)
+    check(clip_status(cap) == start, label, f"clicking the clip did not select it; got {cap.describe()}", pid)
+    # Drag the clip one bar (8 cells) right.
+    drag_cells(app, cap, (16 + 4, clip_row), (16 + 12, clip_row))
+    cap.pump(fd, lambda c: clip_status(c) not in (None, start), 5)
+    moved = clip_status(cap)
+    check(moved not in (None, start) and "bar 2.1" in moved, label, f"clip drag gave {moved!r}; got {cap.describe()}", pid)
+    os.write(fd, b"u")
+    cap.pump(fd, lambda c: clip_status(c) == start, 5)
+    check(clip_status(cap) == start, label, f"u did not restore {start!r}; got {cap.describe()}", pid)
+    # Drag the clip's last cell (column 16 + 31) one bar left.
+    drag_cells(app, cap, (16 + 31, clip_row), (16 + 23, clip_row))
+    cap.pump(fd, lambda c: clip_status(c) not in (None, start), 5)
+    resized = clip_status(cap)
+    check(resized is not None and "3 bars" in resized, label, f"resize gave {resized!r}; got {cap.describe()}", pid)
+    os.write(fd, b"u")
+    cap.pump(fd, lambda c: clip_status(c) == start, 5)
+    check(clip_status(cap) == start, label, f"u did not restore {start!r}; got {cap.describe()}", pid)
+    os.write(fd, b"u")
+    expect_on_screen(app, cap, "Nothing to undo")
+    # Ctrl-wheel up zooms in; Alt-wheel down scrolls the ruler sideways.
+    os.write(fd, sgr(64, (16 + 10, clip_row), ctrl=True))
+    expect_on_screen(app, cap, "zoom 240/col")
+    before = arrangement_rows(cap)[1][ruler]
+    os.write(fd, sgr(65, (16 + 10, clip_row), alt=True))
+    cap.pump(fd, lambda c: arrangement_rows(c)[1][ruler] != before, 5)
+    check(arrangement_rows(cap)[1][ruler] != before, label, f"Alt-wheel did not scroll; got {cap.describe()}", pid)
+    os.write(fd, b"\x03")
+    quit_cleanly(app, cap)
+    print(f"[{label}] a lane click, a clip move and a resize drag, u, and Ctrl/Alt-wheel behave")

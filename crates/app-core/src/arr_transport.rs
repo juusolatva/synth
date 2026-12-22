@@ -4,10 +4,12 @@ use engine::{Command, TransportCmd};
 use project::edit::Edit;
 use project::ids::ClipId;
 use project::model::LoopRegion;
-use project::timing::Tick;
+use project::timing::{Tick, snap_floor};
 
 use crate::app::App;
+use crate::arrangement::MAX_CURSOR_BARS;
 use crate::coalesce::{loop_end_key, loop_start_key};
+use crate::hit::LoopEnd;
 use crate::view::Screen;
 
 impl App {
@@ -43,6 +45,39 @@ impl App {
             region: Some(region),
         };
         self.edit(label, edit, Some(key));
+    }
+
+    /// Drags a loop edge to the snap cell holding `tick`: the start to the
+    /// cell's start, the end (exclusive) to the cell's end, so the marker
+    /// cell stays the one drawn under the pointer. The start stays at least
+    /// one snap before the end and the end one snap after the start. Does
+    /// nothing without a loop or when the edge is there already.
+    pub(crate) fn loop_marker_to(&mut self, end: LoopEnd, tick: Tick) {
+        let Some(loop_region) = self.project.loop_region else {
+            return;
+        };
+        let snap = self.ui.arr.snap_ticks(self.project.timing.time_signature);
+        let floor = snap_floor(tick, snap);
+        let (label, key, region) = match end {
+            LoopEnd::Start => {
+                let start = floor.clamp(0, (loop_region.end - snap).max(0));
+                let region = LoopRegion {
+                    start,
+                    ..loop_region
+                };
+                ("Loop start", loop_start_key(), region)
+            }
+            LoopEnd::End => {
+                let last = MAX_CURSOR_BARS * self.bar_ticks();
+                let end = (floor + snap)
+                    .clamp(loop_region.start + snap, last.max(loop_region.start + snap));
+                let region = LoopRegion { end, ..loop_region };
+                ("Loop end", loop_end_key(), region)
+            }
+        };
+        if region != loop_region {
+            self.set_loop_edge(label, region, key);
+        }
     }
 
     /// `g`: the playhead to the arrangement cursor.

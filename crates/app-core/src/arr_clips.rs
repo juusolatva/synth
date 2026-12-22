@@ -332,4 +332,72 @@ impl App {
         self.ui.arr.cursor_tick = tick;
         self.ensure_arr_visible();
     }
+
+    // ---- absolute setters of the pointer gestures -------------------------
+
+    /// The track index and a copy of the clip `id`.
+    fn clip_with_row(&self, id: ClipId) -> Option<(usize, Clip)> {
+        self.project.tracks.iter().enumerate().find_map(|(row, t)| {
+            let clip = t.clips.iter().find(|c| c.id == id)?;
+            Some((row, clip.clone()))
+        })
+    }
+
+    /// Moves the clip to start at `start` on track `row`. Nothing changes
+    /// (and `false` comes back) when it would overlap a clip there; `true`
+    /// when the clip is at the target afterwards. The gesture of a drag
+    /// merges the steps, so no coalescing key.
+    pub(crate) fn clip_move_to(&mut self, id: ClipId, row: usize, start: Tick) -> bool {
+        let Some((from, clip)) = self.clip_with_row(id) else {
+            return false;
+        };
+        if from == row && clip.start == start {
+            return true;
+        }
+        let Some(dest) = self.project.tracks.get(row) else {
+            return false;
+        };
+        let moved = Clip { start, ..clip };
+        if overlaps_other(dest, &moved) {
+            return false;
+        }
+        let dest = dest.id;
+        if from == row {
+            let edit = Edit::SetClip {
+                track: dest,
+                clip: moved,
+            };
+            return self.edit("Move clip", edit, None);
+        }
+        let track = self.project.tracks[from].id;
+        let edits = vec![
+            Edit::RemoveClip { track, id },
+            Edit::AddClip {
+                track: dest,
+                clip: moved,
+            },
+        ];
+        self.edit("Move clip to track", Edit::Group(edits), None)
+    }
+
+    /// Gives the clip the length `length` (its start stays). No change when
+    /// it is that long already or would overlap the next clip.
+    pub(crate) fn clip_resize_to(&mut self, id: ClipId, length: Tick) -> bool {
+        let Some((row, clip)) = self.clip_with_row(id) else {
+            return false;
+        };
+        let track = &self.project.tracks[row];
+        let resized = Clip { length, ..clip };
+        if track.clips.iter().any(|c| c.id == id && c.length == length) {
+            return true;
+        }
+        if overlaps_other(track, &resized) {
+            return false;
+        }
+        let edit = Edit::SetClip {
+            track: track.id,
+            clip: resized,
+        };
+        self.edit("Resize clip", edit, None)
+    }
 }

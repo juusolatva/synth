@@ -9,7 +9,7 @@ use crate::roll_math::{Window, ensure_visible, page_scroll, visible_range};
 use crate::view::Screen;
 
 /// The cursor stops at this many bars: the transport shows three digits.
-const MAX_CURSOR_BARS: Tick = 999;
+pub(crate) const MAX_CURSOR_BARS: Tick = 999;
 
 impl App {
     /// Carries out the Arrangement screen's actions.
@@ -93,6 +93,9 @@ impl App {
     /// Scrolls the least that keeps the cursor cell (one snap wide) and its
     /// track row on screen, with one column of context.
     pub(crate) fn ensure_arr_visible(&mut self) {
+        if self.scroll_frozen() {
+            return;
+        }
         let arr = &self.ui.arr;
         let window = self.arr_window();
         let snap = arr.snap_ticks(self.project.timing.time_signature);

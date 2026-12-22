@@ -11,6 +11,7 @@ mod editing;
 mod fake_backend;
 mod file_ops;
 mod gaps;
+mod gestures;
 mod hit;
 mod instrument;
 mod instrument_view;
@@ -34,6 +35,7 @@ mod overlays;
 mod param_list;
 mod piano_roll;
 mod pointer;
+mod pointer_arr;
 mod pointer_mixer;
 mod recovery;
 mod recovery_resume;
@@ -46,6 +48,7 @@ mod translate;
 mod translate_patch_param;
 mod transport;
 mod velocity_lane;
+mod wheel;
 
 use std::path::PathBuf;
 

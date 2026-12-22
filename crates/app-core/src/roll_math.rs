@@ -136,9 +136,22 @@ pub fn ensure_visible(
     first.max(0) * per_col
 }
 
-/// The scroll that keeps the column of `cursor_tick` where it was on screen
+/// The scroll that keeps the column of `pivot_tick` where it was on screen
 /// when the zoom changes from `old_per_col` to `new_per_col` ticks per
 /// column. A multiple of `new_per_col`, never negative.
+#[must_use]
+pub fn zoom_scroll_at(
+    pivot_tick: Tick,
+    scroll_tick: Tick,
+    old_per_col: Tick,
+    new_per_col: Tick,
+) -> Tick {
+    let (old, new) = (old_per_col.max(1), new_per_col.max(1));
+    let column = (pivot_tick - scroll_tick).div_euclid(old);
+    (pivot_tick.div_euclid(new) - column).max(0) * new
+}
+
+/// [`zoom_scroll_at`] around the cursor, the keys' zoom.
 #[must_use]
 pub fn zoom_scroll(
     cursor_tick: Tick,
@@ -146,9 +159,7 @@ pub fn zoom_scroll(
     old_per_col: Tick,
     new_per_col: Tick,
 ) -> Tick {
-    let (old, new) = (old_per_col.max(1), new_per_col.max(1));
-    let column = (cursor_tick - scroll_tick).div_euclid(old);
-    (cursor_tick.div_euclid(new) - column).max(0) * new
+    zoom_scroll_at(cursor_tick, scroll_tick, old_per_col, new_per_col)
 }
 
 /// The first visible row that keeps `row` inside `rows` visible rows,

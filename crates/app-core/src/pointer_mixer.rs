@@ -19,8 +19,7 @@ use crate::mixer_layout::{
 };
 use crate::mixer_pan::PanThumb;
 use crate::mixer_ui::Area;
-use crate::pointer::{Pointer, Wheel};
-use crate::view::Screen;
+use crate::pointer::Pointer;
 
 /// The last pan cell (the thumb scale is 0..=4).
 const LAST_PAN_CELL: u8 = 4;
@@ -148,19 +147,6 @@ impl App {
         } else {
             self.mixer_set_pan(drag.strip, pan, false);
         }
-    }
-
-    /// The wheel on the Mixer scrolls the strip window by a strip a notch,
-    /// both axes alike, and never edits. Ignored during a drag.
-    pub(crate) fn mixer_wheel(&mut self, wheel: Wheel) {
-        if self.ui.screen != Screen::Mixer || self.ui.drag.is_some() {
-            return;
-        }
-        let delta = match wheel {
-            Wheel::Up | Wheel::Left => -1,
-            Wheel::Down | Wheel::Right => 1,
-        };
-        self.mixer_scroll_strips(delta);
     }
 
     /// Moves the strip window `delta` strips, within the scrolling strips,

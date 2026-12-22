@@ -59,6 +59,9 @@ pub const MOUSE_HELP: &[(&str, &str)] = &[
     (":mouse on", "capture the mouse"),
     (":mouse off", "select text"),
     ("--no-mouse", "start with it off"),
+    ("wheel", "scroll (ctrl-y/e)"),
+    ("alt-wheel", "sideways (alt-h/l)"),
+    ("ctrl-wheel", "zoom (z/Z)"),
     ("capture off", "wheel: arrows?"),
 ];
 
@@ -133,8 +136,7 @@ impl App {
                 }
                 return;
             }
-            // The other screens' wheel arrives with the scroll actions (S4).
-            PointerKind::Wheel(wheel) => self.mixer_wheel(wheel),
+            PointerKind::Wheel(wheel) => self.pointer_wheel(pointer, wheel),
             PointerKind::Down(button) => {
                 self.drag_cancel();
                 let double = button == Button::Left && self.note_click(pointer);

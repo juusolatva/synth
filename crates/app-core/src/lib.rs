@@ -46,6 +46,7 @@ mod outbox;
 mod param_list;
 mod piano_roll;
 mod pointer;
+mod pointer_arr;
 mod pointer_mixer;
 pub mod roll_math;
 mod roll_select;
@@ -59,6 +60,7 @@ mod ui_model;
 mod view;
 mod view_arr;
 mod view_roll;
+mod wheel;
 
 #[cfg(test)]
 mod tests;

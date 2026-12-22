@@ -11,6 +11,7 @@ use project::model::Project;
 
 use crate::app::App;
 use crate::pointer::{Button, Pointer};
+use crate::pointer_arr::{ClipDrag, LoopDrag};
 use crate::pointer_mixer::{FaderDrag, PanDrag};
 use crate::view::Screen;
 
@@ -22,6 +23,12 @@ pub(crate) enum DragKind {
     Fader(FaderDrag),
     /// The pan of a strip follows the pointer column.
     Pan(PanDrag),
+    /// A clip follows the pointer in time and across tracks.
+    ClipMove(ClipDrag),
+    /// A clip's end follows the pointer column.
+    ClipResize(ClipDrag),
+    /// A loop marker follows the pointer column.
+    LoopMarker(LoopDrag),
     /// Test gesture: the tempo follows the pointer column.
     #[cfg(test)]
     Probe,
@@ -29,27 +36,16 @@ pub(crate) enum DragKind {
 
 impl DragKind {
     /// Whether the gesture edits the project (and so needs a history gesture
-    /// and a snapshot), as opposed to selecting only.
+    /// and a snapshot). Every drag does: selection-only clicks open none.
     #[allow(clippy::unused_self)]
     fn edits_project(self) -> bool {
-        match self {
-            Self::Fader(_) | Self::Pan(_) => true,
-            #[cfg(test)]
-            Self::Probe => true,
-        }
+        true
     }
-}
 
-impl DragKind {
     /// Whether the press itself sets the value under the pointer (a fader
     /// jumps to the row), as opposed to waiting for the first move.
-    #[allow(clippy::unused_self)]
     fn updates_on_press(self) -> bool {
-        match self {
-            Self::Fader(_) | Self::Pan(_) => true,
-            #[cfg(test)]
-            Self::Probe => false,
-        }
+        matches!(self, Self::Fader(_) | Self::Pan(_))
     }
 }
 
@@ -57,10 +53,10 @@ impl DragKind {
 #[derive(Debug)]
 pub(crate) struct DragState {
     pub kind: DragKind,
-    /// The press, for the absolute targets of later updates (read by the
-    /// gestures of M12b S3 onwards).
-    #[allow(dead_code)]
+    /// The press, for the absolute targets of later updates.
     pub press: Pointer,
+    /// The pointer left the pressed cell: a release is a drag, not a click.
+    pub moved: bool,
     /// The project at the press (edit gestures), to detect a net no-op.
     snapshot: Option<Project>,
     /// The dirty flag at the press, restored when the gesture is discarded.
@@ -97,6 +93,7 @@ impl App {
         }
         match self.ui.screen {
             Screen::Mixer => self.mixer_press(pointer),
+            Screen::Arrangement => self.arr_press(pointer),
             _ => self.other_press(),
         }
     }
@@ -134,6 +131,7 @@ impl App {
         self.ui.drag = Some(DragState {
             kind,
             press,
+            moved: false,
             snapshot: edits.then(|| self.project.clone()),
             dirty_at_press: self.dirty,
         });
@@ -145,9 +143,11 @@ impl App {
         let Some(pointer) = self.ui.pending_drag.take() else {
             return;
         };
-        let Some(kind) = self.ui.drag.as_ref().map(|d| d.kind) else {
+        let Some(drag) = self.ui.drag.as_mut() else {
             return;
         };
+        drag.moved |= (pointer.col, pointer.row) != (drag.press.col, drag.press.row);
+        let kind = drag.kind;
         self.drag_update(kind, pointer);
     }
 
@@ -155,6 +155,9 @@ impl App {
         match kind {
             DragKind::Fader(drag) => self.mixer_fader_update(drag, pointer),
             DragKind::Pan(drag) => self.mixer_pan_update(drag, pointer),
+            DragKind::ClipMove(drag) => self.clip_move_update(drag, pointer),
+            DragKind::ClipResize(drag) => self.clip_resize_update(drag, pointer),
+            DragKind::LoopMarker(drag) => self.loop_marker_update(drag, pointer),
             #[cfg(test)]
             DragKind::Probe => self.probe_update(pointer),
         }
@@ -172,6 +175,9 @@ impl App {
             self.discard_gesture(&drag);
         } else {
             self.history.end_gesture();
+        }
+        if let (DragKind::LoopMarker(marker), false) = (drag.kind, drag.moved) {
+            self.loop_marker_click(&marker);
         }
     }
 

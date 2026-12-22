@@ -413,6 +413,10 @@ impl App {
             Action::EditUndo => self.undo(),
             Action::EditRedo => self.redo(),
             Action::AudioRestart => self.request_audio_restart(),
+            Action::ViewScrollUp => self.scroll_rows(-1),
+            Action::ViewScrollDown => self.scroll_rows(1),
+            Action::ViewScrollLeft => self.scroll_cols(-1),
+            Action::ViewScrollRight => self.scroll_cols(1),
             // Pattern and Instrument actions go to their own handlers.
             _ => {}
         }

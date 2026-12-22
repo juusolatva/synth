@@ -3,7 +3,7 @@
 
 use project::timing::{Tick, snap_floor};
 
-use crate::roll_math::{ensure_row_visible, zoom_scroll};
+use crate::roll_math::{ensure_row_visible, zoom_scroll_at};
 use crate::snap::{
     ARR_SNAPS, ARR_ZOOMS_TICKS_PER_COL, ArrSnap, DEFAULT_ARR_SNAP_INDEX, DEFAULT_ARR_ZOOM_INDEX,
 };
@@ -77,6 +77,11 @@ impl ArrUi {
     /// Zooms in (fewer ticks per column) or out and keeps the cursor on the
     /// same column. Returns whether the zoom changed.
     pub fn step_zoom(&mut self, zoom_in: bool) -> bool {
+        self.step_zoom_at(zoom_in, self.cursor_tick)
+    }
+
+    /// [`Self::step_zoom`] keeping the column of `pivot_tick` in place.
+    pub fn step_zoom_at(&mut self, zoom_in: bool, pivot_tick: Tick) -> bool {
         let last = ARR_ZOOMS_TICKS_PER_COL.len() - 1;
         let index = self.zoom_index.min(last);
         let next = if zoom_in {
@@ -88,8 +93,15 @@ impl ArrUi {
         let old = self.ticks_per_col();
         self.zoom_index = next;
         let new = self.ticks_per_col();
-        self.scroll_tick = zoom_scroll(self.cursor_tick, self.scroll_tick, old, new);
+        self.scroll_tick = zoom_scroll_at(pivot_tick, self.scroll_tick, old, new);
         changed
+    }
+
+    /// Scrolls the track rows by `delta`, keeping `rows` rows of the
+    /// `tracks` tracks in view.
+    pub fn scroll_rows(&mut self, delta: isize, rows: usize, tracks: usize) {
+        let last = tracks.saturating_sub(rows.max(1));
+        self.row_top = self.row_top.saturating_add_signed(delta).min(last);
     }
 
     /// Scrolls the track rows the least that keeps the cursor row inside
