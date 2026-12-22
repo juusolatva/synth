@@ -188,7 +188,7 @@ pub struct Curve {
 #[derive(Debug, Clone, PartialEq)]
 pub struct InstrumentView {
     pub patch_name: String,
-    /// The track the edited pattern belongs to.
+    /// The edited track (the one the edited pattern's clip sits on); empty if none.
     pub track_name: String,
     /// Section headers and parameters, in display order.
     pub rows: Vec<ParamRowView>,
@@ -262,7 +262,7 @@ pub struct ViewSnapshot {
     pub roll: RollView,
     /// `Some` only while the Arrangement screen is shown.
     pub arrangement: Option<ArrangementView>,
-    /// Name of the slot-0 track's patch.
+    /// Name of the edited track's patch (empty if there is none).
     pub patch_name: String,
     /// `Some` only while the Instrument screen is shown.
     pub instrument: Option<InstrumentView>,

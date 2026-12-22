@@ -17,6 +17,5 @@ workspace = true
 [dependencies]
 app-core.workspace = true
 audio-io.workspace = true
-dsp.workspace = true
 engine.workspace = true
 ratatui = "0.30"
