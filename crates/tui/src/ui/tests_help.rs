@@ -1,7 +1,7 @@
 //! The help overlay: layout at the minimum size, gutters, cut descriptions and
 //! the overflow marker.
 
-use super::overlay::{flow_columns, help, help_lines};
+use super::overlay::{fit, flow_columns, help, help_lines};
 use super::tests::{render_buffer, rows};
 use super::{MIN_HEIGHT, MIN_WIDTH};
 use app_core::{Action, App, HelpGroup};
@@ -37,13 +37,24 @@ fn the_help_of_every_screen_draws_at_the_minimum_size_with_its_groups() {
         let (groups, buffer) = help_of(screen, MIN_WIDTH, MIN_HEIGHT);
         let out = rows(&buffer).join("\n");
         let overflow = out.contains(" more");
-        for group in &groups {
-            assert!(
-                out.contains(&group.title()) || overflow,
-                "{screen:?}: no heading {} and no overflow marker\n{out}",
-                group.title()
-            );
-        }
+        // The overflow marker may hide later groups, never all of them.
+        let first = &groups[0];
+        assert!(
+            out.contains(&first.title()),
+            "{screen:?}: no heading {}\n{out}",
+            first.title()
+        );
+        let entry: String = first.entries[0].description.chars().take(4).collect();
+        assert!(
+            out.contains(&entry),
+            "{screen:?}: no entry {entry:?}\n{out}"
+        );
+        let shown = groups.iter().filter(|g| out.contains(&g.title())).count();
+        assert!(
+            shown == groups.len() || overflow,
+            "{screen:?}: {shown} of {} headings and no overflow marker\n{out}",
+            groups.len()
+        );
         assert!(out.contains("mouse") || overflow, "{screen:?}\n{out}");
     }
 }
@@ -132,4 +143,14 @@ fn an_overlong_help_shows_the_marker_on_screen() {
     terminal.draw(|f| help(f, f.area(), &many)).unwrap();
     let out = rows(terminal.backend().buffer()).join("\n");
     assert!(out.contains(" more"), "{out}");
+}
+
+#[test]
+fn fit_cuts_at_a_word_boundary() {
+    assert_eq!(fit("short", 10), "short");
+    assert_eq!(fit("hello wonderful world", 14), "hello\u{2026}");
+    // The cut lands exactly between two words.
+    assert_eq!(fit("hello wonderful world", 7), "hello\u{2026}");
+    // The first word alone is too long: a hard cut.
+    assert_eq!(fit("extraordinary thing", 6), "extra\u{2026}");
 }

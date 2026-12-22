@@ -55,6 +55,16 @@ pub(crate) struct Audio {
     pub watchdog: Watchdog,
     /// Set when a rebuild opened this stream.
     pub rebuilt: Option<Rebuilt>,
+    /// The newest `Seek` sent to this stream, until the engine has surely
+    /// applied it (see `Audio::resume_point`).
+    pub pending_seek: Option<PendingSeek>,
+}
+
+/// A `Seek` sent to the engine and the frames it had rendered at that moment.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PendingSeek {
+    pub tick: project::timing::Tick,
+    pub frames: u64,
 }
 
 impl Audio {
@@ -66,6 +76,7 @@ impl Audio {
             xruns_base: 0,
             watchdog: Watchdog::new(now_ms),
             rebuilt: None,
+            pending_seek: None,
         }
     }
 }
@@ -598,10 +609,22 @@ impl App {
         }
         match &mut self.audio {
             AudioState::Running(a) => {
+                let seek = self.outbox.last_seek();
                 self.outbox.flush(&mut a.handle);
+                if let Some(tick) = seek {
+                    let frames = a.handle.shared.frames_rendered();
+                    a.pending_seek = Some(PendingSeek { tick, frames });
+                }
             }
             _ => self.outbox.discard(),
         }
+    }
+
+    /// A termination signal (SIGTERM, SIGHUP, SIGINT): quits like `:q!`, even
+    /// with unsaved changes, so the engine gets its `Panic` and fades out
+    /// before the audio backend is dropped.
+    pub fn terminate(&mut self) {
+        self.dispatch(Action::QuitForce);
     }
 
     #[must_use]

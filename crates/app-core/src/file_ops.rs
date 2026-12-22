@@ -53,11 +53,20 @@ impl App {
             self.set_error("No file name (use :w PATH)");
             return false;
         };
-        if !force && self.would_overwrite_other(path.is_some(), &target) {
+        // Resolve once: the overwrite check and the save use the same file,
+        // so a symlink swapped in between cannot redirect the save.
+        let resolved = match project::resolve_save_target(&target) {
+            Ok(resolved) => resolved,
+            Err(e) => {
+                self.set_error(format!("Save failed: {e}"));
+                return false;
+            }
+        };
+        if !force && self.would_overwrite_other(path.is_some(), &resolved) {
             self.set_error("File exists (use :w! PATH to overwrite)");
             return false;
         }
-        self.save_to(target)
+        self.save_to(&resolved, target)
     }
 
     /// `:w PATH` names an existing file that is not the song's own.
@@ -70,12 +79,13 @@ impl App {
                 .is_some_and(|own| same_file(own, target))
     }
 
-    /// Synchronous: song files are small.
-    fn save_to(&mut self, path: PathBuf) -> bool {
-        match project::save_project(&path, &self.project) {
+    /// Synchronous: song files are small. Writes `resolved`; the song keeps
+    /// the name the user gave (`named`), so a symlink stays the song's path.
+    fn save_to(&mut self, resolved: &Path, named: PathBuf) -> bool {
+        match project::save_project_resolved(resolved, &self.project) {
             Ok(()) => {
-                self.set_status(format!("Saved {}", path.display()));
-                self.song_path = Some(path);
+                self.set_status(format!("Saved {}", named.display()));
+                self.song_path = Some(named);
                 self.dirty = false;
                 true
             }

@@ -278,6 +278,10 @@ fn parse_helpers_accept_and_reject() {
 #[test]
 fn revalidate_after_undo_clamps_row() {
     let mut app = on_instrument();
+    app.set_viewport(crate::Viewport {
+        inst_rows: 5,
+        ..app.ui.viewport
+    });
     let last = app.view().instrument.unwrap().rows.len() - 1;
     let full = app.view().instrument.unwrap().rows.len();
     for _ in 0..200 {
@@ -298,6 +302,12 @@ fn revalidate_after_undo_clamps_row() {
     let v = app.view().instrument.unwrap();
     assert!(v.rows.len() < full, "hidden oscillator rows");
     assert_eq!(v.selected, v.rows.len() - 1, "the row is clamped");
+    assert!(
+        (v.first..v.first + 5).contains(&v.selected),
+        "the clamped row is visible: first {} selected {}",
+        v.first,
+        v.selected
+    );
     press(&mut app, "u");
     let v = app.view().instrument.unwrap();
     assert_eq!(v.rows.len(), full);

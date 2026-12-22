@@ -160,8 +160,10 @@ impl App {
             velocity: cn.velocity,
         };
         let existing = self.edited_pattern().map_or(&[][..], |p| &p.notes[..]);
+        // Notes at or past the pattern end are silent and block nothing.
         let taken = existing
             .iter()
+            .filter(|n| n.start < length)
             .chain(placed)
             .any(|n| same_pitch_overlap(n, &note));
         (!taken).then_some(note)

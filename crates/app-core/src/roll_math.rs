@@ -71,13 +71,14 @@ pub fn same_pitch_overlap(a: &Note, b: &Note) -> bool {
 
 /// Whether placing `placed` would stack a note on another of its pitch: on a
 /// note of `pattern` that is not being moved (its id is not among `placed`),
-/// or on another placed note.
+/// or on another placed note. A note that starts at or past the pattern end
+/// never sounds, so it blocks nothing.
 #[must_use]
 pub fn placement_blocked(pattern: &Pattern, placed: &[Note]) -> bool {
     let on_fixed = pattern
         .notes
         .iter()
-        .filter(|n| !placed.iter().any(|p| p.id == n.id))
+        .filter(|n| n.start < pattern.length && !placed.iter().any(|p| p.id == n.id))
         .any(|n| placed.iter().any(|p| same_pitch_overlap(n, p)));
     on_fixed
         || placed

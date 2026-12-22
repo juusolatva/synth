@@ -193,7 +193,7 @@ fn replace_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// The file a save writes: `path` with symlinks resolved, or `path` itself when
 /// nothing exists there yet. A dangling symlink is refused, because renaming
 /// over it would destroy the link.
-fn resolve_save_target(path: &Path) -> std::io::Result<PathBuf> {
+pub fn resolve_save_target(path: &Path) -> std::io::Result<PathBuf> {
     let err = match std::fs::canonicalize(path) {
         Ok(resolved) => return Ok(resolved),
         Err(e) => e,
@@ -220,7 +220,14 @@ fn resolve_save_target(path: &Path) -> std::io::Result<PathBuf> {
 /// than [`MAX_PROJECT_FILE_BYTES`] is refused before anything is touched, since
 /// [`load_project`] could not reopen it.
 pub fn save_project(path: &Path, project: &Project) -> std::io::Result<()> {
-    let target = resolve_save_target(path)?;
+    save_project_resolved(&resolve_save_target(path)?, project)
+}
+
+/// [`save_project`] for a `target` that [`resolve_save_target`] already
+/// returned: it is not resolved again, so a caller that checked the target
+/// (for example against overwriting another file) saves to exactly the file it
+/// checked, even if a symlink is swapped in between.
+pub fn save_project_resolved(target: &Path, project: &Project) -> std::io::Result<()> {
     let text = project_to_ron(project);
     if text.len() as u64 > MAX_PROJECT_FILE_BYTES {
         return Err(std::io::Error::new(
@@ -228,7 +235,7 @@ pub fn save_project(path: &Path, project: &Project) -> std::io::Result<()> {
             "project is larger than the 64 MiB load limit",
         ));
     }
-    replace_file(&target, text.as_bytes())?;
+    replace_file(target, text.as_bytes())?;
     let dir = target
         .parent()
         .filter(|d| !d.as_os_str().is_empty())

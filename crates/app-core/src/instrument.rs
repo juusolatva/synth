@@ -60,7 +60,13 @@ impl App {
             return;
         };
         let row = &mut self.ui.instrument.row;
-        *row = (*row).min(rows.saturating_sub(1));
+        let clamped = (*row).min(rows.saturating_sub(1));
+        if clamped != *row {
+            // A moved selection scrolls into view the way the keys do (a
+            // wheel-scrolled list with a still valid row is left alone).
+            *row = clamped;
+            self.instrument_reveal();
+        }
     }
 
     fn param_move(&mut self, delta: isize) {

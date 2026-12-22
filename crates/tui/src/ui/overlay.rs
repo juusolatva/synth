@@ -121,16 +121,23 @@ fn short_chord(chord: &str) -> String {
         .replace("shift-down", "S-\u{2193}")
 }
 
-/// `text` cut to `width` chars; a cut one ends in an ellipsis.
-fn fit(text: &str, width: usize) -> String {
+/// `text` cut to `width` chars; a cut one ends in an ellipsis, after the last
+/// whole word that fits (a hard cut only when the first word alone is too long).
+pub(super) fn fit(text: &str, width: usize) -> String {
     if text.chars().count() <= width {
         return text.to_owned();
     }
-    let kept = width.saturating_sub(1);
-    text.chars()
-        .take(kept)
-        .chain(std::iter::once(ELLIPSIS))
-        .collect()
+    let kept: String = text.chars().take(width.saturating_sub(1)).collect();
+    let at_boundary = text
+        .chars()
+        .nth(kept.chars().count())
+        .is_none_or(char::is_whitespace);
+    let words = match kept.rfind(char::is_whitespace) {
+        Some(end) if !at_boundary => kept[..end].trim_end(),
+        _ => kept.trim_end(),
+    };
+    let cut = if words.is_empty() { &kept } else { words };
+    format!("{cut}{ELLIPSIS}")
 }
 
 /// A group heading and its `(chord, description)` rows in a column

@@ -144,15 +144,35 @@ fn home_without_audio_says_so() {
 /// stream was lost.
 #[test]
 fn stop_after_a_rebuild_returns_to_the_loss_position() {
+    const ORIGINAL_START: i64 = 4800;
     let mut rig = Rig::start(three_tracks(), []);
+    rig.send(Command::Transport(TransportCmd::Seek(ORIGINAL_START)));
     rig.press("space");
-    rig.run(600);
+    rig.run(1500);
+    let lost = rig.playhead();
+    assert!(lost > ORIGINAL_START + 1200, "{lost}");
     rig.unplug();
     rig.run_until_rebuilt(2);
-    let resumed = rig.playhead();
-    assert!(resumed > 0);
+    assert!(rig.playhead() > ORIGINAL_START);
     rig.press("space");
     rig.run(20);
     assert!(!rig.shared().is_playing());
-    assert!((rig.playhead() - resumed).abs() < 960, "{}", rig.playhead());
+    let stopped = rig.playhead();
+    assert!((stopped - lost).abs() <= 10, "{stopped} vs lost {lost}");
+    assert!(stopped - ORIGINAL_START > 1000, "{stopped}");
+}
+
+#[test]
+fn home_pressed_after_the_callback_died_resumes_at_zero() {
+    let mut rig = Rig::start(three_tracks(), []);
+    rig.press("space");
+    rig.run(2000);
+    assert!(rig.playhead() > 1500, "{}", rig.playhead());
+    // The callback has died: the Seek(0) is queued but never reaches the engine,
+    // and the supervisor has not noticed yet.
+    rig.press("home");
+    rig.unplug();
+    rig.run_until_rebuilt(2);
+    assert!(rig.playhead() < 200, "{}", rig.playhead());
+    assert!(rig.shared().is_playing());
 }

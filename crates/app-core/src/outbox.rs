@@ -193,6 +193,14 @@ impl Outbox {
         }
     }
 
+    /// The target of the newest queued `Seek`, if any.
+    pub fn last_seek(&self) -> Option<project::timing::Tick> {
+        self.queue.iter().rev().find_map(|c| match c {
+            Command::Transport(engine::TransportCmd::Seek(tick)) => Some(*tick),
+            _ => None,
+        })
+    }
+
     /// Sends as much as fits, in order. A batch goes only if all of it fits.
     /// Returns the number of commands sent.
     pub fn flush(&mut self, sink: &mut impl CommandSink) -> usize {

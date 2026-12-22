@@ -188,6 +188,10 @@ impl Watchdog {
     }
 }
 
+/// Frames the engine renders after a `Seek` was queued before the seek has
+/// surely been applied (commands drain at 64-frame block boundaries).
+const SEEK_APPLIED_FRAMES: u64 = 128;
+
 /// What a rebuilt stream remembers about the recovery that opened it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Rebuilt {
@@ -255,13 +259,20 @@ impl Audio {
     /// after the callback died never reached the engine, and recovery must
     /// never start playback on its own.
     fn resume_point(&self, app_playing: bool) -> Resume {
-        let engine = match self.rebuilt {
+        let mut engine = match self.rebuilt {
             Some(r) if !self.watchdog.has_rendered() => r.resume,
             _ => Resume {
                 tick: self.handle.shared.playhead_ticks().max(0),
                 playing: self.handle.shared.is_playing(),
             },
         };
+        // A Seek the dead callback never applied (Home pressed before the
+        // loss was noticed) still wins over the stale shared playhead.
+        if let Some(seek) = self.pending_seek
+            && self.handle.shared.frames_rendered() < seek.frames + SEEK_APPLIED_FRAMES
+        {
+            engine.tick = seek.tick.max(0);
+        }
         Resume {
             playing: engine.playing && app_playing,
             ..engine

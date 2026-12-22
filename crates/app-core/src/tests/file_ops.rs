@@ -438,3 +438,21 @@ fn w_to_another_spelling_of_the_songs_own_path_needs_no_bang() {
     assert_failed(&app, "File exists");
     cleanup(&path);
 }
+
+#[test]
+fn w_through_a_symlink_to_the_song_saves_the_song_file_and_keeps_the_link() {
+    let path = saved_two_track_song("w-link-target");
+    let link = path.with_file_name("w-link.song.ron");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    let mut app = App::new();
+    type_command(&mut app, &format!("w! {}", path.display()));
+    type_command(&mut app, "track");
+    type_command(&mut app, &format!("w {}", link.display()));
+    assert!(!app.status_is_error(), "{}", status(&app));
+    assert!(!app.is_dirty());
+    let kept_link = std::fs::symlink_metadata(&link).unwrap().is_symlink();
+    assert!(kept_link, "the link is still a link");
+    assert_eq!(load_project(&path).unwrap(), app.project, "the target");
+    assert_eq!(app.song_path(), Some(link.as_path()));
+    cleanup(&path);
+}

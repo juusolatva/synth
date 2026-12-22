@@ -137,7 +137,22 @@ fn smoke_panic_mode() -> Option<String> {
     }
 }
 
+/// Runs until quit or a termination signal. A signal takes the `:q!` path, so
+/// the engine gets its Panic before the guards and the backend drop.
 fn run(
+    app: &mut App,
+    backend: &mut dyn AudioBackend,
+    term: &mut terminal::TerminalGuard,
+    stop: &signals::StopFlag,
+) -> std::io::Result<()> {
+    let result = run_loop(app, backend, term, stop);
+    if stop.is_set() {
+        app.terminate();
+    }
+    result
+}
+
+fn run_loop(
     app: &mut App,
     backend: &mut dyn AudioBackend,
     term: &mut terminal::TerminalGuard,

@@ -276,11 +276,13 @@ fn help_lists_every_visual_and_lane_binding_at_100x30() {
                 .chars()
                 .take(if all.chars().count() > 14 { 13 } else { 14 })
                 .collect();
-            let start: String = entry.description.chars().take(7).collect();
+            // A cut description keeps whole words: only its first word is certain.
+            let first_word = entry.description.split_whitespace().next().unwrap_or("");
+            let start: String = first_word.chars().take(7).collect();
             assert_shows(&out, &[&chords, &start]);
         }
     }
-    assert_shows(&out, &["S-\u{2190}", "Copy the", "Leave vis"]);
+    assert_shows(&out, &["S-\u{2190}", "Copy the", "Leave"]);
 }
 
 #[test]

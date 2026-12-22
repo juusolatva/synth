@@ -390,7 +390,9 @@ def run_not_a_tty(label):
     """With stdout a pipe the app says so on stderr and exits 1 (no panic, no escape sequences)."""
     import subprocess
 
-    done = subprocess.run(
+    # The argv is a list (no shell) and the binary is the one the developer
+    # running this smoke test built or passed with --bin, so it is not untrusted.
+    done = subprocess.run(  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
         [smoke_common.BIN, *smoke_common.APP_ARGS],
         stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False,
     )
