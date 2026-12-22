@@ -78,6 +78,13 @@ pub(crate) struct LoopDrag {
 }
 
 impl ClipDrag {
+    /// Whether the pointer is back at the press column: the clip then keeps
+    /// its exact original span, even when it was made at a finer snap than
+    /// the current one, so dragging away and back is a net no-op.
+    fn is_still(dt: Tick) -> bool {
+        dt == 0
+    }
+
     /// Clamps a move target on the clip's own track to the gap it sits in.
     fn clamp_same_track(&self, start: Tick) -> Tick {
         let latest = self.next_start.saturating_sub(self.length0);
@@ -116,7 +123,7 @@ impl App {
                 part,
                 tick,
             } => {
-                self.arr_set_cursor(row, tick);
+                self.arr_set_cursor_in_clip(row, (id, tick));
                 let drag = self.clip_drag(map, (row, id), pointer)?;
                 return Some(match part {
                     ClipPart::Body => DragKind::ClipMove(drag),
@@ -172,8 +179,12 @@ impl App {
     /// last valid position.
     pub(crate) fn clip_move_update(&mut self, drag: ClipDrag, pointer: Pointer) {
         let row = drag.map.track_at(pointer.row);
-        let raw = drag.start0 + Self::drag_dt(&drag, pointer);
-        let start = snap_nearest(raw, drag.map.snap).max(0);
+        let dt = Self::drag_dt(&drag, pointer);
+        let start = if ClipDrag::is_still(dt) {
+            drag.start0
+        } else {
+            snap_nearest(drag.start0 + dt, drag.map.snap).max(0)
+        };
         let start = if row == drag.row0 {
             drag.clamp_same_track(start)
         } else {
@@ -181,22 +192,26 @@ impl App {
         };
         if self.clip_move_to(drag.id, row, start) {
             let cursor = drag.cursor0 + (start - drag.start0);
-            self.arr_set_cursor(row, cursor);
+            self.arr_set_cursor_from(row, cursor, start);
         }
     }
 
     /// The clip's end follows the pointer: snapped, at least one snap, and
     /// not into the next clip.
     pub(crate) fn clip_resize_update(&mut self, drag: ClipDrag, pointer: Pointer) {
-        let raw_end = drag.start0 + drag.length0 + Self::drag_dt(&drag, pointer);
-        let end = snap_nearest(raw_end, drag.map.snap);
-        let length = (end - drag.start0).max(drag.map.snap);
+        let dt = Self::drag_dt(&drag, pointer);
+        let length = if ClipDrag::is_still(dt) {
+            drag.length0
+        } else {
+            let end = snap_nearest(drag.start0 + drag.length0 + dt, drag.map.snap);
+            (end - drag.start0).max(drag.map.snap)
+        };
         let gap = drag.next_start.saturating_sub(drag.start0);
         let length = length.min(gap);
         if self.clip_resize_to(drag.id, length) {
             // The cursor stays on the clip it resizes, like the keys' does.
             let last = (drag.start0 + length - drag.map.snap).max(drag.start0);
-            self.arr_set_cursor(drag.row0, drag.cursor0.min(last));
+            self.arr_set_cursor_from(drag.row0, drag.cursor0.min(last), drag.start0);
         }
     }
 
@@ -229,6 +244,26 @@ impl App {
         self.ui.track = Some(track.id);
         self.ui.arr.row = row;
         self.ui.arr.cursor_tick = snap_floor(tick, snap).clamp(0, last);
+    }
+
+    /// Like `arr_set_cursor`, but never before `clip_start`: flooring to the
+    /// snap could otherwise put the cursor in the neighbouring clip (or a
+    /// gap) and make the keys act on another clip.
+    fn arr_set_cursor_from(&mut self, row: usize, tick: Tick, clip_start: Tick) {
+        self.arr_set_cursor(row, tick);
+        self.ui.arr.cursor_tick = self.ui.arr.cursor_tick.max(clip_start);
+    }
+
+    /// A press on a clip: the cursor goes to the snap floor of `tick`, kept
+    /// inside that clip.
+    fn arr_set_cursor_in_clip(&mut self, row: usize, (id, tick): (ClipId, Tick)) {
+        let start = self
+            .project
+            .tracks
+            .get(row)
+            .and_then(|t| t.clips.iter().find(|c| c.id == id))
+            .map_or(0, |c| c.start);
+        self.arr_set_cursor_from(row, tick, start);
     }
 
     fn arr_select_row(&mut self, row: usize) {

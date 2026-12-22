@@ -466,3 +466,87 @@ fn arr_hit_inverts_the_geometry_100x30_120x36() {
         assert_eq!(app.ui.arr.cursor_tick, BAR, "{w}x{h}");
     }
 }
+
+#[test]
+fn arr_click_on_adjacent_half_bar_clip_selects_that_clip() {
+    let half = BAR / 2;
+    let mut app = arr_app(vec![clip(1, 0, half), clip(2, half, half)], 0);
+    let at = cell(&app, 0, half + COL);
+    down(&mut app, at);
+    up(&mut app, at);
+    assert_eq!(app.ui.arr.cursor_tick, half, "not floored into clip 1");
+    let view = app.view().arrangement.unwrap();
+    assert!(view.tracks[0].clips[1].selected);
+    assert!(!view.tracks[0].clips[0].selected);
+    press(&mut app, "x");
+    assert_eq!(spans(&app, 0), [(0, half)], "x deleted the clicked clip");
+}
+
+/// One clip made at a beat, under the default bar snap, with a redo step.
+fn fine_clip_app() -> (App, Project) {
+    let mut app = arr_app(vec![clip(1, 960, 960)], 0);
+    let at = cell(&app, 0, 960 + COL);
+    down(&mut app, at);
+    up(&mut app, at);
+    press(&mut app, ">");
+    press(&mut app, "u");
+    assert!(app.history.can_redo());
+    let before = app.project.clone();
+    (app, before)
+}
+
+fn assert_net_noop(app: &App, before: &Project) {
+    assert_eq!(app.project, *before);
+    assert_eq!(app.history.undo_len(), 0, "no step for a net no-op");
+    assert!(app.history.can_redo(), "the redo stack survives");
+}
+
+#[test]
+fn arr_fine_clip_drag_away_and_back_is_a_noop() {
+    let (mut app, before) = fine_clip_app();
+    let from = cell(&app, 0, 960 + COL);
+    down(&mut app, from);
+    drag(&mut app, (from.0 + 40, from.1));
+    assert_ne!(app.project, before, "it moved");
+    drag(&mut app, from);
+    up(&mut app, from);
+    assert_net_noop(&app, &before);
+}
+
+#[test]
+fn arr_fine_clip_resize_away_and_back_is_a_noop() {
+    let (mut app, before) = fine_clip_app();
+    let last = cell(&app, 0, 960 + 960 - COL);
+    down(&mut app, last);
+    drag(&mut app, (last.0 + 40, last.1));
+    assert_ne!(app.project, before, "it grew");
+    drag(&mut app, last);
+    up(&mut app, last);
+    assert_net_noop(&app, &before);
+}
+
+/// Two adjacent half-bar clips under the bar snap; a press on the last cell
+/// of clip 2 and a drag of `cols` columns, then `x`.
+fn adjacent_drag_then_x(cols: u16, resize: bool) -> App {
+    let half = BAR / 2;
+    let mut app = arr_app(vec![clip(1, 0, half), clip(2, half, half)], 0);
+    let from = cell(&app, 0, if resize { BAR - COL } else { half + COL });
+    down(&mut app, from);
+    drag(&mut app, (from.0 + cols, from.1));
+    up(&mut app, (from.0 + cols, from.1));
+    assert!(app.ui.arr.cursor_tick >= half, "cursor left clip 2's start");
+    press(&mut app, "x");
+    app
+}
+
+#[test]
+fn arr_resize_of_adjacent_half_bar_clip_keeps_cursor_on_it() {
+    let app = adjacent_drag_then_x(40, true);
+    assert_eq!(spans(&app, 0), [(0, BAR / 2)], "x deleted the resized clip");
+}
+
+#[test]
+fn arr_move_of_adjacent_half_bar_clip_keeps_cursor_on_it() {
+    let app = adjacent_drag_then_x(40, false);
+    assert_eq!(spans(&app, 0), [(0, BAR / 2)], "x deleted the moved clip");
+}

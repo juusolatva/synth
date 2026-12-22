@@ -148,7 +148,9 @@ impl History {
         gesture.pushed = true;
         gesture.saved_redo = std::mem::take(&mut self.redo);
         self.seal_top();
-        self.push_undo(Entry {
+        // No eviction yet: a rollback could not bring the oldest step back.
+        // `end_gesture` trims the stack.
+        self.undo.push_back(Entry {
             key: Some(key),
             ..entry.clone()
         });
@@ -174,6 +176,7 @@ impl History {
     pub fn end_gesture(&mut self) {
         if self.gesture.take().is_some_and(|g| g.pushed) {
             self.seal_top();
+            self.trim_undo();
         }
     }
 
@@ -213,6 +216,10 @@ impl History {
 
     fn push_undo(&mut self, entry: Entry) {
         self.undo.push_back(entry);
+        self.trim_undo();
+    }
+
+    fn trim_undo(&mut self) {
         while self.undo.len() > HISTORY_LIMIT {
             self.undo.pop_front();
         }
