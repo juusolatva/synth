@@ -24,7 +24,7 @@ use crate::hit::{NotePart, Target};
 use crate::hit_roll::hit_roll;
 use crate::keymap::Mode;
 use crate::pointer::{Button, Pointer};
-use crate::roll_math::{moved, room_after};
+use crate::roll_math::{moved, placement_blocked, room_after};
 
 /// The Pattern grid and scroll, frozen at the press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -284,15 +284,18 @@ impl App {
             snap_nearest(drag.start0 + pointer_dt, drag.map.snap) - drag.start0
         };
         let dpitch = i32::from(drag.map.pitch_at(pointer.row)) - i32::from(drag.press_pitch);
-        let length = self
-            .drag_snapshot_pattern(drag.pattern)
-            .map_or(0, |p| p.length);
+        let Some(pattern) = self.drag_snapshot_pattern(drag.pattern) else {
+            return;
+        };
         let targets: Option<Vec<Note>> = self
             .drag_originals(&drag)
             .iter()
-            .map(|n| moved(n, dt, dpitch, length))
+            .map(|n| moved(n, dt, dpitch, pattern.length))
             .collect();
-        let Some(targets) = targets.filter(|t| !t.is_empty()) else {
+        // A target that would stack a note on one of its pitch is refused,
+        // as the keys refuse it: the notes keep their last valid position.
+        let Some(targets) = targets.filter(|t| !t.is_empty() && !placement_blocked(pattern, t))
+        else {
             return;
         };
         self.apply_drag_notes("Move note", targets);

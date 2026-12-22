@@ -114,8 +114,10 @@ fn roll_selection_move_is_one_step_and_equals_keys() {
     let from = cell(&mouse, 0, 60);
     gesture_to(&mut mouse, from, 4, -1);
 
+    // Up first: right, right, up would stack note 2 on note 3 (both pitch
+    // 64) on the way, which the keys refuse; the drag only checks its target.
     let mut keys = selection_app();
-    for k in ["shift-right", "shift-right", "shift-up"] {
+    for k in ["shift-up", "shift-right", "shift-right"] {
         press(&mut keys, k);
     }
     assert_same_outcome(&mouse, &keys);
@@ -127,6 +129,18 @@ fn roll_selection_move_is_one_step_and_equals_keys() {
     assert_eq!(mouse.history.undo_len(), 1, "the whole selection, one step");
     press(&mut mouse, "u");
     assert_eq!(mouse.history.undo_len(), 0);
+}
+
+/// A drag that would stack a note on another of its pitch stops at the last
+/// valid position, as the keys refuse the same move (audit B20).
+#[test]
+fn roll_note_drag_never_stacks_same_pitch_notes() {
+    let mut app = roll_app(vec![note(1, 960, 240, 64), note(2, 1_440, 240, 64)]);
+    let from = cell(&app, 960, 64);
+    let (x, y) = from;
+    gesture(&mut app, from, &[(x + 2, y), (x + 4, y)]);
+    assert_eq!(notes_of(&app), [(1_200, 240, 64), (1_440, 240, 64)]);
+    assert_eq!(app.history.undo_len(), 1);
 }
 
 /// A drag from `from` to `cols` columns and `rows` rows away.
