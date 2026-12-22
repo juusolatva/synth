@@ -252,6 +252,7 @@ impl App {
         };
         let cursor = ids[at];
         let view = self.ui.viewport.mixer;
+        let strips = usize::from(view.visible_strips(self.ui.mixer.editor.is_some()));
         let inserts = self.insert_count(cursor);
         let sends = self.send_count(cursor);
         let ui = &mut self.ui.mixer;
@@ -272,10 +273,9 @@ impl App {
         // The master is pinned: only the scrolling strips have a window.
         let scrolling = ids.len() - 1;
         ui.first = if at < scrolling {
-            scrolled(ui.first, at, usize::from(view.strips), scrolling)
+            scrolled(ui.first, at, strips, scrolling)
         } else {
-            ui.first
-                .min(scrolling.saturating_sub(usize::from(view.strips)))
+            ui.first.min(scrolling.saturating_sub(strips))
         };
         ui.editor = ui.editor.filter(|e| e.is_open_on(cursor, inserts));
     }

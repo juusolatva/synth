@@ -270,6 +270,8 @@ impl App {
             index: at.index,
             row: 0,
         });
+        // The panel takes strip columns: keep the cursor strip in view.
+        self.revalidate_mixer();
     }
 
     /// The editor's insert and selected parameter.

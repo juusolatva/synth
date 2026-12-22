@@ -50,16 +50,31 @@ pub struct Viewport {
 pub struct MixerViewport {
     /// Scrolling strips (tracks, then returns); the master is extra.
     pub strips: u16,
+    /// Scrolling strips while the insert editor takes the right-hand panel.
+    pub strips_with_editor: u16,
     /// Rows of the meter block, with its clip cell on top.
     pub meter_rows: u8,
     pub insert_rows: u8,
     pub send_rows: u8,
 }
 
+impl MixerViewport {
+    /// How many scrolling strips are shown.
+    #[must_use]
+    pub fn visible_strips(&self, editor_open: bool) -> u16 {
+        if editor_open {
+            self.strips_with_editor.min(self.strips)
+        } else {
+            self.strips
+        }
+    }
+}
+
 impl Default for MixerViewport {
     fn default() -> Self {
         Self {
             strips: 8,
+            strips_with_editor: 4,
             meter_rows: 12,
             insert_rows: 4,
             send_rows: 2,

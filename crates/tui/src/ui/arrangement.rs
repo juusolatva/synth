@@ -11,6 +11,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, Paragraph};
 
+use super::palette::{LABEL_FG, track_colour};
 use super::ruler;
 
 /// Width of the track header column.
@@ -22,20 +23,6 @@ const CHROME_ROWS: u16 = 3;
 /// Rows of one track: the clip row and the preview row.
 const TRACK_ROWS: u16 = 2;
 
-/// The track palette: `Track.color & 7`. Light named colours, so the dark
-/// label text on a coloured block reads in any theme.
-const PALETTE: [Color; 8] = [
-    Color::Cyan,
-    Color::Green,
-    Color::Yellow,
-    Color::Magenta,
-    Color::LightBlue,
-    Color::LightRed,
-    Color::LightCyan,
-    Color::LightGreen,
-];
-/// Text on a clip block.
-const LABEL_FG: Color = Color::Black;
 /// Background of a muted clip.
 const MUTED_BG: Color = Color::DarkGray;
 /// Dot masks of braille cells start here.
@@ -119,10 +106,6 @@ impl Lanes {
     }
 }
 
-fn palette(colour: u8) -> Color {
-    PALETTE[usize::from(colour & 7)]
-}
-
 /// The loop as reverse video over the ruler.
 fn mark_loop(buf: &mut Buffer, lanes: &Lanes, arr: &ArrangementView) {
     let Some((start, end)) = arr.loop_cols else {
@@ -140,7 +123,7 @@ fn mark_loop(buf: &mut Buffer, lanes: &Lanes, arr: &ArrangementView) {
 fn draw_header(buf: &mut Buffer, area: Rect, track: &TrackRowView) {
     let marker = if track.selected { '>' } else { ' ' };
     let name = format!("{marker}{} {}", track.index + 1, track.name);
-    let mut style = Style::new().fg(palette(track.colour));
+    let mut style = Style::new().fg(track_colour(track.colour));
     if track.selected {
         style = style.add_modifier(Modifier::BOLD);
     }
@@ -166,7 +149,7 @@ fn draw_track(buf: &mut Buffer, row: Row, track: &TrackRowView, arr: &Arrangemen
         }
     }
     for clip in &track.clips {
-        draw_clip(buf, row, clip, palette(track.colour));
+        draw_clip(buf, row, clip, track_colour(track.colour));
     }
 }
 

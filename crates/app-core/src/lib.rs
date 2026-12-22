@@ -65,8 +65,8 @@ pub use key::{ChordError, Key, KeyChord, Modifiers};
 pub use keymap::{DEFAULT_KEYMAP_TOML, Keymap, KeymapError, Mode, Scope};
 pub use mixer_editor_view::InsertEditorView;
 pub use mixer_layout::{
-    FlagCells, MixerLayout, MixerRows, RED_DB, SCALE_MAX_DB, SCALE_MIN_DB, STRIP_PITCH,
-    STRIP_WIDTH, YELLOW_DB, fader_cap_row, fader_db_at_row, scale_eighths, scale_fill,
+    EDITOR_WIDTH, FlagCells, MixerLayout, MixerRows, RED_DB, SCALE_MAX_DB, SCALE_MIN_DB,
+    STRIP_PITCH, STRIP_WIDTH, YELLOW_DB, fader_cap_row, fader_db_at_row, scale_eighths, scale_fill,
 };
 pub use mixer_ui::Area;
 pub use mixer_view::{InsertSlotView, MeterView, MixerView, SendView, StripKind, StripView};

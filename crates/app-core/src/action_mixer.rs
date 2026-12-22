@@ -64,12 +64,12 @@ pub(crate) const MIXER_TABLE: [Row; 39] = [
     (
         Action::MixerClearClip,
         "mixer.clear_clip",
-        "Clear the strip's clip latch",
+        "Clear clip latch",
     ),
     (
         Action::MixerClearAllClips,
         "mixer.clear_all_clips",
-        "Clear every clip latch",
+        "Clear all latches",
     ),
     (
         Action::MixerAdd,

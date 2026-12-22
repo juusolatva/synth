@@ -9,6 +9,9 @@ use crate::roll_state::MixerViewport;
 pub const STRIP_WIDTH: u16 = 9;
 pub const STRIP_PITCH: u16 = 10;
 
+/// Cells of the insert editor's panel, borders included.
+pub const EDITOR_WIDTH: u16 = 46;
+
 /// Meter and fader share one dB scale, so 0 dB is on one row for both.
 pub const SCALE_MIN_DB: f32 = -60.0;
 pub const SCALE_MAX_DB: f32 = 6.0;
@@ -97,16 +100,21 @@ pub struct MixerLayout {
     pub gr_col: u8,
     /// The clip cell's row inside the meter block.
     pub clip_row: u8,
+    /// The x of the insert editor's panel, right of the master, and its
+    /// width; `None` while the editor is closed.
+    pub editor_x: Option<u16>,
+    pub editor_width: u16,
 }
 
 impl MixerLayout {
     /// The layout for `viewport`; `divider_before` is the index among the
     /// visible scrolling strips of the first return.
     #[must_use]
-    pub fn new(viewport: &MixerViewport, divider_before: Option<usize>) -> Self {
+    pub fn new(viewport: &MixerViewport, divider_before: Option<usize>, editor_open: bool) -> Self {
+        let strips = viewport.visible_strips(editor_open);
         let insert_first = 4;
         let send_first = insert_first + u16::from(viewport.insert_rows);
-        let master_x = viewport.strips * STRIP_PITCH;
+        let master_x = strips * STRIP_PITCH;
         let mut divider_x: Vec<u16> = divider_before
             .into_iter()
             .filter(|i| *i > 0)
@@ -140,6 +148,8 @@ impl MixerLayout {
             meter_cols: (1, 2),
             gr_col: 6,
             clip_row: 0,
+            editor_x: editor_open.then_some(master_x + STRIP_PITCH),
+            editor_width: EDITOR_WIDTH,
         }
     }
 }

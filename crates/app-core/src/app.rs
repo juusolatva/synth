@@ -614,6 +614,7 @@ impl App {
             arr_tracks: viewport.arr_tracks.max(1),
             mixer: MixerViewport {
                 strips: viewport.mixer.strips.max(1),
+                strips_with_editor: viewport.mixer.strips_with_editor.max(1),
                 ..viewport.mixer
             },
             ..viewport

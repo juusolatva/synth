@@ -2,8 +2,13 @@
 
 mod arrangement;
 mod braille;
+mod glyphs;
 mod instrument;
+mod mixer;
+mod mixer_editor;
+mod mixer_strip;
 mod overlay;
+mod palette;
 mod piano_roll;
 mod ruler;
 mod transport;
@@ -16,14 +21,16 @@ mod tests_arrangement;
 #[cfg(test)]
 mod tests_instrument;
 #[cfg(test)]
+mod tests_mixer;
+#[cfg(test)]
 mod tests_pattern;
 
 use app_core::{Mode, Screen, ViewSnapshot, Viewport};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Paragraph, Tabs, Wrap};
+use ratatui::widgets::{Paragraph, Tabs, Wrap};
 
 /// The smallest terminal the layout is designed for (PLAN.md 6.4).
 pub const MIN_WIDTH: u16 = 100;
@@ -64,6 +71,7 @@ pub fn viewport(area: Rect) -> Viewport {
     Viewport {
         arr_cols: arr.arr_cols,
         arr_tracks: arr.arr_tracks,
+        mixer: mixer::viewport(body),
         ..piano_roll::viewport(body)
     }
 }
@@ -98,7 +106,7 @@ pub fn draw(frame: &mut Frame, view: &ViewSnapshot) {
         Screen::Pattern => piano_roll::draw(frame, a.body, view),
         Screen::Arrangement => arrangement::draw(frame, a.body, view),
         Screen::Instrument => instrument::draw(frame, a.body, view),
-        Screen::Mixer => placeholder(frame, a.body, "Mixer", "M12"),
+        Screen::Mixer => mixer::draw(frame, a.body, view),
     }
 
     draw_status(frame, a.status, view);
@@ -127,16 +135,6 @@ fn draw_status(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
             area,
         );
     }
-}
-
-fn placeholder(frame: &mut Frame, area: Rect, name: &str, milestone: &str) {
-    frame.render_widget(
-        Paragraph::new(format!("The {name} screen arrives in {milestone}."))
-            .style(Style::new().fg(Color::DarkGray))
-            .wrap(Wrap { trim: true })
-            .block(Block::bordered().title(name)),
-        area,
-    );
 }
 
 fn draw_too_small(frame: &mut Frame, area: Rect) {

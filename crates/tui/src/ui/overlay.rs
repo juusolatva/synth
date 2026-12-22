@@ -46,7 +46,8 @@ pub fn picker(frame: &mut Frame, area: Rect, picker: &PickerView) {
         .collect();
     frame.render_widget(Clear, rect);
     frame.render_widget(
-        Paragraph::new(lines).block(Block::bordered().title(" Patch  enter:choose esc:cancel ")),
+        Paragraph::new(lines)
+            .block(Block::bordered().title(format!(" {}  enter:choose esc:cancel ", picker.title))),
         rect,
     );
 }
@@ -95,7 +96,7 @@ fn short_chord(chord: &str) -> String {
         .replace("shift-down", "S-\u{2193}")
 }
 
-fn help_lines(groups: &[HelpGroup], column_width: usize) -> Vec<Line<'static>> {
+pub(super) fn help_lines(groups: &[HelpGroup], column_width: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     for group in groups {
         lines.push(Line::styled(

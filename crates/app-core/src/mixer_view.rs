@@ -208,12 +208,14 @@ impl App {
     /// The Mixer screen's view model.
     pub(crate) fn mixer_view(&self) -> MixerView {
         let viewport = self.ui.viewport.mixer;
+        let editor_open = self.ui.mixer.editor.is_some();
+        let shown = usize::from(viewport.visible_strips(editor_open));
         let ids = self.mixer_strip_ids();
         let scrolling = ids.len() - 1;
         let first = self.ui.mixer.first.min(scrolling);
         let strips: Vec<StripView> = ids[first..scrolling]
             .iter()
-            .take(usize::from(viewport.strips))
+            .take(shown)
             .map(|id| self.strip_view(*id, &viewport))
             .collect();
         let first_return = strips.iter().position(|s| s.kind == StripKind::Return);
@@ -226,7 +228,7 @@ impl App {
             area: self.ui.mixer.area,
             detail: self.mixer_detail(),
             editor: self.insert_editor_view(),
-            layout: MixerLayout::new(&viewport, divider_before),
+            layout: MixerLayout::new(&viewport, divider_before, editor_open),
             strips,
         }
     }

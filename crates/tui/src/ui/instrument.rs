@@ -52,7 +52,7 @@ fn header_line(inst: &InstrumentView, cursor_pitch: u8) -> Line<'static> {
 }
 
 /// The first visible row so that `selected` is in view, centred when it can be.
-fn scroll_offset(total: usize, selected: usize, height: usize) -> usize {
+pub(super) fn scroll_offset(total: usize, selected: usize, height: usize) -> usize {
     let max = total.saturating_sub(height);
     selected.saturating_sub(height / 2).min(max)
 }
@@ -75,7 +75,7 @@ fn draw_list(frame: &mut Frame, area: Rect, inst: &InstrumentView) {
 }
 
 /// `████░░░░` for a value at `fill` (0..=1) of its range.
-fn bar(fill: f32) -> String {
+pub(super) fn bar(fill: f32) -> String {
     let lit = ((fill.clamp(0.0, 1.0) * BAR_CELLS as f32).round() as usize).min(BAR_CELLS);
     format!(
         "{}{}",
@@ -84,7 +84,7 @@ fn bar(fill: f32) -> String {
     )
 }
 
-fn row_line(row: &ParamRowView, selected: bool) -> Line<'static> {
+pub(super) fn row_line(row: &ParamRowView, selected: bool) -> Line<'static> {
     if row.header {
         return Line::styled(
             format!("\u{2500}\u{2500} {} ", row.label),

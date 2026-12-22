@@ -543,3 +543,31 @@ fn set_pan_and_fader_by_value_for_a_pointing_device() {
     app.mixer_select(StripId::Master, Area::Sends);
     assert_eq!(app.ui.mixer.area, Area::Level, "no sends on the master");
 }
+
+#[test]
+fn the_editor_narrows_the_strips_and_keeps_the_cursor_in_view() {
+    let mut app = mixer_app(12, 0, 8);
+    app.set_viewport(Viewport {
+        mixer: MixerViewport {
+            strips: 8,
+            strips_with_editor: 3,
+            ..MixerViewport::default()
+        },
+        ..Viewport::default()
+    });
+    for key in ["l", "l", "l"] {
+        press(&mut app, key);
+    }
+    for key in ["a", "j", "j", "enter", "e"] {
+        press(&mut app, key);
+    }
+    let view = app.view().mixer.unwrap();
+    assert_eq!(view.strips.len(), 3);
+    assert!(view.strips.iter().any(|s| s.selected), "cursor strip shown");
+    let editor_x = view.layout.editor_x.unwrap();
+    assert_eq!(editor_x, view.layout.master_x + crate::STRIP_PITCH);
+    press(&mut app, "e");
+    let view = app.view().mixer.unwrap();
+    assert_eq!(view.layout.editor_x, None);
+    assert_eq!(view.strips.len(), 8);
+}
