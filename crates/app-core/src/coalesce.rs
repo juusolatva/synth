@@ -9,11 +9,11 @@
 //! | `10` | per-note keys: [`velocity_key`] (`1 << 63 \| note id`), [`note_move_key`] (also bit 61) and [`note_len_key`] (also bit 60) |
 //! | `01` | patch parameters (`PatchParamId::coalesce_key`, `1 << 62 \| patch << 16 \| param`) |
 //! | `001` | arrangement keys: `1 << 61 \| kind << 56 \| id` with `kind < 8` ([`clip_move_key`], [`clip_len_key`], [`loop_start_key`], [`loop_end_key`]) |
-//! | `0001` | mixer keys: `1 << 60 \| kind << 56 \| class << 54 \| strip id << 22 \| extra` ([`fader_key`]) |
+//! | `0001` | mixer keys: `1 << 60 \| kind << 56 \| class << 54 \| strip id << 22 \| extra` ([`fader_key`], [`pan_key`], [`trim_key`]) |
 //!
 //! Note and clip ids are session counters and fit in [`NOTE_ID_BITS`] bits.
 
-use project::ids::{ClipId, NoteId, StripId};
+use project::ids::{ClipId, NoteId, ReturnId, StripId};
 
 /// Bits of a note id that a key keeps; the bits above hold the family.
 pub(crate) const NOTE_ID_BITS: u32 = 56;
@@ -81,6 +81,10 @@ const MIXER_FAMILY: u64 = 1 << 60;
 
 /// Kinds of mixer key, at most 16 so `kind << 56` stays below bit 60.
 const MIXER_FADER: u64 = 0;
+const MIXER_PAN: u64 = 1;
+const MIXER_TRIM: u64 = 2;
+const MIXER_SEND_LEVEL: u64 = 3;
+const MIXER_INSERT_PARAM: u64 = 4;
 
 /// Bits of the `extra` field of a mixer key (an insert index and parameter,
 /// or a send's return).
@@ -103,6 +107,31 @@ fn mixer_key(kind: u64, strip: StripId, extra: u64) -> u64 {
 /// Held fader keys: one undo step per strip.
 pub(crate) fn fader_key(strip: StripId) -> u64 {
     mixer_key(MIXER_FADER, strip, 0)
+}
+
+/// Held pan keys: one undo step per strip.
+pub(crate) fn pan_key(strip: StripId) -> u64 {
+    mixer_key(MIXER_PAN, strip, 0)
+}
+
+/// Held trim keys: one undo step per strip.
+pub(crate) fn trim_key(strip: StripId) -> u64 {
+    mixer_key(MIXER_TRIM, strip, 0)
+}
+
+/// Held send level keys: one undo step per send (a track's send to a return).
+pub(crate) fn send_level_key(strip: StripId, to: ReturnId) -> u64 {
+    let extra = u64::from(to.0) & ((1 << MIXER_EXTRA_BITS) - 1);
+    mixer_key(MIXER_SEND_LEVEL, strip, extra)
+}
+
+/// Bits of a parameter index in an insert parameter key.
+const PARAM_BITS: u32 = 16;
+
+/// Held insert parameter keys: one undo step per parameter of one insert.
+pub(crate) fn insert_param_key(strip: StripId, index: u8, param: u16) -> u64 {
+    let extra = (u64::from(index) << PARAM_BITS) | u64::from(param);
+    mixer_key(MIXER_INSERT_PARAM, strip, extra)
 }
 
 #[cfg(test)]
@@ -180,6 +209,28 @@ mod tests {
         }
         assert_eq!(seen.len(), 16 * strips.len() * 3);
         assert_eq!(fader_key(StripId::Master), 1 << 60, "layout is stable");
+        let track = StripId::Track(TrackId(1));
+        let held = [fader_key(track), pan_key(track), trim_key(track)];
+        assert!(held.iter().all(|k| seen.contains(k)));
+        assert_eq!(held.iter().collect::<HashSet<_>>().len(), 3);
+        // The send and parameter keys have their own kinds, one key per send
+        // and per insert parameter, and stay in the mixer family.
+        let to = ReturnId(2);
+        let own = [
+            send_level_key(track, to),
+            send_level_key(track, ReturnId(3)),
+            insert_param_key(track, 0, 3),
+            insert_param_key(track, 1, 3),
+            insert_param_key(track, 0, 4),
+            insert_param_key(StripId::Master, 0, 3),
+        ];
+        assert_eq!(own.iter().collect::<HashSet<_>>().len(), own.len());
+        for key in own {
+            assert_eq!(key >> 60, 0b0001, "mixer family");
+            assert!(!held.contains(&key));
+        }
+        assert_eq!((own[0] >> 56) & 0xf, MIXER_SEND_LEVEL);
+        assert_eq!((own[2] >> 56) & 0xf, MIXER_INSERT_PARAM);
         let others: HashSet<u64> = boundary_ids().flat_map(note_keys).collect();
         assert!(seen.is_disjoint(&others));
         assert!(!seen.contains(&loop_start_key()) && !seen.contains(&loop_end_key()));

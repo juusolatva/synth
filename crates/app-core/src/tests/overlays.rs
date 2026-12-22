@@ -92,12 +92,12 @@ fn help_lists_the_bindings_of_the_current_screen_and_global() {
     assert_eq!(app.ui.roll.cursor_tick, 0);
     press(&mut app, "?");
     assert!(app.view().help.is_none());
-    press(&mut app, "4"); // the Mixer has no bindings of its own yet
+    press(&mut app, "4");
     press(&mut app, "?");
     let help = app.view().help.unwrap();
     assert_eq!(
         help.iter().map(|g| g.scope).collect::<Vec<_>>(),
-        [Scope::Global]
+        [Scope::Mixer, Scope::Global]
     );
     press(&mut app, "esc");
     assert!(app.view().help.is_none());
@@ -120,7 +120,7 @@ fn arrangement_help_lists_each_chord_once_without_shadowed_globals() {
     let minus = chords.iter().filter(|(_, c)| c == "-").count();
     assert_eq!((plus, minus), (1, 1), "+ and - are the clip keys here");
     assert!(
-        chords.contains(&(Scope::Global, "=".into())),
-        "= stays global"
+        !chords.iter().any(|(_, c)| c == "="),
+        "the master fader keys are gone from the global scope"
     );
 }

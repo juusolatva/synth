@@ -6,6 +6,7 @@ use project::timing::{PPQ, Tick};
 
 use crate::action::Action;
 use crate::keymap::{Mode, Scope};
+use crate::mixer_view::MixerView;
 use crate::view_arr::ArrangementView;
 use crate::view_roll::RollView;
 use project::patch_param::Section as ParamSection;
@@ -154,6 +155,8 @@ impl TransportView {
 /// The patch picker overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerView {
+    /// What the picker chooses: `Patch`, `Insert`, `Send` or `Key`.
+    pub title: &'static str,
     pub items: Vec<String>,
     pub selected: usize,
 }
@@ -261,6 +264,8 @@ pub struct ViewSnapshot {
     pub patch_name: String,
     /// `Some` only while the Instrument screen is shown.
     pub instrument: Option<InstrumentView>,
+    /// `Some` only while the Mixer screen is shown.
+    pub mixer: Option<MixerView>,
     pub picker: Option<PickerView>,
     pub help: Option<Vec<HelpGroup>>,
 }

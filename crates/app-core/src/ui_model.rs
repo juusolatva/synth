@@ -5,6 +5,7 @@ use project::patch::PatchSpec;
 
 use crate::arr_state::ArrUi;
 use crate::keymap::Mode;
+use crate::mixer_ui::MixerUi;
 use crate::param_list::Entry;
 use crate::roll_state::{RollUi, Viewport};
 use crate::view::Screen;
@@ -14,8 +15,6 @@ pub const STATUS_MS: u64 = 4000;
 
 /// What the open picker chooses for.
 #[derive(Debug, Clone, PartialEq)]
-// All but `Patch` are first constructed by the Mixer screen (M12 S9).
-#[allow(dead_code)]
 pub(crate) enum PickerPurpose {
     /// A patch for the edited track; one spec per item, in item order.
     Patch(Vec<PatchSpec>),
@@ -25,6 +24,18 @@ pub(crate) enum PickerPurpose {
     SendTarget(StripId),
     /// The key source of the compressor at `index` on the strip.
     Sidechain { strip: StripId, index: u8 },
+}
+
+impl PickerPurpose {
+    /// The word the overlay's title shows.
+    pub(crate) fn title(&self) -> &'static str {
+        match self {
+            Self::Patch(_) => "Patch",
+            Self::InsertKind(_) => "Insert",
+            Self::SendTarget(_) => "Send to",
+            Self::Sidechain { .. } => "Key",
+        }
+    }
 }
 
 /// One line of a picker.
@@ -73,6 +84,7 @@ pub(crate) struct UiModel {
     pub help: bool,
     pub command_line: String,
     pub instrument: InstrumentUi,
+    pub mixer: MixerUi,
     /// Message and the time (ms) it expires.
     pub status: Option<(String, u64)>,
     /// The status message reports a failure.
@@ -95,6 +107,7 @@ impl UiModel {
             help: false,
             command_line: String::new(),
             instrument: InstrumentUi::default(),
+            mixer: MixerUi::default(),
             status: None,
             status_error: false,
         };

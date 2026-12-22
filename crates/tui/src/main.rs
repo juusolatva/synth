@@ -80,13 +80,14 @@ fn make_backend(args: &args::RunArgs) -> Box<dyn AudioBackend> {
 }
 
 /// Whether the debug-only smoke panic fires after this frame: any non-empty
-/// value panics after the first draw; `instrument` and `arrangement` wait for
-/// that screen to be drawn.
+/// value panics after the first draw; `instrument`, `arrangement` and `mixer`
+/// wait for that screen to be drawn.
 fn smoke_panic_due(mode: Option<&str>, screen: Screen) -> bool {
     match mode {
         None => false,
         Some("instrument") => screen == Screen::Instrument,
         Some("arrangement") => screen == Screen::Arrangement,
+        Some("mixer") => screen == Screen::Mixer,
         Some(_) => true,
     }
 }
@@ -155,5 +156,7 @@ mod tests {
         assert!(smoke_panic_due(Some("instrument"), Screen::Instrument));
         assert!(!smoke_panic_due(Some("arrangement"), Screen::Pattern));
         assert!(smoke_panic_due(Some("arrangement"), Screen::Arrangement));
+        assert!(smoke_panic_due(Some("mixer"), Screen::Mixer));
+        assert!(!smoke_panic_due(Some("mixer"), Screen::Pattern));
     }
 }

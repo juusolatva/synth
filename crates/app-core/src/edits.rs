@@ -16,6 +16,7 @@ use project::validate::{clamp_bpm, find_pattern};
 use crate::app::{App, Audition, AuditionReq, GATE_RANGE_MS, HOLD_BRIDGE_MS};
 use crate::command_line::{self, CommandLine};
 use crate::keymap::Mode;
+use crate::mixer_inserts::InsertAt;
 use crate::song::INIT_PATCH_NAME;
 use crate::ui_model::{Picker, PickerItem, PickerPurpose};
 use crate::view::Screen;
@@ -107,6 +108,7 @@ impl App {
         let last_row = self.project.tracks.len().saturating_sub(1);
         self.ui.arr.row = self.ui.arr.row.min(last_row);
         self.ui.arr.row_top = self.ui.arr.row_top.min(self.ui.arr.row);
+        self.revalidate_mixer();
         self.sync_track_to_row();
         let last = self.cursor_clamp_max();
         self.ui.roll.cursor_tick = self.ui.roll.cursor_tick.clamp(0, last);
@@ -176,6 +178,7 @@ impl App {
 
     pub(crate) fn undo(&mut self) {
         self.leave_visual();
+        self.close_insert_editor();
         let label = self.history.undo_label().map(str::to_owned);
         match self.history.undo(&mut self.project) {
             None => self.set_status("Nothing to undo"),
@@ -189,6 +192,7 @@ impl App {
 
     pub(crate) fn redo(&mut self) {
         self.leave_visual();
+        self.close_insert_editor();
         let label = self.history.redo_label().map(str::to_owned);
         match self.history.redo(&mut self.project) {
             None => self.set_status("Nothing to redo"),
@@ -198,6 +202,13 @@ impl App {
             }
             Some(Err(e)) => self.set_error(format!("Redo failed: {e}")),
         }
+    }
+
+    /// The Mixer's insert editor addresses an insert by index, which undo or
+    /// redo may have moved or removed: it closes rather than point at
+    /// another effect.
+    fn close_insert_editor(&mut self) {
+        self.ui.mixer.editor = None;
     }
 
     fn project_changed(&mut self, dirty: &Dirty) {
@@ -399,10 +410,12 @@ impl App {
         };
         match picker.purpose {
             PickerPurpose::Patch(specs) => self.patch_picked(specs, picker.selected),
-            // The Mixer pickers are confirmed by the Mixer screen (M12 S9).
-            PickerPurpose::InsertKind(_)
-            | PickerPurpose::SendTarget(_)
-            | PickerPurpose::Sidechain { .. } => {}
+            PickerPurpose::InsertKind(strip) => self.mixer_insert_picked(strip, picker.selected),
+            PickerPurpose::SendTarget(strip) => self.mixer_send_picked(strip, picker.selected),
+            PickerPurpose::Sidechain { strip, index } => {
+                let at = InsertAt { strip, index };
+                self.mixer_sidechain_picked(at, picker.selected);
+            }
         }
     }
 
@@ -458,6 +471,10 @@ impl App {
             CommandLine::DeleteTrack => self.delete_track(),
             CommandLine::Name(name) => self.rename_pattern(&name),
             CommandLine::TrackName(name) => self.rename_track(&name),
+            CommandLine::Return(name) => self.new_return(name),
+            CommandLine::DeleteReturn => self.delete_return(None),
+            CommandLine::ReturnName(name) => self.rename_return(&name),
+            CommandLine::PanLaw(law) => self.set_pan_law(law),
             CommandLine::AudioRestart => self.dispatch(crate::Action::AudioRestart),
             CommandLine::Bpm(bpm) => {
                 let tempo = vec![TempoPoint {

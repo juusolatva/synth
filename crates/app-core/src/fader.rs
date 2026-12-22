@@ -1,13 +1,9 @@
-//! The master fader as an edit (M12 2.6): undoable, dirty, saved and
-//! independent of the audio engine.
+//! Fader stepping (M12 2.6): the travel is -60..=6 dB and one step below it
+//! reaches "-inf".
 
-use project::dirty::StripParam;
-use project::edit::Edit;
-use project::ids::StripId;
 use project::validate::FADER_MIN_DB as PROJECT_MIN_DB;
 
-use crate::app::{App, FADER_MAX_DB};
-use crate::coalesce::fader_key;
+use crate::app::FADER_MAX_DB;
 
 /// The lowest step of the fader's normal travel; one step below is "-inf".
 const TRAVEL_MIN_DB: f32 = -60.0;
@@ -27,27 +23,6 @@ pub(crate) fn fader_step(db: f32, dir: f32, step_db: f32) -> f32 {
         return PROJECT_MIN_DB;
     }
     (db + dir * step_db).clamp(TRAVEL_MIN_DB, FADER_MAX_DB)
-}
-
-impl App {
-    /// Steps the master fader by `db` (the global `-`/`=`/`+` keys). A held
-    /// key is one undo step.
-    pub(crate) fn nudge_master_fader(&mut self, db: f32) {
-        let now = self.project.mixer.master.fader_db;
-        let value = fader_step(now, db.signum(), db.abs());
-        if value == now {
-            return;
-        }
-        self.edit(
-            "Master fader",
-            Edit::SetStripParam {
-                target: StripId::Master,
-                param: StripParam::FaderDb,
-                value,
-            },
-            Some(fader_key(StripId::Master)),
-        );
-    }
 }
 
 #[cfg(test)]

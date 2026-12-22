@@ -116,7 +116,7 @@ pub(super) fn settle(app: &mut App) {
 }
 
 /// The mixer of a bare engine built from `app.project` alone.
-fn fresh_state(app: &App) -> MixerState {
+pub(super) fn fresh_state(app: &App) -> MixerState {
     let (mut engine, mut handle) = Engine::bare(EngineConfig {
         sample_rate: 48_000,
     });

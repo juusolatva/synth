@@ -6,6 +6,7 @@ use app_core::{Action, App, AudioView};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
+use ratatui::style::Color;
 
 pub(super) fn render_buffer(view: &ViewSnapshot, w: u16, h: u16) -> Buffer {
     let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
@@ -120,29 +121,6 @@ fn tabs_and_status_line() {
 }
 
 #[test]
-fn only_the_mixer_is_still_a_placeholder() {
-    let mut app = App::new();
-    app.dispatch(Action::ScreenArrangement);
-    let out = render_view(&app.view(), 120, 36);
-    assert!(!out.contains("arrives in"), "{out}");
-    assert_shows(&out, &["Arrangement", "Track 1", "Pattern 1"]);
-    app.dispatch(Action::ScreenMixer);
-    let out = render_view(&app.view(), 120, 36);
-    assert!(out.contains("arrives in M12"), "{out}");
-}
-
-#[test]
-fn mixer_placeholder_label_is_m12() {
-    let mut app = App::new();
-    app.dispatch(Action::ScreenMixer);
-    let out = render_view(&app.view(), 120, 36);
-    assert!(
-        out.contains("arrives in M12") && !out.contains("M8"),
-        "{out}"
-    );
-}
-
-#[test]
 fn picker_overlay_lists_the_presets() {
     let mut app = App::new();
     app.dispatch(Action::PickerOpen);
@@ -158,6 +136,24 @@ fn picker_overlay_lists_the_presets() {
             "Warm Pad",
         ],
     );
+}
+
+#[test]
+fn long_picker_keeps_the_selected_row_visible() {
+    let items: Vec<String> = (0..40).map(|i| format!("Source {i}")).collect();
+    for selected in [0, 27, 28, 39] {
+        let mut view = App::new().view();
+        view.picker = Some(app_core::PickerView {
+            title: "Key",
+            items: items.clone(),
+            selected,
+        });
+        let out = render_view(&view, 100, 30);
+        assert!(
+            out.contains(&format!("> Source {selected}")),
+            "selected {selected} must be drawn"
+        );
+    }
 }
 
 #[test]

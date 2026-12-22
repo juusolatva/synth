@@ -59,9 +59,20 @@ impl App {
     }
 
     /// On the Arrangement screen the edited track is the highlighted row.
+    ///
+    /// On the Mixer it is the cursor strip while that is a track; on a return
+    /// or the master the edited track stays as it was.
     pub(crate) fn sync_track_to_row(&mut self) {
-        if self.ui.screen == Screen::Arrangement {
-            self.ui.track = self.project.tracks.get(self.ui.arr.row).map(|t| t.id);
+        match self.ui.screen {
+            Screen::Arrangement => {
+                self.ui.track = self.project.tracks.get(self.ui.arr.row).map(|t| t.id);
+            }
+            Screen::Mixer => {
+                if let project::ids::StripId::Track(id) = self.ui.mixer.cursor {
+                    self.ui.track = Some(id);
+                }
+            }
+            _ => {}
         }
     }
 

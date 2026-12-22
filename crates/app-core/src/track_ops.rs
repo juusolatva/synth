@@ -3,14 +3,16 @@
 //! reverts it and the engine translation needs nothing new.
 
 use project::edit::Edit;
-use project::ids::{ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, TrackId};
+use project::ids::{ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, StripId, TrackId};
 use project::model::{Clip, InstrumentRef, Pattern, Track};
 use project::patch::PatchSpec;
 use project::timing::{Tick, snap_floor};
 
 use crate::app::App;
 use crate::command_line::MAX_PATTERN_BARS;
+use crate::names::first_unused_name;
 use crate::song::{DEFAULT_PATTERN_BARS, INIT_PATCH_NAME};
+use crate::view::Screen;
 
 /// Palette entries a new track's colour cycles through.
 const TRACK_COLORS: usize = 8;
@@ -38,15 +40,6 @@ fn gap_after(track: &Track, start: Tick) -> Tick {
     }
     let next = track.clips.iter().map(|c| c.start).filter(|s| *s > start);
     next.min().map_or(Tick::MAX, |s| s - start)
-}
-
-/// The first "{prefix} N" that `used` does not contain, counting from 1.
-fn first_unused_name<'a>(prefix: &str, used: impl Iterator<Item = &'a str>) -> String {
-    let used: Vec<&str> = used.collect();
-    (1..)
-        .map(|n| format!("{prefix} {n}"))
-        .find(|name| !used.contains(&name.as_str()))
-        .unwrap_or_default()
 }
 
 impl App {
@@ -102,6 +95,9 @@ impl App {
         if self.edit("New track", Edit::Group(edits), None) {
             self.ui.track = Some(id);
             self.ui.arr.row = index;
+            if self.ui.screen == Screen::Mixer {
+                self.mixer_set_cursor(StripId::Track(id));
+            }
             self.revalidate_ui();
         }
     }
@@ -194,6 +190,9 @@ impl App {
     /// `:deltrack`: removes the target track (the highlighted row on the
     /// Arrangement screen, else the edited track; never the last one) with its clips.
     pub(crate) fn delete_track(&mut self) {
+        if self.refuses_track_command() {
+            return;
+        }
         if self.project.tracks.len() <= 1 {
             self.set_status("Cannot delete the last track");
             return;
@@ -225,6 +224,9 @@ impl App {
 
     /// `:trackname TEXT`: renames the target track (see `delete_track`).
     pub(crate) fn rename_track(&mut self, name: &str) {
+        if self.refuses_track_command() {
+            return;
+        }
         let target = self.placement_track();
         let track = target.and_then(|id| self.project.tracks.iter().find(|t| t.id == id));
         let edit = track.map(|t| Edit::SetTrackProps {

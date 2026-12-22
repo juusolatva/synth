@@ -60,18 +60,21 @@ pub enum Scope {
     Lane,
     Instrument,
     Mixer,
+    /// The Mixer's insert editor, while it is open (it replaces `Mixer`).
+    MixerEditor,
     Picker,
     Help,
 }
 
 impl Scope {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Global,
         Self::Arrangement,
         Self::Pattern,
         Self::Lane,
         Self::Instrument,
         Self::Mixer,
+        Self::MixerEditor,
         Self::Picker,
         Self::Help,
     ];
@@ -86,6 +89,7 @@ impl Scope {
             Self::Lane => "lane",
             Self::Instrument => "instrument",
             Self::Mixer => "mixer",
+            Self::MixerEditor => "mixer_editor",
             Self::Picker => "picker",
             Self::Help => "help",
         }
@@ -342,7 +346,10 @@ mod tests {
             km.lookup(n, &[Scope::Pattern, Scope::Global], j),
             Some(Action::CursorDown)
         );
-        assert_eq!(km.lookup(n, &[Scope::Mixer, Scope::Global], j), None);
+        assert_eq!(
+            km.lookup(n, &[Scope::Mixer, Scope::Global], j),
+            Some(Action::MixerDown)
+        );
         assert_eq!(km.lookup(Mode::Insert, &[Scope::Global], q), None);
         assert_eq!(
             km.lookup(n, &[Scope::Global], KeyChord::plain(Key::Space)),

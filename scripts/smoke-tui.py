@@ -8,7 +8,8 @@ By default the app runs with --no-audio so the test works without a sound
 device (CI). --with-audio opens the real default device (nothing is played).
 --unplug runs only the "unplug and recover" check: a scripted null audio device
 (SYNTH_SMOKE_AUDIO_LOSS_MS) dies 500 ms in, the app rebuilds it, and the status
-line must say "Audio restored on null device (open #5)" (no fallback).
+line must say "Audio restored on null device (open #5)" (no fallback); a second
+run does the same with the Mixer open (no clip latch may survive the rebuild).
 Text checks look at a small screen model (class Screen) fed with the pty output,
 because ratatui redraws only changed cells and moves the cursor over unchanged
 ones, so words are not contiguous in the raw byte stream. Checks about escape
@@ -19,6 +20,7 @@ SYNTH_SMOKE_AUDIO_LOSS_MS, which release builds ignore.
 import fcntl
 import os
 import pty
+import re
 import select
 import shutil
 import struct
@@ -41,11 +43,15 @@ NOT_RESTORED = "terminal not restored (no leave-alternate-screen)"
 NOT_RESTORED_BEFORE_PANIC = "terminal not restored before the panic message"
 PANIC_MSG = b"intentional panic"
 NOTE_BLOCK = "\u2588"  # a note start in the piano roll
+TRACK1_ROW = "1 Track 1"  # the first track row of the Arrangement
 READY = "q:quit"  # the key hints, drawn once the first frame is on screen
 DEFAULT_SIZE = (36, 120)  # pty size (rows, cols)
 # The debug null device succeeds again on its 5th open (crates/tui/src/null_audio.rs).
 REBUILT_LABEL = "null device (open #5)"
 RESTORED_OK = f"Audio restored on {REBUILT_LABEL}"
+# A null device that renders the engine and is not lost within the test.
+MIXER_AUDIO = {"env": {"SYNTH_SMOKE_AUDIO_LOSS_MS": "600000"}, "app_args": []}
+METER_GLYPHS = ("\u2588", "\u2587", "\u2586", "\u2585", "\u2584")  # full and 7/8..4/8 blocks
 
 
 class Capture:
@@ -122,6 +128,26 @@ def check(ok, label, message, pid=None):
     if pid is not None:
         os.kill(pid, 9)
     sys.exit(f"[{label}] {message}")
+
+
+def track_flags(cap, name):
+    """The two flag cells ("M", "S") under the Arrangement header of track `name`
+    (a row like ">1 Track 1"), or None while that header is not on screen."""
+    lines = cap.screen.text().splitlines()
+    header = re.compile(rf"[> ]{re.escape(name)}")
+    for above, below in zip(lines, lines[1:]):
+        found = header.search(above)
+        if found:
+            return below[found.start() + 2 : found.start() + 4]
+    return None
+
+
+def expect_track_flags(app, cap, name, flags):
+    """Reads until the header of track `name` shows exactly `flags` in its flag cells."""
+    pid, fd, label = app
+    cap.pump(fd, lambda c: track_flags(c, name) == flags, 5)
+    got = track_flags(cap, name)
+    check(got == flags, label, f"expected flags {flags!r} under {name!r}, got {got!r}; got {cap.describe()}", pid)
 
 
 def expect_on_screen(app, cap, text):
@@ -253,48 +279,68 @@ def run_too_small(label):
     print(f"[{label}] 80x24 shows the too-small message, quit with exit 0, terminal restored")
 
 
-def run_instrument_panic(label):
-    """A panic while the Instrument screen is drawn aborts and restores the terminal
-    first. The abort kills the stream; no engine cleanup is claimed."""
-    pid, fd = spawn({"SYNTH_SMOKE_PANIC": "instrument"})
+def run_screen_panic(label, screen, key):
+    """A panic while `screen` is drawn aborts and restores the terminal first.
+    The abort kills the stream; no engine cleanup is claimed."""
+    pid, fd = spawn({"SYNTH_SMOKE_PANIC": screen})
     cap = Capture()
     cap.pump(fd, shown(READY), 10)
-    check(shown(READY)(cap), label, f"UI did not start (it must not panic on screen 1); got {cap.describe()}", pid)
-    os.write(fd, b"3")
+    check(shown(READY)(cap), label, f"UI did not start (it must not panic at startup); got {cap.describe()}", pid)
+    os.write(fd, key)
     cap.pump(fd, raw(PANIC_MSG), 5)
     check_panic_aborted(pid, fd, cap, label)
-    print(f"[{label}] panic on the instrument screen aborted and the terminal was restored first")
+    print(f"[{label}] panic on the {screen} screen aborted and the terminal was restored first")
+
+
+def run_instrument_panic(label):
+    run_screen_panic(label, "instrument", b"3")
 
 
 def run_arrangement_panic(label):
-    """A panic while the Arrangement screen is drawn aborts and restores the
-    terminal first."""
-    pid, fd = spawn({"SYNTH_SMOKE_PANIC": "arrangement"})
-    cap = Capture()
-    cap.pump(fd, shown(READY), 10)
-    check(shown(READY)(cap), label, f"UI did not start (it must not panic on screen 2); got {cap.describe()}", pid)
-    os.write(fd, b"1")
-    cap.pump(fd, raw(PANIC_MSG), 5)
-    check_panic_aborted(pid, fd, cap, label)
-    print(f"[{label}] panic on the arrangement screen aborted and the terminal was restored first")
+    run_screen_panic(label, "arrangement", b"1")
 
 
-def run_compose_save_reload(label):
-    """Adds a note and a second track, saves with `:w`, quits, then starts again
-    with the file as an argument: both tracks and the note are there."""
+def run_mixer_panic(label):
+    run_screen_panic(label, "mixer", b"4")
+
+
+def run_mixer(label):
+    """Opens the Mixer: strips, the master and its dB scale; adds a return, opens
+    the insert picker and the help overlay; with a running (null) device, a
+    playing note draws meter glyphs. Quits cleanly."""
+    pid, fd, cap = start_ui(label, (), MIXER_AUDIO)
+    app = (pid, fd, label)
+    os.write(fd, b"4")
+    for text in ("Mixer", "Master", "dB"):
+        expect_on_screen(app, cap, text)
+    os.write(fd, b"R")
+    expect_on_screen(app, cap, "Reverb")
+    os.write(fd, b"a")
+    expect_on_screen(app, cap, "Compressor")
+    os.write(fd, b"\x1b")  # a lone Esc, apart from the next key
+    time.sleep(0.2)
+    os.write(fd, b"?")
+    expect_on_screen(app, cap, "Clear clip latch")
+    os.write(fd, b"?")
+    # A note on the first track, played from the Mixer: the meters move.
+    check(not any(g in cap.screen.text() for g in METER_GLYPHS), label, f"meter glyphs before any sound; got {cap.describe()}", pid)
+    os.write(fd, b"2\r4 ")
+    cap.pump(fd, lambda c: any(g in c.screen.text() for g in METER_GLYPHS), 5)
+    check(any(g in cap.screen.text() for g in METER_GLYPHS), label, f"no meter glyph after playing; got {cap.describe()}", pid)
+    os.write(fd, b"\x03")
+    quit_cleanly(app, cap)
+    print(f"[{label}] mixer screen, return, picker, help and meters shown, quit with exit 0, terminal restored")
+
+
+def run_save_reload(label, first, reopen, summary):
+    """Runs `first(app, cap, song)` in a UI, saves with `:w`, quits, then starts
+    again with the file as an argument and runs `reopen(app, cap)`."""
     tmp = tempfile.mkdtemp(prefix="synth-smoke-")
     try:
         song = os.path.join(tmp, "smoke.song.ron")
         pid, fd, cap = start_ui(label, ())
         app = (pid, fd, label)
-        os.write(fd, b"2")
-        expect_on_screen(app, cap, "Pattern")
-        check(NOTE_BLOCK not in cap.screen.text(), label, "a note before any was added", pid)
-        os.write(fd, b"l\r")
-        expect_on_screen(app, cap, NOTE_BLOCK)
-        os.write(fd, b"1T")
-        expect_on_screen(app, cap, "Track 2")
-        os.write(fd, b"n")
+        first(app, cap)
         os.write(fd, f":w {song}\r".encode())
         expect_on_screen(app, cap, "Saved")
         os.write(fd, b":q\r")
@@ -303,16 +349,93 @@ def run_compose_save_reload(label):
 
         pid, fd, cap = start_ui(label, (song,))
         app = (pid, fd, label)
-        os.write(fd, b"1")
-        for text in ("Track 1", "Track 2"):
-            expect_on_screen(app, cap, text)
-        os.write(fd, b"2")
-        expect_on_screen(app, cap, NOTE_BLOCK)
+        reopen(app, cap)
         os.write(fd, b"\x03")
         quit_cleanly(app, cap)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print(f"[{label}] saved two tracks and a note, reopened them from the argument, terminal restored")
+    print(f"[{label}] {summary}, terminal restored")
+
+
+def run_mixer_save_reload(label):
+    """Adds a return and a master chain, saves with `:w`, quits, then starts
+    again with the file: the return, the master and the inserts are there."""
+
+    def first(app, cap):
+        fd = app[1]
+        os.write(fd, b"4R")
+        expect_on_screen(app, cap, "Reverb")
+        os.write(fd, b"ll")  # return, then the master
+        os.write(fd, b"a\r")  # an EQ
+        os.write(fd, b"a" + b"j" * 2 + b"\r")  # a compressor
+        expect_on_screen(app, cap, "CP")
+
+    def reopen(app, cap):
+        os.write(app[1], b"4")
+        for text in ("Reverb", "Master", "EQ", "CP"):
+            expect_on_screen(app, cap, text)
+
+    run_save_reload(label, first, reopen, "saved a return and a master chain, reopened them from the argument")
+
+
+def run_compose_save_reload(label):
+    """Adds a note and a second track, saves with `:w`, quits, then starts again
+    with the file as an argument: both tracks and the note are there."""
+
+    def first(app, cap):
+        fd = app[1]
+        os.write(fd, b"2")
+        expect_on_screen(app, cap, "Pattern")
+        check(NOTE_BLOCK not in cap.screen.text(), app[2], "a note before any was added", app[0])
+        os.write(fd, b"l\r")
+        expect_on_screen(app, cap, NOTE_BLOCK)
+        os.write(fd, b"1T")
+        expect_on_screen(app, cap, "Track 2")
+        os.write(fd, b"n")
+
+    def reopen(app, cap):
+        os.write(app[1], b"1")
+        for text in ("Track 1", "Track 2"):
+            expect_on_screen(app, cap, text)
+        os.write(app[1], b"2")
+        expect_on_screen(app, cap, NOTE_BLOCK)
+
+    run_save_reload(label, first, reopen, "saved two tracks and a note, reopened them from the argument")
+
+
+def run_mixer_unplug(label):
+    """The null device dies with the Mixer open: it is rebuilt and the Mixer still
+    draws. Only drawing is checked: nothing plays and the null device cannot clip,
+    so no latch could exist here; that the latch does not survive a rebuild is
+    covered by the app-core test meter_state_resets_on_rebuild."""
+    pid, fd, cap = start_ui(label, (), {"env": {"SYNTH_SMOKE_AUDIO_LOSS_MS": "500"}, "app_args": []})
+    os.write(fd, b"4")
+    expect_on_screen((pid, fd, label), cap, "Mixer")
+    cap.pump(fd, shown(RESTORED_OK), 10)
+    check(shown(RESTORED_OK)(cap), label, f"audio was not restored within 10s; got {cap.describe()}", pid)
+    time.sleep(0.3)
+    cap.pump(fd, lambda c: False, 0.3)
+    screen = cap.screen.text()
+    check("Mixer" in screen and "Master" in screen, label, f"the Mixer stopped drawing; got {cap.describe()}", pid)
+    os.write(fd, b"q")
+    quit_cleanly((pid, fd, label), cap)
+    print(f"[{label}] device rebuilt with the Mixer open, it still draws, terminal restored")
+
+
+def run_arrangement_mute_solo(label):
+    """`M` mutes and `s` solos the track in the Arrangement: the flags show."""
+    pid, fd, cap = start_ui(label, ())
+    app = (pid, fd, label)
+    os.write(fd, b"1")
+    expect_on_screen(app, cap, "Arrangement")
+    expect_track_flags(app, cap, TRACK1_ROW, "  ")
+    os.write(fd, b"M")
+    expect_track_flags(app, cap, TRACK1_ROW, "M ")
+    os.write(fd, b"s")
+    expect_track_flags(app, cap, TRACK1_ROW, "MS")
+    os.write(fd, b"\x03")
+    quit_cleanly(app, cap)
+    print(f"[{label}] arrangement mute and solo flags shown, quit with exit 0, terminal restored")
 
 
 def run_open_in_app(label):
@@ -392,6 +515,7 @@ def run_no_device(label):
 
 if UNPLUG:
     run_unplug("unplug")
+    run_mixer_unplug("mixer-unplug")
     sys.exit(0)
 
 run_quit(b"2\t4q", "q")
@@ -415,3 +539,7 @@ run_arrangement_panic("arrangement-panic")
 run_compose_save_reload("compose-save-reload")
 run_open_in_app("open-in-app")
 run_dirty_guard("dirty-guard")
+run_mixer("mixer")
+run_mixer_panic("mixer-panic")
+run_mixer_save_reload("mixer-save-reload")
+run_arrangement_mute_solo("arrangement-mute-solo")
