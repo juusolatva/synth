@@ -36,6 +36,7 @@ class Screen:
         self.rows, self.cols = rows, cols
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.pending = ""
+        self.private_modes = set()  # DEC private modes (CSI ? n h) currently set
         self.clear()
         self.csi_handlers = {
             "H": self._cup, "f": self._cup,
@@ -51,6 +52,10 @@ class Screen:
 
     def feed(self, data):
         self.pending = self._consume(self.pending + self.decoder.decode(data))
+
+    def mode_on(self, number):
+        """True while the DEC private mode `number` (for example 1006) is set."""
+        return number in self.private_modes
 
     def text(self):
         return "\n".join("".join(row).rstrip() for row in self.grid)
@@ -98,12 +103,19 @@ class Screen:
         private = params[:1] in ("?", "<", ">", "=")
         nums = [int(p) if p.isdigit() else 0 for p in params.lstrip("?<>=").split(";")]
         if final in "hl":
-            if final == "h" and enters_alt_screen(params, nums):
-                self.clear()  # entering the alternate screen: a blank grid
+            self._set_mode(params, nums, final == "h")
             return
         handler = None if private else self.csi_handlers.get(final)
         if handler:
             handler(nums)
+
+    def _set_mode(self, params, nums, on):
+        if params.startswith("?") and on:
+            self.private_modes.update(nums)
+        elif params.startswith("?"):
+            self.private_modes.difference_update(nums)
+        if on and enters_alt_screen(params, nums):
+            self.clear()  # entering the alternate screen: a blank grid
 
     def _put(self, ch):
         if ch == "\r":

@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use project::ids::NoteId;
 use project::timing::{Tick, snap_floor};
 
+use crate::geom::CellRect;
 use crate::grid::DEFAULT_PITCH;
 use crate::roll_math::zoom_scroll;
 use crate::snap::{DEFAULT_ROLL_ZOOM_INDEX, DEFAULT_SNAP_INDEX, ROLL_ZOOMS_TICKS_PER_COL, SNAPS};
@@ -42,6 +43,12 @@ pub struct Viewport {
     pub arr_tracks: u16,
     /// What the Mixer screen can show.
     pub mixer: MixerViewport,
+    /// The screen body in absolute terminal cells (the block of the current
+    /// screen, border included), for the pointer's geometry. Zero-sized
+    /// until the frontend reports it.
+    pub body: CellRect,
+    /// The terminal is below the layout's minimum: pointer input is ignored.
+    pub too_small: bool,
 }
 
 /// What the Mixer screen can show: how many scrolling strips fit beside the
@@ -91,6 +98,8 @@ impl Default for Viewport {
             arr_cols: DEFAULT_ARR_COLS,
             arr_tracks: DEFAULT_ARR_TRACKS,
             mixer: MixerViewport::default(),
+            body: CellRect::default(),
+            too_small: false,
         }
     }
 }

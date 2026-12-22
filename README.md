@@ -47,6 +47,7 @@ cargo run --release -p tui                    # the `synth` binary
 cargo run --release -p tui -- --list-devices  # hosts and output devices
 cargo run --release -p tui -- --host alsa --device alsa:pipewire --buffer 512
 cargo run --release -p tui -- --no-audio      # UI only
+cargo run --release -p tui -- --no-mouse      # do not capture the mouse (see Mouse below)
 cargo run --release -p tui -- songs/demo.song.ron   # open a song (default: a new empty song)
 ```
 
@@ -65,10 +66,12 @@ The TUI opens on the Pattern screen (a step grid of 1/16 steps, one row per semi
 | `F` | follow the playhead on / off |
 | Mixer | `h l` strip; `J` `K` area (Level, Inserts, Sends); on Level `j k` the fader (1 dB, `Shift` 0.1), `H L` pan, `p` centre the pan, `0` 0 dB, `-` `=` trim, `Enter` type a value, `m` `s` mute and solo, `o` output to Master or key-only, `c` `C` clear the clip latch of the strip / of all; in Inserts `j k` pick, `a` add, `x` remove, `b` bypass, `<` `>` move, `e` or `Enter` edit, `S` sidechain key (compressor); in Sends `j k` pick, `a` add, `H L` level, `p` pre/post, `x` remove; `R` new return. The master fader is edited on the master strip (`j k`). In the insert editor `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `b` `S`, `e` or `Esc` close |
 | Arrangement | `h l` `H L` move the cursor by the snap / a bar, `j k` between tracks, `,` `.` snap, `z` `Z` zoom; `n` new clip, `N` new pattern and clip, `Enter`/`i` open, `x` delete, `d` duplicate, `c` set pattern, `S` split, `<` `>` move, `J` `K` to another track, `+` `-` resize, `m` mute the clip, `M` mute the track, `s` solo the track, `T` new track, `[` `]` loop start / end, `g` seek, `P` play from the cursor |
-| `:` | command line: `:w [PATH]` save (`:w PATH` refuses to overwrite another existing file; `:w! PATH` does), `:wq`, `:e [PATH]` / `:new` load a song or start a new one (refuse with unsaved changes; `:e!` and `:new!` discard), `:bpm N`, `:bars N` (pattern length, with its clip and loop), `:track` new track, `:deltrack` delete a track (the highlighted one on the Arrangement), `:trackname TEXT`, `:return [NAME]` new return, `:delreturn`, `:returnname TEXT`, `:panlaw 0|-3|-4.5|-6`, `:newpat [BARS]` new pattern and clip, `:clone` copy the pattern, `:name TEXT` rename the pattern, `:q` (refuses with unsaved changes), `:q!` |
+| `:` | command line: `:w [PATH]` save (`:w PATH` refuses to overwrite another existing file; `:w! PATH` does), `:wq`, `:e [PATH]` / `:new` load a song or start a new one (refuse with unsaved changes; `:e!` and `:new!` discard), `:bpm N`, `:bars N` (pattern length, with its clip and loop), `:track` new track, `:deltrack` delete a track (the highlighted one on the Arrangement), `:trackname TEXT`, `:return [NAME]` new return, `:delreturn`, `:returnname TEXT`, `:panlaw 0|-3|-4.5|-6`, `:newpat [BARS]` new pattern and clip, `:clone` copy the pattern, `:name TEXT` rename the pattern, `:mouse [on\|off]` capture the mouse or give text selection back, `:q` (refuses with unsaved changes), `:q!` |
 | `?` | help |
 | `q` | quit, like `:q`: with unsaved changes it refuses and says so (`:w` to save, `:q!` to quit without saving) |
 | `Ctrl-c` | quit at once, losing unsaved changes (like `:q!`) |
+
+**Mouse.** The TUI captures the mouse by default (a hint at startup says so), which is why the terminal's own text selection does not work. `:mouse off` (or starting with `--no-mouse`) gives it back, `:mouse on` captures again, and `:mouse` alone shows the state. With capture off, some terminals (GNOME Terminal, kitty) turn the wheel on the alternate screen into Up and Down arrow keys, which then move the cursor or, on the Mixer, a fader. That is the terminal's doing, not the app's. Under tmux, `set -g mouse on` is needed for the mouse to reach the app. If a crash leaves capture on in your terminal, `reset` fixes it. The gestures themselves arrive stage by stage (M12b); this build has the switch, the pointer plumbing and the undo scope for drags.
 
 Without the TUI, `cargo run -p audio-io --example beep -- --gain-db -12 --seconds 2` plays a short arpeggio and prints stream statistics.
 

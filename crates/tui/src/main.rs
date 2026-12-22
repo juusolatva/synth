@@ -12,7 +12,7 @@ mod ui;
 use std::time::{Duration, Instant};
 
 use app_core::{App, AudioBackend, Fallback, Screen};
-use ratatui::crossterm::event;
+use ratatui::crossterm::event::{self, Event};
 use ratatui::layout::Rect;
 
 /// Target frame interval (~60 fps, PLAN.md 6.2).
@@ -35,6 +35,7 @@ fn main() -> std::io::Result<()> {
         }
     };
 
+    let mouse = !args.no_mouse;
     // A song that cannot be loaded is reported before the terminal is set up.
     let song = match &args.song {
         Some(path) => match app_core::load_song(path) {
@@ -62,7 +63,8 @@ fn main() -> std::io::Result<()> {
     if args.output.device.is_some() || args.output.host.is_some() {
         app.pin_output();
     }
-    let mut term = terminal::TerminalGuard::new();
+    app.init_mouse(mouse);
+    let mut term = terminal::TerminalGuard::new(mouse);
     run(&mut app, backend.as_mut(), &mut term)
 }
 
@@ -89,6 +91,20 @@ fn smoke_panic_due(mode: Option<&str>, screen: Screen) -> bool {
         Some("arrangement") => screen == Screen::Arrangement,
         Some("mixer") => screen == Screen::Mixer,
         Some(_) => true,
+    }
+}
+
+/// Hands one native event to the app: a key as a chord, a mouse event as a
+/// pointer. Anything else is dropped.
+fn dispatch_event(app: &mut App, event: &Event, now_ms: u64) {
+    if let Some(chord) = input::map_event(event) {
+        app.set_now_ms(now_ms);
+        app.dispatch_key(chord);
+    } else if let Event::Mouse(mouse) = event
+        && let Some(pointer) = input::map_mouse(mouse)
+    {
+        app.set_now_ms(now_ms);
+        app.dispatch_pointer(pointer);
     }
 }
 
@@ -124,10 +140,7 @@ fn run(
             if !event::poll(timeout)? {
                 break;
             }
-            if let Some(chord) = input::map_event(&event::read()?) {
-                app.set_now_ms(elapsed_ms());
-                app.dispatch_key(chord);
-            }
+            dispatch_event(app, &event::read()?, elapsed_ms());
             if app.should_quit() {
                 return Ok(());
             }
@@ -135,6 +148,10 @@ fn run(
             if Instant::now() >= next_frame {
                 break;
             }
+        }
+        // Mouse capture follows `:mouse` (and a cancelled start).
+        if app.mouse_enabled() != term.mouse() {
+            term.set_mouse(app.mouse_enabled())?;
         }
         // After a stall, don't try to catch up on missed frames.
         next_frame = next_frame.max(Instant::now());

@@ -149,6 +149,13 @@ pub enum Action {
     LoopEndHere,
     /// Arrangement: the playhead to the cursor.
     SeekToCursor,
+    /// Scrolls the view up three rows, without moving the cursor (the
+    /// wheel's keyboard equivalent).
+    ViewScrollUp,
+    ViewScrollDown,
+    /// Scrolls the view four columns left.
+    ViewScrollLeft,
+    ViewScrollRight,
     // The Mixer actions come last, in `action_mixer::MIXER_TABLE` order.
     MixerStripPrev,
     MixerStripNext,
@@ -203,7 +210,7 @@ pub(crate) enum ActionKind {
 
 /// `(action, TOML name, description for the help overlay)`, in declaration
 /// order. The Mixer actions are in `action_mixer::MIXER_TABLE`, which follows.
-const TABLE: [(Action, &str, &str); 100] = [
+const TABLE: [(Action, &str, &str); 104] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -448,6 +455,22 @@ const TABLE: [(Action, &str, &str); 100] = [
         "seek.to_cursor",
         "Playhead to the cursor",
     ),
+    (Action::ViewScrollUp, "view.scroll_up", "Scroll the view up"),
+    (
+        Action::ViewScrollDown,
+        "view.scroll_down",
+        "Scroll the view down",
+    ),
+    (
+        Action::ViewScrollLeft,
+        "view.scroll_left",
+        "Scroll the view left",
+    ),
+    (
+        Action::ViewScrollRight,
+        "view.scroll_right",
+        "Scroll the view right",
+    ),
 ];
 
 impl Action {
@@ -641,7 +664,7 @@ mod tests {
         assert_eq!(names.len(), rows.len());
         assert_eq!(Action::ALL.len(), rows.len());
         assert_eq!(Action::NoteToggle as usize, 21, "ALL covers every variant");
-        assert_eq!(Action::SeekToCursor as usize, TABLE.len() - 1);
+        assert_eq!(Action::ViewScrollRight as usize, TABLE.len() - 1);
         assert_eq!(Action::MixerStripPrev as usize, TABLE.len());
         assert_eq!(Action::MixerEditorEnter as usize, rows.len() - 1);
     }

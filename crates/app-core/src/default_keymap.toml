@@ -25,6 +25,12 @@
 "ctrl-r" = "edit.redo"
 "esc" = "normal.mode"
 "F" = "follow.toggle"
+# Scroll the view without moving the cursor (the wheel's keys; Alt-wheel and
+# Ctrl-wheel are the horizontal scroll and the zoom).
+"ctrl-y" = "view.scroll_up"
+"ctrl-e" = "view.scroll_down"
+"alt-h" = "view.scroll_left"
+"alt-l" = "view.scroll_right"
 
 [normal.pattern]
 "h" = "cursor.left"

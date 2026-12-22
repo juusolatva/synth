@@ -1,0 +1,53 @@
+//! What a pointer cell is over (PLAN.md 6.7, M12b). The per-screen hit-tests
+//! (`hit_arr`, `hit_mixer`) are pure functions of the screen's geometry, its
+//! view model and one absolute cell, so they see what is drawn.
+
+use project::ids::{ClipId, StripId};
+use project::timing::Tick;
+
+use crate::mixer_layout::MixerHit;
+
+/// The part of a clip under the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipPart {
+    Body,
+    /// The clip's last cell: dragging it resizes.
+    End,
+}
+
+/// The loop's two edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopEnd {
+    Start,
+    End,
+}
+
+/// What a cell is over. The Pattern and Instrument targets arrive with
+/// their screens' gestures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// An empty lane cell: the track row (index into the song's tracks) and
+    /// the tick where the cell's column starts.
+    ArrCell {
+        row: usize,
+        tick: Tick,
+    },
+    ArrClip {
+        row: usize,
+        id: ClipId,
+        part: ClipPart,
+        tick: Tick,
+    },
+    ArrHeader {
+        row: usize,
+    },
+    /// The ruler row, outside the loop markers.
+    ArrRuler {
+        tick: Tick,
+    },
+    ArrLoopMarker(LoopEnd),
+    Mixer {
+        strip: StripId,
+        hit: MixerHit,
+    },
+}

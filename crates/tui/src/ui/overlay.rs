@@ -1,6 +1,6 @@
 //! Overlays: the patch picker and the help screen.
 
-use app_core::{HelpGroup, PickerView};
+use app_core::{HelpGroup, MOUSE_HELP, PickerView};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -132,5 +132,33 @@ pub(super) fn help_lines(groups: &[HelpGroup], column_width: usize) -> Vec<Line<
             ]));
         }
     }
+    lines.extend(mouse_help_lines(column_width));
     lines
+}
+
+/// The `Mouse` group: static rows from app-core, after the keymap groups.
+fn mouse_help_lines(column_width: usize) -> Vec<Line<'static>> {
+    let chord_width = MOUSE_HELP
+        .iter()
+        .map(|(gesture, _)| gesture.chars().count())
+        .max()
+        .unwrap_or(0)
+        .min(MAX_CHORD_WIDTH);
+    let description_width = column_width.saturating_sub(chord_width + 2);
+    let title = Line::styled(
+        "mouse",
+        Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+    );
+    let rows = MOUSE_HELP.iter().map(|(gesture, effect)| {
+        let gesture: String = gesture.chars().take(MAX_CHORD_WIDTH).collect();
+        let effect: String = effect.chars().take(description_width).collect();
+        Line::from(vec![
+            Span::styled(
+                format!(" {gesture:<chord_width$}"),
+                Style::new().fg(Color::Cyan),
+            ),
+            Span::raw(format!(" {effect}")),
+        ])
+    });
+    std::iter::once(title).chain(rows).collect()
 }

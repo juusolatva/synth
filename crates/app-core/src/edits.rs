@@ -107,7 +107,13 @@ impl App {
         }
         let last_row = self.project.tracks.len().saturating_sub(1);
         self.ui.arr.row = self.ui.arr.row.min(last_row);
-        self.ui.arr.row_top = self.ui.arr.row_top.min(self.ui.arr.row);
+        // A scrolled or pinned view may leave the cursor row above the top.
+        let top_limit = if self.scroll_frozen() {
+            last_row
+        } else {
+            self.ui.arr.row
+        };
+        self.ui.arr.row_top = self.ui.arr.row_top.min(top_limit);
         self.revalidate_mixer();
         self.sync_track_to_row();
         let last = self.cursor_clamp_max();
@@ -115,8 +121,10 @@ impl App {
         if let Some((tick, _)) = &mut self.ui.roll.anchor {
             *tick = (*tick).clamp(0, last);
         }
-        self.ensure_cursor_visible();
-        self.ensure_arr_visible();
+        if !self.scroll_frozen() {
+            self.ensure_cursor_visible();
+            self.ensure_arr_visible();
+        }
         let rows = self.edited_patch_spec().map_or(0, |p| rows_for(p).count());
         self.ui.instrument.row = self.ui.instrument.row.min(rows.saturating_sub(1));
     }
@@ -476,6 +484,7 @@ impl App {
             CommandLine::ReturnName(name) => self.rename_return(&name),
             CommandLine::PanLaw(law) => self.set_pan_law(law),
             CommandLine::AudioRestart => self.dispatch(crate::Action::AudioRestart),
+            CommandLine::Mouse(on) => self.mouse_command(on),
             CommandLine::Bpm(bpm) => {
                 let tempo = vec![TempoPoint {
                     tick: 0,

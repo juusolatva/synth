@@ -17,117 +17,37 @@ sequences and their order stay on the raw bytes.
 Needs a debug build: the panic check uses SYNTH_SMOKE_PANIC and the unplug check
 SYNTH_SMOKE_AUDIO_LOSS_MS, which release builds ignore.
 """
-import fcntl
 import os
-import pty
 import re
-import select
 import shutil
-import struct
 import sys
 import tempfile
-import termios
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from smoke_screen import Screen  # noqa: E402
+import smoke_common  # noqa: E402
+import smoke_mouse  # noqa: E402
+from smoke_common import (  # noqa: E402
+    ENTER_ALT, LEAVE_ALT, READY, Capture, check, expect_on_screen,
+    finish, quit_cleanly, raw, shown, spawn, start_ui, wait_or_kill,
+)
 
 ARGS = sys.argv[1:]
 WITH_AUDIO = "--with-audio" in ARGS
 UNPLUG = "--unplug" in ARGS
 ARGS = [a for a in ARGS if a not in ("--with-audio", "--unplug")]
-BIN = ARGS[0] if ARGS else "target/debug/synth"
-APP_ARGS = [] if WITH_AUDIO else ["--no-audio"]
-ENTER_ALT, LEAVE_ALT = b"\x1b[?1049h", b"\x1b[?1049l"
-NOT_RESTORED = "terminal not restored (no leave-alternate-screen)"
+smoke_common.configure(ARGS[0] if ARGS else "target/debug/synth", [] if WITH_AUDIO else ["--no-audio"])
 NOT_RESTORED_BEFORE_PANIC = "terminal not restored before the panic message"
+MOUSE_NOT_DISABLED_BEFORE_PANIC = "mouse capture not switched off before the panic message"
 PANIC_MSG = b"intentional panic"
 NOTE_BLOCK = "\u2588"  # a note start in the piano roll
 TRACK1_ROW = "1 Track 1"  # the first track row of the Arrangement
-READY = "q:quit"  # the key hints, drawn once the first frame is on screen
-DEFAULT_SIZE = (36, 120)  # pty size (rows, cols)
 # The debug null device succeeds again on its 5th open (crates/tui/src/null_audio.rs).
 REBUILT_LABEL = "null device (open #5)"
 RESTORED_OK = f"Audio restored on {REBUILT_LABEL}"
 # A null device that renders the engine and is not lost within the test.
 MIXER_AUDIO = {"env": {"SYNTH_SMOKE_AUDIO_LOSS_MS": "600000"}, "app_args": []}
 METER_GLYPHS = ("\u2588", "\u2587", "\u2586", "\u2585", "\u2584")  # full and 7/8..4/8 blocks
-
-
-class Capture:
-    """Everything the app wrote to the pty: the raw bytes and the screen they draw."""
-
-    def __init__(self, size=DEFAULT_SIZE):
-        self.raw = b""
-        self.screen = Screen(*size)
-
-    def add(self, chunk):
-        self.raw += chunk
-        self.screen.feed(chunk)
-
-    def pump(self, fd, done, timeout):
-        """Reads until `done(self)`, the child closes the pty, or `timeout` seconds pass."""
-        deadline = time.monotonic() + timeout
-        while not done(self) and time.monotonic() < deadline:
-            ready, _, _ = select.select([fd], [], [], 0.05)
-            if not ready:
-                continue
-            try:
-                chunk = os.read(fd, 65536)
-            except OSError:  # EIO: child closed the pty
-                break
-            if not chunk:
-                break
-            self.add(chunk)
-
-    def describe(self):
-        return f"screen:\n{self.screen.dump()}\nraw tail: {self.raw[-200:]!r}"
-
-
-def raw(needle):
-    """A `done` predicate: `needle` (bytes) is in the raw output."""
-    return lambda cap: needle in cap.raw
-
-
-def shown(text):
-    """A `done` predicate: `text` (str) is on the rendered screen."""
-    return lambda cap: text in cap.screen.text()
-
-
-def wait_or_kill(pid, label, timeout=5):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        done, status = os.waitpid(pid, os.WNOHANG)
-        if done:
-            return status
-        time.sleep(0.02)
-    os.kill(pid, 9)
-    os.waitpid(pid, 0)
-    sys.exit(f"[{label}] app did not exit within {timeout}s")
-
-
-def spawn(env=None, extra_args=(), app_args=None, size=DEFAULT_SIZE):
-    """Starts the app in a fresh pty of `size` (rows, cols) and returns (pid, fd)."""
-    pid, fd = pty.fork()
-    if pid == 0:
-        try:
-            os.environ.update(env or {})
-            # A fresh pty is 0x0 cells; give it a real size (rows, cols).
-            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", size[0], size[1], 0, 0))
-            os.environ["TERM"] = "xterm-256color"
-            os.execv(BIN, [BIN, *(APP_ARGS if app_args is None else app_args), *extra_args])
-        finally:
-            os._exit(127)  # only reached if execv failed: never run the parent's code
-    return pid, fd
-
-
-def check(ok, label, message, pid=None):
-    """Fails the smoke test with `message` unless `ok`, killing `pid` first."""
-    if ok:
-        return
-    if pid is not None:
-        os.kill(pid, 9)
-    sys.exit(f"[{label}] {message}")
 
 
 def track_flags(cap, name):
@@ -148,39 +68,6 @@ def expect_track_flags(app, cap, name, flags):
     cap.pump(fd, lambda c: track_flags(c, name) == flags, 5)
     got = track_flags(cap, name)
     check(got == flags, label, f"expected flags {flags!r} under {name!r}, got {got!r}; got {cap.describe()}", pid)
-
-
-def expect_on_screen(app, cap, text):
-    """Reads until `text` is on the rendered screen; fails (and kills the app) otherwise.
-    `app` is the (pid, fd, label) of a running app."""
-    pid, fd, label = app
-    cap.pump(fd, shown(text), 5)
-    check(shown(text)(cap), label, f"expected {text!r} on screen; got {cap.describe()}", pid)
-
-
-def start_ui(label, extra_args, spawn_args=None):
-    """Starts the app and waits until its UI is up. Returns (pid, fd, capture)."""
-    pid, fd = spawn(extra_args=extra_args, **(spawn_args or {}))
-    cap = Capture()
-    cap.pump(fd, shown(READY), 10)
-    check(ENTER_ALT in cap.raw and shown(READY)(cap), label, f"UI did not start; got {cap.describe()}", pid)
-    return pid, fd, cap
-
-
-def finish(pid, fd, label):
-    """Waits for the app to exit and returns its exit code."""
-    status = wait_or_kill(pid, label)
-    os.close(fd)
-    return os.waitstatus_to_exitcode(status)
-
-
-def quit_cleanly(app, cap):
-    """Waits for the app to leave the alternate screen and exit 0 with the terminal restored."""
-    pid, fd, label = app
-    cap.pump(fd, raw(LEAVE_ALT), 5)
-    code = finish(pid, fd, label)
-    check(code == 0, label, f"exit code {code}")
-    check(LEAVE_ALT in cap.raw, label, NOT_RESTORED)
 
 
 def run_quit(keys, label, extra_args=(), refusal=None):
@@ -211,6 +98,8 @@ def check_panic_aborted(pid, fd, cap, label):
     aborted = os.WIFSIGNALED(status) and os.WTERMSIG(status) == 6
     check(aborted, label, f"expected SIGABRT (panic = abort), got status {status}")
     check(restored_before(cap.raw, PANIC_MSG), label, NOT_RESTORED_BEFORE_PANIC)
+    # Capture is on by default, and the panic hook switches it off first.
+    check(smoke_mouse.disabled_before(cap.raw, PANIC_MSG), label, MOUSE_NOT_DISABLED_BEFORE_PANIC)
 
 
 def run_panic(label):
@@ -543,3 +432,7 @@ run_mixer("mixer")
 run_mixer_panic("mixer-panic")
 run_mixer_save_reload("mixer-save-reload")
 run_arrangement_mute_solo("arrangement-mute-solo")
+smoke_mouse.run_mouse_capture("mouse-capture")
+smoke_mouse.run_no_mouse("no-mouse")
+smoke_mouse.run_mouse_mixer("mouse-mixer")
+smoke_mouse.run_mouse_arrangement("mouse-arrangement")

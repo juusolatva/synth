@@ -24,8 +24,10 @@ const FADER_FINE_DB: f32 = 0.1;
 const PAN_STEP: f32 = 0.05;
 const PAN_FINE: f32 = 0.01;
 /// Values are kept to a tenth of a dB and to 0.01 of pan.
-const DB_SCALE: f32 = 10.0;
+pub(crate) const DB_SCALE: f32 = 10.0;
 const PAN_SCALE: f32 = 100.0;
+/// The status when pan or trim is asked of the master.
+pub(crate) const NO_TRIM_PAN: &str = "master has no trim/pan";
 /// The trim step, in dB.
 const TRIM_STEP_DB: f32 = 1.0;
 
@@ -43,7 +45,7 @@ pub(crate) const FADER_ROW: ParamRow = ParamRow {
 };
 
 /// `value` rounded to `1 / scale` (a division, so 0.1 stays the f32 nearest 0.1).
-fn rounded(value: f32, scale: f32) -> f32 {
+pub(crate) fn rounded(value: f32, scale: f32) -> f32 {
     (value * scale).round() / scale
 }
 
@@ -223,17 +225,22 @@ impl App {
     fn mixer_nudge_pan(&mut self, step: f32) {
         let strip = self.cursor();
         let Some(pan) = self.strip_model(strip).map(|s| s.pan) else {
-            return self.set_status("master has no trim/pan");
+            return self.set_status(NO_TRIM_PAN);
         };
         self.mixer_set_pan(strip, (pan + step).clamp(-1.0, 1.0), true);
     }
 
     /// Sets a strip's pan, -1 (left) to 1 (right), rounded to 0.01.
     pub(crate) fn mixer_set_pan(&mut self, strip: StripId, pan: f32, coalesce: bool) {
+        self.mixer_put_pan(strip, rounded(pan.clamp(-1.0, 1.0), PAN_SCALE), coalesce);
+    }
+
+    /// Writes a pan as given, when it differs from the stored one (the gesture's
+    /// restore of an unrounded stored value).
+    pub(crate) fn mixer_put_pan(&mut self, strip: StripId, pan: f32, coalesce: bool) {
         let Some(now) = self.strip_model(strip).map(|s| s.pan) else {
-            return self.set_status("master has no trim/pan");
+            return self.set_status(NO_TRIM_PAN);
         };
-        let pan = rounded(pan.clamp(-1.0, 1.0), PAN_SCALE);
         if pan == now {
             return;
         }
@@ -248,7 +255,7 @@ impl App {
     fn mixer_nudge_trim(&mut self, step_db: f32) {
         let strip = self.cursor();
         let Some(trim) = self.strip_model(strip).map(|s| s.trim_db) else {
-            return self.set_status("master has no trim/pan");
+            return self.set_status(NO_TRIM_PAN);
         };
         let value = project::validate::clamp_trim_db(rounded(trim + step_db, DB_SCALE));
         if value == trim {

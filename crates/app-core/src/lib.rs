@@ -16,10 +16,16 @@ mod audio_backend;
 mod audio_supervisor;
 mod coalesce;
 mod command_line;
+mod drag;
 mod edits;
 mod fader;
 mod file_ops;
+mod geom;
+mod geom_arr;
 mod grid;
+mod hit;
+mod hit_arr;
+mod hit_mixer;
 mod instrument;
 mod instrument_view;
 mod key;
@@ -39,6 +45,9 @@ mod names;
 mod outbox;
 mod param_list;
 mod piano_roll;
+mod pointer;
+mod pointer_arr;
+mod pointer_mixer;
 pub mod roll_math;
 mod roll_select;
 mod roll_state;
@@ -51,6 +60,7 @@ mod ui_model;
 mod view;
 mod view_arr;
 mod view_roll;
+mod wheel;
 
 #[cfg(test)]
 mod tests;
@@ -61,18 +71,25 @@ pub use arr_state::ArrUi;
 pub use audio_backend::{AudioBackend, Fallback, OpenedAudio};
 pub use audio_supervisor::{LossReason, RecoveryPolicy, Resume};
 pub use engine::StreamErrorCode;
+pub use geom::{CellPos, CellRect};
+pub use geom_arr::{ArrGeom, LaneCell, TRACK_ROWS};
 pub use grid::{DEFAULT_PITCH, STEP_TICKS};
+pub use hit::{ClipPart, LoopEnd, Target};
+pub use hit_arr::{LoopMarkers, hit_arr, loop_marker_cols};
+pub use hit_mixer::hit_mixer;
 pub use key::{ChordError, Key, KeyChord, Modifiers};
 pub use keymap::{DEFAULT_KEYMAP_TOML, Keymap, KeymapError, Mode, Scope};
 pub use mixer_editor_view::InsertEditorView;
 pub use mixer_layout::{
-    EDITOR_WIDTH, FlagCells, MixerLayout, MixerRows, RED_DB, SCALE_MAX_DB, SCALE_MIN_DB,
-    STRIP_PITCH, STRIP_WIDTH, YELLOW_DB, fader_cap_row, fader_db_at_row, scale_eighths, scale_fill,
+    EDITOR_WIDTH, FlagCells, MixerCell, MixerHit, MixerLayout, MixerRows, MixerSlot, RED_DB,
+    SCALE_MAX_DB, SCALE_MIN_DB, STRIP_PITCH, STRIP_WIDTH, YELLOW_DB, fader_cap_row,
+    fader_db_at_row, scale_eighths, scale_fill,
 };
 pub use mixer_pan::PanThumb;
 pub use mixer_ui::Area;
 pub use mixer_view::{InsertSlotView, MeterView, MixerView, SendView, StripKind, StripView};
 pub use outbox::{CommandSink, Outbox};
+pub use pointer::{Button, MOUSE_HELP, Pointer, PointerKind, Wheel};
 pub use project::patch_param::Section as ParamSection;
 pub use roll_state::{ClipNote, MixerViewport, RollUi, Viewport};
 pub use snap::{

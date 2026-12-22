@@ -197,8 +197,7 @@ impl App {
         self.mixer_set_cursor(ids[to]);
     }
 
-    /// The semantic selection the keys use and M12b's mouse will too.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The semantic selection the keys use and the mouse too.
     pub(crate) fn mixer_select(&mut self, strip: StripId, area: Area) {
         self.mixer_set_cursor(strip);
         if Self::strip_has_area(strip, area) {
@@ -256,6 +255,7 @@ impl App {
         let strips = usize::from(view.visible_strips(self.ui.mixer.editor.is_some()));
         let inserts = self.insert_count(cursor);
         let sends = self.send_count(cursor);
+        let frozen = self.scroll_frozen();
         let ui = &mut self.ui.mixer;
         ui.cursor = cursor;
         ui.cursor_index = at;
@@ -278,7 +278,8 @@ impl App {
         ui.send_first = window(ui.send_first, ui.send, view.send_rows, sends);
         // The master is pinned: only the scrolling strips have a window.
         let scrolling = ids.len() - 1;
-        ui.first = if at < scrolling {
+        // A wheel scroll or an open drag keeps the window where it is.
+        ui.first = if at < scrolling && !frozen {
             scrolled(ui.first, at, strips, scrolling)
         } else {
             ui.first.min(scrolling.saturating_sub(strips))

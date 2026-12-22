@@ -11,6 +11,7 @@ usage: synth [SONG.song.ron] [options]
   --device ID        output device id (see --list-devices)
   --buffer FRAMES    requested device buffer size, 16 to 8192 (default buffer 256)
   --no-audio         run without opening an audio device
+  --no-mouse         start without capturing the mouse (:mouse on turns it on)
   --list-devices     list audio hosts and output devices, then exit
   -h, --help         show this help
 
@@ -33,6 +34,8 @@ pub const BUFFER_RANGE: std::ops::RangeInclusive<u32> = 16..=8192;
 pub struct RunArgs {
     pub output: OutputOptions,
     pub no_audio: bool,
+    /// Start with mouse capture off.
+    pub no_mouse: bool,
     /// The song to open; `None` starts a new one.
     pub song: Option<std::path::PathBuf>,
 }
@@ -91,6 +94,7 @@ pub fn parse(
             "--device" => run.output.device = Some(value()?),
             "--buffer" => run.output.buffer_frames = Some(parse_buffer(&value()?)?),
             "--no-audio" => run.no_audio = true,
+            "--no-mouse" => run.no_mouse = true,
             "--list-devices" => return Ok(Command::ListDevices),
             "-h" | "--help" => return Ok(Command::Help),
             other if other.starts_with('-') => return Err(format!("unknown argument: {other}")),
@@ -157,6 +161,19 @@ mod tests {
         };
         assert_eq!(r.song.as_deref(), Some(std::path::Path::new("a.song.ron")));
         assert!(r.no_audio);
+    }
+
+    #[test]
+    fn no_mouse_flag() {
+        let Ok(Command::Run(on)) = parse_strs(&[]) else {
+            panic!()
+        };
+        assert!(!on.no_mouse);
+        let Ok(Command::Run(off)) = parse_strs(&["--no-mouse", "a.song.ron"]) else {
+            panic!()
+        };
+        assert!(off.no_mouse);
+        assert!(USAGE.contains("--no-mouse"));
     }
 
     #[test]

@@ -312,6 +312,10 @@ impl App {
     /// Handles a key: command-line editing in command mode, otherwise the
     /// keymap. Unbound keys do nothing.
     pub fn dispatch_key(&mut self, chord: KeyChord) {
+        self.ui.view_pinned = false;
+        if self.key_during_drag(chord) {
+            return;
+        }
         match self.ui.mode {
             Mode::Command => {
                 self.command_key(chord);
@@ -409,6 +413,10 @@ impl App {
             Action::EditUndo => self.undo(),
             Action::EditRedo => self.redo(),
             Action::AudioRestart => self.request_audio_restart(),
+            Action::ViewScrollUp => self.scroll_rows(-1),
+            Action::ViewScrollDown => self.scroll_rows(1),
+            Action::ViewScrollLeft => self.scroll_cols(-1),
+            Action::ViewScrollRight => self.scroll_cols(1),
             // Pattern and Instrument actions go to their own handlers.
             _ => {}
         }
@@ -505,6 +513,7 @@ impl App {
         let dt_s = now_ms.saturating_sub(self.last_tick_ms) as f32 / 1000.0;
         self.last_tick_ms = self.last_tick_ms.max(now_ms);
         self.now_ms = self.now_ms.max(now_ms);
+        self.apply_pending_drag();
         self.end_auditions(self.now_ms);
         self.follow_playhead();
         if let AudioState::Running(a) = &mut self.audio {
@@ -626,6 +635,8 @@ impl App {
         // scroll, or the page follow chose for the playhead is undone.
         if viewport != self.ui.viewport {
             self.ui.viewport = viewport;
+            self.drag_cancel();
+            self.ui.view_pinned = false;
             self.ensure_cursor_visible();
             self.ensure_arr_visible();
             self.revalidate_mixer();
