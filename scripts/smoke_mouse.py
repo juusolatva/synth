@@ -3,6 +3,7 @@
 Imports only smoke_common: the hyphenated smoke-tui.py cannot be imported.
 These run in the default smoke run, not in `--unplug` (no audio dependence)."""
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -74,3 +75,58 @@ def run_no_mouse(label):
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
     print(f"[{label}] --no-mouse starts without capture, :mouse on enables it")
+
+
+FADER_CAP = "\u25c6"
+FADER_READOUT = re.compile(r"fader (\S+)")
+
+
+def find_glyph(cap, glyph):
+    """The first (col, row) of `glyph` on the rendered screen, or None."""
+    for row, line in enumerate(cap.screen.text().split("\n")):
+        if glyph in line:
+            return line.index(glyph), row
+    return None
+
+
+def fader_readout(cap):
+    """The cursor strip's fader level from the Mixer's detail line, or None."""
+    found = FADER_READOUT.search(cap.screen.text())
+    return found.group(1) if found else None
+
+
+def settle(app, cap, seconds=0.15):
+    """Reads whatever the app draws next, so the events written after this are
+    read after the ones before it."""
+    cap.pump(app[1], lambda c: False, seconds)
+
+
+def run_mouse_mixer(label):
+    """Drags the first strip's fader cap down three rows: the readout changes, `u`
+    restores it exactly, and a second `u` finds nothing to undo (the drag was one
+    step of a fresh song)."""
+    pid, fd, cap = start_ui(label, ())
+    app = (pid, fd, label)
+    os.write(fd, b"4")
+    expect_on_screen(app, cap, "fader ")
+    before = fader_readout(cap)
+    cap_cell = find_glyph(cap, FADER_CAP)
+    check(cap_cell is not None, label, f"no fader cap on screen; got {cap.describe()}", pid)
+    col, row = cap_cell
+    os.write(fd, sgr(0, (col, row)))
+    settle(app, cap)
+    for step in (1, 2, 3):
+        os.write(fd, sgr(0, (col, row + step), motion=True))
+        settle(app, cap)
+    os.write(fd, sgr(0, (col, row + 3), press=False))
+    cap.pump(fd, lambda c: fader_readout(c) != before, 5)
+    moved = fader_readout(cap)
+    check(moved not in (None, before), label, f"fader readout {before!r} did not change; got {cap.describe()}", pid)
+    os.write(fd, b"u")
+    cap.pump(fd, lambda c: fader_readout(c) == before, 5)
+    check(fader_readout(cap) == before, label, f"u did not restore {before!r}; got {cap.describe()}", pid)
+    os.write(fd, b"u")
+    expect_on_screen(app, cap, "Nothing to undo")
+    os.write(fd, b"\x03")
+    quit_cleanly(app, cap)
+    print(f"[{label}] a fader drag changed the level, one u restored it, the next found nothing to undo")

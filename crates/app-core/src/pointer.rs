@@ -133,8 +133,8 @@ impl App {
                 }
                 return;
             }
-            // The wheel arrives with the scroll actions (M12b S4).
-            PointerKind::Wheel(_) => return,
+            // The other screens' wheel arrives with the scroll actions (S4).
+            PointerKind::Wheel(wheel) => self.mixer_wheel(wheel),
             PointerKind::Down(button) => {
                 self.drag_cancel();
                 let double = button == Button::Left && self.note_click(pointer);

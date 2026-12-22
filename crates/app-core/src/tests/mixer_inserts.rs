@@ -218,7 +218,7 @@ fn bypass_toggle_edit() {
 }
 
 /// The compressor under edit, with the editor open on its first parameter.
-fn editing_app() -> App {
+pub(super) fn editing_app() -> App {
     let mut app = compressor_app();
     press(&mut app, "e");
     assert!(app.ui.mixer.editor.is_some());

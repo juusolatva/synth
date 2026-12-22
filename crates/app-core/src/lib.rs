@@ -46,6 +46,7 @@ mod outbox;
 mod param_list;
 mod piano_roll;
 mod pointer;
+mod pointer_mixer;
 pub mod roll_math;
 mod roll_select;
 mod roll_state;

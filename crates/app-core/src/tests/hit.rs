@@ -13,13 +13,13 @@ use crate::{
 
 /// The body below the transport (3 rows) and tabs (1) of a `w` x `h`
 /// terminal, as `tui` reports it.
-fn body_of(w: u16, h: u16) -> CellRect {
+pub(super) fn body_of(w: u16, h: u16) -> CellRect {
     CellRect::new(0, 4, w, h - 5)
 }
 
-const SIZES: [(u16, u16); 2] = [(100, 30), (120, 36)];
+pub(super) const SIZES: [(u16, u16); 2] = [(100, 30), (120, 36)];
 
-fn set_body(app: &mut App, body: CellRect) {
+pub(super) fn set_body(app: &mut App, body: CellRect) {
     let (cols, tracks) = ArrGeom::new(body).viewport_counts();
     app.set_viewport(Viewport {
         arr_cols: cols,

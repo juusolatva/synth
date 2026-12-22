@@ -11,11 +11,17 @@ use project::model::Project;
 
 use crate::app::App;
 use crate::pointer::{Button, Pointer};
+use crate::pointer_mixer::{FaderDrag, PanDrag};
+use crate::view::Screen;
 
-/// What a drag does. The variants arrive with the screens' gestures (M12b
-/// S3 onwards); the machinery is complete without them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a drag does. The screens' gestures arrive stage by stage (M12b S3:
+/// the Mixer's fader and pan).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DragKind {
+    /// The fader of a strip follows the pointer row.
+    Fader(FaderDrag),
+    /// The pan of a strip follows the pointer column.
+    Pan(PanDrag),
     /// Test gesture: the tempo follows the pointer column.
     #[cfg(test)]
     Probe,
@@ -27,8 +33,22 @@ impl DragKind {
     #[allow(clippy::unused_self)]
     fn edits_project(self) -> bool {
         match self {
+            Self::Fader(_) | Self::Pan(_) => true,
             #[cfg(test)]
             Self::Probe => true,
+        }
+    }
+}
+
+impl DragKind {
+    /// Whether the press itself sets the value under the pointer (a fader
+    /// jumps to the row), as opposed to waiting for the first move.
+    #[allow(clippy::unused_self)]
+    fn updates_on_press(self) -> bool {
+        match self {
+            Self::Fader(_) | Self::Pan(_) => true,
+            #[cfg(test)]
+            Self::Probe => false,
         }
     }
 }
@@ -53,23 +73,45 @@ const FIRST_GESTURE_KEY: u64 = 1;
 const GESTURE_KEY_LIMIT: u64 = 1 << 60;
 
 impl App {
-    /// A press: starts the gesture under the pointer, if there is one.
+    /// A press: starts the gesture under the pointer, if there is one, and
+    /// applies it at the press position (a press on a fader sets it).
     pub(crate) fn pointer_down(&mut self, pointer: Pointer, button: Button, double: bool) {
         if let Some(kind) = self.press_gesture(pointer, button, double) {
             self.drag_begin(kind, pointer);
+            if kind.updates_on_press() {
+                self.drag_update(kind, pointer);
+            }
         }
     }
 
-    /// The gesture a press starts. The screens' hit-tests come in M12b S2/S3.
+    /// The gesture a press starts (clicks that start none act here).
+    #[allow(unused_variables)]
+    fn press_gesture(
+        &mut self,
+        pointer: Pointer,
+        button: Button,
+        double: bool,
+    ) -> Option<DragKind> {
+        if button != Button::Left {
+            return None;
+        }
+        match self.ui.screen {
+            Screen::Mixer => self.mixer_press(pointer),
+            _ => self.other_press(),
+        }
+    }
+
+    /// The screens without gestures yet (M12b S4 onwards).
     #[cfg(not(test))]
     #[allow(clippy::unused_self)]
-    fn press_gesture(&self, _pointer: Pointer, _button: Button, _double: bool) -> Option<DragKind> {
+    fn other_press(&self) -> Option<DragKind> {
         None
     }
 
     #[cfg(test)]
-    fn press_gesture(&self, _pointer: Pointer, button: Button, _double: bool) -> Option<DragKind> {
-        (button == Button::Left).then_some(DragKind::Probe)
+    #[allow(clippy::unused_self)]
+    fn other_press(&self) -> Option<DragKind> {
+        Some(DragKind::Probe)
     }
 
     fn next_gesture_key(&mut self) -> u64 {
@@ -109,9 +151,10 @@ impl App {
         self.drag_update(kind, pointer);
     }
 
-    #[cfg_attr(not(test), allow(unused_variables))]
     fn drag_update(&mut self, kind: DragKind, pointer: Pointer) {
         match kind {
+            DragKind::Fader(drag) => self.mixer_fader_update(drag, pointer),
+            DragKind::Pan(drag) => self.mixer_pan_update(drag, pointer),
             #[cfg(test)]
             DragKind::Probe => self.probe_update(pointer),
         }
