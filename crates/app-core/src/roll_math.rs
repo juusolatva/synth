@@ -63,6 +63,30 @@ pub fn moved(note: &Note, dt: Tick, dpitch: i32, pattern_length: Tick) -> Option
     })
 }
 
+/// Whether two notes of the same pitch sound over a common stretch.
+#[must_use]
+pub fn same_pitch_overlap(a: &Note, b: &Note) -> bool {
+    a.pitch == b.pitch && a.start < b.start + b.length && b.start < a.start + a.length
+}
+
+/// Whether placing `placed` would stack a note on another of its pitch: on a
+/// note of `pattern` that is not being moved (its id is not among `placed`),
+/// or on another placed note. A note that starts at or past the pattern end
+/// never sounds, so it blocks nothing.
+#[must_use]
+pub fn placement_blocked(pattern: &Pattern, placed: &[Note]) -> bool {
+    let on_fixed = pattern
+        .notes
+        .iter()
+        .filter(|n| n.start < pattern.length && !placed.iter().any(|p| p.id == n.id))
+        .any(|n| placed.iter().any(|p| same_pitch_overlap(n, p)));
+    on_fixed
+        || placed
+            .iter()
+            .enumerate()
+            .any(|(i, a)| placed[i + 1..].iter().any(|b| same_pitch_overlap(a, b)))
+}
+
 /// A selection: whole snap cells in time, inclusive pitches. A note is in it
 /// when it starts inside.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,6 +273,33 @@ mod tests {
         for (start, pitch, room) in [(0, 60, 960), (0, 62, 3840), (960, 60, 2880), (4000, 62, 0)] {
             assert_eq!(room_after(&p, start, pitch), room, "{start} {pitch}");
         }
+    }
+
+    #[test]
+    fn placement_is_blocked_by_a_fixed_note_or_a_twin_but_not_by_itself() {
+        let mut a = note(0, 480, 60);
+        a.id = project::ids::NoteId(1);
+        let mut b = note(480, 480, 60);
+        b.id = project::ids::NoteId(2);
+        let p = pattern(vec![a.clone(), b.clone()]);
+        let shifted = |n: &Note, dt| Note {
+            start: n.start + dt,
+            ..n.clone()
+        };
+        // Onto the fixed neighbour: blocked; partly over its own old span: fine.
+        assert!(placement_blocked(&p, &[shifted(&a, 240)]));
+        assert!(!placement_blocked(&p, &[shifted(&a, 0)]));
+        // Both move together by one step: they only overlap their old selves.
+        assert!(!placement_blocked(
+            &p,
+            &[shifted(&a, 480), shifted(&b, 480)]
+        ));
+        // Two placed notes landing on each other.
+        assert!(placement_blocked(&p, &[shifted(&a, 480), shifted(&b, 0)]));
+        assert!(!placement_blocked(
+            &p,
+            &[shifted(&a, 0), Note { pitch: 61, ..b }]
+        ));
     }
 
     #[test]

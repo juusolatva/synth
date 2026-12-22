@@ -401,17 +401,17 @@ fn zoom_keeps_cursor_column() {
     });
     press(&mut app, "L");
     let before = app.view().roll;
-    assert_eq!((before.cursor.col, before.ticks_per_col), (32, 120));
+    assert_eq!((before.cursor.col, before.ticks_per_col), (Some(32), 120));
     press(&mut app, "z");
     let zoomed = app.view().roll;
-    assert_eq!((zoomed.ticks_per_col, zoomed.cursor.col), (60, 32));
+    assert_eq!((zoomed.ticks_per_col, zoomed.cursor.col), (60, Some(32)));
     assert_eq!(zoomed.scroll_tick % 60, 0);
     assert_eq!(zoomed.cursor.width_cols, 4, "a 1/16 is 240 ticks");
     press(&mut app, "Z");
     let back = app.view().roll;
     assert_eq!(
         (back.ticks_per_col, back.cursor.col, back.scroll_tick),
-        (120, 32, 0)
+        (120, Some(32), 0)
     );
     // Out at the far end stops at the widest zoom.
     for _ in 0..10 {
@@ -501,7 +501,7 @@ fn the_view_marks_cursor_selection_and_selected_notes() {
     let view = app.view().roll;
     assert_eq!(
         (view.cursor.col, view.cursor.width_cols, view.cursor.pitch),
-        (0, 2, 64)
+        (Some(0), 2, 64)
     );
     assert_eq!(view.cursor.note_velocity, Some(90));
     assert!(view.selection.is_none());

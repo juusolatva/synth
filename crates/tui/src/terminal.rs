@@ -19,6 +19,7 @@
 use std::io::{self, Write};
 
 use ratatui::DefaultTerminal;
+use ratatui::crossterm::cursor::Show;
 use ratatui::crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 use ratatui::crossterm::execute;
 
@@ -43,11 +44,12 @@ fn set_capture(out: &mut impl Write, state: &mut bool, on: bool) -> io::Result<(
     Ok(())
 }
 
-/// The body of the panic hook: capture off, then the previous hook (which
-/// restores the terminal and prints the message).
+/// The body of the panic hook: capture off and the cursor shown (ratatui's
+/// restore does not show it, and drawing hides it), then the previous hook
+/// (which restores the terminal and prints the message).
 fn disable_then(previous: impl Fn(), out: &mut impl Write) {
     // A failed write must not stop the previous hook from running.
-    let _ = execute!(out, DisableMouseCapture);
+    let _ = execute!(out, DisableMouseCapture, Show);
     previous();
 }
 
@@ -55,11 +57,10 @@ impl TerminalGuard {
     /// Enters raw mode and the alternate screen, with mouse capture on when
     /// `mouse` is set.
     ///
-    /// # Panics
+    /// # Errors
     /// If the terminal cannot be initialised (for example stdout is not a tty).
-    /// The panic hook restores whatever was already changed.
-    pub fn new(mouse: bool) -> Self {
-        let terminal = ratatui::init();
+    pub fn new(mouse: bool) -> io::Result<Self> {
+        let terminal = ratatui::try_init()?;
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             disable_then(|| previous(info), &mut io::stdout());
@@ -72,7 +73,7 @@ impl TerminalGuard {
         // on; the main loop sees the difference on its first frame and retries,
         // and a failure there ends the app with that error.
         let _ = guard.set_mouse(mouse);
-        guard
+        Ok(guard)
     }
 
     pub fn terminal(&mut self) -> &mut DefaultTerminal {
@@ -93,7 +94,7 @@ impl TerminalGuard {
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         // Unconditional: it is harmless when capture is off.
-        let _ = execute!(io::stdout(), DisableMouseCapture);
+        let _ = execute!(io::stdout(), DisableMouseCapture, Show);
         ratatui::restore();
     }
 }
@@ -114,13 +115,15 @@ mod tests {
         text(&out)
     }
 
+    const SHOW_CURSOR: &str = "\x1b[?25h";
+
     #[test]
     fn disable_then_writes_before_previous_hook() {
         let mut out = Vec::new();
         let seen_at_hook = RefCell::new(None);
         // The previous hook runs after the write: the sink has the sequence.
         disable_then(|| *seen_at_hook.borrow_mut() = Some(0), &mut out);
-        assert_eq!(text(&out), disable_text());
+        assert_eq!(text(&out), format!("{}{SHOW_CURSOR}", disable_text()));
         assert!(text(&out).contains("?1006l") && text(&out).contains("?1000l"));
         assert_eq!(*seen_at_hook.borrow(), Some(0), "the previous hook ran");
     }
@@ -143,6 +146,22 @@ mod tests {
         assert_eq!(log.last().map(String::as_str), Some("hook"));
         assert!(log.iter().take(log.len() - 1).all(|e| e == "write"));
         assert!(log.len() >= 2);
+    }
+
+    #[test]
+    fn disable_then_shows_the_cursor_and_runs_previous_when_the_write_fails() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        let ran = RefCell::new(false);
+        disable_then(|| *ran.borrow_mut() = true, &mut Broken);
+        assert!(*ran.borrow(), "the previous hook ran after a failed write");
     }
 
     #[test]

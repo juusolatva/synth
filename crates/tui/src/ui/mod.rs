@@ -19,6 +19,8 @@ mod tests;
 #[cfg(test)]
 mod tests_arrangement;
 #[cfg(test)]
+mod tests_help;
+#[cfg(test)]
 mod tests_instrument;
 #[cfg(test)]
 mod tests_mixer;
@@ -41,6 +43,7 @@ use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Tabs, Wrap};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// The smallest terminal the layout is designed for (PLAN.md 6.4).
 pub const MIN_WIDTH: u16 = 100;
@@ -148,16 +151,39 @@ fn draw_status(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
         .as_ref()
         .and_then(|i| i.entry.as_ref())
         .filter(|_| view.mode == Mode::Text);
+    let width = usize::from(area.width);
     if let Some(text) = &view.command_line {
+        // The prompt and the cursor stay; the tail of the text is what shows.
+        let text = tail_columns(text, width.saturating_sub(2));
         frame.render_widget(Line::from(format!(":{text}\u{2588}")), area);
     } else if let Some(text) = entry {
-        frame.render_widget(Line::from(format!("{text}_  enter:set esc:cancel")), area);
+        let text = tail_columns(text, width.saturating_sub(ENTRY_HINT.width() + 1));
+        frame.render_widget(Line::from(format!("{text}_{ENTRY_HINT}")), area);
     } else {
         frame.render_widget(
             Line::from(view.status.as_str()).style(Style::new().add_modifier(Modifier::REVERSED)),
             area,
         );
     }
+}
+
+/// What follows the cursor of a typed entry.
+const ENTRY_HINT: &str = "  enter:set esc:cancel";
+
+/// The end of `text` that fits in `width` display columns, so a long line
+/// still shows what was typed last. A wide char that would straddle the cut is dropped.
+fn tail_columns(text: &str, width: usize) -> String {
+    let mut used = 0;
+    let mut kept: Vec<char> = text
+        .chars()
+        .rev()
+        .take_while(|c| {
+            used += c.width().unwrap_or(0);
+            used <= width
+        })
+        .collect();
+    kept.reverse();
+    kept.into_iter().collect()
 }
 
 fn draw_too_small(frame: &mut Frame, area: Rect) {

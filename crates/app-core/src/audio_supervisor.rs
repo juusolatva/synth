@@ -188,6 +188,10 @@ impl Watchdog {
     }
 }
 
+/// Frames the engine renders after a `Seek` was queued before the seek has
+/// surely been applied (commands drain at 64-frame block boundaries).
+const SEEK_APPLIED_FRAMES: u64 = 128;
+
 /// What a rebuilt stream remembers about the recovery that opened it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Rebuilt {
@@ -215,6 +219,8 @@ pub(crate) struct Reattach {
     pub xruns_base: u32,
     pub fallback: Fallback,
     pub failures: u32,
+    /// The stream is the first one since a startup failure, not a rebuild.
+    pub first_start: bool,
 }
 
 impl Reattach {
@@ -225,6 +231,7 @@ impl Reattach {
             xruns_base: 0,
             fallback: Fallback::Requested,
             failures: 0,
+            first_start: true,
         }
     }
 }
@@ -236,6 +243,7 @@ impl Recovery {
             xruns_base: self.xruns_base,
             fallback,
             failures: self.failures,
+            first_start: false,
         }
     }
 }
@@ -245,19 +253,26 @@ fn bounded(text: &str) -> String {
 }
 
 impl Audio {
-    /// The transport state to resume from: the engine's last published one,
-    /// or the one this stream was started with if it never rendered.
-    /// Where to resume. It plays only if the engine was playing and the app
-    /// still wants it: a Stop pressed after the callback died never reached
-    /// the engine, and recovery must never start playback on its own.
+    /// Where to resume: the engine's last published transport state, or the
+    /// one this stream was started with if it never rendered. It plays only
+    /// if the engine was playing and the app still wants it: a Stop pressed
+    /// after the callback died never reached the engine, and recovery must
+    /// never start playback on its own.
     fn resume_point(&self, app_playing: bool) -> Resume {
-        let engine = match self.rebuilt {
+        let mut engine = match self.rebuilt {
             Some(r) if !self.watchdog.has_rendered() => r.resume,
             _ => Resume {
                 tick: self.handle.shared.playhead_ticks().max(0),
                 playing: self.handle.shared.is_playing(),
             },
         };
+        // A Seek the dead callback never applied (Home pressed before the
+        // loss was noticed) still wins over the stale shared playhead.
+        if let Some(seek) = self.pending_seek
+            && self.handle.shared.frames_rendered() < seek.frames + SEEK_APPLIED_FRAMES
+        {
+            engine.tick = seek.tick.max(0);
+        }
         Resume {
             playing: engine.playing && app_playing,
             ..engine
@@ -279,6 +294,20 @@ impl App {
             AudioState::Running(a) => {
                 if let Some(r) = &mut a.rebuilt {
                     r.resume = Resume::STOPPED;
+                }
+            }
+            AudioState::Disabled | AudioState::Failed(_) => {}
+        }
+    }
+
+    /// `Home` while the stream is down or has not rendered yet: the transport
+    /// must resume at tick 0, not where the stream was lost.
+    pub(crate) fn resume_from_start(&mut self) {
+        match &mut self.audio {
+            AudioState::Recovering(r) => r.resume.tick = 0,
+            AudioState::Running(a) => {
+                if let Some(r) = &mut a.rebuilt {
+                    r.resume.tick = 0;
                 }
             }
             AudioState::Disabled | AudioState::Failed(_) => {}
@@ -325,7 +354,7 @@ impl App {
             Ok(opened) => self.attach_audio_resuming(opened, Reattach::fresh()),
             Err(e) => {
                 let message = bounded(&e);
-                self.set_status(format!("Audio restart failed: {message}"));
+                self.set_error(format!("Audio restart failed: {message}"));
                 self.audio = AudioState::Failed(message);
             }
         }
@@ -466,6 +495,7 @@ impl App {
 
     fn say_audio_restored(&mut self, label: &str, re: &Reattach) {
         match re.fallback.describe() {
+            None if re.first_start => self.set_status(format!("Audio started on {label}")),
             None => self.set_status(format!("Audio restored on {label}")),
             Some(what) => {
                 // Sticky: the requested device is only retried by `:audio-restart`.

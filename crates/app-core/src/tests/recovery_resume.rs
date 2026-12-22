@@ -115,3 +115,64 @@ fn loading_a_song_while_recovering_does_not_resume_the_old_one() {
     assert!(!rig.app.playing && !rig.shared().is_playing());
     assert!(rig.playhead().abs() <= 3, "{}", rig.playhead());
 }
+
+#[test]
+fn home_while_recovering_resumes_at_zero() {
+    let mut rig = Rig::start(three_tracks(), []);
+    rig.send(Command::Transport(TransportCmd::Seek(1000)));
+    rig.fake.script.push_back(Err("gone".to_owned()));
+    rig.unplug();
+    rig.run_until(100, |r| r.is_recovering());
+    assert_eq!(rig.app.view().transport.playhead_tick, 1000);
+    rig.press("home");
+    assert!(rig.status().unwrap().contains("reconnecting"));
+    assert_eq!(rig.app.view().transport.playhead_tick, 0);
+    rig.run_until_rebuilt(3);
+    assert!(rig.playhead().abs() <= 3, "{}", rig.playhead());
+}
+
+#[test]
+fn home_without_audio_says_so() {
+    let mut app = crate::App::with_audio_error(three_tracks(), None, "no device".into());
+    press(&mut app, "home");
+    assert!(app.status_is_error());
+    assert!(super::status(&app).contains("not running"));
+}
+
+/// The engine has one play start, set by every `Seek`, so a rebuild's resume
+/// `Seek` replaces the original one (PLAN.md 2.6): Stop returns to where the
+/// stream was lost.
+#[test]
+fn stop_after_a_rebuild_returns_to_the_loss_position() {
+    const ORIGINAL_START: i64 = 4800;
+    let mut rig = Rig::start(three_tracks(), []);
+    rig.send(Command::Transport(TransportCmd::Seek(ORIGINAL_START)));
+    rig.press("space");
+    rig.run(1500);
+    let lost = rig.playhead();
+    assert!(lost > ORIGINAL_START + 1200, "{lost}");
+    rig.unplug();
+    rig.run_until_rebuilt(2);
+    assert!(rig.playhead() > ORIGINAL_START);
+    rig.press("space");
+    rig.run(20);
+    assert!(!rig.shared().is_playing());
+    let stopped = rig.playhead();
+    assert!((stopped - lost).abs() <= 10, "{stopped} vs lost {lost}");
+    assert!(stopped - ORIGINAL_START > 1000, "{stopped}");
+}
+
+#[test]
+fn home_pressed_after_the_callback_died_resumes_at_zero() {
+    let mut rig = Rig::start(three_tracks(), []);
+    rig.press("space");
+    rig.run(2000);
+    assert!(rig.playhead() > 1500, "{}", rig.playhead());
+    // The callback has died: the Seek(0) is queued but never reaches the engine,
+    // and the supervisor has not noticed yet.
+    rig.press("home");
+    rig.unplug();
+    rig.run_until_rebuilt(2);
+    assert!(rig.playhead() < 200, "{}", rig.playhead());
+    assert!(rig.shared().is_playing());
+}

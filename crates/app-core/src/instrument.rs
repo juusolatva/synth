@@ -53,6 +53,22 @@ impl App {
         })
     }
 
+    /// Keeps the selected row inside the edited patch's list; called when the
+    /// edited track (and so maybe the patch) changed.
+    pub(crate) fn clamp_instrument_row(&mut self) {
+        let Some(rows) = self.edited_patch_spec().map(|p| rows_for(p).count()) else {
+            return;
+        };
+        let row = &mut self.ui.instrument.row;
+        let clamped = (*row).min(rows.saturating_sub(1));
+        if clamped != *row {
+            // A moved selection scrolls into view the way the keys do (a
+            // wheel-scrolled list with a still valid row is left alone).
+            *row = clamped;
+            self.instrument_reveal();
+        }
+    }
+
     fn param_move(&mut self, delta: isize) {
         let rows = self.edited_patch_spec().map_or(0, |p| rows_for(p).count());
         let at = self.ui.instrument.row.saturating_add_signed(delta);
@@ -125,7 +141,7 @@ impl App {
     /// repeat extends the note instead of retriggering it.
     fn instrument_audition(&mut self) {
         if self.engine_rate().is_none() {
-            self.set_status("No audio");
+            self.set_error("No audio");
         } else if self.playing {
             self.set_status("Stop playback to audition; edits are audible while playing");
         } else {
@@ -140,7 +156,7 @@ impl App {
 
     fn entry_open(&mut self) {
         if self.selected_param().is_none() {
-            self.set_status("The track has no patch");
+            self.set_error("The track has no patch");
             return;
         }
         self.entry_start(EntryTarget::PatchParam);

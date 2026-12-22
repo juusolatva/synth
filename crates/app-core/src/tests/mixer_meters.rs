@@ -1,7 +1,7 @@
 //! The single meter reader against a real engine (M12 2.6): one `take` per
 //! live slot per tick, the transport meter unchanged, resets on rebuild.
 
-use project::routing::{MASTER_INDEX, STRIP_COUNT};
+use project::routing::MASTER_INDEX;
 
 use super::fake_backend::Rig;
 use super::{press, render, running};
@@ -124,18 +124,26 @@ fn only_existing_strips_are_polled() {
     let (mut app, mut engine) = running(default_song());
     press(&mut app, "enter");
     render(&mut engine, 4800);
-    let before = {
-        let crate::app::AudioState::Running(a) = &app.audio else {
-            panic!("running")
-        };
-        // A slot without a strip keeps its published value: nobody takes it.
-        a.handle.shared.meters.track(5).take()
-    };
-    assert_eq!(before.peak_l, 0.0);
+    // The engine published peaks on track 0 and the master. The app forgets
+    // the track without telling the engine, so slot 0 has no live strip.
+    app.project.tracks.clear();
     app.tick(16);
-    let unused = &app.meters.slots[5];
-    assert_eq!(unused.peak_db, [crate::app::METER_FLOOR_DB; 2]);
-    assert!(app.meters.slots.len() == STRIP_COUNT);
+    let crate::app::AudioState::Running(a) = &app.audio else {
+        panic!("running")
+    };
+    let meters = &a.handle.shared.meters;
+    // A slot without a strip keeps its published value: nobody took it.
+    assert!(
+        meters.track(0).take().peak_l > 0.0,
+        "unused slot was polled"
+    );
+    // A used strip's slot was consumed by the tick.
+    assert_eq!(meters.master().take().peak_l, 0.0);
+    assert_eq!(
+        app.meters.slots[0],
+        crate::meter_state::StripMeter::default()
+    );
+    assert!(app.meters.slots[MASTER_INDEX].peak_db[0] > crate::app::METER_FLOOR_DB);
 }
 
 #[test]

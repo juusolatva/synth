@@ -6,6 +6,7 @@ use app_core::{Action, App, KeyChord, ViewSnapshot};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
+use unicode_width::UnicodeWidthStr;
 
 /// Where clip column `col` is: border and the 15-cell header come first.
 fn x_of(col: u16) -> u16 {
@@ -239,4 +240,38 @@ fn wide_track_names_stay_inside_the_header() {
     };
     let wide = "\u{6f22}".repeat(12);
     assert_eq!(lanes_of(&wide), lanes_of("x"));
+}
+
+/// The clip row's cell symbols across the clip, with the first pattern named `name`.
+fn clip_row_symbols(name: &str) -> Vec<String> {
+    let mut project = app_core::default_song();
+    project.patterns[0].name = name.to_owned();
+    let mut app = App::with_project(project, None);
+    app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
+    app.dispatch(Action::ScreenArrangement);
+    let (_, buffer) = render(&app);
+    (x_of(0)..x_of(30))
+        .map(|x| buffer[(x, CLIP_ROW)].symbol().to_owned())
+        .collect()
+}
+
+#[test]
+fn wide_clip_names_use_one_cell_per_char() {
+    let symbols = clip_row_symbols("\u{6f22}\u{5b57}a\u{1f600}b");
+    assert!(
+        symbols.iter().all(|s| s.width() <= 1),
+        "no wide symbol: {symbols:?}"
+    );
+    // Wide and emoji chars are replaced, the neighbours are not skipped.
+    assert_eq!(symbols[..5].concat(), "??a?b");
+}
+
+#[test]
+fn control_chars_in_clip_names_are_not_drawn() {
+    let symbols = clip_row_symbols("\u{1b}]0;x\u{7}");
+    assert!(
+        symbols.iter().all(|s| s.chars().all(|c| !c.is_control())),
+        "{symbols:?}"
+    );
+    assert_eq!(symbols[..5].concat(), " ]0;x");
 }

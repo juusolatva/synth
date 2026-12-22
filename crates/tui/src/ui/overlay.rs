@@ -59,11 +59,16 @@ pub fn picker(frame: &mut Frame, area: Rect, picker: &PickerView) {
 
 /// The longest chord column of the help overlay.
 const MAX_CHORD_WIDTH: usize = 14;
-/// The terminal width from which the help overlay uses three columns.
-const WIDE_HELP: u16 = 100;
+/// The help overlay always flows over three columns (the layout needs 100
+/// terminal columns, see `MIN_WIDTH`).
+const HELP_COLUMNS: u16 = 3;
+/// Blank cells at the right of each help column.
+const GUTTER: u16 = 2;
+/// Shown in place of a description that does not fit.
+const ELLIPSIS: char = '\u{2026}';
 
-/// The help overlay: the bindings of each scope and mode, flowing over two
-/// columns, or three from 100 terminal columns.
+/// The help overlay: the bindings of each scope and mode, flowing over three
+/// columns. What does not fit ends in a `+N more` line.
 pub fn help(frame: &mut Frame, area: Rect, groups: &[HelpGroup]) {
     let rect = centered(
         area,
@@ -75,21 +80,36 @@ pub fn help(frame: &mut Frame, area: Rect, groups: &[HelpGroup]) {
     frame.render_widget(Clear, rect);
     frame.render_widget(block, rect);
 
-    let columns: u16 = if area.width >= WIDE_HELP { 3 } else { 2 };
-    let lines = help_lines(groups, usize::from(inner.width / columns));
-    let height = usize::from(inner.height).max(1);
+    let slot = inner.width / HELP_COLUMNS;
+    let lines = help_lines(groups, usize::from(slot.saturating_sub(GUTTER)));
     let areas = Layout::horizontal(vec![
-        Constraint::Ratio(1, u32::from(columns));
-        usize::from(columns)
+        Constraint::Ratio(1, u32::from(HELP_COLUMNS));
+        usize::from(HELP_COLUMNS)
     ])
     .split(inner);
-    for (column, area) in lines
-        .chunks(height)
-        .take(usize::from(columns))
-        .zip(areas.iter())
-    {
-        frame.render_widget(Paragraph::new(column.to_vec()), *area);
+    let columns = flow_columns(lines, usize::from(inner.height).max(1));
+    for (column, area) in columns.into_iter().zip(areas.iter()) {
+        frame.render_widget(Paragraph::new(column), *area);
     }
+}
+
+/// Splits `lines` into at most [`HELP_COLUMNS`] columns of `height` lines. When
+/// they do not all fit, the last line shown says how many were left out.
+pub(super) fn flow_columns(
+    mut lines: Vec<Line<'static>>,
+    height: usize,
+) -> Vec<Vec<Line<'static>>> {
+    let capacity = height * usize::from(HELP_COLUMNS);
+    if lines.len() > capacity {
+        let kept = capacity.saturating_sub(1);
+        let hidden = lines.len() - kept;
+        lines.truncate(kept);
+        lines.push(Line::styled(
+            format!(" +{hidden} more"),
+            Style::new().fg(Color::DarkGray),
+        ));
+    }
+    lines.chunks(height).map(<[_]>::to_vec).collect()
 }
 
 /// `shift-left` as `S-\u{2190}`: the long names of the shifted arrows would not fit.
@@ -101,64 +121,73 @@ fn short_chord(chord: &str) -> String {
         .replace("shift-down", "S-\u{2193}")
 }
 
-pub(super) fn help_lines(groups: &[HelpGroup], column_width: usize) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    for group in groups {
-        lines.push(Line::styled(
-            group.title(),
-            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-        ));
-        let chords: Vec<String> = group
-            .entries
-            .iter()
-            .map(|e| short_chord(&e.chords))
-            .collect();
-        let chord_width = chords
-            .iter()
-            .map(|c| c.chars().count())
-            .max()
-            .unwrap_or(0)
-            .min(MAX_CHORD_WIDTH);
-        let description_width = column_width.saturating_sub(chord_width + 2);
-        for (e, chord) in group.entries.iter().zip(chords) {
-            let chord: String = chord.chars().take(MAX_CHORD_WIDTH).collect();
-            let description: String = e.description.chars().take(description_width).collect();
-            lines.push(Line::from(vec![
-                Span::styled(
-                    format!(" {chord:<chord_width$}"),
-                    Style::new().fg(Color::Cyan),
-                ),
-                Span::raw(format!(" {description}")),
-            ]));
-        }
+/// `text` cut to `width` chars; a cut one ends in an ellipsis, after the last
+/// whole word that fits (a hard cut only when the first word alone is too long).
+pub(super) fn fit(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_owned();
     }
-    lines.extend(mouse_help_lines(column_width));
-    lines
+    let kept: String = text.chars().take(width.saturating_sub(1)).collect();
+    let at_boundary = text
+        .chars()
+        .nth(kept.chars().count())
+        .is_none_or(char::is_whitespace);
+    let words = match kept.rfind(char::is_whitespace) {
+        Some(end) if !at_boundary => kept[..end].trim_end(),
+        _ => kept.trim_end(),
+    };
+    let cut = if words.is_empty() { &kept } else { words };
+    format!("{cut}{ELLIPSIS}")
 }
 
-/// The `Mouse` group: static rows from app-core, after the keymap groups.
-fn mouse_help_lines(column_width: usize) -> Vec<Line<'static>> {
-    let chord_width = MOUSE_HELP
+/// A group heading and its `(chord, description)` rows in a column
+/// `column_width` cells wide.
+fn group_lines(
+    title: String,
+    rows: &[(String, String)],
+    column_width: usize,
+) -> Vec<Line<'static>> {
+    let chord_width = rows
         .iter()
-        .map(|(gesture, _)| gesture.chars().count())
+        .map(|(chord, _)| chord.chars().count())
         .max()
         .unwrap_or(0)
         .min(MAX_CHORD_WIDTH);
+    // One leading space and one between the columns.
     let description_width = column_width.saturating_sub(chord_width + 2);
-    let title = Line::styled(
-        "mouse",
+    let heading = Line::styled(
+        title,
         Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
     );
-    let rows = MOUSE_HELP.iter().map(|(gesture, effect)| {
-        let gesture: String = gesture.chars().take(MAX_CHORD_WIDTH).collect();
-        let effect: String = effect.chars().take(description_width).collect();
+    let body = rows.iter().map(|(chord, description)| {
+        let chord = fit(chord, MAX_CHORD_WIDTH);
         Line::from(vec![
             Span::styled(
-                format!(" {gesture:<chord_width$}"),
+                format!(" {chord:<chord_width$}"),
                 Style::new().fg(Color::Cyan),
             ),
-            Span::raw(format!(" {effect}")),
+            Span::raw(format!(" {}", fit(description, description_width))),
         ])
     });
-    std::iter::once(title).chain(rows).collect()
+    std::iter::once(heading).chain(body).collect()
+}
+
+pub(super) fn help_lines(groups: &[HelpGroup], column_width: usize) -> Vec<Line<'static>> {
+    let mut lines: Vec<Line<'static>> = groups
+        .iter()
+        .flat_map(|group| {
+            let rows: Vec<(String, String)> = group
+                .entries
+                .iter()
+                .map(|e| (short_chord(&e.chords), e.description.to_owned()))
+                .collect();
+            group_lines(group.title(), &rows, column_width)
+        })
+        .collect();
+    let mouse: Vec<(String, String)> = MOUSE_HELP
+        .iter()
+        .map(|(gesture, effect)| ((*gesture).to_owned(), (*effect).to_owned()))
+        .collect();
+    lines.extend(group_lines("mouse".to_owned(), &mouse, column_width));
+    lines
 }

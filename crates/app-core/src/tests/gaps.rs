@@ -56,6 +56,16 @@ fn the_two_quit_actions_differ_only_when_dirty() {
     assert!(app.should_quit());
 }
 
+#[test]
+fn terminate_quits_a_dirty_song_and_silences_the_engine() {
+    let mut app = App::recording(default_song());
+    press(&mut app, "enter");
+    assert!(app.is_dirty());
+    app.terminate();
+    assert!(app.should_quit());
+    assert!(sent(&app).contains(&Command::Panic));
+}
+
 // ---- overlays and scopes ------------------------------------------------
 
 #[test]

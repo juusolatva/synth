@@ -15,10 +15,16 @@ pub const VELOCITY_STEP: u8 = 8;
 /// Pitch the cursor starts on (C4).
 pub const DEFAULT_PITCH: u8 = 60;
 
-/// The highest pitch used in the pattern, if it has notes.
+/// The highest pitch among the pattern's audible notes (those starting before
+/// its end), if it has any.
 #[must_use]
 pub fn highest_pitch(pattern: &Pattern) -> Option<u8> {
-    pattern.notes.iter().map(|n| n.pitch).max()
+    pattern
+        .notes
+        .iter()
+        .filter(|n| n.start < pattern.length)
+        .map(|n| n.pitch)
+        .max()
 }
 
 #[cfg(test)]
@@ -39,5 +45,20 @@ mod tests {
         };
         assert_eq!(highest_pitch(&pattern), Some(62));
         assert_eq!(highest_pitch(&Pattern::default()), None);
+    }
+
+    #[test]
+    fn the_highest_pitch_ignores_notes_past_the_pattern_end() {
+        let note = |pitch, start| Note {
+            pitch,
+            start,
+            ..Note::default()
+        };
+        let pattern = Pattern {
+            length: 960,
+            notes: vec![note(60, 0), note(100, 960)],
+            ..Pattern::default()
+        };
+        assert_eq!(highest_pitch(&pattern), Some(60));
     }
 }

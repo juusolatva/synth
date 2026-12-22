@@ -373,3 +373,52 @@ fn cursor_is_hidden_when_follow_scrolls_it_out_of_the_window() {
     assert_eq!(app.ui.arr.scroll_tick, 2400);
     assert_eq!(arr(&app).cursor_col, None);
 }
+
+#[test]
+fn entering_the_arrangement_keeps_the_track_edited_on_the_pattern_screen() {
+    let mut app = arr_app(80, 8);
+    type_command(&mut app, "track");
+    press(&mut app, "k");
+    press(&mut app, "2");
+    app.ui.track = Some(app.project.tracks[1].id);
+    app.ui.arr.row = 0;
+    press(&mut app, "1");
+    assert_eq!(app.ui.arr.row, 1, "the row follows the edited track");
+    press(&mut app, "2");
+    let second = app.project.tracks[1].id;
+    assert_eq!(
+        (app.ui.track, app.edited_track().map(|t| t.id)),
+        (Some(second), Some(second))
+    );
+    assert_eq!(app.ui.arr.row, 1);
+}
+
+#[test]
+fn cycling_the_pattern_on_the_pattern_screen_moves_the_arrangement_row() {
+    let mut app = arr_app(80, 8);
+    type_command(&mut app, "track");
+    type_command(&mut app, "newpat");
+    app.project.tracks[1].clips = vec![clip(77, 0, 3840)];
+    app.project.tracks[1].clips[0].pattern = app.project.patterns[1].id;
+    app.project.tracks[0].clips.clear();
+    press(&mut app, "2");
+    app.ui.arr.row = 0;
+    app.ui.pattern = Some(app.project.patterns[0].id);
+    press(&mut app, "}");
+    assert_eq!(app.ui.arr.row, 1);
+    assert_eq!(app.ui.track, Some(app.project.tracks[1].id));
+}
+
+#[test]
+fn moving_to_a_track_with_a_smaller_patch_keeps_a_parameter_selected() {
+    let mut app = arr_app(80, 8);
+    type_command(&mut app, "track");
+    app.project.patches[1].oscs.truncate(1);
+    press(&mut app, "k");
+    let rows = project::patch_param::rows_for(&app.project.patches[0]).count();
+    app.ui.instrument.row = rows - 1;
+    assert!(app.selected_param().is_some());
+    press(&mut app, "j");
+    assert!(app.ui.instrument.row < rows - 1);
+    assert!(app.selected_param().is_some());
+}

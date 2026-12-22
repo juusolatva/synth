@@ -2398,6 +2398,8 @@ dependencies = [
  "audio-io",
  "engine",
  "ratatui",
+ "signal-hook",
+ "unicode-width",
 ]
 
 [[package]]

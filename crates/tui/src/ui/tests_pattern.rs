@@ -270,18 +270,38 @@ fn help_lists_every_visual_and_lane_binding_at_100x30() {
     for group in groups {
         assert_shows(&out, &[&group.title()]);
         for entry in &group.entries {
-            let chords: String = drawn(&entry.chords).chars().take(14).collect();
-            let start: String = entry.description.chars().take(8).collect();
+            // A chord over 14 chars is cut to 13 and an ellipsis.
+            let all = drawn(&entry.chords);
+            let chords: String = all
+                .chars()
+                .take(if all.chars().count() > 14 { 13 } else { 14 })
+                .collect();
+            // A cut description keeps whole words: only its first word is certain.
+            let first_word = entry.description.split_whitespace().next().unwrap_or("");
+            let start: String = first_word.chars().take(7).collect();
             assert_shows(&out, &[&chords, &start]);
         }
     }
-    assert_shows(&out, &["S-\u{2190}", "Copy the", "Leave vis"]);
+    assert_shows(&out, &["S-\u{2190}", "Copy the", "Leave"]);
 }
 
 #[test]
-fn help_fits_two_columns_below_100_columns() {
+fn roll_draws_no_cursor_or_selection_when_scrolled_away() {
     let mut app = App::new();
-    app.dispatch(Action::HelpToggle);
-    render_view(&app.view(), 80, 24);
-    render_view(&app.view(), 99, 30);
+    app.set_viewport(viewport(Rect::new(0, 0, 120, 36)));
+    app.dispatch(Action::SelectToggle);
+    let mut view = app.view();
+    // The model reports a window the cursor and the selection left.
+    view.roll.cursor.col = None;
+    view.roll.selection = None;
+    let buffer = render_buffer(&view, 120, 36);
+    let cols = view.roll.cols;
+    for col in [0, cols - 1] {
+        let cell = &buffer[(x_of(col), y_of(&view, 60))];
+        assert!(
+            !cell.modifier.contains(Modifier::REVERSED),
+            "cursor at {col}"
+        );
+        assert_ne!(cell.bg, Color::Blue, "selection at {col}");
+    }
 }

@@ -6,14 +6,15 @@ use crate::{App, default_song};
 
 #[test]
 fn selection_move_never_picks_up_unselected_notes() {
-    let mut app = app_with_notes(vec![note(1, 0, 240, 60), note(2, 240, 240, 60)], 80);
+    // B starts inside the cell the selection passes over, but does not overlap A.
+    let mut app = app_with_notes(vec![note(1, 0, 120, 60), note(2, 360, 120, 61)], 80);
     app.ui.roll.cursor_pitch = 60;
     press(&mut app, "v");
-    press(&mut app, "shift-right");
+    press(&mut app, "shift-up");
     press(&mut app, "shift-right");
     assert_eq!(
         note_pitches(&app),
-        [(240, 60, 90), (480, 60, 90)],
+        [(240, 61, 90), (360, 61, 90)],
         "only A moved, and B stayed"
     );
     let selected: Vec<bool> = app.view().roll.notes.iter().map(|n| n.selected).collect();
@@ -73,4 +74,48 @@ fn bar_paging_in_seven_eighths_stays_on_the_grid() {
         press(&mut app, key);
         assert_eq!(app.ui.roll.cursor_tick % 320, 0, "{key}");
     }
+}
+
+#[test]
+fn moving_a_note_onto_a_note_of_its_pitch_is_refused() {
+    let mut app = app_with_notes(vec![note(1, 0, 240, 60), note(2, 240, 240, 60)], 80);
+    app.ui.roll.cursor_pitch = 60;
+    let before = app.project.clone();
+    press(&mut app, "shift-right");
+    assert!(
+        super::status(&app).contains("Note blocked"),
+        "{}",
+        super::status(&app)
+    );
+    assert_eq!(app.project, before, "the project is unchanged");
+    assert_eq!(app.ui.roll.cursor_tick, 0, "the cursor stays");
+}
+
+#[test]
+fn moving_a_selection_over_its_own_notes_still_works() {
+    let mut app = app_with_notes(vec![note(1, 0, 240, 60), note(2, 240, 240, 60)], 80);
+    app.ui.roll.cursor_pitch = 60;
+    press(&mut app, "v");
+    press(&mut app, "l");
+    press(&mut app, "shift-right");
+    assert_eq!(note_pitches(&app), [(240, 60, 90), (480, 60, 90)]);
+}
+
+#[test]
+fn pasting_onto_a_note_of_the_same_pitch_drops_and_counts_it() {
+    let mut app = app_with_notes(vec![note(1, 0, 240, 60)], 80);
+    app.ui.roll.cursor_pitch = 60;
+    app.ui.roll.clipboard = vec![crate::ClipNote {
+        dt_ticks: 0,
+        dpitch: 0,
+        length_ticks: 240,
+        velocity: 100,
+    }];
+    press(&mut app, "ctrl-p");
+    assert_eq!(note_pitches(&app), [(0, 60, 90)]);
+    assert!(
+        super::status(&app).contains("Pasted 0, dropped 1"),
+        "{}",
+        super::status(&app)
+    );
 }

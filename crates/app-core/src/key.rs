@@ -17,6 +17,8 @@ pub enum Key {
     /// Shift-Tab. Written `shift-tab` (`backtab` is accepted too).
     BackTab,
     Backspace,
+    /// The forward-delete key. In the keymap it deletes like `backspace`; text entry ignores it.
+    Delete,
     Left,
     Right,
     Up,
@@ -115,13 +117,14 @@ impl fmt::Display for ChordError {
 
 impl std::error::Error for ChordError {}
 
-const NAMED: [(&str, Key); 14] = [
+const NAMED: [(&str, Key); 15] = [
     ("space", Key::Space),
     ("enter", Key::Enter),
     ("esc", Key::Esc),
     ("tab", Key::Tab),
     ("backtab", Key::BackTab),
     ("backspace", Key::Backspace),
+    ("delete", Key::Delete),
     ("left", Key::Left),
     ("right", Key::Right),
     ("up", Key::Up),

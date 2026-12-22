@@ -49,7 +49,9 @@ pub struct RollNote {
 /// The cursor cell: `width_cols` wide (one snap, at least one column).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CursorView {
-    pub col: u16,
+    /// `None` when the cursor's tick is outside the window (it was scrolled
+    /// away): nothing is drawn.
+    pub col: Option<u16>,
     pub width_cols: u16,
     pub pitch: u8,
     /// Velocity of the note under the cursor.
@@ -184,14 +186,17 @@ impl App {
                 .then(|| columns.end_col(length)),
             notes,
             cursor: CursorView {
-                col: columns.col(ui.cursor_tick),
+                col: columns
+                    .shown()
+                    .contains(&ui.cursor_tick)
+                    .then(|| columns.col(ui.cursor_tick)),
                 width_cols: u16::try_from(ui.snap_ticks() / window.ticks_per_col)
                     .unwrap_or(1)
                     .clamp(1, window.cols),
                 pitch: ui.cursor_pitch,
                 note_velocity: cursor_note.map(|n| n.velocity),
             },
-            selection: selection.map(|rect| selection_view(rect, columns)),
+            selection: selection.and_then(|rect| selection_view(rect, columns)),
             lane: LaneView {
                 focused: ui.lane_focus,
                 ..lane_view(
@@ -318,13 +323,17 @@ fn lane_view(
     }
 }
 
-fn selection_view(rect: SelRect, columns: Columns) -> SelectionView {
-    SelectionView {
-        col_start: columns.col(rect.tick_lo),
-        col_end: columns
-            .end_col(rect.tick_hi)
-            .max(columns.col(rect.tick_lo) + 1),
+/// The selection clipped to the window, `None` when it lies wholly outside.
+fn selection_view(rect: SelRect, columns: Columns) -> Option<SelectionView> {
+    let shown = columns.shown();
+    if rect.tick_hi <= shown.start || rect.tick_lo >= shown.end {
+        return None;
+    }
+    let col_start = columns.col(rect.tick_lo);
+    Some(SelectionView {
+        col_start,
+        col_end: columns.end_col(rect.tick_hi).max(col_start + 1),
         pitch_lo: rect.pitch_lo,
         pitch_hi: rect.pitch_hi,
-    }
+    })
 }

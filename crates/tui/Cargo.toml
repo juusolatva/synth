@@ -19,3 +19,5 @@ app-core.workspace = true
 audio-io.workspace = true
 engine.workspace = true
 ratatui = "0.30"
+unicode-width = "0.2"
+signal-hook = "0.3"

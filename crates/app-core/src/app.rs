@@ -55,6 +55,16 @@ pub(crate) struct Audio {
     pub watchdog: Watchdog,
     /// Set when a rebuild opened this stream.
     pub rebuilt: Option<Rebuilt>,
+    /// The newest `Seek` sent to this stream, until the engine has surely
+    /// applied it (see `Audio::resume_point`).
+    pub pending_seek: Option<PendingSeek>,
+}
+
+/// A `Seek` sent to the engine and the frames it had rendered at that moment.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PendingSeek {
+    pub tick: project::timing::Tick,
+    pub frames: u64,
 }
 
 impl Audio {
@@ -66,6 +76,7 @@ impl Audio {
             xruns_base: 0,
             watchdog: Watchdog::new(now_ms),
             rebuilt: None,
+            pending_seek: None,
         }
     }
 }
@@ -376,7 +387,7 @@ impl App {
     fn dispatch_global(&mut self, action: Action) {
         match action {
             Action::Quit if self.dirty => {
-                self.set_status("Unsaved changes: :w to save, :q! to quit without saving");
+                self.set_error("Unsaved changes: :w to save, :q! to quit without saving");
             }
             Action::Quit | Action::QuitForce => {
                 self.outbox.push(Command::Panic);
@@ -429,7 +440,13 @@ impl App {
         if self.ui.screen == Screen::Mixer && screen != Screen::Mixer {
             self.ui.mixer.editor = None;
         }
+        let entering_arrangement =
+            screen == Screen::Arrangement && self.ui.screen != Screen::Arrangement;
         self.ui.screen = screen;
+        if entering_arrangement {
+            self.arr_row_to_edited_track();
+            self.ensure_arr_visible();
+        }
         if entering_mixer {
             self.mixer_enter_screen();
         }
@@ -449,7 +466,7 @@ impl App {
 
     fn play_stop(&mut self) {
         if self.engine_rate().is_none() {
-            self.set_status("Audio is not running: nothing to play");
+            self.set_error("Audio is not running: nothing to play");
         } else if self.playing {
             self.playing = false;
             self.outbox.push(Command::Transport(TransportCmd::Stop));
@@ -486,7 +503,7 @@ impl App {
 
     fn play_from_cursor(&mut self) {
         if self.engine_rate().is_none() {
-            self.set_status("Audio is not running: nothing to play");
+            self.set_error("Audio is not running: nothing to play");
             return;
         }
         let Some(tick) = self.play_cursor_tick() else {
@@ -501,7 +518,15 @@ impl App {
     }
 
     fn transport_to_start(&mut self) {
-        self.outbox.push(Command::Transport(TransportCmd::Seek(0)));
+        if matches!(self.audio, AudioState::Recovering(_)) {
+            self.resume_from_start();
+            self.set_status("Audio is reconnecting: playback will resume at the start");
+        } else if self.engine_rate().is_none() {
+            self.set_error("Audio is not running: nothing to seek");
+        } else {
+            self.resume_from_start();
+            self.outbox.push(Command::Transport(TransportCmd::Seek(0)));
+        }
     }
 
     // ---- frame update ----------------------------------------------------
@@ -584,10 +609,22 @@ impl App {
         }
         match &mut self.audio {
             AudioState::Running(a) => {
+                let seek = self.outbox.last_seek();
                 self.outbox.flush(&mut a.handle);
+                if let Some(tick) = seek {
+                    let frames = a.handle.shared.frames_rendered();
+                    a.pending_seek = Some(PendingSeek { tick, frames });
+                }
             }
             _ => self.outbox.discard(),
         }
+    }
+
+    /// A termination signal (SIGTERM, SIGHUP, SIGINT): quits like `:q!`, even
+    /// with unsaved changes, so the engine gets its `Panic` and fades out
+    /// before the audio backend is dropped.
+    pub fn terminate(&mut self) {
+        self.dispatch(Action::QuitForce);
     }
 
     #[must_use]
@@ -609,10 +646,17 @@ impl App {
         self.ui.status_error = true;
     }
 
-    /// Whether the latest status message reports a failure.
+    /// Whether the latest status message reports a failure and is still shown
+    /// (a message past its expiry is no longer an error; the audio
+    /// supervisor's sticky status expires at `u64::MAX` and sets no flag).
     #[must_use]
     pub fn status_is_error(&self) -> bool {
-        self.ui.status.is_some() && self.ui.status_error
+        self.ui.status_error
+            && self
+                .ui
+                .status
+                .as_ref()
+                .is_some_and(|(_, expiry_ms)| self.now_ms < *expiry_ms)
     }
 
     // ---- small queries ----------------------------------------------------
