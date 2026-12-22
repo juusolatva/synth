@@ -23,7 +23,6 @@
 //! The terminal is restored on quit, on errors and on panic. A kill signal
 //! (SIGTERM, SIGHUP) skips that; run `reset` if the terminal is left raw.
 
-use std::collections::HashMap;
 use std::io::{Write, stdout};
 use std::time::{Duration, Instant};
 
@@ -33,43 +32,11 @@ use crossterm::event::{
 };
 use crossterm::terminal::{self, supports_keyboard_enhancement};
 use engine::synth::{SynthPatch, compile_patch};
-use engine::{Command, EngineHandle, PatchSwap};
+use engine::{Command, EngineHandle, PatchSwap, StreamErrorCode};
 use project::ids::{ParamId, strip, synth};
 
-/// Two-row piano layout: `a` is C, the row above holds the black keys. `ö`
-/// and `ä` are the same physical keys as `;` and `'` on Nordic layouts.
-const LAYOUT: [(char, u8); 20] = [
-    ('a', 0),
-    ('w', 1),
-    ('s', 2),
-    ('e', 3),
-    ('d', 4),
-    ('f', 5),
-    ('t', 6),
-    ('g', 7),
-    ('y', 8),
-    ('h', 9),
-    ('u', 10),
-    ('j', 11),
-    ('k', 12),
-    ('o', 13),
-    ('l', 14),
-    ('p', 15),
-    (';', 16),
-    ('\'', 17),
-    ('ö', 16),
-    ('ä', 17),
-];
-
-/// Lowercases letters, including non-ASCII ones like `Ö`, so Shift and Caps
-/// Lock do not change what a key does.
-fn fold_case(c: char) -> char {
-    let mut lower = c.to_lowercase();
-    match (lower.next(), lower.next()) {
-        (Some(l), None) => l,
-        _ => c,
-    }
-}
+mod piano;
+use piano::{KeyMode, NoteAction, Piano, fold_case};
 
 const WAVES: [&str; 4] = ["sine", "triangle", "saw", "square"];
 const GLIDES_S: [f32; 4] = [0.0, 0.03, 0.1, 0.3];
@@ -82,112 +49,6 @@ const LFO_CUTOFF_OCTS: [f32; 4] = [0.0, 1.0, 2.0, 4.0];
 const ENV_OCTS: [f32; 3] = [0.0, 2.0, 4.0];
 const CUTOFF_RANGE_HZ: (f32, f32) = (20.0, 20_000.0);
 const RESONANCE_STEP: f32 = 0.05;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NoteAction {
-    On(u8),
-    Off(u8),
-}
-
-/// How key presses become notes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KeyMode {
-    /// Real press and release events (kitty protocol).
-    PressRelease,
-    /// Presses only: each note lasts this long after the last press or repeat.
-    Gate(Duration),
-}
-
-/// Keyboard-to-note state: which key holds which note, and gate deadlines.
-#[derive(Debug)]
-struct Piano {
-    mode: KeyMode,
-    /// MIDI note of the `a` key.
-    base: u8,
-    down: HashMap<char, (u8, Option<Instant>)>,
-}
-
-impl Piano {
-    fn new(mode: KeyMode) -> Self {
-        Self {
-            mode,
-            base: 60,
-            down: HashMap::new(),
-        }
-    }
-
-    fn note_for(&self, key: char) -> Option<u8> {
-        let key = fold_case(key);
-        LAYOUT
-            .iter()
-            .find(|(c, _)| *c == key)
-            .map(|(_, semis)| self.base.saturating_add(*semis).min(127))
-    }
-
-    /// Moves the keyboard by octaves (C1 to C8 on the `a` key). Held notes
-    /// keep the pitch they started with.
-    fn shift_octave(&mut self, octaves: i8) {
-        let base = i16::from(self.base) + 12 * i16::from(octaves);
-        self.base = base.clamp(24, 108) as u8;
-    }
-
-    fn press(&mut self, key: char, repeat: bool, now: Instant) -> Option<NoteAction> {
-        let note = self.note_for(key)?;
-        let key = fold_case(key);
-        match self.mode {
-            KeyMode::PressRelease => {
-                if repeat || self.down.contains_key(&key) {
-                    return None;
-                }
-                self.down.insert(key, (note, None));
-                Some(NoteAction::On(note))
-            }
-            KeyMode::Gate(gate) => {
-                if let Some((_, deadline)) = self.down.get_mut(&key) {
-                    *deadline = Some(now + gate); // auto-repeat keeps it going
-                    return None;
-                }
-                self.down.insert(key, (note, Some(now + gate)));
-                Some(NoteAction::On(note))
-            }
-        }
-    }
-
-    fn release(&mut self, key: char) -> Option<NoteAction> {
-        let key = fold_case(key);
-        if self.mode != KeyMode::PressRelease {
-            return None;
-        }
-        self.down
-            .remove(&key)
-            .map(|(note, _)| NoteAction::Off(note))
-    }
-
-    /// Note-offs for gates that have run out.
-    fn expire(&mut self, now: Instant) -> Vec<NoteAction> {
-        let mut offs = Vec::new();
-        self.down.retain(|_, (note, deadline)| match deadline {
-            Some(d) if *d <= now => {
-                offs.push(NoteAction::Off(*note));
-                false
-            }
-            _ => true,
-        });
-        offs.sort_by_key(|a| match a {
-            NoteAction::On(n) | NoteAction::Off(n) => *n,
-        });
-        offs
-    }
-
-    fn next_deadline(&self) -> Option<Instant> {
-        self.down.values().filter_map(|(_, d)| *d).min()
-    }
-
-    /// Forgets every held key (after a panic).
-    fn clear(&mut self) {
-        self.down.clear();
-    }
-}
 
 /// The next entry of `steps` above `current`, or the first one. A preset
 /// value that is between steps (2.5 octaves) moves up to the next step.
@@ -313,6 +174,8 @@ fn restore(kitty: bool) {
 impl TerminalGuard {
     fn enter(kitty: bool) -> std::io::Result<Self> {
         terminal::enable_raw_mode()?;
+        // From here on, an early return drops the guard and leaves raw mode.
+        let mut guard = Self { kitty: false };
         if kitty {
             crossterm::execute!(
                 stdout(),
@@ -326,13 +189,14 @@ impl TerminalGuard {
                         | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
                 )
             )?;
+            guard.kitty = true;
         }
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             restore(kitty);
             previous(info);
         }));
-        Ok(Self { kitty })
+        Ok(guard)
     }
 }
 
@@ -419,6 +283,16 @@ enum KeyOutcome {
     Nothing,
 }
 
+/// Keys that act again on every auto-repeat in kitty mode: the continuous
+/// ones. Toggles and cycles (mono, preset, filter mode...) act once per press.
+fn repeats_while_held(key: &KeyEvent) -> bool {
+    key.kind == KeyEventKind::Repeat
+        && matches!(
+            key.code,
+            KeyCode::Char('[' | ']' | ',' | '.' | '-' | '=' | '+')
+        )
+}
+
 /// Sorts one terminal key event into a note action, a control key or nothing.
 fn route_key(piano: &mut Piano, key: KeyEvent, now: Instant) -> KeyOutcome {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -431,7 +305,7 @@ fn route_key(piano: &mut Piano, key: KeyEvent, now: Instant) -> KeyOutcome {
             piano.press(c, key.kind == KeyEventKind::Repeat, now)
         }
         (Some(c), KeyEventKind::Release) => piano.release(c),
-        (None, KeyEventKind::Press) => {
+        (None, kind) if kind == KeyEventKind::Press || repeats_while_held(&key) => {
             let mut key = key;
             if let KeyCode::Char(c) = key.code {
                 key.code = KeyCode::Char(fold_case(c));
@@ -452,9 +326,19 @@ fn control_key(
     h: &mut EngineHandle,
 ) -> bool {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    if key.code == KeyCode::Char('c') && ctrl {
+        return false;
+    }
+    // Ctrl+Z, Ctrl+V, Alt+5 and the like belong to the terminal or the window
+    // manager, not to the synth.
+    if key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+    {
+        return true;
+    }
     match key.code {
         KeyCode::Esc => return false,
-        KeyCode::Char('c') if ctrl => return false,
         KeyCode::Char('z') => piano.shift_octave(-1),
         KeyCode::Char('x') => piano.shift_octave(1),
         KeyCode::Char(c @ '1'..='4') => {
@@ -547,13 +431,24 @@ fn control_key(
     true
 }
 
+/// Status prefix for the stream error flag: nothing while it is fine, else the
+/// code (this example does not rebuild a lost stream; quit and start again).
+fn stream_note(code: StreamErrorCode) -> String {
+    match code {
+        StreamErrorCode::None => String::new(),
+        c if c.is_fatal() => format!("STREAM LOST: {c:?} (Esc quits) | "),
+        c => format!("stream: {c:?} | "),
+    }
+}
+
 /// The two status lines, each cut to the terminal width so they never wrap
 /// (a wrapped line would break the redraw in place). Ends with the cursor
 /// back at the start of the first line.
 fn status_line(piano: &Piano, s: &Settings, bank: &PresetBank, h: &EngineHandle) -> String {
     let peak = dsp::db::gain_to_db(h.shared.take_master_peak());
     let meters = format!(
-        "octave C{} | preset {} | peak {:>5.1} dBFS | cpu {:>4.1}% | xruns {}",
+        "{}octave C{} | preset {} | peak {:>5.1} dBFS | cpu {:>4.1}% | xruns {}",
+        stream_note(h.shared.stream_error()),
         i32::from(piano.base) / 12 - 1,
         bank.name(),
         peak,
@@ -670,86 +565,6 @@ mod tests {
         assert_eq!(fit("abc", 80), "abc");
         assert_eq!(fit("äöäö", 3), "äö", "cuts by characters, not bytes");
         assert_eq!(fit("abc", 0), "");
-    }
-
-    #[test]
-    fn layout_is_a_chromatic_run_from_c() {
-        let p = Piano::new(KeyMode::PressRelease);
-        let notes: Vec<u8> = "awsedftgyhujkol"
-            .chars()
-            .map(|c| p.note_for(c).unwrap())
-            .collect();
-        assert_eq!(notes, (60..75).collect::<Vec<_>>());
-        assert_eq!(p.note_for('A'), Some(60), "caps lock or shift still plays");
-        assert_eq!(p.note_for(';'), Some(76));
-        assert_eq!(p.note_for('\''), Some(77));
-        assert_eq!(p.note_for('ö'), Some(76), "Nordic layouts: same key as ;");
-        assert_eq!(p.note_for('Ä'), Some(77));
-        assert_eq!(p.note_for('q'), None);
-        assert_eq!(p.note_for('z'), None, "z and x are octave keys");
-    }
-
-    #[test]
-    fn octave_shift_is_clamped_and_held_notes_keep_their_pitch() {
-        let now = Instant::now();
-        let mut p = Piano::new(KeyMode::PressRelease);
-        assert_eq!(p.press('a', false, now), Some(NoteAction::On(60)));
-        p.shift_octave(1);
-        assert_eq!(
-            p.release('a'),
-            Some(NoteAction::Off(60)),
-            "off for the note that started"
-        );
-        assert_eq!(p.press('a', false, now), Some(NoteAction::On(72)));
-        for _ in 0..10 {
-            p.shift_octave(1);
-        }
-        assert_eq!(p.base, 108);
-        assert_eq!(p.note_for('\''), Some(125));
-        for _ in 0..20 {
-            p.shift_octave(-1);
-        }
-        assert_eq!(p.base, 24);
-    }
-
-    #[test]
-    fn press_release_mode() {
-        let now = Instant::now();
-        let mut p = Piano::new(KeyMode::PressRelease);
-        assert_eq!(p.press('a', false, now), Some(NoteAction::On(60)));
-        assert_eq!(p.press('a', true, now), None, "repeats are ignored");
-        assert_eq!(p.press('a', false, now), None, "already down");
-        assert_eq!(p.press('d', false, now), Some(NoteAction::On(64)), "chords");
-        assert_eq!(p.release('a'), Some(NoteAction::Off(60)));
-        assert_eq!(p.release('a'), None);
-        assert_eq!(p.expire(now + Duration::from_secs(60)), vec![], "no gates");
-        assert_eq!(p.next_deadline(), None);
-        assert_eq!(p.release('d'), Some(NoteAction::Off(64)));
-    }
-
-    #[test]
-    fn gate_mode_extends_on_repeat_and_expires() {
-        let t0 = Instant::now();
-        let gate = Duration::from_millis(300);
-        let mut p = Piano::new(KeyMode::Gate(gate));
-        assert_eq!(p.press('a', false, t0), Some(NoteAction::On(60)));
-        assert_eq!(p.press('s', false, t0), Some(NoteAction::On(62)));
-        assert_eq!(p.release('a'), None, "no release events in gate mode");
-        // Auto-repeat of `a` at 200 ms pushes its gate to 500 ms.
-        assert_eq!(p.press('a', false, t0 + Duration::from_millis(200)), None);
-        assert_eq!(p.next_deadline(), Some(t0 + gate));
-        assert_eq!(p.expire(t0 + Duration::from_millis(299)), vec![]);
-        assert_eq!(p.expire(t0 + gate), vec![NoteAction::Off(62)]);
-        assert_eq!(p.expire(t0 + Duration::from_millis(499)), vec![]);
-        assert_eq!(
-            p.expire(t0 + Duration::from_millis(500)),
-            vec![NoteAction::Off(60)]
-        );
-        // After expiry, a new press is a new note.
-        assert_eq!(
-            p.press('a', false, t0 + Duration::from_secs(1)),
-            Some(NoteAction::On(60))
-        );
     }
 
     fn key(code: KeyCode, modifiers: KeyModifiers, kind: KeyEventKind) -> KeyEvent {
@@ -991,12 +806,66 @@ mod tests {
     }
 
     #[test]
-    fn clear_forgets_held_keys() {
-        let mut p = Piano::new(KeyMode::Gate(Duration::from_millis(300)));
+    fn modified_control_keys_do_nothing_except_ctrl_c() {
+        let (_engine, mut h) = engine::Engine::new(engine::EngineConfig {
+            sample_rate: 48_000,
+        });
+        let mut p = Piano::new(KeyMode::PressRelease);
+        let mut s = Settings::default();
+        let mut b = PresetBank::new();
+        let base = p.base;
+        for (c, m) in [
+            ('z', KeyModifiers::CONTROL),
+            ('v', KeyModifiers::CONTROL),
+            ('5', KeyModifiers::ALT),
+            ('x', KeyModifiers::SUPER),
+        ] {
+            let k = key(KeyCode::Char(c), m, KeyEventKind::Press);
+            assert!(control_key(k, &mut p, &mut s, &mut b, &mut h), "{c}");
+        }
+        assert_eq!(p.base, base, "Ctrl+Z must not shift the octave");
+        assert_eq!(b.name(), "Init", "Ctrl+V must not load a preset");
+        assert_eq!((s.mono, h.queued()), (false, 0), "Alt+5 must not toggle");
+        let ctrl_c = key(
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
+            KeyEventKind::Press,
+        );
+        assert!(!control_key(ctrl_c, &mut p, &mut s, &mut b, &mut h));
+    }
+
+    #[test]
+    fn only_continuous_control_keys_repeat() {
         let now = Instant::now();
-        p.press('a', false, now);
-        p.clear();
-        assert_eq!(p.next_deadline(), None);
-        assert_eq!(p.press('a', false, now), Some(NoteAction::On(60)));
+        let mut p = Piano::new(KeyMode::PressRelease);
+        let rep = |c| key(KeyCode::Char(c), KeyModifiers::NONE, KeyEventKind::Repeat);
+        for c in ['[', ']', ',', '.', '-', '=', '+'] {
+            assert_eq!(route_key(&mut p, rep(c), now), KeyOutcome::Control(rep(c)));
+        }
+        for c in ['5', '6', '8', '9', 'v', 'c', '7', '0', 'z', ' '] {
+            assert_eq!(route_key(&mut p, rep(c), now), KeyOutcome::Nothing, "{c}");
+        }
+    }
+
+    #[test]
+    fn the_status_line_shows_a_lost_stream() {
+        let (_engine, h) = engine::Engine::new(engine::EngineConfig {
+            sample_rate: 48_000,
+        });
+        let (p, s, b) = (
+            Piano::new(KeyMode::PressRelease),
+            Settings::default(),
+            PresetBank::new(),
+        );
+        assert!(!status_line(&p, &s, &b, &h).contains("stream"));
+        h.shared
+            .set_stream_error(StreamErrorCode::DeviceNotAvailable);
+        let line = status_line(&p, &s, &b, &h);
+        assert!(line.contains("STREAM LOST: DeviceNotAvailable"), "{line}");
+        assert_eq!(
+            stream_note(StreamErrorCode::DeviceChanged),
+            "stream: DeviceChanged | "
+        );
+        assert_eq!(stream_note(StreamErrorCode::None), "");
     }
 }
