@@ -167,6 +167,23 @@ fn send_errors() {
 }
 
 #[test]
+fn remove_send_with_a_dangling_return_fails_and_changes_nothing() {
+    let mut p = base();
+    // Hand-built: load validation and the RemoveReturn guard keep this out of
+    // normal use.
+    p.tracks[0].strip.sends.push(send_to(ReturnId(99), 0.0));
+    let e = fails_on(
+        &mut p,
+        Edit::RemoveSend {
+            track: TrackId(5),
+            index: 0,
+        },
+    );
+    assert!(matches!(e, EditError::Missing(_)), "{e:?}");
+    assert_eq!(p.tracks[0].strip.sends, [send_to(ReturnId(99), 0.0)]);
+}
+
+#[test]
 fn return_edits_emit_snapshots_and_slots() {
     let ret = ReturnModel {
         id: ReturnId(20),

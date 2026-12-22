@@ -497,8 +497,8 @@ fn setup_batch(
 /// success only; on an error the sink is left as is (a [`WavSink`] still
 /// finalizes its header when dropped).
 ///
-/// `progress` receives the per-mille (`0..=1000`) of the range part rendered,
-/// and 1000 when done. Repeated renders are bit-identical.
+/// `progress` receives the per-mille (`0..=1000`) of the range part rendered
+/// (1000 throughout for an empty range), and 1000 when done. Repeated renders are bit-identical.
 ///
 /// A song that ends at tick 0 renders only a short silent tail.
 pub fn render_project(
@@ -547,9 +547,11 @@ pub fn render_project(
         if end > skip {
             sink.write(&buf[skip * 2..end * 2])?;
         }
-        if let Some(done) = (totals.written.min(range_frames) * 1000).checked_div(range_frames) {
-            report(u32::try_from(done).unwrap_or(1000));
-        }
+        // An empty range counts as fully rendered (the rest is tail).
+        let done = (totals.written.min(range_frames) * 1000)
+            .checked_div(range_frames)
+            .unwrap_or(1000);
+        report(u32::try_from(done).unwrap_or(1000));
         if finished {
             break;
         }

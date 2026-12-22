@@ -17,10 +17,16 @@
 //! same budget ratio). `SYNTH_CPU_P99` set disables the local p99 check
 //! (CI). Only `Engine::process` is timed: the UI's CPU figure is a
 //! per-callback peak that also includes `write_frames` and the clock reads.
+//!
+//! The timing tests share one process and one thread pool, so they would
+//! inflate each other's wall-clock figures. Every measurement therefore holds
+//! the `SERIAL` guard (`exclusive`), and `reference_plus_fx_within_budget`
+//! holds it across both of its measurements so they run back to back.
 
 #[path = "../benches/common/mod.rs"]
 mod load;
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use engine::{Engine, EngineHandle, Event};
@@ -43,6 +49,15 @@ const DEFAULT_FX_BUDGET: f64 = 0.35;
 const DEFAULT_FX_DELTA: f64 = 0.12;
 const P99_LIMIT: f64 = 0.60;
 const SOUNDING_PEAK: f32 = 0.01;
+
+/// Serializes the timing measurements (see the file's doc comment).
+static SERIAL: Mutex<()> = Mutex::new(());
+
+/// Takes the timing guard; a test that panicked while holding it does not
+/// poison the others.
+fn exclusive() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn render_all_finite(engine: &mut Engine, handle: &mut EngineHandle, blocks: usize) -> bool {
     let mut buf = [0.0f32; BLOCK * 2];
@@ -155,6 +170,12 @@ fn measure(load: Load, call_frames: usize) -> Run {
 }
 
 fn measure_project(project: &project::Project, call_frames: usize) -> Run {
+    let _guard = exclusive();
+    measure_unguarded(project, call_frames)
+}
+
+/// `measure_project` for a caller that already holds the `exclusive` guard.
+fn measure_unguarded(project: &project::Project, call_frames: usize) -> Run {
     if cfg!(debug_assertions) {
         panic!("timing tests need `cargo test --release`");
     }
@@ -300,8 +321,13 @@ fn best_median(run: &Run) -> f64 {
 #[test]
 #[ignore = "timing test: run with --release"]
 fn reference_plus_fx_within_budget() {
-    let reference = measure(REFERENCE, BLOCK);
-    let run = measure_project(&load::reference_plus_fx_project(REFERENCE, 1), BLOCK);
+    let (reference, run) = {
+        let _guard = exclusive();
+        (
+            measure_unguarded(&load::reference_project(REFERENCE), BLOCK),
+            measure_unguarded(&load::reference_plus_fx_project(REFERENCE, 1), BLOCK),
+        )
+    };
     report("reference/64", &reference);
     report("reference+fx/64", &run);
     assert_still_sounding(&run);
