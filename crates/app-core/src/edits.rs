@@ -16,6 +16,7 @@ use project::validate::{clamp_bpm, find_pattern};
 use crate::app::{App, Audition, AuditionReq, GATE_RANGE_MS, HOLD_BRIDGE_MS};
 use crate::command_line::{self, CommandLine};
 use crate::keymap::Mode;
+use crate::mixer_inserts::InsertAt;
 use crate::song::INIT_PATCH_NAME;
 use crate::ui_model::{Picker, PickerItem, PickerPurpose};
 use crate::view::Screen;
@@ -400,10 +401,12 @@ impl App {
         };
         match picker.purpose {
             PickerPurpose::Patch(specs) => self.patch_picked(specs, picker.selected),
-            // The Mixer pickers are confirmed by the Mixer screen (M12 S9).
-            PickerPurpose::InsertKind(_)
-            | PickerPurpose::SendTarget(_)
-            | PickerPurpose::Sidechain { .. } => {}
+            PickerPurpose::InsertKind(strip) => self.mixer_insert_picked(strip, picker.selected),
+            PickerPurpose::SendTarget(strip) => self.mixer_send_picked(strip, picker.selected),
+            PickerPurpose::Sidechain { strip, index } => {
+                let at = InsertAt { strip, index };
+                self.mixer_sidechain_picked(at, picker.selected);
+            }
         }
     }
 
@@ -459,6 +462,10 @@ impl App {
             CommandLine::DeleteTrack => self.delete_track(),
             CommandLine::Name(name) => self.rename_pattern(&name),
             CommandLine::TrackName(name) => self.rename_track(&name),
+            CommandLine::Return(name) => self.new_return(name),
+            CommandLine::DeleteReturn => self.delete_return(None),
+            CommandLine::ReturnName(name) => self.rename_return(&name),
+            CommandLine::PanLaw(law) => self.set_pan_law(law),
             CommandLine::AudioRestart => self.dispatch(crate::Action::AudioRestart),
             CommandLine::Bpm(bpm) => {
                 let tempo = vec![TempoPoint {

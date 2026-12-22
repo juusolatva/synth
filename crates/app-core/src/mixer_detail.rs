@@ -12,11 +12,8 @@ use crate::param_list::{EntryTarget, prompt};
 impl App {
     /// The detail line of the cursor strip.
     pub(crate) fn mixer_detail(&self) -> String {
-        if let Some(entry) = self.ui.entry.as_ref()
-            && let EntryTarget::Fader(_) = entry.target
-        {
-            let row = crate::mixer_edit::FADER_ROW;
-            return format!("{}{}", prompt("Fader", &row), entry.text);
+        if let Some(typed) = self.mixer_entry_text() {
+            return typed;
         }
         let strip = self.ui.mixer.cursor;
         let mut parts = vec![self.strip_summary(strip)];
@@ -28,9 +25,20 @@ impl App {
         parts.join("  ")
     }
 
-    /// Name, levels and meter readings of a strip.
-    fn strip_summary(&self, strip: StripId) -> String {
-        let name = match strip {
+    /// The prompt and text of a fader or send level being typed.
+    fn mixer_entry_text(&self) -> Option<String> {
+        let entry = self.ui.entry.as_ref()?;
+        let (label, row) = match entry.target {
+            EntryTarget::Fader(_) => ("Fader", crate::mixer_edit::FADER_ROW),
+            EntryTarget::SendLevel { .. } => ("Send", crate::mixer_sends::SEND_ROW),
+            _ => return None,
+        };
+        Some(format!("{}{}", prompt(label, &row), entry.text))
+    }
+
+    /// The name of a strip.
+    pub(crate) fn strip_name(&self, strip: StripId) -> String {
+        match strip {
             StripId::Track(t) => self
                 .project
                 .tracks
@@ -45,10 +53,15 @@ impl App {
                 .find(|x| x.id == r)
                 .map(|r| r.name.clone()),
             StripId::Master => Some("Master".to_owned()),
-        };
+        }
+        .unwrap_or_default()
+    }
+
+    /// Name, levels and meter readings of a strip.
+    fn strip_summary(&self, strip: StripId) -> String {
         let mut text = format!(
             "{}  fader {}",
-            name.unwrap_or_default(),
+            self.strip_name(strip),
             level_text(self.strip_fader_db(strip))
         );
         if let Some(model) = self.strip_model(strip) {

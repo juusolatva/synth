@@ -321,15 +321,33 @@ fn every_mixer_action_has_help_text() {
     press(&mut app, "?");
     let help = app.view().help.unwrap();
     let mixer = help.iter().find(|g| g.scope == Scope::Mixer).unwrap();
+    let editor_only = |a: &Action| {
+        let km = Keymap::default_keymap();
+        let in_scope = |scope| {
+            let bindings = km.bindings(Mode::Normal, scope);
+            bindings.iter().any(|(_, b)| b == a)
+        };
+        in_scope(Scope::MixerEditor) && !in_scope(Scope::Mixer)
+    };
     for action in Action::ALL
         .into_iter()
-        .filter(|a| a.is_mixer() && *a != Action::MixerEditorClose)
+        .filter(|a| a.is_mixer() && !editor_only(a))
     {
         let entry = mixer.entries.iter().find(|e| e.action == action);
         let entry = entry.unwrap_or_else(|| panic!("{action} is not in the help"));
         assert!(!entry.description.is_empty() && !entry.chords.is_empty());
     }
     assert!(mixer.entries.iter().any(|e| e.chords == "h/left"));
+    // The editor's own keys are listed while it is open.
+    press_keys(&mut app, "? a enter");
+    press_keys(&mut app, "e ?");
+    let help = app.view().help.unwrap();
+    let editor = help.iter().find(|g| g.scope == Scope::MixerEditor).unwrap();
+    for action in Action::ALL.into_iter().filter(editor_only) {
+        let entry = editor.entries.iter().find(|e| e.action == action);
+        let entry = entry.unwrap_or_else(|| panic!("{action} is not in the editor help"));
+        assert!(!entry.description.is_empty() && !entry.chords.is_empty());
+    }
     for action in Action::ALL.into_iter().filter(|a| a.is_mixer()) {
         assert!(!action.description().is_empty(), "{action}");
     }

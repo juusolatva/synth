@@ -1,5 +1,9 @@
 //! The `:` command line: parsing only. `App` runs the parsed command.
 
+use project::model::PanLaw;
+
+use crate::mixer_sends::parse_pan_law;
+
 /// A parsed command line.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommandLine {
@@ -31,6 +35,14 @@ pub enum CommandLine {
     Name(String),
     /// `:trackname TEXT`: renames the edited track.
     TrackName(String),
+    /// `:return [NAME]`: a new return with a reverb.
+    Return(Option<String>),
+    /// `:delreturn`: deletes the return under the Mixer cursor, else the last.
+    DeleteReturn,
+    /// `:returnname TEXT`: renames that return.
+    ReturnName(String),
+    /// `:panlaw 0|-3|-4.5|-6`.
+    PanLaw(PanLaw),
     /// `:audio-restart` (or `:ar`): reopen the audio stream.
     AudioRestart,
 }
@@ -64,6 +76,7 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
         "track" | "clone" | "deltrack" | "newpat" | "name" | "trackname" => {
             parse_song_command(name, arg)
         }
+        "return" | "delreturn" | "returnname" | "panlaw" => parse_mixer_command(name, arg),
         "audio-restart" | "ar" => no_arg(CommandLine::AudioRestart),
         "gate" if arg.is_empty() => Ok(Some(CommandLine::Gate(None))),
         "gate" => arg
@@ -111,6 +124,21 @@ fn parse_song_command(name: &str, arg: &str) -> Result<Option<CommandLine>, Stri
         "name" => text(CommandLine::Name),
         _ => text(CommandLine::TrackName),
     }
+}
+
+/// The commands of the Mixer: returns and the pan law.
+fn parse_mixer_command(name: &str, arg: &str) -> Result<Option<CommandLine>, String> {
+    let command = match name {
+        "return" => CommandLine::Return((!arg.is_empty()).then(|| arg.to_owned())),
+        "delreturn" if arg.is_empty() => CommandLine::DeleteReturn,
+        "delreturn" => return Err("delreturn takes no argument".to_owned()),
+        "returnname" if arg.is_empty() => return Err("usage: returnname TEXT".to_owned()),
+        "returnname" => CommandLine::ReturnName(arg.to_owned()),
+        _ => CommandLine::PanLaw(
+            parse_pan_law(arg).ok_or_else(|| "usage: panlaw 0|-3|-4.5|-6".to_owned())?,
+        ),
+    };
+    Ok(Some(command))
 }
 
 /// A bar count from 1 to [`MAX_PATTERN_BARS`]; `usage` names the command in the error.
@@ -181,6 +209,36 @@ mod tests {
         assert!(parse("x now").is_err());
         assert!(parse("new file").is_err());
         assert!(parse("new! file").is_err());
+    }
+
+    #[test]
+    fn parses_the_mixer_commands() {
+        assert_eq!(parse("return"), Ok(Some(CommandLine::Return(None))));
+        assert_eq!(
+            parse("return Plate Verb"),
+            Ok(Some(CommandLine::Return(Some("Plate Verb".to_owned()))))
+        );
+        assert_eq!(parse("delreturn"), Ok(Some(CommandLine::DeleteReturn)));
+        assert!(parse("delreturn 1").is_err());
+        assert_eq!(
+            parse("returnname Hall"),
+            Ok(Some(CommandLine::ReturnName("Hall".to_owned())))
+        );
+        assert!(parse("returnname").is_err());
+        for (text, law) in [
+            ("0", PanLaw::Zero),
+            ("-3", PanLaw::Minus3dB),
+            ("-4.5", PanLaw::Minus4_5dB),
+            ("-6", PanLaw::Minus6dB),
+        ] {
+            assert_eq!(
+                parse(&format!("panlaw {text}")),
+                Ok(Some(CommandLine::PanLaw(law)))
+            );
+        }
+        assert!(parse("panlaw").is_err());
+        assert!(parse("panlaw -2").is_err());
+        assert!(parse("panlaw loud").is_err());
     }
 
     #[test]

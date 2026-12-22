@@ -46,6 +46,7 @@ impl App {
             instrument: (self.ui.screen == Screen::Instrument).then(|| self.instrument_view()),
             mixer: (self.ui.screen == Screen::Mixer).then(|| self.mixer_view()),
             picker: self.ui.picker.as_ref().map(|p| PickerView {
+                title: p.purpose.title(),
                 items: p.items.iter().map(|i| i.label.clone()).collect(),
                 selected: p.selected,
             }),

@@ -13,8 +13,9 @@ use crate::action::Action;
 use crate::app::App;
 use crate::coalesce::{fader_key, pan_key, trim_key};
 use crate::fader::fader_step;
+use crate::mixer_sends::{SEND_FINE_DB, SEND_STEP_DB};
 use crate::mixer_ui::Area;
-use crate::param_list::{ParamRow, ScaleKind, UnitKind};
+use crate::param_list::{ParamRow, ScaleKind, StepSize, UnitKind};
 
 /// The fader step of `j` / `k`, and of the fine keys, in dB.
 const FADER_STEP_DB: f32 = 1.0;
@@ -74,45 +75,116 @@ impl App {
     }
 
     /// Carries out the Mixer screen's actions on the cursor strip and the
-    /// focused area. Behaviours of the Inserts and Sends areas beyond
-    /// selecting come with M12 S9.
+    /// focused area.
     pub(crate) fn dispatch_mixer(&mut self, action: Action) {
-        let area = self.ui.mixer.area;
-        match (area, action) {
-            (_, Action::MixerStripPrev) => self.mixer_step_strip(-1),
-            (_, Action::MixerStripNext) => self.mixer_step_strip(1),
-            (_, Action::MixerAreaNext) => self.mixer_step_area(1),
-            (_, Action::MixerAreaPrev) => self.mixer_step_area(-1),
-            (Area::Level, Action::MixerDown) => self.mixer_nudge_fader(-1.0, FADER_STEP_DB),
-            (Area::Level, Action::MixerUp) => self.mixer_nudge_fader(1.0, FADER_STEP_DB),
-            (Area::Level, Action::MixerFineDown) => self.mixer_nudge_fader(-1.0, FADER_FINE_DB),
-            (Area::Level, Action::MixerFineUp) => self.mixer_nudge_fader(1.0, FADER_FINE_DB),
-            (Area::Inserts, Action::MixerDown) => self.mixer_select_insert(1),
-            (Area::Inserts, Action::MixerUp) => self.mixer_select_insert(-1),
-            (Area::Sends, Action::MixerDown) => self.mixer_select_send(1),
-            (Area::Sends, Action::MixerUp) => self.mixer_select_send(-1),
-            (Area::Level, Action::MixerMinus) => self.mixer_nudge_pan(-PAN_STEP),
-            (Area::Level, Action::MixerPlus) => self.mixer_nudge_pan(PAN_STEP),
-            (Area::Level, Action::MixerFineMinus) => self.mixer_nudge_pan(-PAN_FINE),
-            (Area::Level, Action::MixerFinePlus) => self.mixer_nudge_pan(PAN_FINE),
-            (Area::Level, Action::MixerZero) => self.mixer_set_fader_db(self.cursor(), 0.0, false),
-            (Area::Level, Action::MixerAlt) => self.mixer_set_pan(self.cursor(), 0.0, false),
-            (Area::Level, Action::MixerTrimDown) => self.mixer_nudge_trim(-TRIM_STEP_DB),
-            (Area::Level, Action::MixerTrimUp) => self.mixer_nudge_trim(TRIM_STEP_DB),
-            (_, Action::MixerMute) => {
+        if self.dispatch_mixer_any_area(action) {
+            return;
+        }
+        match self.ui.mixer.area {
+            Area::Level => self.dispatch_level(action),
+            Area::Inserts => self.dispatch_inserts(action),
+            Area::Sends => self.dispatch_sends(action),
+        }
+    }
+
+    /// The actions that mean the same in every area. Returns whether it
+    /// handled `action`.
+    fn dispatch_mixer_any_area(&mut self, action: Action) -> bool {
+        match action {
+            Action::MixerStripPrev => self.mixer_step_strip(-1),
+            Action::MixerStripNext => self.mixer_step_strip(1),
+            Action::MixerAreaNext => self.mixer_step_area(1),
+            Action::MixerAreaPrev => self.mixer_step_area(-1),
+            Action::MixerMute => {
                 self.mixer_toggle_flag(self.cursor(), StripFlag::Mute);
             }
-            (_, Action::MixerSolo) => {
+            Action::MixerSolo => {
                 self.mixer_toggle_flag(self.cursor(), StripFlag::Solo);
             }
-            (_, Action::MixerOutput) => self.mixer_toggle_output(),
-            (Area::Level, Action::MixerEnter) => self.mixer_type_fader(),
-            (Area::Level | Area::Inserts, Action::MixerEdit | Action::MixerEnter) => {
-                self.mixer_open_editor();
+            Action::MixerOutput => self.mixer_toggle_output(),
+            Action::MixerAdd if self.ui.mixer.area == Area::Sends => self.mixer_open_send_picker(),
+            Action::MixerAdd => self.mixer_open_insert_picker(),
+            Action::MixerAddReturn => self.new_return(None),
+            Action::MixerEditorClose => self.ui.mixer.editor = None,
+            Action::MixerClearClip => self.mixer_clear_clip(),
+            Action::MixerClearAllClips => self.meters.clear_all_clips(),
+            _ => return self.dispatch_editor(action),
+        }
+        true
+    }
+
+    /// The insert editor's actions (its keymap scope is active while it is
+    /// open); the bypass and key keys of the Inserts area act on its insert.
+    fn dispatch_editor(&mut self, action: Action) -> bool {
+        match action {
+            Action::MixerEditorDown => self.mixer_editor_row(1),
+            Action::MixerEditorUp => self.mixer_editor_row(-1),
+            Action::MixerEditorCoarseDown => self.mixer_editor_step(StepSize::Coarse, -1.0),
+            Action::MixerEditorCoarseUp => self.mixer_editor_step(StepSize::Coarse, 1.0),
+            Action::MixerEditorFineDown => self.mixer_editor_step(StepSize::Fine, -1.0),
+            Action::MixerEditorFineUp => self.mixer_editor_step(StepSize::Fine, 1.0),
+            Action::MixerEditorDefault => self.mixer_editor_default(),
+            Action::MixerEditorEnter => self.mixer_editor_type(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The fader, pan and trim keys; `e`, `enter` and `S` on the selected insert.
+    fn dispatch_level(&mut self, action: Action) {
+        match action {
+            Action::MixerDown => self.mixer_nudge_fader(-1.0, FADER_STEP_DB),
+            Action::MixerUp => self.mixer_nudge_fader(1.0, FADER_STEP_DB),
+            Action::MixerFineDown => self.mixer_nudge_fader(-1.0, FADER_FINE_DB),
+            Action::MixerFineUp => self.mixer_nudge_fader(1.0, FADER_FINE_DB),
+            Action::MixerMinus => self.mixer_nudge_pan(-PAN_STEP),
+            Action::MixerPlus => self.mixer_nudge_pan(PAN_STEP),
+            Action::MixerFineMinus => self.mixer_nudge_pan(-PAN_FINE),
+            Action::MixerFinePlus => self.mixer_nudge_pan(PAN_FINE),
+            Action::MixerZero => self.mixer_set_fader_db(self.cursor(), 0.0, false),
+            Action::MixerAlt => self.mixer_set_pan(self.cursor(), 0.0, false),
+            Action::MixerTrimDown => self.mixer_nudge_trim(-TRIM_STEP_DB),
+            Action::MixerTrimUp => self.mixer_nudge_trim(TRIM_STEP_DB),
+            Action::MixerEnter => self.mixer_type_fader(),
+            Action::MixerEdit => self.mixer_open_editor(),
+            Action::MixerSidechain => self.mixer_open_sidechain_picker(),
+            Action::MixerRemove => {
+                if let StripId::Return(id) = self.cursor() {
+                    self.delete_return(Some(id));
+                }
             }
-            (_, Action::MixerEditorClose) => self.ui.mixer.editor = None,
-            (_, Action::MixerClearClip) => self.mixer_clear_clip(),
-            (_, Action::MixerClearAllClips) => self.meters.clear_all_clips(),
+            _ => {}
+        }
+    }
+
+    /// Selecting, removing, moving, bypassing and editing inserts.
+    fn dispatch_inserts(&mut self, action: Action) {
+        match action {
+            Action::MixerDown => self.mixer_select_insert(1),
+            Action::MixerUp => self.mixer_select_insert(-1),
+            Action::MixerRemove => self.mixer_remove_insert(),
+            Action::MixerBypass => self.mixer_toggle_bypass(),
+            Action::MixerMoveEarlier => self.mixer_move_insert(-1),
+            Action::MixerMoveLater => self.mixer_move_insert(1),
+            Action::MixerEdit | Action::MixerEnter => self.mixer_open_editor(),
+            Action::MixerSidechain => self.mixer_open_sidechain_picker(),
+            _ => {}
+        }
+    }
+
+    /// Selecting sends and setting their levels and tap.
+    fn dispatch_sends(&mut self, action: Action) {
+        match action {
+            Action::MixerDown => self.mixer_select_send(1),
+            Action::MixerUp => self.mixer_select_send(-1),
+            Action::MixerFineDown => self.mixer_nudge_send(-1.0, SEND_FINE_DB),
+            Action::MixerFineUp => self.mixer_nudge_send(1.0, SEND_FINE_DB),
+            Action::MixerMinus => self.mixer_nudge_send(-1.0, SEND_STEP_DB),
+            Action::MixerPlus => self.mixer_nudge_send(1.0, SEND_STEP_DB),
+            Action::MixerZero => self.mixer_send_zero(),
+            Action::MixerAlt => self.mixer_toggle_send_tap(),
+            Action::MixerRemove => self.mixer_remove_send(),
+            Action::MixerEnter => self.mixer_type_send(),
             _ => {}
         }
     }
@@ -312,20 +384,5 @@ impl App {
             Ok(db) => self.mixer_set_fader_db(strip, rounded(FADER_ROW.clamp(db), DB_SCALE), false),
             Err(message) => self.set_status(format!("Fader: {message}")),
         }
-    }
-
-    /// `e` / `enter` on an insert: opens the editor on the selected insert.
-    fn mixer_open_editor(&mut self) {
-        let strip = self.cursor();
-        if self.insert_count(strip) == 0 {
-            return self.set_status("no insert selected");
-        }
-        let index = self.ui.mixer.insert;
-        self.ui.mixer.area = Area::Inserts;
-        self.ui.mixer.editor = Some(crate::mixer_ui::InsertEditor {
-            strip,
-            index,
-            row: 0,
-        });
     }
 }

@@ -174,6 +174,21 @@ pub enum Action {
     MixerEditorClose,
     MixerClearClip,
     MixerClearAllClips,
+    MixerAdd,
+    MixerRemove,
+    MixerBypass,
+    MixerMoveEarlier,
+    MixerMoveLater,
+    MixerSidechain,
+    MixerAddReturn,
+    MixerEditorDown,
+    MixerEditorUp,
+    MixerEditorCoarseDown,
+    MixerEditorCoarseUp,
+    MixerEditorFineDown,
+    MixerEditorFineUp,
+    MixerEditorDefault,
+    MixerEditorEnter,
 }
 
 /// Which `App::dispatch_*` handler carries an action out.
@@ -628,7 +643,7 @@ mod tests {
         assert_eq!(Action::NoteToggle as usize, 21, "ALL covers every variant");
         assert_eq!(Action::SeekToCursor as usize, TABLE.len() - 1);
         assert_eq!(Action::MixerStripPrev as usize, TABLE.len());
-        assert_eq!(Action::MixerClearAllClips as usize, rows.len() - 1);
+        assert_eq!(Action::MixerEditorEnter as usize, rows.len() - 1);
     }
 
     #[test]

@@ -172,8 +172,11 @@
 # and on the focused area: J/K cycle Level, Inserts and Sends, so j/k stay the
 # fader on the Level area, and select the insert or send on the others.
 # H/L are the pan (shift-left/right the fine pan), p centres it, - and = are
-# the trim, m s o toggle mute, solo and the key-only output, e or enter on an
-# insert open the editor, c/C clear the clip latch of the strip / of all.
+# the trim, m s o toggle mute, solo and the key-only output, a (or ctrl-a)
+# adds an insert (a send in the Sends area), x removes it (on a return strip:
+# the return), b bypasses, < > move, S picks a compressor's key, R adds a
+# return, e or enter on an insert open the editor, c/C clear the clip latch of
+# the strip / of all.
 [normal.mixer]
 "h" = "mixer.strip_prev"
 "left" = "mixer.strip_prev"
@@ -199,13 +202,37 @@
 "m" = "mixer.mute"
 "s" = "mixer.solo"
 "o" = "mixer.output"
+"a" = "mixer.add"
+"ctrl-a" = "mixer.add"
+"x" = "mixer.remove"
+"backspace" = "mixer.remove"
+"b" = "mixer.bypass"
+"<" = "mixer.move_earlier"
+">" = "mixer.move_later"
 "e" = "mixer.edit"
 "enter" = "mixer.enter"
+"S" = "mixer.sidechain"
+"R" = "mixer.add_return"
 "c" = "mixer.clear_clip"
 "C" = "mixer.clear_all_clips"
 
 # The Mixer's insert editor, while it is open: these replace [normal.mixer].
+# j/k pick the parameter, h/l step it (H/L finely), 0 is the default.
 [normal.mixer_editor]
+"j" = "mixer.editor_down"
+"down" = "mixer.editor_down"
+"k" = "mixer.editor_up"
+"up" = "mixer.editor_up"
+"h" = "mixer.editor_coarse_down"
+"left" = "mixer.editor_coarse_down"
+"l" = "mixer.editor_coarse_up"
+"right" = "mixer.editor_coarse_up"
+"H" = "mixer.editor_fine_down"
+"L" = "mixer.editor_fine_up"
+"0" = "mixer.editor_default"
+"enter" = "mixer.editor_enter"
+"b" = "mixer.bypass"
+"S" = "mixer.sidechain"
 "e" = "mixer.editor_close"
 "esc" = "mixer.editor_close"
 

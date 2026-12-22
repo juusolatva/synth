@@ -6,6 +6,7 @@ use project::model::{EffectKind, InsertModel, Output, SendModel, StripModel};
 
 use crate::app::App;
 use crate::meter_state::StripMeter;
+use crate::mixer_editor_view::InsertEditorView;
 use crate::mixer_layout::{GR_FULL_DB, MixerLayout, RED_DB, YELLOW_DB, scale_eighths, scale_fill};
 use crate::mixer_ui::Area;
 use crate::roll_state::MixerViewport;
@@ -120,6 +121,8 @@ pub struct MixerView {
     pub area: Area,
     /// The line under the strips about the cursor strip.
     pub detail: String,
+    /// The insert editor, while it is open.
+    pub editor: Option<InsertEditorView>,
     pub layout: MixerLayout,
 }
 
@@ -222,6 +225,7 @@ impl App {
             divider_before,
             area: self.ui.mixer.area,
             detail: self.mixer_detail(),
+            editor: self.insert_editor_view(),
             layout: MixerLayout::new(&viewport, divider_before),
             strips,
         }

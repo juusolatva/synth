@@ -10,6 +10,7 @@ use project::timing::{Tick, snap_floor};
 
 use crate::app::App;
 use crate::command_line::MAX_PATTERN_BARS;
+use crate::names::first_unused_name;
 use crate::song::{DEFAULT_PATTERN_BARS, INIT_PATCH_NAME};
 
 /// Palette entries a new track's colour cycles through.
@@ -38,15 +39,6 @@ fn gap_after(track: &Track, start: Tick) -> Tick {
     }
     let next = track.clips.iter().map(|c| c.start).filter(|s| *s > start);
     next.min().map_or(Tick::MAX, |s| s - start)
-}
-
-/// The first "{prefix} N" that `used` does not contain, counting from 1.
-fn first_unused_name<'a>(prefix: &str, used: impl Iterator<Item = &'a str>) -> String {
-    let used: Vec<&str> = used.collect();
-    (1..)
-        .map(|n| format!("{prefix} {n}"))
-        .find(|name| !used.contains(&name.as_str()))
-        .unwrap_or_default()
 }
 
 impl App {

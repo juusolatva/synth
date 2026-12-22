@@ -151,7 +151,7 @@ impl App {
 
     /// Puts the cursor on `id` and keeps it in view; a new strip starts at
     /// the first insert and send. The edited track follows a track strip.
-    fn mixer_set_cursor(&mut self, id: StripId) {
+    pub(crate) fn mixer_set_cursor(&mut self, id: StripId) {
         let index = self
             .mixer_strip_ids()
             .iter()

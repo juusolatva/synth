@@ -15,8 +15,6 @@ pub const STATUS_MS: u64 = 4000;
 
 /// What the open picker chooses for.
 #[derive(Debug, Clone, PartialEq)]
-// All but `Patch` are first constructed by the Mixer screen (M12 S9).
-#[allow(dead_code)]
 pub(crate) enum PickerPurpose {
     /// A patch for the edited track; one spec per item, in item order.
     Patch(Vec<PatchSpec>),
@@ -26,6 +24,18 @@ pub(crate) enum PickerPurpose {
     SendTarget(StripId),
     /// The key source of the compressor at `index` on the strip.
     Sidechain { strip: StripId, index: u8 },
+}
+
+impl PickerPurpose {
+    /// The word the overlay's title shows.
+    pub(crate) fn title(&self) -> &'static str {
+        match self {
+            Self::Patch(_) => "Patch",
+            Self::InsertKind(_) => "Insert",
+            Self::SendTarget(_) => "Send to",
+            Self::Sidechain { .. } => "Key",
+        }
+    }
 }
 
 /// One line of a picker.

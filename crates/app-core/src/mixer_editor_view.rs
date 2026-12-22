@@ -1,0 +1,97 @@
+//! The insert editor's view model (M12 2.8): the parameter rows of the
+//! insert being edited, with the Instrument screen's row type.
+
+use engine::effects::param_descs;
+use project::model::Tap;
+
+use crate::ParamSection;
+use crate::app::App;
+use crate::mixer_inserts::{InsertAt, ParamTarget};
+use crate::mixer_view::kind_name;
+use crate::param_list::EntryTarget;
+use crate::param_list::{ParamRow, fill, format_value, is_default, prompt};
+use crate::view::ParamRowView;
+
+/// The open insert editor.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InsertEditorView {
+    /// `Compressor 2/3 on Bass`.
+    pub title: String,
+    pub bypassed: bool,
+    /// The sidechain key, `Kick post`; compressors only.
+    pub key: Option<String>,
+    pub rows: Vec<ParamRowView>,
+    /// Index into `rows` of the selected parameter.
+    pub selected: usize,
+    /// While typing a value: the prompt and the text so far.
+    pub entry: Option<String>,
+}
+
+impl App {
+    /// The editor's view, when it is open.
+    pub(crate) fn insert_editor_view(&self) -> Option<InsertEditorView> {
+        let editor = self.ui.mixer.editor?;
+        let at = InsertAt {
+            strip: editor.strip,
+            index: editor.index,
+        };
+        let insert = self.insert_model(at)?;
+        let rows = param_descs(insert.kind)
+            .iter()
+            .map(|desc| {
+                let row = ParamRow::from_effect(desc);
+                let stored = insert.params.get(desc.key).copied().unwrap_or(desc.default);
+                ParamRowView {
+                    section: ParamSection::Global,
+                    label: desc.name.to_owned(),
+                    value_text: format_value(&row, stored),
+                    fill: fill(&row, stored),
+                    is_default: is_default(&row, stored),
+                    header: false,
+                }
+            })
+            .collect();
+        let key = insert.sidechain.map(|k| {
+            let name = self.project.tracks.iter().find(|t| t.id == k.track);
+            let tap = if k.tap == Tap::PreFader {
+                "pre"
+            } else {
+                "post"
+            };
+            format!("{} {tap}", name.map_or("?", |t| t.name.as_str()))
+        });
+        Some(InsertEditorView {
+            title: format!(
+                "{} {}/{} on {}",
+                kind_name(insert.kind),
+                usize::from(at.index) + 1,
+                self.insert_count(at.strip),
+                self.strip_name(at.strip)
+            ),
+            bypassed: insert.bypass,
+            key,
+            rows,
+            selected: editor.row,
+            entry: self.editor_entry_text(),
+        })
+    }
+
+    /// The prompt and text of an insert parameter being typed.
+    fn editor_entry_text(&self) -> Option<String> {
+        let entry = self.ui.entry.as_ref()?;
+        let EntryTarget::InsertParam {
+            strip,
+            index,
+            param,
+        } = entry.target
+        else {
+            return None;
+        };
+        let target = ParamTarget {
+            at: InsertAt { strip, index },
+            param,
+        };
+        let p = self.editor_param(target)?;
+        Some(format!("{}{}", prompt(p.desc.name, &p.row), entry.text))
+    }
+}

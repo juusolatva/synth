@@ -28,9 +28,13 @@ mod meter_ballistics;
 mod meter_state;
 mod mixer_detail;
 mod mixer_edit;
+mod mixer_editor_view;
+mod mixer_inserts;
 mod mixer_layout;
+mod mixer_sends;
 mod mixer_ui;
 mod mixer_view;
+mod names;
 mod outbox;
 mod param_list;
 mod piano_roll;
@@ -59,6 +63,7 @@ pub use engine::StreamErrorCode;
 pub use grid::{DEFAULT_PITCH, STEP_TICKS};
 pub use key::{ChordError, Key, KeyChord, Modifiers};
 pub use keymap::{DEFAULT_KEYMAP_TOML, Keymap, KeymapError, Mode, Scope};
+pub use mixer_editor_view::InsertEditorView;
 pub use mixer_layout::{
     FlagCells, MixerLayout, MixerRows, RED_DB, SCALE_MAX_DB, SCALE_MIN_DB, STRIP_PITCH,
     STRIP_WIDTH, YELLOW_DB, fader_cap_row, fader_db_at_row, scale_eighths, scale_fill,

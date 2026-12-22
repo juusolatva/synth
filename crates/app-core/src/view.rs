@@ -155,6 +155,8 @@ impl TransportView {
 /// The patch picker overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerView {
+    /// What the picker chooses: `Patch`, `Insert`, `Send` or `Key`.
+    pub title: &'static str,
     pub items: Vec<String>,
     pub selected: usize,
 }

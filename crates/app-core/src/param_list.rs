@@ -13,6 +13,7 @@ use project::patch_param::{ParamScale, ParamUnit, PatchParamDesc};
 use crate::app::App;
 use crate::key::{Key, KeyChord};
 use crate::keymap::Mode;
+use crate::mixer_inserts::{InsertAt, ParamTarget};
 
 /// Longest typed entry, in characters.
 const ENTRY_MAX_CHARS: usize = 24;
@@ -27,9 +28,6 @@ pub(crate) enum StepSize {
 /// The unit a row is shown and typed in. `Cents`, `Semis` and `Toggle` are
 /// only used by patch rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// `Seconds`, `Ratio` and `Percent` come from effect rows, first built by the
-// Mixer insert editor (M12 S9).
-#[allow(dead_code)]
 pub(crate) enum UnitKind {
     None,
     Hz,
@@ -112,11 +110,10 @@ impl ParamRow {
         }
     }
 
-    /// The row of an insert effect parameter (used by the insert editor, M12
-    /// S9). A log effect step is a factor
-    /// increment (0.1 is x1.1; the fine step is a tenth of the coarse one),
-    /// which becomes octaves here so both tables share one stepping rule.
-    #[allow(dead_code)]
+    /// The row of an insert effect parameter (used by the insert editor). A
+    /// log effect step is a factor increment (0.1 is x1.1; the fine step is a
+    /// tenth of the coarse one), which becomes octaves here so both tables
+    /// share one stepping rule.
     pub(crate) fn from_effect(d: &ParamDesc) -> Self {
         let (unit, choices): (_, &'static [&'static str]) = match d.unit {
             FxUnit::None => (UnitKind::None, &[]),
@@ -356,9 +353,6 @@ pub(crate) fn entry_accepts(row: &ParamRow, c: char) -> bool {
 
 /// What a typed entry will set when it is committed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// The insert and send targets are first constructed by the Mixer screen
-// (M12 S9).
-#[allow(dead_code)]
 pub(crate) enum EntryTarget {
     /// The selected parameter of the Instrument screen.
     PatchParam,
@@ -422,7 +416,17 @@ impl App {
         match target {
             EntryTarget::PatchParam => self.selected_param().map(|sel| sel.row),
             EntryTarget::Fader(_) => Some(crate::mixer_edit::FADER_ROW),
-            EntryTarget::InsertParam { .. } | EntryTarget::SendLevel { .. } => None,
+            EntryTarget::InsertParam {
+                strip,
+                index,
+                param,
+            } => self
+                .editor_param(ParamTarget {
+                    at: InsertAt { strip, index },
+                    param,
+                })
+                .map(|p| p.row),
+            EntryTarget::SendLevel { .. } => Some(crate::mixer_sends::SEND_ROW),
         }
     }
 
@@ -452,7 +456,15 @@ impl App {
         match entry.target {
             EntryTarget::PatchParam => self.patch_entry_commit(&entry.text),
             EntryTarget::Fader(strip) => self.fader_entry_commit(strip, &entry.text),
-            EntryTarget::InsertParam { .. } | EntryTarget::SendLevel { .. } => {}
+            EntryTarget::InsertParam {
+                strip,
+                index,
+                param,
+            } => {
+                let at = InsertAt { strip, index };
+                self.insert_entry_commit(ParamTarget { at, param }, &entry.text);
+            }
+            EntryTarget::SendLevel { strip, to } => self.send_entry_commit(strip, to, &entry.text),
         }
     }
 }

@@ -13,7 +13,7 @@
 //!
 //! Note and clip ids are session counters and fit in [`NOTE_ID_BITS`] bits.
 
-use project::ids::{ClipId, NoteId, StripId};
+use project::ids::{ClipId, NoteId, ReturnId, StripId};
 
 /// Bits of a note id that a key keeps; the bits above hold the family.
 pub(crate) const NOTE_ID_BITS: u32 = 56;
@@ -83,6 +83,8 @@ const MIXER_FAMILY: u64 = 1 << 60;
 const MIXER_FADER: u64 = 0;
 const MIXER_PAN: u64 = 1;
 const MIXER_TRIM: u64 = 2;
+const MIXER_SEND_LEVEL: u64 = 3;
+const MIXER_INSERT_PARAM: u64 = 4;
 
 /// Bits of the `extra` field of a mixer key (an insert index and parameter,
 /// or a send's return).
@@ -115,6 +117,21 @@ pub(crate) fn pan_key(strip: StripId) -> u64 {
 /// Held trim keys: one undo step per strip.
 pub(crate) fn trim_key(strip: StripId) -> u64 {
     mixer_key(MIXER_TRIM, strip, 0)
+}
+
+/// Held send level keys: one undo step per send (a track's send to a return).
+pub(crate) fn send_level_key(strip: StripId, to: ReturnId) -> u64 {
+    let extra = u64::from(to.0) & ((1 << MIXER_EXTRA_BITS) - 1);
+    mixer_key(MIXER_SEND_LEVEL, strip, extra)
+}
+
+/// Bits of a parameter index in an insert parameter key.
+const PARAM_BITS: u32 = 16;
+
+/// Held insert parameter keys: one undo step per parameter of one insert.
+pub(crate) fn insert_param_key(strip: StripId, index: u8, param: u16) -> u64 {
+    let extra = (u64::from(index) << PARAM_BITS) | u64::from(param);
+    mixer_key(MIXER_INSERT_PARAM, strip, extra)
 }
 
 #[cfg(test)]
@@ -196,6 +213,24 @@ mod tests {
         let held = [fader_key(track), pan_key(track), trim_key(track)];
         assert!(held.iter().all(|k| seen.contains(k)));
         assert_eq!(held.iter().collect::<HashSet<_>>().len(), 3);
+        // The send and parameter keys have their own kinds, one key per send
+        // and per insert parameter, and stay in the mixer family.
+        let to = ReturnId(2);
+        let own = [
+            send_level_key(track, to),
+            send_level_key(track, ReturnId(3)),
+            insert_param_key(track, 0, 3),
+            insert_param_key(track, 1, 3),
+            insert_param_key(track, 0, 4),
+            insert_param_key(StripId::Master, 0, 3),
+        ];
+        assert_eq!(own.iter().collect::<HashSet<_>>().len(), own.len());
+        for key in own {
+            assert_eq!(key >> 60, 0b0001, "mixer family");
+            assert!(!held.contains(&key));
+        }
+        assert_eq!((own[0] >> 56) & 0xf, MIXER_SEND_LEVEL);
+        assert_eq!((own[2] >> 56) & 0xf, MIXER_INSERT_PARAM);
         let others: HashSet<u64> = boundary_ids().flat_map(note_keys).collect();
         assert!(seen.is_disjoint(&others));
         assert!(!seen.contains(&loop_start_key()) && !seen.contains(&loop_end_key()));

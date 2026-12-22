@@ -6,7 +6,7 @@
 use crate::action::{Action, Row};
 
 /// `(action, TOML name, description for the help overlay)`.
-pub(crate) const MIXER_TABLE: [Row; 24] = [
+pub(crate) const MIXER_TABLE: [Row; 39] = [
     (Action::MixerStripPrev, "mixer.strip_prev", "Previous strip"),
     (Action::MixerStripNext, "mixer.strip_next", "Next strip"),
     (
@@ -70,5 +70,76 @@ pub(crate) const MIXER_TABLE: [Row; 24] = [
         Action::MixerClearAllClips,
         "mixer.clear_all_clips",
         "Clear every clip latch",
+    ),
+    (
+        Action::MixerAdd,
+        "mixer.add",
+        "Add an insert, or a send in the sends",
+    ),
+    (
+        Action::MixerRemove,
+        "mixer.remove",
+        "Remove the insert / send; delete a return",
+    ),
+    (
+        Action::MixerBypass,
+        "mixer.bypass",
+        "Bypass / enable the insert",
+    ),
+    (
+        Action::MixerMoveEarlier,
+        "mixer.move_earlier",
+        "Move the insert earlier",
+    ),
+    (
+        Action::MixerMoveLater,
+        "mixer.move_later",
+        "Move the insert later",
+    ),
+    (
+        Action::MixerSidechain,
+        "mixer.sidechain",
+        "Choose the compressor's key source",
+    ),
+    (Action::MixerAddReturn, "mixer.add_return", "New return"),
+    (
+        Action::MixerEditorDown,
+        "mixer.editor_down",
+        "Editor: next parameter",
+    ),
+    (
+        Action::MixerEditorUp,
+        "mixer.editor_up",
+        "Editor: previous parameter",
+    ),
+    (
+        Action::MixerEditorCoarseDown,
+        "mixer.editor_coarse_down",
+        "Editor: value down",
+    ),
+    (
+        Action::MixerEditorCoarseUp,
+        "mixer.editor_coarse_up",
+        "Editor: value up",
+    ),
+    (
+        Action::MixerEditorFineDown,
+        "mixer.editor_fine_down",
+        "Editor: value down (fine)",
+    ),
+    (
+        Action::MixerEditorFineUp,
+        "mixer.editor_fine_up",
+        "Editor: value up (fine)",
+    ),
+    (
+        Action::MixerEditorDefault,
+        "mixer.editor_default",
+        "Editor: parameter to its default",
+    ),
+    (
+        Action::MixerEditorEnter,
+        "mixer.editor_enter",
+        "Editor: type the value",
     ),
 ];
