@@ -54,6 +54,41 @@ class SplitFeedTest(unittest.TestCase):
         self.assertEqual(render(data).text().split("\n")[0], "xy")
 
 
+class ModeTest(unittest.TestCase):
+    ENABLE = b"\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1015h\x1b[?1006h"
+    DISABLE = b"\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l"
+
+    def test_private_modes_are_tracked(self):
+        screen = render(self.ENABLE)
+        for mode in (1000, 1002, 1003, 1015, 1006):
+            self.assertTrue(screen.mode_on(mode), mode)
+        screen.feed(self.DISABLE)
+        for mode in (1000, 1002, 1003, 1015, 1006):
+            self.assertFalse(screen.mode_on(mode), mode)
+
+    def test_a_combined_set_and_unrelated_sequences(self):
+        screen = render(b"\x1b[?1000;1006h\x1b[?25l\x1b[1049h\x1b[4h")
+        self.assertTrue(screen.mode_on(1000) and screen.mode_on(1006))
+        self.assertFalse(screen.mode_on(25), "reset, never set")
+        self.assertFalse(screen.mode_on(4), "a non-private mode is not tracked")
+
+    def test_a_mode_sequence_split_across_feeds(self):
+        for at in range(len(self.ENABLE) + 1):
+            screen = Screen(5, 20)
+            screen.feed(self.ENABLE[:at])
+            screen.feed(self.ENABLE[at:])
+            self.assertTrue(screen.mode_on(1006), at)
+            self.assertTrue(screen.mode_on(1000), at)
+            screen.feed(self.DISABLE[:7])
+            screen.feed(self.DISABLE[7:])
+            self.assertFalse(screen.mode_on(1006), at)
+
+    def test_entering_the_alternate_screen_still_clears(self):
+        screen = render(b"before\x1b[?1049hafter")
+        self.assertEqual(screen.text().split("\n")[0], "after")
+        self.assertTrue(screen.mode_on(1049))
+
+
 class TextTest(unittest.TestCase):
     def test_words_separated_by_cursor_moves(self):
         screen = Screen(40, 120)

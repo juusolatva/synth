@@ -32,6 +32,7 @@ mod navigation;
 mod overlays;
 mod param_list;
 mod piano_roll;
+mod pointer;
 mod recovery;
 mod recovery_resume;
 mod recovery_watchdog;

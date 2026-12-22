@@ -45,6 +45,9 @@ pub enum CommandLine {
     PanLaw(PanLaw),
     /// `:audio-restart` (or `:ar`): reopen the audio stream.
     AudioRestart,
+    /// `:mouse [on|off]`: capture the mouse or give text selection back;
+    /// `None` shows the state.
+    Mouse(Option<bool>),
 }
 
 /// Longest pattern `:bars` accepts.
@@ -78,6 +81,7 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
         }
         "return" | "delreturn" | "returnname" | "panlaw" => parse_mixer_command(name, arg),
         "audio-restart" | "ar" => no_arg(CommandLine::AudioRestart),
+        "mouse" => parse_mouse(arg).map(|on| Some(CommandLine::Mouse(on))),
         "gate" if arg.is_empty() => Ok(Some(CommandLine::Gate(None))),
         "gate" => arg
             .parse::<u32>()
@@ -89,6 +93,16 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
         },
         "bars" => parse_bars(arg, "bars N").map(|bars| Some(CommandLine::Bars(bars))),
         other => Err(format!("Unknown command: {other}")),
+    }
+}
+
+/// The argument of `:mouse`: `on`, `off` or nothing.
+fn parse_mouse(arg: &str) -> Result<Option<bool>, String> {
+    match arg {
+        "" => Ok(None),
+        "on" => Ok(Some(true)),
+        "off" => Ok(Some(false)),
+        _ => Err("usage: mouse [on|off]".to_owned()),
     }
 }
 
@@ -242,21 +256,39 @@ mod tests {
     }
 
     #[test]
+    fn mouse_parses_on_off_bare_and_rejects_junk() {
+        for (text, on) in [
+            ("mouse", None),
+            ("mouse on", Some(true)),
+            ("mouse  off ", Some(false)),
+        ] {
+            assert_eq!(parse(text), Ok(Some(CommandLine::Mouse(on))), "{text}");
+        }
+        for junk in ["mouse maybe", "mouse on off", "mouse ON"] {
+            assert!(parse(junk).is_err(), "{junk}");
+        }
+    }
+
+    #[test]
     fn rejects_bad_input() {
-        assert!(parse("bpm").is_err());
-        assert!(parse("bpm fast").is_err());
-        assert!(parse("bpm NaN").is_err());
-        assert!(parse("q now").is_err());
-        assert!(parse("wq now").is_err());
-        assert!(parse("new file").is_err());
-        assert!(parse("bars").is_err());
-        assert!(parse("bars 0").is_err());
-        assert!(parse("bars 65").is_err());
-        assert!(parse("bars -2").is_err());
-        assert!(parse("ar now").is_err());
-        assert!(parse("gate fast").is_err());
-        assert!(parse("gate -5").is_err());
-        assert!(parse("bars 2.5").is_err());
+        for bad in [
+            "bpm",
+            "bpm fast",
+            "bpm NaN",
+            "q now",
+            "wq now",
+            "new file",
+            "bars",
+            "bars 0",
+            "bars 65",
+            "bars -2",
+            "ar now",
+            "gate fast",
+            "gate -5",
+            "bars 2.5",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
         assert_eq!(parse("frob"), Err("Unknown command: frob".to_owned()));
     }
 }

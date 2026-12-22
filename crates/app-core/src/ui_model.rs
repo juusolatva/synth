@@ -4,9 +4,11 @@ use project::ids::{PatternId, StripId, TrackId};
 use project::patch::PatchSpec;
 
 use crate::arr_state::ArrUi;
+use crate::drag::DragState;
 use crate::keymap::Mode;
 use crate::mixer_ui::MixerUi;
 use crate::param_list::Entry;
+use crate::pointer::Pointer;
 use crate::roll_state::{RollUi, Viewport};
 use crate::view::Screen;
 
@@ -89,6 +91,19 @@ pub(crate) struct UiModel {
     pub status: Option<(String, u64)>,
     /// The status message reports a failure.
     pub status_error: bool,
+    /// Pointer input is handled (the frontend captures the mouse).
+    pub mouse: bool,
+    /// The open pointer drag.
+    pub drag: Option<DragState>,
+    /// The newest drag position not applied yet (one edit per frame).
+    pub pending_drag: Option<Pointer>,
+    /// The last left press: column, row and time (ms), for double clicks.
+    pub last_click: Option<(u16, u16, u64)>,
+    /// A wheel scrolled the view: edits and playback leave it alone until
+    /// the next key or a resize.
+    pub view_pinned: bool,
+    /// The next history gesture key (`drag.rs`).
+    pub next_gesture: u64,
 }
 
 impl UiModel {
@@ -110,6 +125,12 @@ impl UiModel {
             mixer: MixerUi::default(),
             status: None,
             status_error: false,
+            mouse: true,
+            drag: None,
+            pending_drag: None,
+            last_click: None,
+            view_pinned: false,
+            next_gesture: 1,
         };
         ui.center_pitch();
         ui

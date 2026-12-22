@@ -42,6 +42,8 @@ pub struct Viewport {
     pub arr_tracks: u16,
     /// What the Mixer screen can show.
     pub mixer: MixerViewport,
+    /// The terminal is below the layout's minimum: pointer input is ignored.
+    pub too_small: bool,
 }
 
 /// What the Mixer screen can show: how many scrolling strips fit beside the
@@ -91,6 +93,7 @@ impl Default for Viewport {
             arr_cols: DEFAULT_ARR_COLS,
             arr_tracks: DEFAULT_ARR_TRACKS,
             mixer: MixerViewport::default(),
+            too_small: false,
         }
     }
 }

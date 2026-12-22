@@ -115,8 +115,10 @@ impl App {
         if let Some((tick, _)) = &mut self.ui.roll.anchor {
             *tick = (*tick).clamp(0, last);
         }
-        self.ensure_cursor_visible();
-        self.ensure_arr_visible();
+        if !self.scroll_frozen() {
+            self.ensure_cursor_visible();
+            self.ensure_arr_visible();
+        }
         let rows = self.edited_patch_spec().map_or(0, |p| rows_for(p).count());
         self.ui.instrument.row = self.ui.instrument.row.min(rows.saturating_sub(1));
     }
@@ -476,6 +478,7 @@ impl App {
             CommandLine::ReturnName(name) => self.rename_return(&name),
             CommandLine::PanLaw(law) => self.set_pan_law(law),
             CommandLine::AudioRestart => self.dispatch(crate::Action::AudioRestart),
+            CommandLine::Mouse(on) => self.mouse_command(on),
             CommandLine::Bpm(bpm) => {
                 let tempo = vec![TempoPoint {
                     tick: 0,

@@ -1,0 +1,177 @@
+//! Drag state machine (PLAN.md 6.7, M12b): a gesture opens with a press,
+//! follows the pointer with absolute targets, and ends with one undo step, or
+//! none when it ends where it began or is cancelled.
+//!
+//! An edit gesture clones the project at the press and opens a
+//! [`project::history::History`] gesture, so everything it pushes merges into
+//! one step. Cancel and a net no-op roll the gesture back instead of undoing:
+//! no "Undo:" status, no redo entry, and the dirty flag as it was.
+
+use project::model::Project;
+
+use crate::app::App;
+use crate::pointer::{Button, Pointer};
+
+/// What a drag does. The variants arrive with the screens' gestures (M12b
+/// S3 onwards); the machinery is complete without them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DragKind {
+    /// Test gesture: the tempo follows the pointer column.
+    #[cfg(test)]
+    Probe,
+}
+
+impl DragKind {
+    /// Whether the gesture edits the project (and so needs a history gesture
+    /// and a snapshot), as opposed to selecting only.
+    #[allow(clippy::unused_self)]
+    fn edits_project(self) -> bool {
+        match self {
+            #[cfg(test)]
+            Self::Probe => true,
+        }
+    }
+}
+
+/// An open drag.
+#[derive(Debug)]
+pub(crate) struct DragState {
+    pub kind: DragKind,
+    /// The press, for the absolute targets of later updates (read by the
+    /// gestures of M12b S3 onwards).
+    #[allow(dead_code)]
+    pub press: Pointer,
+    /// The project at the press (edit gestures), to detect a net no-op.
+    snapshot: Option<Project>,
+    /// The dirty flag at the press, restored when the gesture is discarded.
+    dirty_at_press: bool,
+}
+
+/// The first gesture key; the counter stays below 2^60, the range no
+/// coalesce key uses (`coalesce.rs`).
+const FIRST_GESTURE_KEY: u64 = 1;
+const GESTURE_KEY_LIMIT: u64 = 1 << 60;
+
+impl App {
+    /// A press: starts the gesture under the pointer, if there is one.
+    pub(crate) fn pointer_down(&mut self, pointer: Pointer, button: Button, double: bool) {
+        if let Some(kind) = self.press_gesture(pointer, button, double) {
+            self.drag_begin(kind, pointer);
+        }
+    }
+
+    /// The gesture a press starts. The screens' hit-tests come in M12b S2/S3.
+    #[cfg(not(test))]
+    #[allow(clippy::unused_self)]
+    fn press_gesture(&self, _pointer: Pointer, _button: Button, _double: bool) -> Option<DragKind> {
+        None
+    }
+
+    #[cfg(test)]
+    fn press_gesture(&self, _pointer: Pointer, button: Button, _double: bool) -> Option<DragKind> {
+        (button == Button::Left).then_some(DragKind::Probe)
+    }
+
+    fn next_gesture_key(&mut self) -> u64 {
+        let key = self.ui.next_gesture.max(FIRST_GESTURE_KEY);
+        self.ui.next_gesture = if key + 1 >= GESTURE_KEY_LIMIT {
+            FIRST_GESTURE_KEY
+        } else {
+            key + 1
+        };
+        key
+    }
+
+    pub(crate) fn drag_begin(&mut self, kind: DragKind, press: Pointer) {
+        debug_assert!(self.ui.drag.is_none(), "a drag is already open");
+        let edits = kind.edits_project();
+        if edits {
+            let key = self.next_gesture_key();
+            self.history.begin_gesture(key);
+        }
+        self.ui.drag = Some(DragState {
+            kind,
+            press,
+            snapshot: edits.then(|| self.project.clone()),
+            dirty_at_press: self.dirty,
+        });
+    }
+
+    /// Applies the stored drag position, once. Every entry that must see the
+    /// drag's latest state calls it first.
+    pub(crate) fn apply_pending_drag(&mut self) {
+        let Some(pointer) = self.ui.pending_drag.take() else {
+            return;
+        };
+        let Some(kind) = self.ui.drag.as_ref().map(|d| d.kind) else {
+            return;
+        };
+        self.drag_update(kind, pointer);
+    }
+
+    #[cfg_attr(not(test), allow(unused_variables))]
+    fn drag_update(&mut self, kind: DragKind, pointer: Pointer) {
+        match kind {
+            #[cfg(test)]
+            DragKind::Probe => self.probe_update(pointer),
+        }
+    }
+
+    /// The release: keeps the gesture's step, or discards the gesture when
+    /// the project ended as it began.
+    pub(crate) fn drag_end(&mut self) {
+        let Some(drag) = self.ui.drag.take() else {
+            return;
+        };
+        self.ui.pending_drag = None;
+        let unchanged = drag.snapshot.as_ref().is_some_and(|s| *s == self.project);
+        if unchanged {
+            self.discard_gesture(&drag);
+        } else {
+            self.history.end_gesture();
+        }
+    }
+
+    /// Cancels the open drag (Esc, `:mouse off`, an overlay, a resize, a new
+    /// press): the project, redo stack and dirty flag are as before the press.
+    pub(crate) fn drag_cancel(&mut self) {
+        self.ui.pending_drag = None;
+        if let Some(drag) = self.ui.drag.take() {
+            self.discard_gesture(&drag);
+        }
+    }
+
+    /// Rolls the gesture back without a trace. It does not go through
+    /// `App::undo`: no `leave_visual`, no status, no editor close, and the
+    /// redo stack stays.
+    fn discard_gesture(&mut self, drag: &DragState) {
+        match self.history.rollback_gesture(&mut self.project) {
+            Ok(Some(dirty)) => {
+                self.revalidate_ui();
+                self.translate(&dirty);
+            }
+            Ok(None) => {}
+            Err(e) => self.set_error(format!("Cancel failed: {e}")),
+        }
+        self.dirty = drag.dirty_at_press;
+    }
+
+    /// Whether the view must stay where it is: an open drag works on a map
+    /// frozen at the press, and a wheel scroll is pinned until the next key.
+    pub(crate) fn scroll_frozen(&self) -> bool {
+        self.ui.drag.is_some() || self.ui.view_pinned
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// The test gesture: tempo = 100 + pointer column bpm, only on change.
+    fn probe_update(&mut self, pointer: Pointer) {
+        let bpm = 100.0 + f32::from(pointer.col);
+        if self.project.timing.tempo.first().map(|t| t.bpm) == Some(bpm) {
+            return;
+        }
+        let tempo = vec![project::model::TempoPoint { tick: 0, bpm }];
+        self.edit("Probe", project::edit::Edit::SetTempo { tempo }, None);
+    }
+}

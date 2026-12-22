@@ -72,6 +72,7 @@ pub fn viewport(area: Rect) -> Viewport {
         arr_cols: arr.arr_cols,
         arr_tracks: arr.arr_tracks,
         mixer: mixer::viewport(body),
+        too_small: too_small(area),
         ..piano_roll::viewport(body)
     }
 }

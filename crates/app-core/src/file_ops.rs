@@ -30,6 +30,7 @@ impl App {
             screen: self.ui.screen,
             follow: self.ui.follow,
             viewport: self.ui.viewport,
+            mouse: self.ui.mouse,
             ..UiModel::new()
         };
         self.ui.pattern = self.default_pattern();

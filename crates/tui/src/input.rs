@@ -1,14 +1,50 @@
 //! Native input to [`KeyChord`] translation. The keymap (app-core) maps the
 //! chord to an action.
 
-use app_core::{Key, KeyChord, Modifiers};
-use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use app_core::{Button, Key, KeyChord, Modifiers, Pointer, PointerKind, Wheel};
+use ratatui::crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 
 /// The chord of a key press or repeat; releases and other events give `None`.
 pub fn map_event(event: &Event) -> Option<KeyChord> {
     match event {
         Event::Key(key) if key.kind != KeyEventKind::Release => map_key(*key),
         _ => None,
+    }
+}
+
+/// The pointer event of a mouse event. Middle-button and plain motion events
+/// give `None`: the app has no gesture for them.
+pub fn map_mouse(event: &MouseEvent) -> Option<Pointer> {
+    let button = |b: MouseButton| match b {
+        MouseButton::Left => Some(Button::Left),
+        MouseButton::Right => Some(Button::Right),
+        MouseButton::Middle => None,
+    };
+    let kind = match event.kind {
+        MouseEventKind::Down(b) => PointerKind::Down(button(b)?),
+        MouseEventKind::Up(b) => PointerKind::Up(button(b)?),
+        MouseEventKind::Drag(b) => PointerKind::Drag(button(b)?),
+        MouseEventKind::ScrollUp => PointerKind::Wheel(Wheel::Up),
+        MouseEventKind::ScrollDown => PointerKind::Wheel(Wheel::Down),
+        MouseEventKind::ScrollLeft => PointerKind::Wheel(Wheel::Left),
+        MouseEventKind::ScrollRight => PointerKind::Wheel(Wheel::Right),
+        _ => return None,
+    };
+    Some(Pointer {
+        kind,
+        col: event.column,
+        row: event.row,
+        mods: modifiers(event.modifiers),
+    })
+}
+
+fn modifiers(mods: KeyModifiers) -> Modifiers {
+    Modifiers {
+        ctrl: mods.contains(KeyModifiers::CONTROL),
+        alt: mods.contains(KeyModifiers::ALT),
+        shift: mods.contains(KeyModifiers::SHIFT),
     }
 }
 
@@ -31,12 +67,7 @@ fn map_key(key: KeyEvent) -> Option<KeyChord> {
         KeyCode::F(n) if (1..=12).contains(&n) => Key::F(n),
         _ => return None,
     };
-    let mods = Modifiers {
-        ctrl: key.modifiers.contains(KeyModifiers::CONTROL),
-        alt: key.modifiers.contains(KeyModifiers::ALT),
-        shift: key.modifiers.contains(KeyModifiers::SHIFT),
-    };
-    Some(KeyChord::new(code, mods))
+    Some(KeyChord::new(code, modifiers(key.modifiers)))
 }
 
 #[cfg(test)]
@@ -140,6 +171,65 @@ mod tests {
             Some("left"),
             "plain arrows are unchanged"
         );
+    }
+
+    fn mouse(kind: MouseEventKind, mods: KeyModifiers) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column: 7,
+            row: 3,
+            modifiers: mods,
+        }
+    }
+
+    #[test]
+    fn mouse_events_become_pointers() {
+        use MouseEventKind as K;
+        let plain = KeyModifiers::NONE;
+        let kinds = [
+            (K::Down(MouseButton::Left), PointerKind::Down(Button::Left)),
+            (K::Up(MouseButton::Left), PointerKind::Up(Button::Left)),
+            (K::Drag(MouseButton::Left), PointerKind::Drag(Button::Left)),
+            (
+                K::Down(MouseButton::Right),
+                PointerKind::Down(Button::Right),
+            ),
+            (K::Up(MouseButton::Right), PointerKind::Up(Button::Right)),
+            (
+                K::Drag(MouseButton::Right),
+                PointerKind::Drag(Button::Right),
+            ),
+            (K::ScrollUp, PointerKind::Wheel(Wheel::Up)),
+            (K::ScrollDown, PointerKind::Wheel(Wheel::Down)),
+            (K::ScrollLeft, PointerKind::Wheel(Wheel::Left)),
+            (K::ScrollRight, PointerKind::Wheel(Wheel::Right)),
+        ];
+        for (native, kind) in kinds {
+            let p = map_mouse(&mouse(native, plain)).unwrap();
+            assert_eq!((p.kind, p.col, p.row), (kind, 7, 3), "{native:?}");
+            assert_eq!(p.mods, Modifiers::default());
+        }
+        // Motion without a button and the middle button are dropped.
+        assert_eq!(map_mouse(&mouse(K::Moved, plain)), None);
+        for native in [
+            K::Down(MouseButton::Middle),
+            K::Up(MouseButton::Middle),
+            K::Drag(MouseButton::Middle),
+        ] {
+            assert_eq!(map_mouse(&mouse(native, plain)), None, "{native:?}");
+        }
+        let all = KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT;
+        let mods = map_mouse(&mouse(K::ScrollUp, all)).unwrap().mods;
+        assert_eq!(
+            mods,
+            Modifiers {
+                ctrl: true,
+                alt: true,
+                shift: true
+            }
+        );
+        let ctrl = map_mouse(&mouse(K::ScrollUp, KeyModifiers::CONTROL)).unwrap();
+        assert_eq!((ctrl.mods.ctrl, ctrl.mods.alt), (true, false));
     }
 
     #[test]

@@ -168,6 +168,16 @@ fn help_overlay_groups_the_bindings() {
 }
 
 #[test]
+fn help_overlay_has_a_mouse_group_at_100x30_and_120x36() {
+    let mut app = App::new();
+    app.dispatch(Action::HelpToggle);
+    for (w, h) in [(100, 30), (120, 36)] {
+        let out = render_view(&app.view(), w, h);
+        assert_shows(&out, &["mouse", ":mouse off", "--no-mouse", "select text"]);
+    }
+}
+
+#[test]
 fn command_line_replaces_the_status_line() {
     let mut app = App::new();
     app.dispatch(Action::CommandOpen);

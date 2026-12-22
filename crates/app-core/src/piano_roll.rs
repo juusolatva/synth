@@ -175,6 +175,9 @@ impl App {
     /// Page-flips the view of the current screen to the playhead while
     /// following (once per frame).
     pub(crate) fn follow_playhead(&mut self) {
+        if self.scroll_frozen() {
+            return;
+        }
         if !(self.ui.follow && self.playing) {
             return;
         }
