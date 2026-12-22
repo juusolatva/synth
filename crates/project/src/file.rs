@@ -190,14 +190,45 @@ fn replace_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// The file a save writes: `path` with symlinks resolved, or `path` itself when
+/// nothing exists there yet. A dangling symlink is refused, because renaming
+/// over it would destroy the link.
+fn resolve_save_target(path: &Path) -> std::io::Result<PathBuf> {
+    let err = match std::fs::canonicalize(path) {
+        Ok(resolved) => return Ok(resolved),
+        Err(e) => e,
+    };
+    if err.kind() != std::io::ErrorKind::NotFound {
+        return Err(err);
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "path is a dangling symlink",
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(path.to_path_buf()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Saves atomically: writes a uniquely named temporary file next to `path`
 /// (with the permissions of the file it replaces), fsyncs it, renames it over
 /// `path`, then fsyncs the directory (best effort). A crash leaves either the
 /// old or the new file, never half of one. A symlink at `path` is followed, so
-/// the file it points to is replaced and the link stays.
+/// the file it points to is replaced and the link stays; a dangling symlink is
+/// an error (nothing is written or replaced). A project that serializes to more
+/// than [`MAX_PROJECT_FILE_BYTES`] is refused before anything is touched, since
+/// [`load_project`] could not reopen it.
 pub fn save_project(path: &Path, project: &Project) -> std::io::Result<()> {
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    replace_file(&target, project_to_ron(project).as_bytes())?;
+    let target = resolve_save_target(path)?;
+    let text = project_to_ron(project);
+    if text.len() as u64 > MAX_PROJECT_FILE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "project is larger than the 64 MiB load limit",
+        ));
+    }
+    replace_file(&target, text.as_bytes())?;
     let dir = target
         .parent()
         .filter(|d| !d.as_os_str().is_empty())

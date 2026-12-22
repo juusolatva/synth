@@ -155,12 +155,12 @@ impl Limiter {
     }
 
     /// Instant attack, one-pole release. Snaps onto the target once the gap
-    /// is negligible so the gain settles at exactly 1.0 after a peak.
+    /// is negligible (or below `env`) so the gain settles at exactly 1.0 after a peak.
     #[inline]
     fn smooth(&self, target: f32) -> f64 {
         let target = f64::from(target);
         let gap = target - self.env;
-        if gap <= 0.0 || gap < 1e-9 {
+        if gap < 1e-9 {
             target
         } else {
             self.env + gap * f64::from(self.release_coeff)

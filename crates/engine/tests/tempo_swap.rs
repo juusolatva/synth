@@ -113,3 +113,108 @@ fn a_same_tempo_swap_at_a_mid_tick_position_leaves_it_alone() {
     let (before, after) = swap_playhead(77, 120.0);
     assert_eq!(after, before);
 }
+
+// Sequencer-level swaps (the engine calls `retime` then `rederive`).
+
+fn seq_score(
+    bpm: f32,
+    events: Vec<project::compile::ScoreEvent>,
+) -> std::sync::Arc<project::compile::Score> {
+    with_bpm(&raw_score(vec![(0, events)], None, 1), bpm)
+}
+
+/// Swaps `old` for `new` the way the engine does.
+fn swap(
+    seq: &mut engine::sequencer::Sequencer,
+    old: &project::compile::Score,
+    new: &project::compile::Score,
+) {
+    seq.retime(&old.tempo, &new.tempo);
+    seq.rederive(new);
+}
+
+fn offs_and_ons(seq: &engine::sequencer::Sequencer) -> (usize, usize) {
+    let ev = seq.events(0);
+    let ons = ev
+        .iter()
+        .filter(|e| matches!(e.event, engine::NoteEvent::On { .. }))
+        .count();
+    (ons, ev.len() - ons)
+}
+
+#[test]
+fn a_held_note_keeps_its_musical_end_when_the_tempo_slows() {
+    let old = seq_score(120.0, vec![ev(3840, 69, 100, 960)]);
+    let new = seq_score(60.0, vec![ev(3840, 69, 100, 960)]);
+    let mut seq = engine::sequencer::Sequencer::new();
+    // Tick 3840 is frame 96000 at 120 bpm; the note ends at tick 4800 = 120000.
+    seq.seek(&old, 0);
+    seq.advance(&old, 100_000);
+    assert_eq!(seq.active_notes(0), 1);
+    // Tick 4000 is frame 100000. At 60 bpm the note ends at frame 240000.
+    swap(&mut seq, &old, &new);
+    assert_eq!(seq.position(), 200_000);
+    seq.advance(&new, 39_999);
+    assert_eq!(offs_and_ons(&seq), (0, 0), "released early");
+    seq.advance(&new, 2);
+    assert_eq!(offs_and_ons(&seq), (0, 1));
+}
+
+#[test]
+fn a_held_note_keeps_its_musical_end_when_the_tempo_speeds_up() {
+    let old = seq_score(120.0, vec![ev(3840, 69, 100, 960)]);
+    let new = seq_score(240.0, vec![ev(3840, 69, 100, 960)]);
+    let mut seq = engine::sequencer::Sequencer::new();
+    seq.seek(&old, 0);
+    seq.advance(&old, 100_000);
+    swap(&mut seq, &old, &new);
+    // Tick 4000 is frame 50000 at 240 bpm; the note ends at tick 4800 = 60000.
+    assert_eq!(seq.position(), 50_000);
+    seq.advance(&new, 9_999);
+    assert_eq!(
+        offs_and_ons(&seq),
+        (0, 0),
+        "held too long is fine, early is not"
+    );
+    seq.advance(&new, 2);
+    assert_eq!(offs_and_ons(&seq), (0, 1), "held past its end");
+}
+
+/// Plays nine 64-frame blocks (the position is then frame 576, inside tick 23
+/// whose note sounded at frame 575), swaps, and counts the notes started
+/// afterwards in the next `frames`.
+fn ons_after_swap(from_bpm: f32, to_bpm: f32, frames: usize) -> usize {
+    let events = vec![ev(23, 60, 100, 10)];
+    let old = seq_score(from_bpm, events.clone());
+    let new = seq_score(to_bpm, events);
+    let mut seq = engine::sequencer::Sequencer::new();
+    seq.seek(&old, 0);
+    for _ in 0..9 {
+        seq.advance(&old, 64);
+    }
+    swap(&mut seq, &old, &new);
+    seq.advance(&new, frames);
+    offs_and_ons(&seq).0
+}
+
+#[test]
+fn a_swap_to_a_faster_tempo_does_not_replay_a_note_that_already_played() {
+    assert_eq!(ons_after_swap(120.0, 240.0, 4096), 0);
+}
+
+#[test]
+fn a_swap_to_a_slower_tempo_skips_nothing() {
+    // Swapping from 240 bpm (12.5 frames per tick) to 120 bpm while inside
+    // tick 23 must not replay it, and the next note (tick 24) still plays once.
+    let events = vec![ev(23, 60, 100, 10), ev(24, 62, 100, 10)];
+    let old = seq_score(240.0, events.clone());
+    let new = seq_score(120.0, events);
+    let mut seq = engine::sequencer::Sequencer::new();
+    seq.seek(&old, 0);
+    // Tick 23 is frame 287.5 -> 288; play until just inside it.
+    seq.advance(&old, 290);
+    assert_eq!(offs_and_ons(&seq).0, 1);
+    swap(&mut seq, &old, &new);
+    seq.advance(&new, 4096);
+    assert_eq!(offs_and_ons(&seq).0, 1, "only tick 24 plays after the swap");
+}

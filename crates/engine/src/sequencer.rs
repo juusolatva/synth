@@ -34,7 +34,7 @@
 
 use project::compile::{Score, ScoreEvent, TrackScore};
 use project::ids::MAX_TRACKS;
-use project::timing::{TempoSeg, frame_of};
+use project::timing::{TempoSeg, frame_of, tick_of};
 
 use crate::instrument::{NoteEvent, TimedEvent};
 
@@ -232,6 +232,28 @@ impl Slot {
     }
 }
 
+/// `frame` of the tempo map `from`, as the frame of the same musical position
+/// in `to`. A frame inside a tick keeps its fraction of that tick (rounded to
+/// the nearest frame) but stays strictly after the tick's start, so rounding
+/// never lands it back on an event that already played; a frame on a tick
+/// start maps to the new start (that event has not played yet).
+#[must_use]
+pub fn retime(frame: i64, from: &[TempoSeg], to: &[TempoSeg]) -> i64 {
+    let tick = tick_of(frame, from);
+    let (start, end) = (frame_of(tick, from), frame_of(tick.saturating_add(1), from));
+    let (new_start, new_end) = (frame_of(tick, to), frame_of(tick.saturating_add(1), to));
+    if frame <= start || end <= start {
+        return new_start;
+    }
+    let fraction = (frame - start) as f64 / (end - start) as f64;
+    let moved = new_start.saturating_add((fraction * (new_end - new_start) as f64).round() as i64);
+    if new_end > new_start {
+        moved.clamp(new_start.saturating_add(1), new_end)
+    } else {
+        new_start
+    }
+}
+
 /// The loop bounds in frames, or `None` if there is no usable loop.
 fn loop_frames(score: &Score) -> Option<(i64, i64)> {
     let (start, end) = score.loop_region?;
@@ -284,11 +306,18 @@ impl Sequencer {
         self.release_all();
     }
 
-    /// Moves the position without touching the active notes or the armed
-    /// flag: a score swap changes the time base, not what is sounding. Call
-    /// [`Self::rederive`] afterwards.
-    pub fn set_position_keep_armed(&mut self, frame: i64) {
-        self.position = frame;
+    /// Carries the position and every sounding note's off deadline from the
+    /// tempo map `from` to `to` (by musical position), keeping the armed flag.
+    /// A score swap with another map calls this, then [`Self::rederive`]. No
+    /// allocation: bounded by the active tables.
+    pub fn retime(&mut self, from: &[TempoSeg], to: &[TempoSeg]) {
+        self.position = retime(self.position, from, to);
+        for s in &mut self.slots {
+            let len = s.active.len;
+            for a in &mut s.active.entries[..len] {
+                a.off_frame = retime(a.off_frame, from, to);
+            }
+        }
     }
 
     /// Forgets all active notes without emitting events (stop, pause, seek).

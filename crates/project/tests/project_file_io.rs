@@ -114,3 +114,38 @@ fn load_refuses_devices_directories_and_huge_files() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn saving_a_project_larger_than_the_load_cap_fails_and_keeps_the_file() {
+    let dir = temp_dir("oversize");
+    let path = dir.join("big.song.ron");
+    save_project(&path, &titled("Small")).unwrap();
+    let before = std::fs::read(&path).unwrap();
+
+    let huge = titled(&"x".repeat(project::MAX_PROJECT_FILE_BYTES as usize + 1));
+    let err = save_project(&path, &huge).unwrap_err();
+
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(std::fs::read(&path).unwrap(), before, "file untouched");
+    assert_eq!(load_project(&path).unwrap().meta.title, "Small");
+    let leftovers = std::fs::read_dir(&dir).unwrap().count();
+    assert_eq!(leftovers, 1, "no temporary file left behind");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_through_a_dangling_symlink_is_an_error_and_keeps_the_link() {
+    let dir = temp_dir("dangling");
+    let link = dir.join("link.song.ron");
+    let missing = dir.join("missing.song.ron");
+    std::os::unix::fs::symlink(&missing, &link).unwrap();
+
+    let err = save_project(&link, &titled("Lost")).unwrap_err();
+
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert_eq!(std::fs::read_link(&link).unwrap(), missing);
+    assert!(!missing.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

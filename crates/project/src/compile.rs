@@ -29,9 +29,10 @@ use crate::model::{Clip, Pattern, Project, Track};
 use crate::timing::{PPQ, TempoSeg, Tick, tempo_segments};
 use crate::validate::find_pattern;
 
-/// Upper bound of events one track compiles to (16 bytes each, so a full song of
-/// [`MAX_TRACKS`] hostile tracks stays near 64 MiB; a real track has a small fraction).
-pub const MAX_EVENTS_PER_TRACK: usize = 1 << 18;
+/// Upper bound of events one track compiles to. At 16 bytes per event that is
+/// 1 MiB per track, so a full song of [`MAX_TRACKS`] (64) hostile tracks stays
+/// within 64 MiB; a real track has a small fraction of this.
+pub const MAX_EVENTS_PER_TRACK: usize = 1 << 16;
 
 /// A note-on with a length, at an absolute song tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
