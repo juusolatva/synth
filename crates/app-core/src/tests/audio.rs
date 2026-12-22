@@ -160,7 +160,7 @@ fn without_audio_play_says_so_and_nothing_is_sent() {
     );
     assert!(app.outbox.is_empty());
     let mut failed = App::with_audio_error(default_song(), None, "no device".into());
-    press(&mut failed, "-");
+    super::master_fader_keys(&mut failed, "j", 1);
     failed.tick(16);
     assert_eq!(failed.view().audio, AudioView::Failed("no device".into()));
 }
@@ -222,13 +222,9 @@ fn fader_clamps_and_bottom_is_silence() {
     // Intentional change (M12 S7): the range is the project's -120..6 and
     // the display shows "-inf" at or below -90 dB.
     let (mut app, mut engine) = running(default_song());
-    for _ in 0..80 {
-        press(&mut app, "+");
-    }
+    super::master_fader_keys(&mut app, "k", 80);
     assert_eq!(displayed_fader_db(&app), crate::FADER_MAX_DB);
-    for _ in 0..80 {
-        press(&mut app, "-");
-    }
+    super::master_fader_keys(&mut app, "j", 80);
     let bottom = displayed_fader_db(&app);
     assert_eq!(bottom, project::validate::FADER_MIN_DB);
     assert!(bottom <= crate::FADER_MIN_DB, "shown as -inf");
@@ -252,9 +248,7 @@ fn displayed_fader_db(app: &App) -> f32 {
 fn master_fader_edit_is_undoable_dirty_and_saved() {
     let (mut app, mut engine) = running(default_song());
     assert!(!app.is_dirty());
-    for _ in 0..3 {
-        press(&mut app, "-");
-    }
+    super::master_fader_keys(&mut app, "j", 3);
     assert!(app.is_dirty());
     assert_eq!(app.project.mixer.master.fader_db, -3.0);
     assert_eq!(displayed_fader_db(&app), -3.0);
@@ -279,7 +273,7 @@ fn master_fader_edit_is_undoable_dirty_and_saved() {
 #[test]
 fn master_fader_works_without_an_engine() {
     let mut app = App::new();
-    press(&mut app, "-");
+    super::master_fader_keys(&mut app, "j", 1);
     assert_eq!(app.project.mixer.master.fader_db, -1.0);
     assert!(app.is_dirty());
 }
@@ -287,9 +281,7 @@ fn master_fader_works_without_an_engine() {
 #[test]
 fn master_fader_survives_recovery_rebuild() {
     let mut rig = Rig::start(default_song(), []);
-    for _ in 0..6 {
-        rig.app.dispatch(Action::MasterFaderDown);
-    }
+    super::master_fader_keys(&mut rig.app, "j", 6);
     rig.run(50);
     rig.unplug();
     rig.run_until_rebuilt(2);

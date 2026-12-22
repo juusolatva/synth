@@ -9,7 +9,7 @@
 //! | `10` | per-note keys: [`velocity_key`] (`1 << 63 \| note id`), [`note_move_key`] (also bit 61) and [`note_len_key`] (also bit 60) |
 //! | `01` | patch parameters (`PatchParamId::coalesce_key`, `1 << 62 \| patch << 16 \| param`) |
 //! | `001` | arrangement keys: `1 << 61 \| kind << 56 \| id` with `kind < 8` ([`clip_move_key`], [`clip_len_key`], [`loop_start_key`], [`loop_end_key`]) |
-//! | `0001` | mixer keys: `1 << 60 \| kind << 56 \| class << 54 \| strip id << 22 \| extra` ([`fader_key`]) |
+//! | `0001` | mixer keys: `1 << 60 \| kind << 56 \| class << 54 \| strip id << 22 \| extra` ([`fader_key`], [`pan_key`], [`trim_key`]) |
 //!
 //! Note and clip ids are session counters and fit in [`NOTE_ID_BITS`] bits.
 
@@ -81,6 +81,8 @@ const MIXER_FAMILY: u64 = 1 << 60;
 
 /// Kinds of mixer key, at most 16 so `kind << 56` stays below bit 60.
 const MIXER_FADER: u64 = 0;
+const MIXER_PAN: u64 = 1;
+const MIXER_TRIM: u64 = 2;
 
 /// Bits of the `extra` field of a mixer key (an insert index and parameter,
 /// or a send's return).
@@ -103,6 +105,16 @@ fn mixer_key(kind: u64, strip: StripId, extra: u64) -> u64 {
 /// Held fader keys: one undo step per strip.
 pub(crate) fn fader_key(strip: StripId) -> u64 {
     mixer_key(MIXER_FADER, strip, 0)
+}
+
+/// Held pan keys: one undo step per strip.
+pub(crate) fn pan_key(strip: StripId) -> u64 {
+    mixer_key(MIXER_PAN, strip, 0)
+}
+
+/// Held trim keys: one undo step per strip.
+pub(crate) fn trim_key(strip: StripId) -> u64 {
+    mixer_key(MIXER_TRIM, strip, 0)
 }
 
 #[cfg(test)]
@@ -180,6 +192,10 @@ mod tests {
         }
         assert_eq!(seen.len(), 16 * strips.len() * 3);
         assert_eq!(fader_key(StripId::Master), 1 << 60, "layout is stable");
+        let track = StripId::Track(TrackId(1));
+        let held = [fader_key(track), pan_key(track), trim_key(track)];
+        assert!(held.iter().all(|k| seen.contains(k)));
+        assert_eq!(held.iter().collect::<HashSet<_>>().len(), 3);
         let others: HashSet<u64> = boundary_ids().flat_map(note_keys).collect();
         assert!(seen.is_disjoint(&others));
         assert!(!seen.contains(&loop_start_key()) && !seen.contains(&loop_end_key()));

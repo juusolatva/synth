@@ -18,7 +18,7 @@ use crate::key::{Key, KeyChord};
 use crate::keymap::{Keymap, Mode, Scope};
 use crate::meter_state::{LiveSlots, MeterState};
 use crate::outbox::Outbox;
-use crate::roll_state::Viewport;
+use crate::roll_state::{MixerViewport, Viewport};
 use crate::song::default_song;
 use crate::ui_model::{STATUS_MS, UiModel};
 use crate::view::Screen;
@@ -302,6 +302,8 @@ impl App {
             vec![Scope::Help]
         } else if self.ui.screen == Screen::Pattern && self.ui.roll.lane_focus {
             vec![Scope::Lane, Scope::Pattern, Scope::Global]
+        } else if self.ui.screen == Screen::Mixer && self.ui.mixer.editor.is_some() {
+            vec![Scope::MixerEditor, Scope::Global]
         } else {
             vec![self.ui.screen.scope(), Scope::Global]
         }
@@ -361,6 +363,7 @@ impl App {
             ActionKind::Instrument => self.dispatch_instrument(action),
             ActionKind::Pattern => self.dispatch_pattern(action),
             ActionKind::Arrangement => self.dispatch_arrangement(action),
+            ActionKind::Mixer => self.dispatch_mixer(action),
             ActionKind::Global => self.dispatch_global(action),
         }
         self.flush();
@@ -405,8 +408,6 @@ impl App {
             Action::FollowToggle => self.follow_toggle(),
             Action::EditUndo => self.undo(),
             Action::EditRedo => self.redo(),
-            Action::MasterFaderDown => self.nudge_master_fader(-1.0),
-            Action::MasterFaderUp => self.nudge_master_fader(1.0),
             Action::AudioRestart => self.request_audio_restart(),
             // Pattern and Instrument actions go to their own handlers.
             _ => {}
@@ -416,7 +417,14 @@ impl App {
     /// Shows `screen`; a selection does not outlive the Pattern screen.
     pub(crate) fn go_to(&mut self, screen: Screen) {
         self.leave_visual();
+        let entering_mixer = screen == Screen::Mixer && self.ui.screen != Screen::Mixer;
+        if self.ui.screen == Screen::Mixer && screen != Screen::Mixer {
+            self.ui.mixer.editor = None;
+        }
         self.ui.screen = screen;
+        if entering_mixer {
+            self.mixer_enter_screen();
+        }
         self.sync_track_to_row();
     }
 
@@ -604,6 +612,10 @@ impl App {
             roll_cols: viewport.roll_cols.max(1),
             arr_cols: viewport.arr_cols.max(1),
             arr_tracks: viewport.arr_tracks.max(1),
+            mixer: MixerViewport {
+                strips: viewport.mixer.strips.max(1),
+                ..viewport.mixer
+            },
             ..viewport
         };
         // Frontends report every frame: only a real change (a resize) may
@@ -612,6 +624,7 @@ impl App {
             self.ui.viewport = viewport;
             self.ensure_cursor_visible();
             self.ensure_arr_visible();
+            self.revalidate_mixer();
         }
     }
 

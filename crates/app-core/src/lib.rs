@@ -6,6 +6,7 @@
 //! (PLAN.md 6.1).
 
 mod action;
+mod action_mixer;
 mod app;
 mod arr_clips;
 mod arr_state;
@@ -25,6 +26,11 @@ mod key;
 mod keymap;
 mod meter_ballistics;
 mod meter_state;
+mod mixer_detail;
+mod mixer_edit;
+mod mixer_layout;
+mod mixer_ui;
+mod mixer_view;
 mod outbox;
 mod param_list;
 mod piano_roll;
@@ -53,9 +59,15 @@ pub use engine::StreamErrorCode;
 pub use grid::{DEFAULT_PITCH, STEP_TICKS};
 pub use key::{ChordError, Key, KeyChord, Modifiers};
 pub use keymap::{DEFAULT_KEYMAP_TOML, Keymap, KeymapError, Mode, Scope};
+pub use mixer_layout::{
+    FlagCells, MixerLayout, MixerRows, RED_DB, SCALE_MAX_DB, SCALE_MIN_DB, STRIP_PITCH,
+    STRIP_WIDTH, YELLOW_DB, fader_cap_row, fader_db_at_row, scale_eighths, scale_fill,
+};
+pub use mixer_ui::Area;
+pub use mixer_view::{InsertSlotView, MeterView, MixerView, SendView, StripKind, StripView};
 pub use outbox::{CommandSink, Outbox};
 pub use project::patch_param::Section as ParamSection;
-pub use roll_state::{ClipNote, RollUi, Viewport};
+pub use roll_state::{ClipNote, MixerViewport, RollUi, Viewport};
 pub use snap::{
     ARR_SNAPS, ARR_ZOOMS_TICKS_PER_COL, ArrSnap, DEFAULT_ARR_SNAP_INDEX, DEFAULT_ARR_ZOOM_INDEX,
     DEFAULT_ROLL_ZOOM_INDEX, DEFAULT_SNAP_INDEX, ROLL_ZOOMS_TICKS_PER_COL, SNAPS, SnapDiv,

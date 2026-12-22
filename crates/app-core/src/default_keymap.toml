@@ -23,10 +23,6 @@
 ":" = "command.open"
 "u" = "edit.undo"
 "ctrl-r" = "edit.redo"
-# Temporary master fader keys, until the mixer arrives (M8).
-"-" = "master.fader_down"
-"=" = "master.fader_up"
-"+" = "master.fader_up"
 "esc" = "normal.mode"
 "F" = "follow.toggle"
 
@@ -72,10 +68,9 @@
 # between tracks, `,` `.` change the snap and z/Z zoom, as in the Pattern
 # screen. The clip keys: n new clip, N new pattern and clip, i/enter open,
 # x delete, d duplicate, c set the pattern, S split, < > move, J K to another
-# track, + - resize, m mute, T new track, [ ] loop start and end, g seek,
-# P play from the cursor, { } the pattern n places. Arrangement chords win
-# over [normal.global]: `+` and `-` resize clips here and stay master fader
-# keys elsewhere (`=` is the fader key that is always available).
+# track, + - resize, m mute the clip, M mute the track, s solo the track,
+# T new track, [ ] loop start and end, g seek, P play from the cursor, { }
+# the pattern n places.
 [normal.arrangement]
 "h" = "arr.left"
 "left" = "arr.left"
@@ -109,6 +104,8 @@
 "+" = "clip.longer"
 "-" = "clip.shorter"
 "m" = "clip.mute"
+"M" = "track.mute"
+"s" = "track.solo"
 "T" = "track.new"
 "[" = "loop.start_here"
 "]" = "loop.end_here"
@@ -170,6 +167,47 @@
 "}" = "pattern.next"
 "K" = "cursor.octave_up"
 "J" = "cursor.octave_down"
+
+# Mixer screen (PLAN.md 6.5, as built M12). The keys act on the cursor strip
+# and on the focused area: J/K cycle Level, Inserts and Sends, so j/k stay the
+# fader on the Level area, and select the insert or send on the others.
+# H/L are the pan (shift-left/right the fine pan), p centres it, - and = are
+# the trim, m s o toggle mute, solo and the key-only output, e or enter on an
+# insert open the editor, c/C clear the clip latch of the strip / of all.
+[normal.mixer]
+"h" = "mixer.strip_prev"
+"left" = "mixer.strip_prev"
+"l" = "mixer.strip_next"
+"right" = "mixer.strip_next"
+"J" = "mixer.area_next"
+"K" = "mixer.area_prev"
+"j" = "mixer.down"
+"down" = "mixer.down"
+"k" = "mixer.up"
+"up" = "mixer.up"
+"shift-down" = "mixer.fine_down"
+"shift-up" = "mixer.fine_up"
+"H" = "mixer.minus"
+"L" = "mixer.plus"
+"shift-left" = "mixer.fine_minus"
+"shift-right" = "mixer.fine_plus"
+"0" = "mixer.zero"
+"p" = "mixer.alt"
+"-" = "mixer.trim_down"
+"=" = "mixer.trim_up"
+"+" = "mixer.trim_up"
+"m" = "mixer.mute"
+"s" = "mixer.solo"
+"o" = "mixer.output"
+"e" = "mixer.edit"
+"enter" = "mixer.enter"
+"c" = "mixer.clear_clip"
+"C" = "mixer.clear_all_clips"
+
+# The Mixer's insert editor, while it is open: these replace [normal.mixer].
+[normal.mixer_editor]
+"e" = "mixer.editor_close"
+"esc" = "mixer.editor_close"
 
 [normal.picker]
 "j" = "picker.down"

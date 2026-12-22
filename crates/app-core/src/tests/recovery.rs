@@ -11,7 +11,7 @@ use project::model::{EffectKind, InsertModel, Project};
 use super::fake_backend::{Ev, FakeBackend, Rig, fails};
 use super::{note_pitches, type_command};
 use crate::view::AudioView;
-use crate::{Action, App, Fallback, RecoveryPolicy, default_song};
+use crate::{App, Fallback, RecoveryPolicy, default_song};
 
 /// Three tracks (slots 0 to 2), each with an Eq and a Filter insert.
 pub(super) fn three_tracks() -> Project {
@@ -75,9 +75,7 @@ fn assert_engine_mirrors_project(rig: &Rig) {
 
 /// Plays for 500 ms with the master fader at -6 dB, then returns the playhead.
 fn play_with_quiet_master(rig: &mut Rig) -> i64 {
-    for _ in 0..6 {
-        rig.app.dispatch(Action::MasterFaderDown);
-    }
+    super::master_fader_keys(&mut rig.app, "j", 6);
     rig.press("space");
     rig.run(500);
     rig.playhead()

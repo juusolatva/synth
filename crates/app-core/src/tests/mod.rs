@@ -21,6 +21,8 @@ mod mirror_patch_param;
 mod mirror_roll;
 mod mixer_actions;
 mod mixer_meters;
+mod mixer_screen;
+mod mixer_view;
 mod navigation;
 mod overlays;
 mod param_list;
@@ -122,6 +124,24 @@ pub(super) fn steps(app: &App) -> i64 {
 pub(super) fn press(app: &mut App, chord: &str) {
     let chord: KeyChord = chord.parse().unwrap_or_else(|e| panic!("{chord}: {e}"));
     app.dispatch_key(chord);
+}
+
+/// Presses `chord` `times` times with the Mixer open on the master strip,
+/// then returns to the screen the app was on. The master fader is edited
+/// through the Mixer: `j` is -1 dB and `k` +1 dB.
+pub(super) fn master_fader_keys(app: &mut App, chord: &str, times: usize) {
+    let screen = app.ui.screen;
+    press(app, "4");
+    for _ in 0..80 {
+        if app.ui.mixer.cursor == project::ids::StripId::Master {
+            break;
+        }
+        press(app, "l");
+    }
+    for _ in 0..times {
+        press(app, chord);
+    }
+    app.go_to(screen);
 }
 
 /// Types a command line: `:` then the text then Enter.

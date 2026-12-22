@@ -194,6 +194,9 @@ impl App {
     /// `:deltrack`: removes the target track (the highlighted row on the
     /// Arrangement screen, else the edited track; never the last one) with its clips.
     pub(crate) fn delete_track(&mut self) {
+        if self.refuses_track_command() {
+            return;
+        }
         if self.project.tracks.len() <= 1 {
             self.set_status("Cannot delete the last track");
             return;
@@ -225,6 +228,9 @@ impl App {
 
     /// `:trackname TEXT`: renames the target track (see `delete_track`).
     pub(crate) fn rename_track(&mut self, name: &str) {
+        if self.refuses_track_command() {
+            return;
+        }
         let target = self.placement_track();
         let track = target.and_then(|id| self.project.tracks.iter().find(|t| t.id == id));
         let edit = track.map(|t| Edit::SetTrackProps {

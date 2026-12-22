@@ -2,6 +2,7 @@
 //! operation is a `SetClip`, `AddClip`, `RemoveClip` or a `Group` of them, so
 //! one undo step reverts it and the engine only ever gets a new score.
 
+use project::dirty::StripFlag;
 use project::edit::Edit;
 use project::ids::{ClipId, TrackId};
 use project::model::{Clip, Track};
@@ -51,6 +52,8 @@ impl App {
             Action::ClipShorter => self.clip_resize(-snap),
             Action::ClipMute => self.clip_mute(),
             Action::TrackNew => self.new_track(),
+            Action::TrackMute => self.arr_track_flag(StripFlag::Mute),
+            Action::TrackSolo => self.arr_track_flag(StripFlag::Solo),
             Action::LoopStartHere => self.loop_start_here(),
             Action::LoopEndHere => self.loop_end_here(),
             Action::SeekToCursor => self.seek_to_cursor(),
@@ -284,12 +287,14 @@ impl App {
             return;
         };
         target.clip.muted = !target.clip.muted;
-        let label = if target.clip.muted {
-            "Mute clip"
+        let (label, status) = if target.clip.muted {
+            ("Mute clip", "Clip muted")
         } else {
-            "Unmute clip"
+            ("Unmute clip", "Clip unmuted")
         };
-        self.set_clip(label, &target, None);
+        if self.set_clip(label, &target, None) {
+            self.set_status(status);
+        }
     }
 
     /// `J` `K`: moves the clip to the next track below (`+1`) or above (`-1`);

@@ -5,6 +5,11 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::action_mixer::MIXER_TABLE;
+
+/// One row of an action table: the action, its TOML name and its help text.
+pub(crate) type Row = (Action, &'static str, &'static str);
+
 /// What the user wants to do. The TOML name of each action (its `Display`
 /// form) is what keymap files and the help overlay use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -49,10 +54,6 @@ pub enum Action {
     CommandOpen,
     EditUndo,
     EditRedo,
-    /// Temporary: the -1 dB master fader step, until the mixer arrives (M8).
-    MasterFaderDown,
-    /// Temporary: the +1 dB master fader step, until the mixer arrives (M8).
-    MasterFaderUp,
     /// Closes and reopens the audio stream, trying the requested output first.
     /// Reachable from the command line (`:audio-restart`) only.
     AudioRestart,
@@ -140,10 +141,39 @@ pub enum Action {
     ClipMute,
     /// Arrangement: a new track with its own copy of the Init patch.
     TrackNew,
+    /// Arrangement: mutes or unmutes the highlighted track.
+    TrackMute,
+    /// Arrangement: solos or unsolos the highlighted track.
+    TrackSolo,
     LoopStartHere,
     LoopEndHere,
     /// Arrangement: the playhead to the cursor.
     SeekToCursor,
+    // The Mixer actions come last, in `action_mixer::MIXER_TABLE` order.
+    MixerStripPrev,
+    MixerStripNext,
+    MixerAreaNext,
+    MixerAreaPrev,
+    MixerDown,
+    MixerUp,
+    MixerFineDown,
+    MixerFineUp,
+    MixerMinus,
+    MixerPlus,
+    MixerFineMinus,
+    MixerFinePlus,
+    MixerZero,
+    MixerAlt,
+    MixerTrimDown,
+    MixerTrimUp,
+    MixerMute,
+    MixerSolo,
+    MixerOutput,
+    MixerEdit,
+    MixerEnter,
+    MixerEditorClose,
+    MixerClearClip,
+    MixerClearAllClips,
 }
 
 /// Which `App::dispatch_*` handler carries an action out.
@@ -153,9 +183,11 @@ pub(crate) enum ActionKind {
     Pattern,
     Arrangement,
     Instrument,
+    Mixer,
 }
 
-/// `(action, TOML name, description for the help overlay)`, in declaration order.
+/// `(action, TOML name, description for the help overlay)`, in declaration
+/// order. The Mixer actions are in `action_mixer::MIXER_TABLE`, which follows.
 const TABLE: [(Action, &str, &str); 100] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
@@ -249,16 +281,6 @@ const TABLE: [(Action, &str, &str); 100] = [
     (Action::CommandOpen, "command.open", "Command line"),
     (Action::EditUndo, "edit.undo", "Undo"),
     (Action::EditRedo, "edit.redo", "Redo"),
-    (
-        Action::MasterFaderDown,
-        "master.fader_down",
-        "Master fader -1 dB",
-    ),
-    (
-        Action::MasterFaderUp,
-        "master.fader_up",
-        "Master fader +1 dB",
-    ),
     (
         Action::AudioRestart,
         "audio.restart",
@@ -402,6 +424,8 @@ const TABLE: [(Action, &str, &str); 100] = [
     ),
     (Action::ClipMute, "clip.mute", "Mute / unmute the clip"),
     (Action::TrackNew, "track.new", "New track"),
+    (Action::TrackMute, "track.mute", "Mute / unmute the track"),
+    (Action::TrackSolo, "track.solo", "Solo / unsolo the track"),
     (Action::LoopStartHere, "loop.start_here", "Loop starts here"),
     (Action::LoopEndHere, "loop.end_here", "Loop ends here"),
     (
@@ -429,10 +453,56 @@ impl Action {
         )
     }
 
+    /// Whether the Arrangement screen handles the action (`App::dispatch_arrangement`).
+    const fn is_arrangement(self) -> bool {
+        matches!(
+            self,
+            Self::ArrLeft
+                | Self::ArrRight
+                | Self::ArrUp
+                | Self::ArrDown
+                | Self::ArrBarLeft
+                | Self::ArrBarRight
+                | Self::ArrSnapNext
+                | Self::ArrSnapPrev
+                | Self::ArrZoomIn
+                | Self::ArrZoomOut
+                | Self::ClipNew
+                | Self::ClipNewPattern
+                | Self::ClipOpen
+                | Self::ClipDelete
+                | Self::ClipDuplicate
+                | Self::ClipSetPattern
+                | Self::ClipSplit
+                | Self::ClipMoveLeft
+                | Self::ClipMoveRight
+                | Self::ClipMoveTrackUp
+                | Self::ClipMoveTrackDown
+                | Self::ClipLonger
+                | Self::ClipShorter
+                | Self::ClipMute
+                | Self::TrackNew
+                | Self::TrackMute
+                | Self::TrackSolo
+                | Self::LoopStartHere
+                | Self::LoopEndHere
+                | Self::SeekToCursor
+        )
+    }
+
+    /// Whether the Mixer screen handles the action (`App::dispatch_mixer`).
+    #[must_use]
+    pub const fn is_mixer(self) -> bool {
+        self as usize >= Self::MixerStripPrev as usize
+    }
+
     /// The handler that carries the action out.
     pub(crate) const fn scope_kind(self) -> ActionKind {
         if self.is_instrument() {
             return ActionKind::Instrument;
+        }
+        if self.is_mixer() {
+            return ActionKind::Mixer;
         }
         match self {
             Self::CursorLeft
@@ -468,52 +538,33 @@ impl Action {
             | Self::LaneVelUp
             | Self::LaneVelDown
             | Self::LaneExit => ActionKind::Pattern,
-            Self::ArrLeft
-            | Self::ArrRight
-            | Self::ArrUp
-            | Self::ArrDown
-            | Self::ArrBarLeft
-            | Self::ArrBarRight
-            | Self::ArrSnapNext
-            | Self::ArrSnapPrev
-            | Self::ArrZoomIn
-            | Self::ArrZoomOut
-            | Self::ClipNew
-            | Self::ClipNewPattern
-            | Self::ClipOpen
-            | Self::ClipDelete
-            | Self::ClipDuplicate
-            | Self::ClipSetPattern
-            | Self::ClipSplit
-            | Self::ClipMoveLeft
-            | Self::ClipMoveRight
-            | Self::ClipMoveTrackUp
-            | Self::ClipMoveTrackDown
-            | Self::ClipLonger
-            | Self::ClipShorter
-            | Self::ClipMute
-            | Self::TrackNew
-            | Self::LoopStartHere
-            | Self::LoopEndHere
-            | Self::SeekToCursor => ActionKind::Arrangement,
+            _ if self.is_arrangement() => ActionKind::Arrangement,
             _ => ActionKind::Global,
         }
     }
 
     /// Every action, in declaration order.
-    pub const ALL: [Self; TABLE.len()] = {
-        let mut all = [Self::Quit; TABLE.len()];
+    pub const ALL: [Self; TABLE.len() + MIXER_TABLE.len()] = {
+        let mut all = [Self::Quit; TABLE.len() + MIXER_TABLE.len()];
         let mut i = 0;
         while i < TABLE.len() {
             all[i] = TABLE[i].0;
             i += 1;
         }
+        while i < all.len() {
+            all[i] = MIXER_TABLE[i - TABLE.len()].0;
+            i += 1;
+        }
         all
     };
 
-    fn row(self) -> &'static (Self, &'static str, &'static str) {
-        // `TABLE` is in declaration order (a test checks it), so the index is the discriminant.
-        &TABLE[self as usize]
+    fn row(self) -> &'static Row {
+        // The tables are in declaration order (a test checks it), so the
+        // index is the discriminant.
+        let i = self as usize;
+        TABLE
+            .get(i)
+            .unwrap_or_else(|| &MIXER_TABLE[i - TABLE.len()])
     }
 
     /// The TOML name, e.g. `transport.play_stop`.
@@ -553,6 +604,7 @@ impl FromStr for Action {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         TABLE
             .iter()
+            .chain(MIXER_TABLE.iter())
             .find(|row| row.1 == s)
             .map(|row| row.0)
             .ok_or_else(|| UnknownAction(s.to_owned()))
@@ -566,14 +618,17 @@ mod tests {
 
     #[test]
     fn table_is_in_declaration_order_and_names_are_unique() {
-        for (i, row) in TABLE.iter().enumerate() {
+        let rows: Vec<&Row> = TABLE.iter().chain(MIXER_TABLE.iter()).collect();
+        for (i, row) in rows.iter().enumerate() {
             assert_eq!(row.0 as usize, i, "{} is out of order", row.1);
         }
-        let names: HashSet<_> = TABLE.iter().map(|r| r.1).collect();
-        assert_eq!(names.len(), TABLE.len());
-        assert_eq!(Action::ALL.len(), TABLE.len());
+        let names: HashSet<_> = rows.iter().map(|r| r.1).collect();
+        assert_eq!(names.len(), rows.len());
+        assert_eq!(Action::ALL.len(), rows.len());
         assert_eq!(Action::NoteToggle as usize, 21, "ALL covers every variant");
         assert_eq!(Action::SeekToCursor as usize, TABLE.len() - 1);
+        assert_eq!(Action::MixerStripPrev as usize, TABLE.len());
+        assert_eq!(Action::MixerClearAllClips as usize, rows.len() - 1);
     }
 
     #[test]
@@ -591,6 +646,14 @@ mod tests {
         ];
         for a in Action::ALL {
             assert_eq!(a.is_instrument(), expected.contains(&a), "{a}");
+        }
+    }
+
+    #[test]
+    fn exactly_the_mixer_actions_are_mixer() {
+        for a in Action::ALL {
+            let in_table = MIXER_TABLE.iter().any(|row| row.0 == a);
+            assert_eq!(a.is_mixer(), in_table, "{a}");
         }
     }
 

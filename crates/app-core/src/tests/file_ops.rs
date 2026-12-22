@@ -389,16 +389,14 @@ fn displayed_db(rig: &Rig) -> f32 {
 #[test]
 fn new_resets_the_displayed_fader_with_the_engine() {
     let mut rig = Rig::start(default_song(), []);
-    for _ in 0..20 {
-        rig.press("-");
-    }
+    super::master_fader_keys(&mut rig.app, "j", 20);
     rig.run(50);
     assert_eq!(displayed_db(&rig), -20.0);
     rig.app.load_project(default_song(), None);
     rig.run(50);
     assert_eq!(master_db(&rig), 0.0);
     assert_eq!(displayed_db(&rig), 0.0);
-    rig.press("=");
+    super::master_fader_keys(&mut rig.app, "k", 1);
     rig.run(50);
     assert_eq!(master_db(&rig), 1.0);
 }

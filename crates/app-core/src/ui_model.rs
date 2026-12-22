@@ -5,6 +5,7 @@ use project::patch::PatchSpec;
 
 use crate::arr_state::ArrUi;
 use crate::keymap::Mode;
+use crate::mixer_ui::MixerUi;
 use crate::param_list::Entry;
 use crate::roll_state::{RollUi, Viewport};
 use crate::view::Screen;
@@ -73,6 +74,7 @@ pub(crate) struct UiModel {
     pub help: bool,
     pub command_line: String,
     pub instrument: InstrumentUi,
+    pub mixer: MixerUi,
     /// Message and the time (ms) it expires.
     pub status: Option<(String, u64)>,
     /// The status message reports a failure.
@@ -95,6 +97,7 @@ impl UiModel {
             help: false,
             command_line: String::new(),
             instrument: InstrumentUi::default(),
+            mixer: MixerUi::default(),
             status: None,
             status_error: false,
         };

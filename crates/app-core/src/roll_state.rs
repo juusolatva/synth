@@ -40,6 +40,31 @@ pub struct Viewport {
     pub arr_cols: u16,
     /// Track rows of the arrangement.
     pub arr_tracks: u16,
+    /// What the Mixer screen can show.
+    pub mixer: MixerViewport,
+}
+
+/// What the Mixer screen can show: how many scrolling strips fit beside the
+/// pinned master, and the rows of each block of a strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MixerViewport {
+    /// Scrolling strips (tracks, then returns); the master is extra.
+    pub strips: u16,
+    /// Rows of the meter block, with its clip cell on top.
+    pub meter_rows: u8,
+    pub insert_rows: u8,
+    pub send_rows: u8,
+}
+
+impl Default for MixerViewport {
+    fn default() -> Self {
+        Self {
+            strips: 8,
+            meter_rows: 12,
+            insert_rows: 4,
+            send_rows: 2,
+        }
+    }
 }
 
 impl Default for Viewport {
@@ -50,6 +75,7 @@ impl Default for Viewport {
             lane_rows: 0,
             arr_cols: DEFAULT_ARR_COLS,
             arr_tracks: DEFAULT_ARR_TRACKS,
+            mixer: MixerViewport::default(),
         }
     }
 }

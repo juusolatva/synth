@@ -145,16 +145,14 @@ impl MeterState {
         }
     }
 
-    /// Clears the clip latch of one strip (the `c` key, wired in S8).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Clears the clip latch of one strip (the `c` key).
     pub fn clear_clip(&mut self, slot: usize) {
         if let Some(m) = self.slots.get_mut(slot) {
             m.clip_latched = false;
         }
     }
 
-    /// Clears every clip latch (the `C` key, wired in S8).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Clears every clip latch (the `C` key).
     pub fn clear_all_clips(&mut self) {
         for m in &mut self.slots {
             m.clip_latched = false;

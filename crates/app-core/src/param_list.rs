@@ -356,8 +356,8 @@ pub(crate) fn entry_accepts(row: &ParamRow, c: char) -> bool {
 
 /// What a typed entry will set when it is committed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// The insert, fader and send targets are first constructed by the Mixer
-// screen (M12 S8/S9).
+// The insert and send targets are first constructed by the Mixer screen
+// (M12 S9).
 #[allow(dead_code)]
 pub(crate) enum EntryTarget {
     /// The selected parameter of the Instrument screen.
@@ -421,9 +421,8 @@ impl App {
     fn entry_row(&self, target: EntryTarget) -> Option<ParamRow> {
         match target {
             EntryTarget::PatchParam => self.selected_param().map(|sel| sel.row),
-            EntryTarget::InsertParam { .. }
-            | EntryTarget::Fader(_)
-            | EntryTarget::SendLevel { .. } => None,
+            EntryTarget::Fader(_) => Some(crate::mixer_edit::FADER_ROW),
+            EntryTarget::InsertParam { .. } | EntryTarget::SendLevel { .. } => None,
         }
     }
 
@@ -452,9 +451,8 @@ impl App {
         self.ui.mode = Mode::Normal;
         match entry.target {
             EntryTarget::PatchParam => self.patch_entry_commit(&entry.text),
-            EntryTarget::InsertParam { .. }
-            | EntryTarget::Fader(_)
-            | EntryTarget::SendLevel { .. } => {}
+            EntryTarget::Fader(strip) => self.fader_entry_commit(strip, &entry.text),
+            EntryTarget::InsertParam { .. } | EntryTarget::SendLevel { .. } => {}
         }
     }
 }

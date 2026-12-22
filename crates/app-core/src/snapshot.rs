@@ -44,6 +44,7 @@ impl App {
                 .edited_patch_spec()
                 .map_or_else(String::new, |p| p.name.clone()),
             instrument: (self.ui.screen == Screen::Instrument).then(|| self.instrument_view()),
+            mixer: (self.ui.screen == Screen::Mixer).then(|| self.mixer_view()),
             picker: self.ui.picker.as_ref().map(|p| PickerView {
                 items: p.items.iter().map(|i| i.label.clone()).collect(),
                 selected: p.selected,
@@ -186,6 +187,9 @@ impl App {
         if screen == Scope::Pattern {
             tables.push((Mode::Visual, screen));
             tables.push((Mode::Normal, Scope::Lane));
+        }
+        if screen == Scope::Mixer && self.ui.mixer.editor.is_some() {
+            tables.push((Mode::Normal, Scope::MixerEditor));
         }
         tables.push((Mode::Normal, Scope::Global));
         tables
