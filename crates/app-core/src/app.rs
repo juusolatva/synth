@@ -306,7 +306,7 @@ impl App {
     }
 
     /// The keymap scopes that apply to a key press right now.
-    fn key_scopes(&self) -> Vec<Scope> {
+    pub(crate) fn key_scopes(&self) -> Vec<Scope> {
         if self.ui.picker.is_some() {
             vec![Scope::Picker]
         } else if self.ui.help {

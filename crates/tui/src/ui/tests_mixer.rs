@@ -378,23 +378,73 @@ fn insert_and_send_rows_and_overflow_marker() {
 }
 
 #[test]
-fn selected_strip_is_reversed() {
+fn only_the_selected_strip_name_is_a_filled_block() {
     let mut app = mixer_app(T100, 2);
     press(&mut app, &["h"]);
     let probe = Probe::new(&app, T100);
-    assert!(
-        probe
-            .cell(Some(0), 0, 0)
-            .modifier
-            .contains(Modifier::REVERSED)
+    let selected = probe.cell(Some(0), 0, 0);
+    assert_eq!(selected.fg, Color::Black);
+    assert_ne!(selected.bg, Color::Reset);
+    for other in [Some(1), None] {
+        let cell = probe.cell(other, 0, 0);
+        assert_eq!(cell.bg, Color::Reset, "{other:?}");
+        assert_ne!(cell.fg, Color::Reset, "{other:?}");
+    }
+}
+
+/// The rows of the first strip's first column that are drawn reversed.
+fn reversed_rows(app: &App) -> Vec<u16> {
+    let probe = Probe::new(app, T100);
+    let rows = &probe.mixer().layout.rows;
+    (0..rows.meter_top)
+        .filter(|r| {
+            let cell = probe.cell(Some(0), 0, *r);
+            cell.modifier.contains(Modifier::REVERSED)
+        })
+        .collect()
+}
+
+#[test]
+fn the_focused_area_is_always_marked_even_when_empty() {
+    let mut app = mixer_app(T100, 1);
+    let rows = Probe::new(&app, T100).mixer().layout.rows;
+    let shows = |app: &App, text: &str| Probe::new(app, T100).rows().join("\n").contains(text);
+    assert_eq!(reversed_rows(&app), [rows.db]);
+    press(&mut app, &["J"]);
+    assert_eq!(reversed_rows(&app), [rows.insert_first]);
+    assert!(shows(&app, "+ insert") && !shows(&app, "+ send"));
+    press(&mut app, &["J"]);
+    assert_eq!(reversed_rows(&app), [rows.send_first]);
+    assert!(shows(&app, "+ send") && !shows(&app, "+ insert"));
+    command(&mut app, "return");
+    press(&mut app, &["h", "J", "J", "a", "enter"]);
+    assert_eq!(reversed_rows(&app), [rows.send_first]);
+    assert!(!shows(&app, "+ send"), "a real send replaces the marker");
+    assert!(shows(&app, "H/L:send level"));
+    assert!(!shows(&app, "j/k:pick"), "there is only one send");
+    press(&mut app, &["?"]);
+    assert!(shows(&app, "Send +/pan right"), "the help says so too");
+}
+
+#[test]
+fn the_footer_shows_the_keys_of_the_focused_area() {
+    let mut app = mixer_app(T100, 1);
+    let footer = |app: &App| Probe::new(app, T100).rows()[29].clone();
+    assert_shows(
+        &footer(&app),
+        &["LEVEL", "j/k:fader", "J:to inserts", "q:quit"],
     );
-    assert!(
-        !probe
-            .cell(Some(1), 0, 0)
-            .modifier
-            .contains(Modifier::REVERSED)
+    press(&mut app, &["J"]);
+    assert_shows(&footer(&app), &["INSERTS", "a:add insert", "J:to sends"]);
+    add_compressor(&mut app);
+    assert_shows(
+        &footer(&app),
+        &["INSERTS", "j/k:pick", "x:remove", "e:edit", "q:quit"],
     );
-    assert!(!probe.cell(None, 0, 0).modifier.contains(Modifier::REVERSED));
+    press(&mut app, &["e"]);
+    assert_shows(&footer(&app), &["EDITOR", "h/l:change", "e:close"]);
+    press(&mut app, &["esc", "J"]);
+    assert_shows(&footer(&app), &["SENDS", "R:new return", "J:to level"]);
 }
 
 #[test]

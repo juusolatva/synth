@@ -256,6 +256,8 @@ fn drawn(chords: &str) -> String {
         .replace("shift-right", "S-\u{2192}")
         .replace("shift-up", "S-\u{2191}")
         .replace("shift-down", "S-\u{2193}")
+        .replace("backspace", "bksp")
+        .replace("delete", "del")
 }
 
 #[test]

@@ -61,6 +61,8 @@ pub struct StripView {
     /// The visible window of the sends (tracks only).
     pub sends: Vec<SendView>,
     pub send_more: u8,
+    /// The area that has the keys (the cursor strip only).
+    pub focus: Option<Area>,
 }
 
 /// A strip's meter in eighths of a cell, over `rows` cells.
@@ -308,6 +310,7 @@ impl App {
             insert_more: 0,
             sends: Vec::new(),
             send_more: 0,
+            focus: selected.then_some(self.ui.mixer.area),
         };
         self.fill_slots(&mut view, viewport);
         view

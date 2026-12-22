@@ -2,7 +2,8 @@
 //! gives. Nothing is ever written outside the strip's own columns.
 
 use app_core::{
-    InsertSlotView, MeterView, MixerLayout, PanThumb, SendView, StripKind, StripView, fader_cap_row,
+    Area, InsertSlotView, MeterView, MixerLayout, PanThumb, SendView, StripKind, StripView,
+    fader_cap_row,
 };
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -18,6 +19,13 @@ pub(super) const OVER: Style = Style::new()
     .add_modifier(Modifier::BOLD);
 const DIM: Style = Style::new().fg(Color::DarkGray);
 const PLAIN: Style = Style::new().fg(Color::Gray);
+/// Where the keys are, on the cursor strip.
+const FOCUS: Style = Style::new()
+    .fg(Color::Gray)
+    .add_modifier(Modifier::REVERSED);
+/// The focused first row of an area that has nothing in it yet.
+const ADD_INSERT: &str = "+ insert";
+const ADD_SEND: &str = "+ send";
 const FADER_TRACK: &str = "\u{2502}";
 const FADER_CAP: &str = "\u{25c6}";
 const ZERO_TICK: &str = "\u{2508}";
@@ -74,14 +82,21 @@ pub(super) fn draw_strip(canvas: &mut Canvas, strip: &StripView, layout: &MixerL
     draw_db(canvas, strip, layout);
     draw_inserts(canvas, strip, layout);
     draw_sends(canvas, strip, layout);
+    draw_empty_focus(canvas, strip, layout);
     draw_meter(canvas, strip, layout);
 }
 
 fn draw_name(canvas: &mut Canvas, strip: &StripView, layout: &MixerLayout) {
-    let mut style = Style::new().fg(LABEL_FG).bg(track_colour(strip.colour));
-    if strip.selected {
-        style = style.add_modifier(Modifier::REVERSED);
-    }
+    let colour = track_colour(strip.colour);
+    // Only the selected name is a filled block, so it stands out in the row.
+    let style = if strip.selected {
+        Style::new()
+            .fg(LABEL_FG)
+            .bg(colour)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::new().fg(colour)
+    };
     let label = format!("{:<9}", format!("{} {}", strip.label, strip.name));
     canvas.text((0, layout.rows.name), &label, style);
 }
@@ -128,7 +143,10 @@ fn draw_pan(canvas: &mut Canvas, strip: &StripView, layout: &MixerLayout) {
 }
 
 fn draw_db(canvas: &mut Canvas, strip: &StripView, layout: &MixerLayout) {
-    let style = if strip.fader_over { OVER } else { PLAIN };
+    let mut style = if strip.fader_over { OVER } else { PLAIN };
+    if strip.focus == Some(Area::Level) {
+        style = style.add_modifier(Modifier::REVERSED);
+    }
     let row = layout.rows.db;
     let fader: String = strip.fader_text.chars().take(5).collect();
     canvas.text((0, row), &fader, style);
@@ -176,6 +194,16 @@ fn draw_inserts(canvas: &mut Canvas, strip: &StripView, layout: &MixerLayout) {
         layout.rows.send_first - 1,
         strip.insert_more,
     );
+}
+
+/// Marks the focused area when it has no slot to highlight.
+fn draw_empty_focus(canvas: &mut Canvas, strip: &StripView, layout: &MixerLayout) {
+    let (row, text) = match strip.focus {
+        Some(Area::Inserts) if strip.inserts.is_empty() => (layout.rows.insert_first, ADD_INSERT),
+        Some(Area::Sends) if strip.sends.is_empty() => (layout.rows.send_first, ADD_SEND),
+        _ => return,
+    };
+    canvas.text((0, row), text, FOCUS);
 }
 
 fn draw_send(canvas: &mut Canvas, row: u16, send: &SendView) {
