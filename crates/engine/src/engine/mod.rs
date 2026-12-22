@@ -251,6 +251,10 @@ impl Engine {
         self.shared.add_non_finite(stats.non_finite + bad);
         self.shared.add_limiter_overshoots(stats.limiter_overshoots);
         self.master_meter.add_master(&stats);
+        // The master inserts have no meter slot of their own: their gain
+        // reduction joins the limiter's (the larger of the two shows).
+        let insert_gr = self.mixer.take_master_insert_gr_db();
+        self.master_meter.note_gr_db(insert_gr);
     }
 
     /// Renders the instrument of track `slot` into its strip and runs the

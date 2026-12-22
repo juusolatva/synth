@@ -59,12 +59,18 @@ pub enum AudioView {
     Failed(String),
     Running {
         device: String,
+        /// The master fader in dB (from the project; at or below
+        /// `FADER_MIN_DB` it is silent and shown as `-inf`).
         fader_db: f32,
         /// Displayed peak in dBFS after ballistics, `METER_FLOOR_DB` when silent.
         peak_db: f32,
         /// The peak-hold tick in dBFS: at or above `peak_db`, held 1.5 s, then
         /// falling at 20 dB/s.
         peak_hold_db: f32,
+        /// The left and right master peaks in dBFS after ballistics;
+        /// `peak_db` is the louder of the two.
+        master_peak_l_db: f32,
+        master_peak_r_db: f32,
         /// Load as a fraction of the callback time (1.0 is 100 %).
         cpu: f32,
         xruns: u32,

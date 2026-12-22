@@ -6,6 +6,7 @@ use project::compile::compile_all;
 use super::fake_backend::Rig;
 use super::{
     last_instrument_patch, last_patch, last_score, one_bar_song, press, render, running, sent,
+    type_command,
 };
 use crate::view::AudioView;
 use crate::{Action, App, default_song};
@@ -218,27 +219,83 @@ fn the_engine_receives_edits_made_before_it_attached() {
 
 #[test]
 fn fader_clamps_and_bottom_is_silence() {
+    // Intentional change (M12 S7): the range is the project's -120..6 and
+    // the display shows "-inf" at or below -90 dB.
     let (mut app, mut engine) = running(default_song());
     for _ in 0..80 {
         press(&mut app, "+");
     }
-    let AudioView::Running { fader_db, .. } = app.view().audio else {
-        panic!()
-    };
-    assert_eq!(fader_db, crate::FADER_MAX_DB);
+    assert_eq!(displayed_fader_db(&app), crate::FADER_MAX_DB);
     for _ in 0..80 {
         press(&mut app, "-");
     }
-    let AudioView::Running { fader_db, .. } = app.view().audio else {
-        panic!()
-    };
-    assert_eq!(fader_db, crate::FADER_MIN_DB);
+    let bottom = displayed_fader_db(&app);
+    assert_eq!(bottom, project::validate::FADER_MIN_DB);
+    assert!(bottom <= crate::FADER_MIN_DB, "shown as -inf");
+    assert_eq!(crate::FADER_MIN_DB, -90.0);
     press(&mut app, "enter"); // audition
     render(&mut engine, 48_000);
     assert!(
         render(&mut engine, 4800).iter().all(|&x| x == 0.0),
         "fader at the bottom is silent"
     );
+}
+
+fn displayed_fader_db(app: &App) -> f32 {
+    let AudioView::Running { fader_db, .. } = app.view().audio else {
+        panic!("not running")
+    };
+    fader_db
+}
+
+#[test]
+fn master_fader_edit_is_undoable_dirty_and_saved() {
+    let (mut app, mut engine) = running(default_song());
+    assert!(!app.is_dirty());
+    for _ in 0..3 {
+        press(&mut app, "-");
+    }
+    assert!(app.is_dirty());
+    assert_eq!(app.project.mixer.master.fader_db, -3.0);
+    assert_eq!(displayed_fader_db(&app), -3.0);
+    engine.process(&mut [0.0; 128]);
+    assert_eq!(engine.mixer_state().master.fader_db, -3.0);
+    press(&mut app, "u");
+    assert_eq!(
+        app.project.mixer.master.fader_db, 0.0,
+        "a held key is one undo step"
+    );
+    assert_eq!(displayed_fader_db(&app), 0.0);
+    press(&mut app, "ctrl-r");
+    assert_eq!(app.project.mixer.master.fader_db, -3.0);
+    let path = super::temp_path("master-fader");
+    type_command(&mut app, &format!("w {}", path.display()));
+    assert!(!app.is_dirty(), "saved");
+    let loaded = project::file::load_project(&path).expect("loads");
+    super::cleanup(&path);
+    assert_eq!(loaded.mixer.master.fader_db, -3.0);
+}
+
+#[test]
+fn master_fader_works_without_an_engine() {
+    let mut app = App::new();
+    press(&mut app, "-");
+    assert_eq!(app.project.mixer.master.fader_db, -1.0);
+    assert!(app.is_dirty());
+}
+
+#[test]
+fn master_fader_survives_recovery_rebuild() {
+    let mut rig = Rig::start(default_song(), []);
+    for _ in 0..6 {
+        rig.app.dispatch(Action::MasterFaderDown);
+    }
+    rig.run(50);
+    rig.unplug();
+    rig.run_until_rebuilt(2);
+    rig.run(50);
+    assert_eq!(rig.engine().mixer_state().master.fader_db, -6.0);
+    assert_eq!(displayed_fader_db(&rig.app), -6.0);
 }
 
 #[test]

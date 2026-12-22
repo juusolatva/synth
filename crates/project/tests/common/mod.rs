@@ -1,6 +1,8 @@
 //! Fixtures shared by the `edits*` and `properties*` test files.
 #![allow(dead_code)]
 
+pub mod fx;
+
 use std::collections::BTreeSet;
 
 use project::compile::Score;

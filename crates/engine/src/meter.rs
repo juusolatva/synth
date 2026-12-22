@@ -82,6 +82,11 @@ impl MeterAcc {
     pub(crate) fn note_gr_db(&mut self, db: f32) {
         self.gr_db = self.gr_db.max(db);
     }
+
+    /// The largest gain reduction noted so far; resets it to 0.
+    pub(crate) fn take_gr_db(&mut self) -> f32 {
+        std::mem::take(&mut self.gr_db)
+    }
 }
 
 /// Peak, sum of squares and over-count of one channel.

@@ -7,7 +7,7 @@ use std::fmt;
 use engine::{Command, StreamErrorCode, TransportCmd};
 use project::timing::Tick;
 
-use crate::app::{App, Audio, AudioState, master_fader_command};
+use crate::app::{App, Audio, AudioState};
 use crate::audio_backend::{AudioBackend, Fallback, OpenedAudio};
 
 /// Longest error text kept for the transport bar.
@@ -205,7 +205,6 @@ pub(crate) struct Recovery {
     pub next_try_ms: u64,
     pub resume: Resume,
     pub xruns_base: u32,
-    pub fader_db: f32,
     pub last_error: Option<String>,
 }
 
@@ -216,7 +215,6 @@ pub(crate) struct Reattach {
     pub xruns_base: u32,
     pub fallback: Fallback,
     pub failures: u32,
-    pub fader_db: f32,
 }
 
 impl Reattach {
@@ -227,7 +225,6 @@ impl Reattach {
             xruns_base: 0,
             fallback: Fallback::Requested,
             failures: 0,
-            fader_db: 0.0,
         }
     }
 }
@@ -239,7 +236,6 @@ impl Recovery {
             xruns_base: self.xruns_base,
             fallback,
             failures: self.failures,
-            fader_db: self.fader_db,
         }
     }
 }
@@ -285,22 +281,6 @@ impl App {
                     r.resume = Resume::STOPPED;
                 }
             }
-            AudioState::Disabled | AudioState::Failed(_) => {}
-        }
-    }
-
-    /// The displayed (and carried) master fader follows the loaded song,
-    /// which `sync_engine_after` has just sent to the engine.
-    pub(crate) fn sync_display_fader(&mut self) {
-        let db = self
-            .project
-            .mixer
-            .master
-            .fader_db
-            .clamp(crate::FADER_MIN_DB, crate::FADER_MAX_DB);
-        match &mut self.audio {
-            AudioState::Running(a) => a.fader_db = db,
-            AudioState::Recovering(r) => r.fader_db = db,
             AudioState::Disabled | AudioState::Failed(_) => {}
         }
     }
@@ -410,7 +390,6 @@ impl App {
             next_try_ms: self.now_ms + RecoveryPolicy::backoff_ms(failures),
             resume: a.resume_point(self.playing),
             xruns_base: a.xruns_total(),
-            fader_db: a.fader_db,
             last_error: None,
         }
     }
@@ -463,7 +442,6 @@ impl App {
         let label = opened.label.clone();
         self.attach_audio(opened.handle, opened.label);
         if let AudioState::Running(a) = &mut self.audio {
-            a.fader_db = re.fader_db;
             a.xruns_base = re.xruns_base;
             a.rebuilt = Some(Rebuilt {
                 failures: re.failures,
@@ -473,9 +451,7 @@ impl App {
                 },
             });
         }
-        // The fader goes in before a second settle, so the rebuilt engine
-        // starts at the carried level instead of ramping from 0 dB.
-        self.outbox.push(master_fader_command(re.fader_db));
+        // The resync above carries the project's master fader.
         self.outbox.push(Command::SettleMixer);
         self.outbox
             .push(Command::Transport(TransportCmd::Seek(re.resume.tick)));

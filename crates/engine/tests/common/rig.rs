@@ -16,6 +16,7 @@ use engine::{
     ProcessCtx, TimedEvent,
 };
 use project::ids::MAX_INSERTS;
+use project::model::InsertModel;
 use project::model::{EffectKind, Output, Tap};
 use project::routing::{KeyRoute, RoutingTable, TRACK_BASE};
 
@@ -112,11 +113,29 @@ pub fn keyed_insert(strip: StripRef, slot: u8) -> Command {
     }))
 }
 
+/// A real effect of `kind` with `params` (stable key, value), built the way
+/// the UI builds it (`engine::build::insert_swap`).
+pub fn real_insert(strip: StripRef, slot: u8, kind: EffectKind, params: &[(&str, f32)]) -> Command {
+    let model = InsertModel {
+        kind,
+        params: params.iter().map(|&(k, v)| (k.to_owned(), v)).collect(),
+        ..InsertModel::default()
+    };
+    Command::InsertEffect(engine::build::insert_swap(SR, strip, slot, &model))
+}
+
 /// A table where insert 0 of track `dst` keys from track `src` at `tap`,
 /// processing `order` (empty = ascending slots), `src` key-only when asked.
 pub fn key_table(src: u8, tap: Tap, dst: usize, order: &[u8]) -> Box<RoutingTable> {
+    key_table_at(TRACK_BASE + dst, KeyRoute { src, tap }, order)
+}
+
+/// A table where insert 0 of the strip at routing index `strip_index`
+/// (`TRACK_BASE + slot`, `RETURN_BASE + slot` or `MASTER_INDEX`) takes `key`.
+pub fn key_table_at(strip_index: usize, key: KeyRoute, order: &[u8]) -> Box<RoutingTable> {
+    let (src, tap) = (key.src, key.tap);
     let mut t = Box::<RoutingTable>::default();
-    t.keys[(TRACK_BASE + dst) * MAX_INSERTS] = Some(KeyRoute { src, tap });
+    t.keys[strip_index * MAX_INSERTS] = Some(key);
     match tap {
         Tap::PreFader => t.tapped_pre |= 1 << src,
         Tap::PostFader => t.tapped_post |= 1 << src,
@@ -159,13 +178,23 @@ pub fn dc_cmd(track: u8, level: f32) -> Command {
     instrument_cmd(track, ConstInstrument { level })
 }
 
+/// The stub's saved params: the defaults of the kind it poses as, so the
+/// reported state has no NaN holes (NaN never compares equal).
+fn stub_params(kind: EffectKind) -> [f32; 16] {
+    let mut params = [f32::NAN; 16];
+    for (p, d) in params.iter_mut().zip(engine::effects::param_descs(kind)) {
+        *p = d.default;
+    }
+    params
+}
+
 pub fn dc_insert(strip: StripRef, slot: u8, level: f32, calls: &Arc<AtomicUsize>) -> Command {
     Command::InsertEffect(Box::new(InsertSwap {
         strip,
         slot,
         kind: EffectKind::Drive,
         bypass: false,
-        params: [f32::NAN; 16],
+        params: stub_params(EffectKind::Drive),
         effect: Some(EffectBox(Box::new(DcEffect {
             level,
             calls: Arc::clone(calls),

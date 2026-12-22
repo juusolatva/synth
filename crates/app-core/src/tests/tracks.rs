@@ -368,3 +368,71 @@ fn deltrack_on_the_arrangement_deletes_the_highlighted_row() {
     press(&mut app, "u");
     assert_eq!((app.ui.arr.row, app.ui.track), (0, Some(first)));
 }
+
+/// A second track whose first `n` inserts are compressors keyed by track 0.
+fn app_with_keyed_track(n: usize) -> App {
+    use project::ids::StripId;
+    use project::model::{EffectKind, InsertModel, SidechainModel};
+    let mut app = App::recording(default_song());
+    type_command(&mut app, "track");
+    let source = app.project.tracks[0].id;
+    let target = StripId::Track(app.project.tracks[1].id);
+    for index in 0..n {
+        let insert = InsertModel {
+            kind: EffectKind::Compressor,
+            sidechain: Some(SidechainModel {
+                track: source,
+                ..SidechainModel::default()
+            }),
+            ..InsertModel::default()
+        };
+        let edit = Edit::AddInsert {
+            target,
+            index,
+            insert,
+        };
+        assert!(app.edit("Add compressor", edit, None));
+    }
+    app.ui.track = Some(source);
+    app
+}
+
+#[test]
+fn delete_source_track_clears_keys_and_undo_restores() {
+    let mut app = app_with_keyed_track(2);
+    let before = app.project.clone();
+    let steps = app.history.undo_len();
+    type_command(&mut app, "deltrack");
+    assert_eq!(app.project.tracks.len(), 1);
+    let inserts = &app.project.tracks[0].strip.inserts;
+    assert!(
+        inserts.iter().all(|i| i.sidechain.is_none()),
+        "keys cleared"
+    );
+    assert_eq!(inserts.len(), 2, "the compressors stay");
+    assert_eq!(app.history.undo_len(), steps + 1, "one undo step");
+    press(&mut app, "u");
+    assert_eq!(app.project, before);
+    let source = app.project.tracks[0].id;
+    assert_eq!(
+        app.project.sidechain_users(source).len(),
+        2,
+        "keys are back"
+    );
+    press(&mut app, "ctrl-r");
+    assert_eq!(app.project.tracks.len(), 1);
+}
+
+#[test]
+fn delete_track_status_reports_cleared_keys() {
+    for (keys, want) in [
+        (1, Some("Track deleted, 1 sidechain key cleared")),
+        (2, Some("Track deleted, 2 sidechain keys cleared")),
+        (0, None),
+    ] {
+        let mut app = app_with_keyed_track(keys);
+        type_command(&mut app, "deltrack");
+        assert_eq!(app.project.tracks.len(), 1);
+        assert_eq!(app.view().status_message.as_deref(), want, "{keys} keys");
+    }
+}

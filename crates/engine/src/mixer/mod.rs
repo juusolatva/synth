@@ -7,9 +7,9 @@
 
 use dsp::StereoBuf;
 use dsp::pan::PanLaw as DspPanLaw;
-use project::ids::{MAX_RETURNS, MAX_TRACKS};
+use project::ids::{MAX_INSERTS, MAX_RETURNS, MAX_TRACKS};
 use project::model::{Output, PanLaw};
-use project::routing::{MASTER_INDEX, RETURN_BASE, RoutingTable};
+use project::routing::{MASTER_INDEX, RETURN_BASE, RoutingTable, STRIP_COUNT};
 
 use crate::effects::ProcessCtx;
 use crate::meter::{MeterBank, MeterSlot};
@@ -40,6 +40,30 @@ pub fn dsp_law(law: PanLaw) -> DspPanLaw {
         PanLaw::Minus3dB => DspPanLaw::Minus3dB,
         PanLaw::Minus4_5dB => DspPanLaw::Minus4_5dB,
         PanLaw::Minus6dB => DspPanLaw::Minus6dB,
+    }
+}
+
+/// The strip at routing index `index` (tracks, returns, master).
+fn strip_at<'a>(
+    tracks: &'a mut [Option<Box<Strip>>; MAX_TRACKS],
+    returns: &'a mut ReturnBank,
+    master: &'a mut Strip,
+    index: usize,
+) -> Option<&'a mut Strip> {
+    match index {
+        0..MAX_TRACKS => tracks[index].as_deref_mut(),
+        RETURN_BASE..MASTER_INDEX => returns[index - RETURN_BASE].as_deref_mut(),
+        MASTER_INDEX => Some(master),
+        _ => None,
+    }
+}
+
+/// The routing-table index of a strip.
+fn routing_index(target: StripRef) -> usize {
+    match target {
+        StripRef::Track(s) => usize::from(s),
+        StripRef::Return(s) => RETURN_BASE + usize::from(s),
+        StripRef::Master => MASTER_INDEX,
     }
 }
 
@@ -94,11 +118,65 @@ impl Mixer {
         &self.routing
     }
 
-    /// Installs a routing table and returns the old one for retirement.
+    /// Installs a routing table and returns the old one for retirement. A
+    /// key-taking insert whose own applied key differs from the new table's
+    /// entry at its position is reset, so a detector never carries state from
+    /// the old source. The key travels with the insert, so moving one past
+    /// another keeps its state.
     pub(crate) fn replace_routing(&mut self, table: Box<RoutingTable>) -> Box<RoutingTable> {
         self.solo_dirty = true;
         self.routing_changed = true;
-        std::mem::replace(&mut self.routing, table)
+        let old = std::mem::replace(&mut self.routing, table);
+        self.apply_keys(false);
+        old
+    }
+
+    /// Stores the table's key into every insert (`quiet`) or applies it,
+    /// resetting key-taking inserts whose key changed. Float stores only (the
+    /// Delay reset is O(1)); nothing allocates.
+    fn apply_keys(&mut self, quiet: bool) {
+        for index in 0..STRIP_COUNT {
+            self.apply_strip_keys(index, quiet);
+        }
+    }
+
+    fn apply_strip_keys(&mut self, index: usize, quiet: bool) {
+        let Self {
+            tracks,
+            returns,
+            master,
+            routing,
+            ..
+        } = self;
+        let Some(strip) = strip_at(tracks, returns, master, index) else {
+            return;
+        };
+        for pos in 0..MAX_INSERTS {
+            if let Some(slot) = strip.insert_mut(pos) {
+                slot.apply_key(routing.keys[index * MAX_INSERTS + pos], quiet);
+            }
+        }
+    }
+
+    /// Gives a freshly installed strip the table's keys without a reset (a
+    /// new effect has nothing to clear).
+    pub(crate) fn adopt_keys(&mut self, target: StripRef) {
+        self.apply_strip_keys(routing_index(target), true);
+    }
+
+    /// The same for one new insert; the strip's other inserts keep the keys
+    /// they carry, so a table that follows still resets what really changed.
+    pub(crate) fn adopt_insert_key(&mut self, target: StripRef, pos: usize) {
+        let index = routing_index(target);
+        let key = self.routing.key(index, pos);
+        if let Some(slot) = self.strip_mut(target).and_then(|s| s.insert_mut(pos)) {
+            slot.apply_key(key, true);
+        }
+    }
+
+    /// The largest master-insert gain reduction since the last call (dB).
+    pub(crate) fn take_master_insert_gr_db(&mut self) -> f32 {
+        self.master.take_insert_gr_db()
     }
 
     pub(crate) fn mark_solo_dirty(&mut self) {
@@ -145,6 +223,7 @@ impl Mixer {
             },
             StripRef::Master => Some(std::mem::replace(&mut self.master, strip)),
         };
+        self.adopt_keys(target);
         // The new strip's own solo flag counts, so refresh after placing it,
         // then start its mute ramp settled on what the solo state implies.
         self.refresh_any_solo();

@@ -17,7 +17,7 @@ use crate::app::{App, Audition, AuditionReq, GATE_RANGE_MS, HOLD_BRIDGE_MS};
 use crate::command_line::{self, CommandLine};
 use crate::keymap::Mode;
 use crate::song::INIT_PATCH_NAME;
-use crate::ui_model::Picker;
+use crate::ui_model::{Picker, PickerItem, PickerPurpose};
 use crate::view::Screen;
 
 impl App {
@@ -366,13 +366,24 @@ impl App {
             self.set_status("The track has no patch");
             return;
         };
-        let mut items = vec![PatchSpec {
+        let mut specs = vec![PatchSpec {
             name: INIT_PATCH_NAME.to_owned(),
             ..PatchSpec::default()
         }];
-        items.extend(project::patch::presets::factory());
-        let selected = items.iter().position(|p| p.name == current).unwrap_or(0);
-        self.ui.picker = Some(Picker { items, selected });
+        specs.extend(project::patch::presets::factory());
+        let selected = specs.iter().position(|p| p.name == current).unwrap_or(0);
+        let items = specs
+            .iter()
+            .map(|p| PickerItem {
+                label: p.name.clone(),
+                detail: String::new(),
+            })
+            .collect();
+        self.ui.picker = Some(Picker {
+            purpose: PickerPurpose::Patch(specs),
+            items,
+            selected,
+        });
     }
 
     pub(crate) fn picker_move(&mut self, delta: isize) {
@@ -386,7 +397,18 @@ impl App {
         let Some(picker) = self.ui.picker.take() else {
             return;
         };
-        let Some(chosen) = picker.items.get(picker.selected) else {
+        match picker.purpose {
+            PickerPurpose::Patch(specs) => self.patch_picked(specs, picker.selected),
+            // The Mixer pickers are confirmed by the Mixer screen (M12 S9).
+            PickerPurpose::InsertKind(_)
+            | PickerPurpose::SendTarget(_)
+            | PickerPurpose::Sidechain { .. } => {}
+        }
+    }
+
+    /// Replaces the edited track's patch with item `selected` of `specs`.
+    fn patch_picked(&mut self, specs: Vec<PatchSpec>, selected: usize) {
+        let Some(chosen) = specs.get(selected) else {
             return;
         };
         let Some(id) = self.edited_patch_spec().map(|p| p.id) else {

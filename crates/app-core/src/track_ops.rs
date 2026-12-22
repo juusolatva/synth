@@ -201,9 +201,14 @@ impl App {
         let Some(id) = self.placement_track() else {
             return;
         };
-        if self.edit("Delete track", Edit::RemoveTrack { id }, None) {
+        let (edit, cleared) = self.project.delete_track_edit(id);
+        if self.edit("Delete track", edit, None) {
             self.ui.track = None;
             self.revalidate_ui();
+            if cleared > 0 {
+                let s = if cleared == 1 { "" } else { "s" };
+                self.set_status(format!("Track deleted, {cleared} sidechain key{s} cleared"));
+            }
         }
     }
 

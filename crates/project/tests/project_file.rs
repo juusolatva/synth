@@ -130,9 +130,9 @@ fn plan_example_values() {
     assert_eq!(p.patterns[2].length, 7680);
     assert_eq!(p.patterns[0].notes.len(), 4);
 
-    assert_eq!(p.tracks.len(), 3);
+    assert_eq!(p.tracks.len(), 4);
     let slots: Vec<Slot> = p.tracks.iter().map(|t| t.slot).collect();
-    assert_eq!(slots, vec![Slot(0), Slot(1), Slot(2)]);
+    assert_eq!(slots, vec![Slot(0), Slot(1), Slot(2), Slot(3)]);
     assert_eq!(p.tracks[0].instrument, InstrumentRef::Synth(PatchId(3)));
     assert_eq!(p.tracks[0].strip.fader_db, -2.0);
     assert_eq!(p.tracks[2].clips.len(), 2);
@@ -181,11 +181,11 @@ fn plan_example_session_state() {
         .chain(p.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.0)))
         .collect();
     let n = ids.len();
-    assert_eq!(n, 12 + 4, "12 notes + 4 clips");
+    assert_eq!(n, 12 + 5, "12 notes + 5 clips");
     ids.sort_unstable();
     assert_eq!(ids, (1..=n as u64).collect::<Vec<_>>(), "sequential from 1");
     assert_eq!(p.next_session_id, n as u64 + 1);
-    assert_eq!(p.next_id, 4, "ids 1..=3 are in use");
+    assert_eq!(p.next_id, 5, "ids 1..=4 are in use");
 }
 
 #[test]
@@ -226,8 +226,8 @@ fn saved_layout_claims() {
     assert!(line_with("pitch: 36") >= 4);
     assert_eq!(
         line_with("sidechain:"),
-        1,
-        "only the bass compressor has one"
+        2,
+        "the bass and the master compressor have one"
     );
     assert!(text.ends_with(")\n"));
 }

@@ -9,10 +9,11 @@
 //! | `10` | per-note keys: [`velocity_key`] (`1 << 63 \| note id`), [`note_move_key`] (also bit 61) and [`note_len_key`] (also bit 60) |
 //! | `01` | patch parameters (`PatchParamId::coalesce_key`, `1 << 62 \| patch << 16 \| param`) |
 //! | `001` | arrangement keys: `1 << 61 \| kind << 56 \| id` with `kind < 8` ([`clip_move_key`], [`clip_len_key`], [`loop_start_key`], [`loop_end_key`]) |
+//! | `0001` | mixer keys: `1 << 60 \| kind << 56 \| class << 54 \| strip id << 22 \| extra` ([`fader_key`]) |
 //!
 //! Note and clip ids are session counters and fit in [`NOTE_ID_BITS`] bits.
 
-use project::ids::{ClipId, NoteId};
+use project::ids::{ClipId, NoteId, StripId};
 
 /// Bits of a note id that a key keeps; the bits above hold the family.
 pub(crate) const NOTE_ID_BITS: u32 = 56;
@@ -75,6 +76,35 @@ pub(crate) fn loop_end_key() -> u64 {
     arrangement_key(LOOP_END, 0)
 }
 
+/// Family bit of the mixer keys (bits 63 to 61 stay clear).
+const MIXER_FAMILY: u64 = 1 << 60;
+
+/// Kinds of mixer key, at most 16 so `kind << 56` stays below bit 60.
+const MIXER_FADER: u64 = 0;
+
+/// Bits of the `extra` field of a mixer key (an insert index and parameter,
+/// or a send's return).
+const MIXER_EXTRA_BITS: u32 = 22;
+
+fn mixer_key(kind: u64, strip: StripId, extra: u64) -> u64 {
+    debug_assert!(kind < 16 && extra < 1 << MIXER_EXTRA_BITS, "{kind} {extra}");
+    let (class, id) = match strip {
+        StripId::Master => (0, 0),
+        StripId::Track(t) => (1, u64::from(t.0)),
+        StripId::Return(r) => (2, u64::from(r.0)),
+    };
+    MIXER_FAMILY
+        | (kind << 56)
+        | (class << 54)
+        | (id << MIXER_EXTRA_BITS)
+        | (extra & ((1 << MIXER_EXTRA_BITS) - 1))
+}
+
+/// Held fader keys: one undo step per strip.
+pub(crate) fn fader_key(strip: StripId) -> u64 {
+    mixer_key(MIXER_FADER, strip, 0)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -124,6 +154,35 @@ mod tests {
             5 * boundary_ids().collect::<HashSet<_>>().len() + 2
         );
         assert_eq!(velocity_key(NoteId(5)), (1 << 63) | 5, "layout is stable");
+    }
+
+    #[test]
+    fn mixer_coalesce_keys_disjoint() {
+        use project::ids::{ReturnId, TrackId};
+        let strips = [
+            StripId::Master,
+            StripId::Track(TrackId(0)),
+            StripId::Track(TrackId(1)),
+            StripId::Track(TrackId(u32::MAX)),
+            StripId::Return(ReturnId(0)),
+            StripId::Return(ReturnId(1)),
+            StripId::Return(ReturnId(u32::MAX)),
+        ];
+        let mut seen = HashSet::new();
+        for kind in 0..16 {
+            for strip in strips {
+                for extra in [0, 1, (1 << MIXER_EXTRA_BITS) - 1] {
+                    let key = mixer_key(kind, strip, extra);
+                    assert_eq!(key >> 60, 0b0001, "mixer family");
+                    assert!(seen.insert(key), "kind {kind} {strip:?} {extra}");
+                }
+            }
+        }
+        assert_eq!(seen.len(), 16 * strips.len() * 3);
+        assert_eq!(fader_key(StripId::Master), 1 << 60, "layout is stable");
+        let others: HashSet<u64> = boundary_ids().flat_map(note_keys).collect();
+        assert!(seen.is_disjoint(&others));
+        assert!(!seen.contains(&loop_start_key()) && !seen.contains(&loop_end_key()));
     }
 
     #[test]

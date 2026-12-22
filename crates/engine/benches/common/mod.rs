@@ -9,9 +9,10 @@ use std::sync::Arc;
 
 use engine::{Command, Engine, EngineConfig, EngineHandle, TransportCmd};
 use project::compile::compile_all;
-use project::ids::{PatchId, PatternId, Slot, TrackId};
+use project::ids::{PatchId, PatternId, ReturnId, Slot, TrackId};
 use project::model::{
-    Clip, EffectKind, InsertModel, InstrumentRef, Note, Pattern, Project, StripModel, Track,
+    Clip, EffectKind, InsertModel, InstrumentRef, Note, Pattern, Project, ReturnModel, SendModel,
+    SidechainModel, StripModel, Tap, Track,
 };
 use project::patch::PatchSpec;
 use project::timing::bar_ticks;
@@ -153,6 +154,68 @@ pub fn reference_project(load: Load) -> Project {
 #[must_use]
 pub fn default_insert_project(load: Load) -> Project {
     build_project(load, &default_inserts(load.inserts))
+}
+
+/// Tracks that send to every reverb return in [`reference_plus_fx_project`].
+const SENDING_TRACKS: usize = 8;
+
+/// The reference project plus the M12 effects: `returns` Reverb returns, each
+/// fed by 8 tracks; a Compressor keyed by track 0 on tracks 1 to 4; a Delay on
+/// track 5; a Drive on track 6; an Eq and a Compressor on the master.
+///
+/// # Panics
+/// If `load` has fewer than 8 tracks or `returns` exceeds 8.
+#[must_use]
+pub fn reference_plus_fx_project(load: Load, returns: usize) -> Project {
+    assert!(load.tracks >= SENDING_TRACKS && returns <= 8);
+    let mut project = reference_project(load);
+    let source = project.tracks[0].id;
+    let keyed = InsertModel {
+        sidechain: Some(SidechainModel {
+            track: source,
+            tap: Tap::PreFader,
+        }),
+        ..insert(
+            EffectKind::Compressor,
+            &[("threshold_db", -30.0), ("ratio", 6.0)],
+        )
+    };
+    for track in &mut project.tracks[1..=4] {
+        track.strip.inserts.push(keyed.clone());
+    }
+    let delay = insert(EffectKind::Delay, &[("time_ms", 300.0), ("feedback", 0.5)]);
+    project.tracks[5].strip.inserts.push(delay);
+    let drive = insert(EffectKind::Drive, &[("drive_db", 12.0)]);
+    project.tracks[6].strip.inserts.push(drive);
+    for r in 0..returns {
+        let id = ReturnId(u32::try_from(r).unwrap_or(0) + 1);
+        let reverb = insert(EffectKind::Reverb, &[("wet", 1.0), ("dry", 0.0)]);
+        project.mixer.returns.push(ReturnModel {
+            id,
+            name: format!("Return {r}"),
+            strip: StripModel {
+                inserts: vec![reverb],
+                ..StripModel::default()
+            },
+            slot: Slot(u8::try_from(r).unwrap_or(0)),
+        });
+        for track in &mut project.tracks[..SENDING_TRACKS] {
+            track.strip.sends.push(SendModel {
+                to: id,
+                level_db: -9.0,
+                pre_fader: false,
+            });
+        }
+    }
+    project.mixer.master.inserts = vec![
+        reference_eq(),
+        insert(
+            EffectKind::Compressor,
+            &[("threshold_db", -12.0), ("ratio", 2.0)],
+        ),
+    ];
+    project.recompute_next_id();
+    project
 }
 
 /// A bare engine with `project` installed and playing from tick 0.
