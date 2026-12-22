@@ -181,6 +181,33 @@ fn hostile_loop_is_capped() {
 }
 
 #[test]
+fn hostile_tracks_stay_within_a_song_wide_budget() {
+    // One 1-tick pattern looped over 2^40 ticks on every one of the 16 tracks. The old per-track
+    // cap of 4M events let this reach 67M events (about 1 GB).
+    let mut p = project(1, 0.0, vec![note(0, 1, 60)], vec![clip(0, 1 << 40, 0)]);
+    for i in 1..16u8 {
+        p.tracks.push(Track {
+            id: TrackId(u32::from(i) + 1),
+            slot: Slot(i),
+            clips: vec![clip(0, 1 << 40, 0)],
+            ..Track::default()
+        });
+    }
+    let score = compile_all(&p, 48_000);
+    let total: usize = score.tracks.iter().flatten().map(|t| t.events.len()).sum();
+    assert_eq!(total, 16 * project::compile::MAX_EVENTS_PER_TRACK);
+    assert!(total * std::mem::size_of::<ScoreEvent>() <= 80 << 20);
+}
+
+#[test]
+fn clips_after_the_cap_add_nothing() {
+    let cap = project::compile::MAX_EVENTS_PER_TRACK;
+    let mut p = project(1, 0.0, vec![note(0, 1, 60)], vec![clip(0, 1 << 40, 0)]);
+    p.tracks[0].clips.push(clip(1 << 41, 1000, 0));
+    assert_eq!(events(&p).len(), cap);
+}
+
+#[test]
 fn long_note_length_saturates() {
     let p = project(
         1 << 40,

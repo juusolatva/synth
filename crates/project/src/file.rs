@@ -2,8 +2,9 @@
 //! probe, migration and validation, and atomic saving.
 
 use std::fmt;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -16,9 +17,11 @@ pub const PROJECT_FORMAT: &str = "synth-project";
 pub const PROJECT_VERSION: u32 = 1;
 
 /// The first thing read from a file. serde skips every other field, so this
-/// works even when `project` has a shape this build does not know.
+/// works even when `project` has a shape this build does not know. It is named
+/// `ProjectFile` so a hand-written file that spells the outer struct name is
+/// accepted (ron checks the name).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, rename = "ProjectFile")]
 pub struct Header {
     pub format: String,
     pub version: u32,
@@ -140,30 +143,62 @@ pub fn project_to_ron(project: &Project) -> String {
     text
 }
 
-fn tmp_path(path: &Path) -> PathBuf {
-    let mut s = path.as_os_str().to_owned();
-    s.push(".tmp");
-    PathBuf::from(s)
+/// Counts temporary files of this process, so concurrent saves never share one.
+static TMP_COUNTER: AtomicU32 = AtomicU32::new(0);
+
+/// Creates a new, uniquely named, short temporary file next to `target` (a
+/// fixed `<path>.tmp` could belong to something else and can exceed the file
+/// name limit). Returns the open file and its path.
+fn create_tmp(target: &Path) -> std::io::Result<(std::fs::File, PathBuf)> {
+    let dir = target
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut last = None;
+    for _ in 0..16 {
+        let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(".synth-save-{}-{n}.tmp", std::process::id()));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(f) => return Ok((f, tmp)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::other("no free temporary file name")))
 }
 
-fn write_synced(tmp: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut f = std::fs::File::create(tmp)?;
-    f.write_all(bytes)?;
-    f.sync_all()
-}
-
-/// Saves atomically: writes `<path>.tmp` next to `path`, fsyncs it, renames
-/// it over `path`, then fsyncs the directory (best effort). A crash leaves
-/// either the old or the new file, never half of one.
-pub fn save_project(path: &Path, project: &Project) -> std::io::Result<()> {
-    let tmp = tmp_path(path);
-    let result = write_synced(&tmp, project_to_ron(project).as_bytes())
-        .and_then(|()| std::fs::rename(&tmp, path));
+/// Writes `bytes` to a fresh temporary file that gets the permissions of the
+/// existing `target` (if there is one), and renames it over `target`.
+/// Removes the temporary file when anything fails.
+fn replace_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let (mut f, tmp) = create_tmp(target)?;
+    let result = (|| {
+        f.write_all(bytes)?;
+        if let Ok(meta) = std::fs::metadata(target) {
+            f.set_permissions(meta.permissions())?;
+        }
+        f.sync_all()?;
+        std::fs::rename(&tmp, target)
+    })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
-        return result;
     }
-    let dir = path
+    result
+}
+
+/// Saves atomically: writes a uniquely named temporary file next to `path`
+/// (with the permissions of the file it replaces), fsyncs it, renames it over
+/// `path`, then fsyncs the directory (best effort). A crash leaves either the
+/// old or the new file, never half of one. A symlink at `path` is followed, so
+/// the file it points to is replaced and the link stays.
+pub fn save_project(path: &Path, project: &Project) -> std::io::Result<()> {
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    replace_file(&target, project_to_ron(project).as_bytes())?;
+    let dir = target
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
@@ -173,8 +208,29 @@ pub fn save_project(path: &Path, project: &Project) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Reads and parses a project file (see [`project_from_ron`]).
+/// Largest project file [`load_project`] reads.
+pub const MAX_PROJECT_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+fn invalid_input(msg: &str) -> ProjectError {
+    ProjectError::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))
+}
+
+/// Reads and parses a project file (see [`project_from_ron`]). Only regular
+/// files up to [`MAX_PROJECT_FILE_BYTES`] are read, so a device or a huge
+/// file cannot exhaust memory.
 pub fn load_project(path: &Path) -> Result<Project, ProjectError> {
-    let text = std::fs::read_to_string(path).map_err(ProjectError::Io)?;
+    if !std::fs::metadata(path).map_err(ProjectError::Io)?.is_file() {
+        return Err(invalid_input("not a regular file"));
+    }
+    let file = std::fs::File::open(path).map_err(ProjectError::Io)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_PROJECT_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(ProjectError::Io)?;
+    if bytes.len() as u64 > MAX_PROJECT_FILE_BYTES {
+        return Err(invalid_input("file is larger than 64 MiB"));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|e| ProjectError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
     project_from_ron(&text)
 }

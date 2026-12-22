@@ -29,8 +29,9 @@ use crate::model::{Clip, Pattern, Project, Track};
 use crate::timing::{PPQ, TempoSeg, Tick, tempo_segments};
 use crate::validate::find_pattern;
 
-/// Upper bound of events one track compiles to.
-pub const MAX_EVENTS_PER_TRACK: usize = 1 << 22;
+/// Upper bound of events one track compiles to (16 bytes each, so a full song of
+/// [`MAX_TRACKS`] hostile tracks stays near 64 MiB; a real track has a small fraction).
+pub const MAX_EVENTS_PER_TRACK: usize = 1 << 18;
 
 /// A note-on with a length, at an absolute song tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -77,6 +78,9 @@ fn swing_shift(swing: f32, start: Tick) -> Tick {
 
 /// Appends the events of one clip.
 fn compile_clip(clip: &Clip, pat: &Pattern, out: &mut Vec<ScoreEvent>) {
+    if out.len() >= MAX_EVENTS_PER_TRACK {
+        return;
+    }
     let len = pat.length.max(1);
     let offset = clip.offset.rem_euclid(len);
     // Swung (pattern-local) notes that are played at all.
@@ -116,6 +120,9 @@ fn compile_clip(clip: &Clip, pat: &Pattern, out: &mut Vec<ScoreEvent>) {
 pub fn compile_track(project: &Project, track: &Track) -> TrackScore {
     let mut events = Vec::new();
     for clip in track.clips.iter().filter(|c| !c.muted) {
+        if events.len() >= MAX_EVENTS_PER_TRACK {
+            break;
+        }
         if let Some(pat) = find_pattern(project, clip.pattern) {
             compile_clip(clip, pat, &mut events);
         }
