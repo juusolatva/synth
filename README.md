@@ -10,7 +10,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 to M11 are done. M12 (Mixer screen and effects) is merged, and its manual listening checklist is still open, so it is not marked done. M12b (mouse) is in progress: PR A is merged (Mixer and Arrangement gestures, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) and PR B (Pattern and Instrument gestures) is under way. By milestone:
+M0 to M11 are done. M12 (Mixer screen and effects) is merged, and its manual listening checklist is still open, so it is not marked done. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) is merged too, and its manual checklist is also still open. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -25,6 +25,7 @@ M0 to M11 are done. M12 (Mixer screen and effects) is merged, and its manual lis
 - M10: the Instrument screen (every patch parameter, typed entry, audition) with undo.
 - M11: the Arrangement and Pattern screens; the piano roll replaces the M7 step grid.
 - M12: the Mixer screen and the built-in effects (EQ, filter, compressor, delay, reverb, drive).
+- M12b: mouse support: clicks, drags (one undo step each) and the wheel on the Pattern, Arrangement, Instrument and Mixer screens.
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
@@ -87,7 +88,18 @@ The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar patter
 | `q` | quit, like `:q`: with unsaved changes it refuses and says so (`:w` to save, `:q!` to quit without saving) |
 | `Ctrl-c` | quit at once, losing unsaved changes (like `:q!`); while typing a command line or a value it cancels instead |
 
-**Mouse.** The TUI captures the mouse by default (a hint at startup says so), which is why the terminal's own text selection does not work. `:mouse off` (or starting with `--no-mouse`) gives it back, `:mouse on` captures again, and `:mouse` alone shows the state. With capture off, some terminals (GNOME Terminal, kitty) turn the wheel on the alternate screen into Up and Down arrow keys, which then move the cursor or, on the Mixer, a fader. That is the terminal's doing, not the app's. Under tmux, `set -g mouse on` is needed for the mouse to reach the app. If a crash leaves capture on in your terminal, `reset` fixes it. Gestures work on the Mixer and Arrangement screens; Pattern and Instrument gestures are still to come (M12b PR B).
+**Mouse.** The TUI captures the mouse by default (a hint at startup says so), which is why the terminal's own text selection does not work. `:mouse off` (or starting with `--no-mouse`) gives it back, `:mouse on` captures again, and `:mouse` alone shows the state. With capture off, some terminals (GNOME Terminal, kitty) turn the wheel on the alternate screen into Up and Down arrow keys, which then move the cursor or, on the Mixer, a fader. That is the terminal's doing, not the app's. Under tmux, `set -g mouse on` is needed for the mouse to reach the app. If a crash leaves capture on in your terminal, `reset` fixes it.
+
+Every mouse action has a keyboard equivalent and the same undo step: a drag is one undo step (`u` returns it whole), a drag that ends where it began leaves no step, and `Esc` during a drag cancels it. Drags snap to the grid. The wheel and Ctrl-wheel do not move the cursor; the next key shows the cursor again. The mouse is ignored below 100x30, in the command line, in text entry and while a picker or the help is open.
+
+| Screen | Mouse |
+|---|---|
+| Pattern | click: cursor (and leaves Visual); double click on an empty cell: add a note (like `Enter`); click on a note: cursor on it; right click on a note: delete (like `x`); drag a note: move it in time and pitch (the whole selection in Visual); drag from its last cell: resize (like `<` `>`); drag from an empty cell: rectangle select (Visual); wheel: scroll pitch, Alt-wheel: scroll time, Ctrl-wheel: zoom at the pointer |
+| Arrangement | click a lane: cursor and track; click a track header: select it; click the ruler: seek (like `g`); drag a clip: move it (also to another track); drag a clip's last cell: resize; drag a loop marker: set the loop edge (like `[` `]`); wheel: scroll tracks, Alt-wheel: scroll time, Ctrl-wheel: zoom |
+| Instrument | click a row: select it; press or drag on a value bar: set the value (the bar is 8 cells, so use `h l` or `Enter` for exact values); wheel: scroll the list |
+| Mixer | click a strip name: select it; drag a fader or the pan slider: set it (pressing the current position changes nothing); wheel: scroll the strips |
+
+The wheel's scrolling also has keys: `Ctrl-y` and `Ctrl-e` scroll up and down, `Alt-h` and `Alt-l` left and right, none of them moving the cursor. Not built: clicks on the transport bar and the screen tabs.
 
 Without the TUI, `cargo run -p audio-io --example beep -- --gain-db -12 --seconds 2` plays a short arpeggio and prints stream statistics.
 

@@ -1,6 +1,7 @@
 //! The piano roll's view model: the visible window of the edited pattern, in
 //! columns and pitch rows (no ticks to convert in the frontend).
 
+use project::ids::NoteId;
 use project::model::{Note, Pattern};
 use project::timing::{Tick, bar_len_ticks, beat_len_ticks};
 
@@ -27,6 +28,10 @@ pub struct RulerMark {
 /// One note of the visible window, in window columns and pitch rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RollNote {
+    pub id: NoteId,
+    /// Where the note starts, in pattern ticks (a column may hold several
+    /// starts at a coarse zoom).
+    pub start_ticks: Tick,
     pub col: u16,
     /// At least 1, and never past the right edge.
     pub width_cols: u16,
@@ -263,6 +268,8 @@ fn roll_notes(
             let col = columns.col(n.start);
             let end = columns.end_col(n.start + n.length).max(col + 1);
             Some(RollNote {
+                id: n.id,
+                start_ticks: n.start,
                 col,
                 width_cols: end - col,
                 row,

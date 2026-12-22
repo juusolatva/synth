@@ -194,6 +194,8 @@ pub struct InstrumentView {
     pub rows: Vec<ParamRowView>,
     /// Index into `rows` of the selected parameter (never a header).
     pub selected: usize,
+    /// Index into `rows` of the first row shown.
+    pub first: usize,
     /// While typing a value: the prompt and the text so far, e.g.
     /// `Cutoff (Hz)> 1500`.
     pub entry: Option<String>,
