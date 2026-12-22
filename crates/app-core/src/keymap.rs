@@ -16,8 +16,10 @@ use crate::key::KeyChord;
 /// The embedded default keymap.
 pub const DEFAULT_KEYMAP_TOML: &str = include_str!("default_keymap.toml");
 
-/// How keys are read. Only `Normal` and `Command` are used so far; `Command`
-/// line editing is done by `App` itself, not through the keymap.
+/// How keys are read. `Normal` and `Visual` are keymap-driven. `Command`
+/// (command line) and `Text` (typed entry) are handled by `App` itself, not
+/// through the keymap. `Insert` is not used yet; `[insert.*]`, `[command.*]`
+/// and `[text.*]` tables load but never fire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub enum Mode {
     #[default]

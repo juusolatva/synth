@@ -14,7 +14,6 @@ workspace = true
 project.workspace = true
 engine.workspace = true
 dsp.workspace = true
-serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
 
 [dev-dependencies]

@@ -46,6 +46,14 @@ class ConfigureTest(unittest.TestCase):
             smoke_common.configure(*old)
 
 
+class ResolveBinTest(unittest.TestCase):
+    def test_an_explicit_binary_is_made_absolute_and_the_default_is_under_the_root(self):
+        self.assertEqual(smoke_common.resolve_bin("x/synth", "d/synth"), os.path.abspath("x/synth"))
+        self.assertEqual(
+            smoke_common.resolve_bin(None, "d/synth"), os.path.join(smoke_common.ROOT, "d/synth")
+        )
+
+
 class RawMatchTest(unittest.TestCase):
     def test_raw_and_shown_predicates(self):
         cap = smoke_common.Capture((3, 10))

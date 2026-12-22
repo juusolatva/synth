@@ -10,7 +10,23 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M3 is done: a 16-voice synth (sine, triangle, PolyBLEP saw and pulse, white noise, ADSR, voice stealing, mono/legato with glide, a resonant multimode filter with its own envelope, keytrack and velocity, and an LFO on pitch, cutoff, level and pulse width) plays through PipeWire (or ALSA). The master chain has a click-free fader and a brickwall limiter at -1 dBFS, and output is bit-identical whatever buffer size the device uses (for the same sequence of commands; commands take effect at the next 64-frame block). M4 adds patches as data: a serde patch model and RON preset files in `project`, three factory presets (Sub Pluck Bass, Saw Lead, Warm Pad), `engine::synth::compile_patch`, and live patch swaps (`Command::SetPatch`) that never allocate or free on the audio thread; replaced patches go back to the UI thread through a garbage queue. M5 adds the song model in `project`, still with no audio: tracks, clips, patterns and notes, the mixer data, a tempo map with exact tick-to-frame conversion, `*.song.ron` save and load (header probe, validation, atomic write), a compiler from the song to a per-track `Score`, and `Edit` plus `History` for undo and redo (checked by property tests). M6 adds the sequencer to the engine: a sample-accurate transport (play, pause, stop, seek, loop) that plays a compiled `Score` with the same events at any buffer size, live score swaps (`Command::SetScore`) with no stuck notes, and an offline renderer that writes WAV files (32-bit float, or 16/24-bit with seeded dither) that are bit-identical from run to run, plus an embedded demo song. M7 is the first thin slice of the terminal app: a transport bar (position, tempo, loop, patch, CPU, xruns, master meter), a one-pattern step grid you toggle with the keyboard, a patch picker with the factory presets, play/stop/loop, undo and redo, a `:` command line and a help overlay generated from the keymap, so you can build a loop and hear it. M8 adds the mixer core to the engine: every track has its own strip and instrument (trim, fader, pan law, mute, solo and solo-safe, sends and inserts), return buses, a master chain (inserts, fader, limiter) and meters, so all tracks sound live and in exports, and every mixer edit, with undo and redo, reaches the engine as commands (checked by an engine-mirror property test). The Mixer screen (M12) is built; its manual listening checklist is still open. See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
+M0 to M11 are done. M12 (Mixer screen and effects) is merged, and its manual listening checklist is still open, so it is not marked done. M12b (mouse) is in progress: PR A is merged (Mixer and Arrangement gestures, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) and PR B (Pattern and Instrument gestures) is under way. By milestone:
+
+- M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
+- M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
+- M2: the synth voice (oscillators, ADSR, poly with voice stealing, mono/legato/glide) and the keyboard example.
+- M3: a 16-voice synth with a resonant multimode filter, an LFO, a click-free master fader and a brickwall limiter. Output is bit-identical whatever buffer size the device uses.
+- M4: patches as data (a serde patch model, RON presets, three factory presets) and live patch swaps that never allocate on the audio thread.
+- M5: the song model (tracks, clips, patterns, notes, mixer data, tempo map), `*.song.ron` save and load, a compiler to a per-track `Score`, and `Edit` plus `History` for undo and redo.
+- M6: the sequencer (sample-accurate transport, live score swaps) and an offline WAV renderer with a demo song.
+- M7: the first terminal app: transport bar, patch picker, `:` command line and help overlay generated from the keymap.
+- M8: the mixer core in the engine: a strip and instrument per track, sends and inserts, return buses, a master chain and meters.
+- M9: the audio supervisor, with `--host` and `--device` selection and recovery when a device is lost.
+- M10: the Instrument screen (every patch parameter, typed entry, audition) with undo.
+- M11: the Arrangement and Pattern screens; the piano roll replaces the M7 step grid.
+- M12: the Mixer screen and the built-in effects (EQ, filter, compressor, delay, reverb, drive).
+
+See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
 ## Mixer
 
@@ -51,12 +67,12 @@ cargo run --release -p tui -- --no-mouse      # do not capture the mouse (see Mo
 cargo run --release -p tui -- songs/demo.song.ron   # open a song (default: a new empty song)
 ```
 
-The TUI opens on the Pattern screen (a step grid of 1/16 steps, one row per semitone; a new song has a 4-bar pattern, 64 steps, and `:bars N` changes the length). It needs a terminal of at least 100x30. Keys (`?` shows the full list, generated from the keymap in `crates/app-core/src/default_keymap.toml`):
+The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar pattern and `:bars N` changes the length). It needs a terminal of at least 100x30. Keys (`?` shows the full list, generated from the keymap in `crates/app-core/src/default_keymap.toml`). The table is a summary; `?` lists every key.
 
 | Keys | Action |
 |---|---|
-| `h j k l` or arrows | move the cursor (step, pitch); `H` `L` one bar; `K` `J` one octave |
-| `Enter` | toggle the step at the cursor (it sounds when stopped); `x` deletes it; `[` `]` velocity |
+| Pattern | `h j k l` cursor, `H L` one bar, `K J` octave, `Enter` toggle a note, `x` delete, `[ ]` velocity, `< >` shorter / longer, `, .` snap, `z Z` zoom, `Shift`+arrows move the note, `v` select (then `y` yank, `x` delete), `Ctrl-p` paste, `t` velocity lane |
+| Instrument | `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `a` audition, `p` patch picker, `{ }` pattern, `K J` audition octave |
 | `Space` | play / stop (stop returns to the play start); `P` plays from the cursor; `Home` to the start (bar 1) |
 | `Ctrl-l` | loop on / off |
 | `p` | patch picker (Init and the factory presets); `{` `}` switch pattern |
@@ -66,12 +82,12 @@ The TUI opens on the Pattern screen (a step grid of 1/16 steps, one row per semi
 | `F` | follow the playhead on / off |
 | Mixer | `h l` strip; `J` `K` area (Level, Inserts, Sends); on Level `j k` the fader (1 dB, `Shift` 0.1), `H L` pan, `p` centre the pan, `0` 0 dB, `-` `=` trim, `Enter` type a value, `m` `s` mute and solo, `o` output to Master or key-only, `c` `C` clear the clip latch of the strip / of all; in Inserts `j k` pick, `a` add, `x` remove, `b` bypass, `<` `>` move, `e` or `Enter` edit, `S` sidechain key (compressor); in Sends `j k` pick, `a` add, `H L` level, `p` pre/post, `x` remove; `R` new return. The master fader is edited on the master strip (`j k`). In the insert editor `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `b` `S`, `e` or `Esc` close |
 | Arrangement | `h l` `H L` move the cursor by the snap / a bar, `j k` between tracks, `,` `.` snap, `z` `Z` zoom; `n` new clip, `N` new pattern and clip, `Enter`/`i` open, `x` delete, `d` duplicate, `c` set pattern, `S` split, `<` `>` move, `J` `K` to another track, `+` `-` resize, `m` mute the clip, `M` mute the track, `s` solo the track, `T` new track, `[` `]` loop start / end, `g` seek, `P` play from the cursor |
-| `:` | command line: `:w [PATH]` save (`:w PATH` refuses to overwrite another existing file; `:w! PATH` does), `:wq`, `:e [PATH]` / `:new` load a song or start a new one (refuse with unsaved changes; `:e!` and `:new!` discard), `:bpm N`, `:bars N` (pattern length, with its clip and loop), `:track` new track, `:deltrack` delete a track (the highlighted one on the Arrangement), `:trackname TEXT`, `:return [NAME]` new return, `:delreturn`, `:returnname TEXT`, `:panlaw 0|-3|-4.5|-6`, `:newpat [BARS]` new pattern and clip, `:clone` copy the pattern, `:name TEXT` rename the pattern, `:mouse [on\|off]` capture the mouse or give text selection back, `:q` (refuses with unsaved changes), `:q!` |
+| `:` | command line: `:w [PATH]` save (`:w PATH` refuses to overwrite another existing file; `:w! PATH` does), `:wq` (or `:x`), `:e [PATH]` / `:new` load a song or start a new one (refuse with unsaved changes; `:e!` and `:new!` discard), `:bpm N`, `:bars N` (pattern length, with its clip and loop), `:track` new track, `:deltrack` delete a track (the highlighted one on the Arrangement), `:trackname TEXT`, `:return [NAME]` new return, `:delreturn`, `:returnname TEXT`, `:panlaw 0|-3|-4.5|-6`, `:newpat [BARS]` new pattern and clip, `:clone` copy the pattern, `:name TEXT` rename the pattern, `:mouse [on\|off]` capture the mouse or give text selection back, `:gate MS` the audition gate, `:audio-restart` (`:ar`) rebuild the audio stream, `:q` (refuses with unsaved changes), `:q!` |
 | `?` | help |
 | `q` | quit, like `:q`: with unsaved changes it refuses and says so (`:w` to save, `:q!` to quit without saving) |
-| `Ctrl-c` | quit at once, losing unsaved changes (like `:q!`) |
+| `Ctrl-c` | quit at once, losing unsaved changes (like `:q!`); while typing a command line or a value it cancels instead |
 
-**Mouse.** The TUI captures the mouse by default (a hint at startup says so), which is why the terminal's own text selection does not work. `:mouse off` (or starting with `--no-mouse`) gives it back, `:mouse on` captures again, and `:mouse` alone shows the state. With capture off, some terminals (GNOME Terminal, kitty) turn the wheel on the alternate screen into Up and Down arrow keys, which then move the cursor or, on the Mixer, a fader. That is the terminal's doing, not the app's. Under tmux, `set -g mouse on` is needed for the mouse to reach the app. If a crash leaves capture on in your terminal, `reset` fixes it. The gestures themselves arrive stage by stage (M12b); this build has the switch, the pointer plumbing and the undo scope for drags.
+**Mouse.** The TUI captures the mouse by default (a hint at startup says so), which is why the terminal's own text selection does not work. `:mouse off` (or starting with `--no-mouse`) gives it back, `:mouse on` captures again, and `:mouse` alone shows the state. With capture off, some terminals (GNOME Terminal, kitty) turn the wheel on the alternate screen into Up and Down arrow keys, which then move the cursor or, on the Mixer, a fader. That is the terminal's doing, not the app's. Under tmux, `set -g mouse on` is needed for the mouse to reach the app. If a crash leaves capture on in your terminal, `reset` fixes it. Gestures work on the Mixer and Arrangement screens; Pattern and Instrument gestures are still to come (M12b PR B).
 
 Without the TUI, `cargo run -p audio-io --example beep -- --gain-db -12 --seconds 2` plays a short arpeggio and prints stream statistics.
 
@@ -99,8 +115,11 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 scripts/check-deps.sh             # enforces the crate boundaries from PLAN.md 2.1
+python3 -m unittest discover -s scripts -p 'test_*.py'   # the smoke scripts' screen model
 cargo build -p tui && scripts/smoke-tui.py   # starts the TUI in a pseudo-terminal, quits, checks the terminal is restored
+scripts/smoke-tui.py --unplug                # the debug null device is lost and rebuilt
 scripts/smoke-tui.py --with-audio            # same, but opening the real audio device (not in CI)
+cargo test -p engine --release --test cpu_budget -- --ignored   # CPU budget gate (SYNTH_CPU_BUDGET, SYNTH_FX_CPU_BUDGET; see PLAN.md section 10)
 cargo build -p audio-io --example keyboard && scripts/smoke-keyboard.py   # keyboard example: kitty and fallback modes, terminal restored
 osv-scanner scan --no-resolve -r ./   # known vulnerabilities in Cargo.lock (separate workflow; ignores with reasons in osv-scanner.toml)
 # Coverage, as the CI SonarQube job runs it: the tests plus both smoke scripts against instrumented

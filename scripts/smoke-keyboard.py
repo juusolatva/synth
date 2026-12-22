@@ -3,7 +3,7 @@
 --no-audio, answer its keyboard-protocol query as a kitty-capable and as a
 plain terminal, play a note, quit, and check the terminal is restored.
 
-usage: scripts/smoke-keyboard.py [path/to/keyboard]   (default: target/debug/examples/keyboard)
+usage: scripts/smoke-keyboard.py [path/to/keyboard]   (default: target/debug/examples/keyboard); runs from any directory
 
 Build first: cargo build -p audio-io --example keyboard (a debug build: the panic
 check uses SYNTH_SMOKE_PANIC, which release builds ignore).
@@ -17,7 +17,8 @@ import sys
 import termios
 import time
 
-BIN = sys.argv[1] if len(sys.argv) > 1 else "target/debug/examples/keyboard"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the repository root
+BIN = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "target/debug/examples/keyboard")
 QUERY = b"\x1b[?u\x1b[c"  # crossterm: kitty flags query + primary device attributes
 KITTY_REPLY = b"\x1b[?0u\x1b[?62c"
 PLAIN_REPLY = b"\x1b[?62c"
