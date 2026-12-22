@@ -43,6 +43,7 @@ mod recovery_watchdog;
 mod roll_edges;
 mod roll_review;
 mod roll_state;
+mod status_errors;
 mod tracks;
 mod translate;
 mod translate_patch_param;

@@ -411,3 +411,30 @@ fn loading_a_song_shows_its_master_fader() {
     assert_eq!(master_db(&rig), -6.0);
     assert_eq!(displayed_db(&rig), -6.0);
 }
+
+#[test]
+fn w_to_another_spelling_of_the_songs_own_path_needs_no_bang() {
+    let path = saved_two_track_song("w-spelling");
+    let dir = path.parent().unwrap();
+    let mut app = App::new();
+    type_command(&mut app, &format!("w! {}", path.display()));
+    type_command(&mut app, "track");
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    let dotted = dir.join("sub").join("..").join(path.file_name().unwrap());
+    assert_ne!(dotted, path);
+    type_command(&mut app, &format!("w {}", dotted.display()));
+    assert!(!app.status_is_error(), "{}", status(&app));
+    assert!(!app.is_dirty());
+    // A symlink to the song is the same file too.
+    let link = dir.join("link.song.ron");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    type_command(&mut app, "track");
+    type_command(&mut app, &format!("w {}", link.display()));
+    assert!(!app.status_is_error(), "{}", status(&app));
+    // A different existing file still needs `!`.
+    let other = dir.join("other.song.ron");
+    std::fs::write(&other, "x").unwrap();
+    type_command(&mut app, &format!("w {}", other.display()));
+    assert_failed(&app, "File exists");
+    cleanup(&path);
+}

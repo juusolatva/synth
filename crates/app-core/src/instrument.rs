@@ -101,7 +101,7 @@ impl App {
     /// repeat extends the note instead of retriggering it.
     fn instrument_audition(&mut self) {
         if self.engine_rate().is_none() {
-            self.set_status("No audio");
+            self.set_error("No audio");
         } else if self.playing {
             self.set_status("Stop playback to audition; edits are audible while playing");
         } else {
@@ -116,7 +116,7 @@ impl App {
 
     fn entry_open(&mut self) {
         if self.selected_param().is_none() {
-            self.set_status("The track has no patch");
+            self.set_error("The track has no patch");
             return;
         }
         self.entry_start(EntryTarget::PatchParam);

@@ -115,3 +115,44 @@ fn loading_a_song_while_recovering_does_not_resume_the_old_one() {
     assert!(!rig.app.playing && !rig.shared().is_playing());
     assert!(rig.playhead().abs() <= 3, "{}", rig.playhead());
 }
+
+#[test]
+fn home_while_recovering_resumes_at_zero() {
+    let mut rig = Rig::start(three_tracks(), []);
+    rig.send(Command::Transport(TransportCmd::Seek(1000)));
+    rig.fake.script.push_back(Err("gone".to_owned()));
+    rig.unplug();
+    rig.run_until(100, |r| r.is_recovering());
+    assert_eq!(rig.app.view().transport.playhead_tick, 1000);
+    rig.press("home");
+    assert!(rig.status().unwrap().contains("reconnecting"));
+    assert_eq!(rig.app.view().transport.playhead_tick, 0);
+    rig.run_until_rebuilt(3);
+    assert!(rig.playhead().abs() <= 3, "{}", rig.playhead());
+}
+
+#[test]
+fn home_without_audio_says_so() {
+    let mut app = crate::App::with_audio_error(three_tracks(), None, "no device".into());
+    press(&mut app, "home");
+    assert!(app.status_is_error());
+    assert!(super::status(&app).contains("not running"));
+}
+
+/// The engine has one play start, set by every `Seek`, so a rebuild's resume
+/// `Seek` replaces the original one (PLAN.md 2.6): Stop returns to where the
+/// stream was lost.
+#[test]
+fn stop_after_a_rebuild_returns_to_the_loss_position() {
+    let mut rig = Rig::start(three_tracks(), []);
+    rig.press("space");
+    rig.run(600);
+    rig.unplug();
+    rig.run_until_rebuilt(2);
+    let resumed = rig.playhead();
+    assert!(resumed > 0);
+    rig.press("space");
+    rig.run(20);
+    assert!(!rig.shared().is_playing());
+    assert!((rig.playhead() - resumed).abs() < 960, "{}", rig.playhead());
+}

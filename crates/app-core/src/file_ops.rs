@@ -62,7 +62,12 @@ impl App {
 
     /// `:w PATH` names an existing file that is not the song's own.
     fn would_overwrite_other(&self, named: bool, target: &Path) -> bool {
-        named && self.song_path.as_deref() != Some(target) && target.exists()
+        named
+            && target.exists()
+            && !self
+                .song_path
+                .as_deref()
+                .is_some_and(|own| same_file(own, target))
     }
 
     /// Synchronous: song files are small.
@@ -121,4 +126,14 @@ impl App {
 
 fn show(path: &Path) -> String {
     path.display().to_string()
+}
+
+/// Whether two paths name the same file, whatever their spelling (`./a`,
+/// symlinks). Falls back to comparing the paths when either cannot be
+/// resolved (for example a file that does not exist yet).
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
 }

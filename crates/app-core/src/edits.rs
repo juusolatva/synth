@@ -344,7 +344,7 @@ impl App {
     /// undoing brings them back.
     pub(crate) fn set_pattern_bars(&mut self, bars: u32) {
         let Some(pattern) = self.edited_pattern() else {
-            self.set_status("This song has no pattern");
+            self.set_error("This song has no pattern");
             return;
         };
         let (num, den) = self.project.timing.time_signature;
@@ -431,7 +431,7 @@ impl App {
 
     pub(crate) fn picker_open(&mut self) {
         let Some(current) = self.edited_patch_spec().map(|p| p.name.clone()) else {
-            self.set_status("The track has no patch");
+            self.set_error("The track has no patch");
             return;
         };
         let mut specs = vec![PatchSpec {
@@ -501,7 +501,7 @@ impl App {
         match command_line::parse(&line) {
             Ok(None) => {}
             Ok(Some(cmd)) => self.run_command(cmd),
-            Err(message) => self.set_status(message),
+            Err(message) => self.set_error(message),
         }
     }
 
@@ -534,15 +534,15 @@ impl App {
             CommandLine::PanLaw(law) => self.set_pan_law(law),
             CommandLine::AudioRestart => self.dispatch(crate::Action::AudioRestart),
             CommandLine::Mouse(on) => self.mouse_command(on),
-            CommandLine::Bpm(bpm) => {
-                let tempo = vec![TempoPoint {
-                    tick: 0,
-                    bpm: clamp_bpm(bpm),
-                }];
-                let label = format!("Tempo {} bpm", tempo[0].bpm);
-                self.edit(&label, Edit::SetTempo { tempo }, None);
-            }
+            CommandLine::Bpm(bpm) => self.set_bpm(bpm),
         }
+    }
+
+    /// `:bpm N`: sets the tempo at tick 0 and keeps the later tempo points.
+    fn set_bpm(&mut self, bpm: f32) {
+        let tempo = tempo_with_start_bpm(&self.project.timing.tempo, clamp_bpm(bpm));
+        let label = format!("Tempo {} bpm", tempo[0].bpm);
+        self.edit(&label, Edit::SetTempo { tempo }, None);
     }
 
     /// `:gate [MS]`: sets the instrument audition's gate (clamped), or shows it.
@@ -558,6 +558,16 @@ impl App {
     pub fn is_playing(&self) -> bool {
         self.playing
     }
+}
+
+/// `tempo` with the tick-0 point set to `bpm` (inserted when missing).
+fn tempo_with_start_bpm(tempo: &[TempoPoint], bpm: f32) -> Vec<TempoPoint> {
+    let mut out = tempo.to_vec();
+    match out.iter_mut().find(|p| p.tick == 0) {
+        Some(start) => start.bpm = bpm,
+        None => out.insert(0, TempoPoint { tick: 0, bpm }),
+    }
+    out
 }
 
 /// The note-off time of a sounding audition after `req`. A step toggle

@@ -193,6 +193,25 @@ fn bpm_command_sets_one_tempo_point() {
 }
 
 #[test]
+fn bpm_command_keeps_the_later_tempo_points() {
+    let mut project = default_song();
+    let later = project::model::TempoPoint {
+        tick: 3840,
+        bpm: 150.0,
+    };
+    project.timing.tempo.push(later);
+    let mut app = App::recording(project);
+    let before = app.project.timing.tempo.clone();
+    type_command(&mut app, "bpm 90");
+    assert_eq!(
+        app.project.timing.tempo,
+        [project::model::TempoPoint { tick: 0, bpm: 90.0 }, later]
+    );
+    press(&mut app, "u");
+    assert_eq!(app.project.timing.tempo, before);
+}
+
+#[test]
 fn bars_resizes_the_pattern_its_clip_and_the_loop_in_one_undo_step() {
     let mut app = App::recording(default_song());
     type_command(&mut app, "bars 8");

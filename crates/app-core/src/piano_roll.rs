@@ -208,7 +208,7 @@ impl App {
 
     fn note_toggle(&mut self) {
         let Some(pattern) = self.ui.pattern else {
-            self.set_status("No pattern to edit");
+            self.set_error("No pattern to edit");
             return;
         };
         let (start, pitch) = (self.ui.roll.cursor_tick, self.ui.roll.cursor_pitch);
@@ -217,7 +217,7 @@ impl App {
             return;
         }
         let Some(length) = self.new_note_length() else {
-            self.set_status("Note blocked");
+            self.set_error("Note blocked");
             return;
         };
         let note = Note {
@@ -256,14 +256,14 @@ impl App {
             Some(id) => {
                 self.edit("Delete note", Edit::RemoveNote { pattern, id }, None);
             }
-            None => self.set_status("No note here"),
+            None => self.set_error("No note here"),
         }
     }
 
     fn note_velocity(&mut self, delta: i16) {
         let targets = self.edit_targets();
         if targets.is_empty() {
-            self.set_status("No note here");
+            self.set_error("No note here");
             return;
         }
         let key = targets.iter().map(|n| n.id).min().map(velocity_key);
@@ -285,7 +285,7 @@ impl App {
         let snap = self.ui.roll.snap_ticks();
         let targets = self.edit_targets();
         if targets.is_empty() {
-            self.set_status("No note here");
+            self.set_error("No note here");
             return;
         }
         let Some(pattern) = self.edited_pattern() else {
@@ -306,7 +306,7 @@ impl App {
             })
             .collect();
         if !self.apply_note_edits("Note length", changed, key) {
-            self.set_status("Note blocked");
+            self.set_error("Note blocked");
         }
     }
 
@@ -398,7 +398,7 @@ impl App {
             return;
         }
         if self.ui.pattern.is_none() {
-            self.set_status("No pattern to edit");
+            self.set_error("No pattern to edit");
             return;
         }
         self.ui.roll.lane_focus = true;

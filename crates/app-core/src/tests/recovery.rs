@@ -289,6 +289,18 @@ fn restart_command_from_failed_startup() {
     assert!(rig.is_running());
     assert_eq!(rig.fake.events(), [Ev::Open(Fallback::Requested)]);
     assert_engine_mirrors_project(&rig);
+    let status = rig.status().unwrap();
+    assert!(status.starts_with("Audio started on"), "{status}");
+}
+
+#[test]
+fn restart_command_from_failed_startup_reports_a_failed_open_as_an_error() {
+    let app = App::with_audio_error(three_tracks(), None, "no device".into());
+    let mut rig = Rig::without_stream(app, [Err("still nothing".to_owned())]);
+    type_command(&mut rig.app, "ar");
+    rig.run(5);
+    assert!(rig.app.status_is_error());
+    assert!(rig.status().unwrap().contains("Audio restart failed"));
 }
 
 #[test]

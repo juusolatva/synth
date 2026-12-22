@@ -175,7 +175,7 @@ impl App {
     pub(crate) fn note_move(&mut self, dt: Tick, dpitch: i32) {
         let targets = self.edit_targets();
         if targets.is_empty() {
-            self.set_status("No note here");
+            self.set_error("No note here");
             return;
         }
         let length = self.edited_pattern().map_or(0, |p| p.length);
@@ -188,7 +188,7 @@ impl App {
                 .is_some_and(|p| placement_blocked(p, notes))
         };
         let Some(notes) = moved_notes.filter(|notes| !blocked(notes)) else {
-            self.set_status("Note blocked");
+            self.set_error("Note blocked");
             return;
         };
         let key = notes.iter().map(|n| n.id).min().map(note_move_key);

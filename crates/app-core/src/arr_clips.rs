@@ -86,7 +86,7 @@ impl App {
     fn require_target(&mut self) -> Option<Target> {
         let target = self.cursor_target();
         if target.is_none() {
-            self.set_status("No clip under the cursor");
+            self.set_error("No clip under the cursor");
         }
         target
     }
@@ -100,7 +100,7 @@ impl App {
             .find(|t| t.id == target.track)
             .is_some_and(|t| overlaps_other(t, &target.clip));
         if overlap {
-            self.set_status("Clip overlaps another");
+            self.set_error("Clip overlaps another");
         }
         !overlap
     }
@@ -123,11 +123,11 @@ impl App {
     /// pattern or the gap before the next clip.
     fn clip_new(&mut self) {
         let Some((pattern, length)) = self.edited_pattern().map(|p| (p.id, p.length)) else {
-            self.set_status("This song has no pattern");
+            self.set_error("This song has no pattern");
             return;
         };
         let Some(track) = self.placement_track() else {
-            self.set_status("No track to place a clip on");
+            self.set_error("No track to place a clip on");
             return;
         };
         let start = self.ui.arr.cursor_tick;
@@ -139,7 +139,7 @@ impl App {
         };
         let clip = match self.place_clip(place) {
             Ok(clip) => clip,
-            Err(message) => return self.set_status(message),
+            Err(message) => return self.set_error(message),
         };
         let start = clip.start;
         if self.add_clip("New clip", &Target { track, clip }) {
@@ -316,11 +316,11 @@ impl App {
         let row = self.ui.arr.row.checked_add_signed(delta);
         let Some((row, dest)) = row.and_then(|r| Some((r, self.project.tracks.get(r)?.clone())))
         else {
-            self.set_status("No track there");
+            self.set_error("No track there");
             return;
         };
         if overlaps_other(&dest, &clip) {
-            self.set_status("Clip overlaps another");
+            self.set_error("Clip overlaps another");
             return;
         }
         let edits = vec![

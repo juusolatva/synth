@@ -15,11 +15,26 @@ const FALL_DB_PER_S: f32 = 20.0;
 /// Time constant of the RMS smoothing, in seconds.
 const RMS_TAU_S: f32 = 0.3;
 
+/// Largest linear peak or RMS taken from the engine (+60 dBFS). A reading
+/// beyond it is already nonsense; the limit keeps squaring and smoothing finite.
+const MAX_LEVEL: f32 = 1000.0;
+/// Largest gain reduction taken from the engine, in dB.
+const MAX_GR_DB: f32 = 200.0;
+
 /// Which strips exist, indexed like the routing table (tracks 0-63, returns
 /// 64-71, master 72). The value is the strip's unique id (the master's is 0),
 /// so a strip replaced between two polls is told apart from the old one even
 /// when it reuses the slot.
 pub(crate) type LiveSlots = [Option<u32>; STRIP_COUNT];
+
+/// A reading as a number in `0..=max`: NaN, infinity and negatives become 0.
+fn sane(value: f32, max: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, max)
+    } else {
+        0.0
+    }
+}
 
 /// The displayed meter values of one strip. Channel 0 is left, 1 is right.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -58,24 +73,19 @@ impl StripMeter {
     /// Advances by `dt_s` seconds given what the engine published since the
     /// last reading.
     fn advance(&mut self, dt_s: f32, reading: &MeterReading) {
-        let peaks = [reading.peak_l, reading.peak_r];
-        let rms = [reading.rms_l, reading.rms_r];
+        let peaks = [reading.peak_l, reading.peak_r].map(|v| sane(v, MAX_LEVEL));
+        let rms = [reading.rms_l, reading.rms_r].map(|v| sane(v, MAX_LEVEL));
         let smoothing = 1.0 - (-dt_s / RMS_TAU_S).exp();
         for ch in 0..2 {
             let new_peak = dsp::db::gain_to_db(peaks[ch]).max(METER_FLOOR_DB);
             let fallen = (self.peak_db[ch] - FALL_DB_PER_S * dt_s).max(METER_FLOOR_DB);
             self.peak_db[ch] = new_peak.max(fallen);
             self.hold[ch].step(self.peak_db[ch], dt_s * 1000.0);
-            let power = if rms[ch].is_finite() {
-                rms[ch] * rms[ch]
-            } else {
-                0.0
-            };
+            let power = rms[ch] * rms[ch];
             self.rms_sq[ch] += smoothing * (power - self.rms_sq[ch]);
             self.rms_db[ch] = dsp::db::gain_to_db(self.rms_sq[ch].sqrt()).max(METER_FLOOR_DB);
         }
-        self.gr_db = reading
-            .gr_db
+        self.gr_db = sane(reading.gr_db, MAX_GR_DB)
             .max(self.gr_db - FALL_DB_PER_S * dt_s)
             .max(0.0);
         self.note_clips(reading.clip_count);
@@ -351,6 +361,34 @@ mod tests {
         for (i, n) in taken.iter().enumerate() {
             let want = u32::from([0, 3, 64, 71, MASTER_INDEX].contains(&i));
             assert_eq!(*n, want, "slot {i}");
+        }
+    }
+
+    #[test]
+    fn absurd_readings_stay_finite_and_the_meter_recovers() {
+        let absurd = [1e30, f32::INFINITY, f32::NEG_INFINITY, f32::NAN];
+        for v in absurd {
+            let mut state = MeterState::default();
+            let reading = MeterReading {
+                peak_l: v,
+                peak_r: v,
+                rms_l: v,
+                rms_r: v,
+                gr_db: v,
+                ..MeterReading::default()
+            };
+            poll_one(&mut state, 0.016, reading);
+            poll_one(&mut state, 0.016, rms(0.5));
+            let m = &state.slots[0];
+            let shown = m.peak_db.iter().chain(&m.rms_db).chain(&m.rms_sq);
+            assert!(shown.chain([&m.gr_db]).all(|x| x.is_finite()), "{v}: {m:?}");
+            for _ in 0..400 {
+                poll_one(&mut state, 0.1, MeterReading::default());
+            }
+            let m = &state.slots[0];
+            assert_eq!(m.peak_db, [METER_FLOOR_DB; 2], "{v}");
+            assert_eq!(m.gr_db, 0.0, "{v}");
+            assert_eq!(m.rms_db, [METER_FLOOR_DB; 2], "{v}");
         }
     }
 
