@@ -11,6 +11,7 @@ mod editing;
 mod fake_backend;
 mod file_ops;
 mod gaps;
+mod hit;
 mod instrument;
 mod instrument_view;
 mod live_edit;

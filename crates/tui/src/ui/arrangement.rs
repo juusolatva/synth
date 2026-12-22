@@ -4,7 +4,10 @@
 //! model describes (`ArrangementView`); scrolling and zoom belong to
 //! app-core.
 
-use app_core::{ArrangementView, ClipView, RulerKind, TrackRowView, ViewSnapshot, Viewport};
+use app_core::{
+    ArrGeom, ArrangementView, ClipView, RulerKind, TRACK_ROWS, TrackRowView, ViewSnapshot,
+    loop_marker_cols,
+};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -13,15 +16,7 @@ use ratatui::widgets::{Block, Paragraph};
 
 use super::palette::{LABEL_FG, track_colour};
 use super::ruler;
-
-/// Width of the track header column.
-const HEADER_WIDTH: u16 = 15;
-/// Columns taken by the border.
-const BORDER_COLS: u16 = 2;
-/// Rows used by the border (2) and the ruler (1).
-const CHROME_ROWS: u16 = 3;
-/// Rows of one track: the clip row and the preview row.
-const TRACK_ROWS: u16 = 2;
+use super::{cell_rect, rect_of};
 
 /// Background of a muted clip.
 const MUTED_BG: Color = Color::DarkGray;
@@ -36,16 +31,6 @@ const LEFT_EIGHTHS: [&str; 7] = [
 const RIGHT_HALF: &str = "\u{2590}";
 const RIGHT_EIGHTH: &str = "\u{2595}";
 
-/// The viewport of a body area of this size (arrangement part only).
-pub fn viewport(body: Rect) -> Viewport {
-    let rows = body.height.saturating_sub(CHROME_ROWS) / TRACK_ROWS;
-    Viewport {
-        arr_cols: body.width.saturating_sub(BORDER_COLS + HEADER_WIDTH),
-        arr_tracks: rows,
-        ..Viewport::default()
-    }
-}
-
 pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
     let Some(arr) = &view.arrangement else {
         return;
@@ -55,30 +40,22 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
         arr.snap_label, arr.ticks_per_col
     );
     let block = Block::bordered().title(title);
-    let inner = block.inner(area);
     frame.render_widget(block, area);
-    if inner.width <= HEADER_WIDTH || inner.height == 0 {
+    let geom = ArrGeom::new(cell_rect(area));
+    let inner = rect_of(geom.inner());
+    if geom.lane_cols() == 0 || inner.height == 0 {
         return;
     }
-    let cols = arr.cols.min(inner.width - HEADER_WIDTH);
-    let lanes = Lanes {
-        x: inner.x + HEADER_WIDTH,
-        y: inner.y + 1,
-        cols,
-        rows: (inner.height - 1) / TRACK_ROWS,
-    };
-    let ruler_area = Rect::new(inner.x, inner.y, inner.width, 1);
-    let line = ruler::line(&arr.ruler, cols, HEADER_WIDTH);
-    frame.render_widget(Paragraph::new(line), ruler_area);
+    let cols = arr.cols.min(geom.lane_cols());
+    let lanes = Lanes::new(&geom, cols);
+    let line = ruler::line(&arr.ruler, cols, geom.lanes().x - inner.x);
+    frame.render_widget(Paragraph::new(line), rect_of(geom.ruler_row()));
     let buf = frame.buffer_mut();
     mark_loop(buf, &lanes, arr);
     for (i, track) in arr.tracks.iter().take(usize::from(lanes.rows)).enumerate() {
-        let top = lanes.y + u16::try_from(i).unwrap_or(0) * TRACK_ROWS;
-        draw_header(
-            buf,
-            Rect::new(inner.x, top, HEADER_WIDTH, TRACK_ROWS),
-            track,
-        );
+        let i = u16::try_from(i).unwrap_or(0);
+        draw_header(buf, rect_of(geom.header(i)), track);
+        let top = geom.track_top(i);
         draw_track(buf, Row { lanes: &lanes, top }, track, arr);
     }
     mark_playhead_and_cursor(buf, &lanes, arr);
@@ -100,6 +77,17 @@ struct Row<'a> {
 }
 
 impl Lanes {
+    /// The clip area of `geom`, `cols` columns wide.
+    fn new(geom: &ArrGeom, cols: u16) -> Self {
+        let lanes = geom.lanes();
+        Self {
+            x: lanes.x,
+            y: lanes.y,
+            cols,
+            rows: geom.lane_rows(),
+        }
+    }
+
     /// The cell of column `col` at `y`, if the column is on screen.
     fn at(&self, col: u16, y: u16) -> Option<(u16, u16)> {
         (col < self.cols).then_some((self.x + col, y))
@@ -118,6 +106,21 @@ fn mark_loop(buf: &mut Buffer, lanes: &Lanes, arr: &ArrangementView) {
             buf[(x, y)].modifier.insert(Modifier::REVERSED);
         }
     }
+    mark_loop_edges(buf, lanes, arr);
+}
+
+/// The two edges the pointer can grab are underlined and bold.
+fn mark_loop_edges(buf: &mut Buffer, lanes: &Lanes, arr: &ArrangementView) {
+    let markers = loop_marker_cols(arr);
+    let cells = [markers.start, markers.end]
+        .into_iter()
+        .flatten()
+        .filter_map(|col| lanes.at(col, lanes.y - 1));
+    for (x, y) in cells {
+        buf[(x, y)]
+            .modifier
+            .insert(Modifier::BOLD | Modifier::UNDERLINED);
+    }
 }
 
 fn draw_header(buf: &mut Buffer, area: Rect, track: &TrackRowView) {
@@ -128,7 +131,7 @@ fn draw_header(buf: &mut Buffer, area: Rect, track: &TrackRowView) {
         style = style.add_modifier(Modifier::BOLD);
     }
     // Limited by display width: wide characters must not spill into the lanes.
-    let width = usize::from(area.width.min(HEADER_WIDTH - 1));
+    let width = usize::from(area.width.saturating_sub(1));
     buf.set_stringn(area.x, area.y, name, width, style);
     let flags = format!(
         "  {}{}",

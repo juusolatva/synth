@@ -24,8 +24,10 @@ mod tests_instrument;
 mod tests_mixer;
 #[cfg(test)]
 mod tests_pattern;
+#[cfg(test)]
+mod tests_pointer_common;
 
-use app_core::{Mode, Screen, ViewSnapshot, Viewport};
+use app_core::{ArrGeom, CellRect, MixerViewport, Mode, Screen, ViewSnapshot, Viewport};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -62,18 +64,29 @@ fn areas(area: Rect) -> Areas {
     }
 }
 
-/// What the Pattern and Arrangement screens can show in a terminal of this
-/// size, for `App::set_viewport`.
+/// `rect` in app-core's cell geometry.
+fn cell_rect(rect: Rect) -> CellRect {
+    CellRect::new(rect.x, rect.y, rect.width, rect.height)
+}
+
+/// `rect` back as a ratatui rectangle.
+fn rect_of(cells: CellRect) -> Rect {
+    Rect::new(cells.x, cells.y, cells.w, cells.h)
+}
+
+/// What the screens can show in a terminal of this size, and where their
+/// body is, for `App::set_viewport`.
 #[must_use]
 pub fn viewport(area: Rect) -> Viewport {
-    let body = areas(area).body;
-    let arr = arrangement::viewport(body);
+    let body = cell_rect(areas(area).body);
+    let (arr_cols, arr_tracks) = ArrGeom::new(body).viewport_counts();
     Viewport {
-        arr_cols: arr.arr_cols,
-        arr_tracks: arr.arr_tracks,
-        mixer: mixer::viewport(body),
+        arr_cols,
+        arr_tracks,
+        mixer: MixerViewport::fit(body),
+        body,
         too_small: too_small(area),
-        ..piano_roll::viewport(body)
+        ..piano_roll::viewport(rect_of(body))
     }
 }
 

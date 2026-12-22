@@ -1,19 +1,14 @@
 //! The Mixer screen rendered into a `TestBackend` (M12 S10).
 
 use super::overlay::help_lines;
-use super::tests::{assert_named_colours, assert_shows, render_buffer, render_view, rows};
+use super::tests::{assert_named_colours, assert_shows, render_view};
+use super::tests_pointer_common::{BODY_Y, Probe, Size, T100, T120};
 use super::{MIN_HEIGHT, MIN_WIDTH, mixer, viewport};
-use app_core::{
-    Action, App, InsertSlotView, KeyChord, MixerView, SendView, ViewSnapshot, scale_eighths,
-};
+use app_core::{Action, App, InsertSlotView, KeyChord, SendView, ViewSnapshot, scale_eighths};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
-
-/// Rows above the Mixer's block: transport (3) and tabs (1).
-const BODY_Y: u16 = 4;
 
 fn press(app: &mut App, keys: &[&str]) {
     for k in keys {
@@ -35,18 +30,6 @@ fn command(app: &mut App, text: &str) {
     press(app, &["enter"]);
 }
 
-/// A terminal size.
-#[derive(Clone, Copy)]
-struct Size {
-    w: u16,
-    h: u16,
-}
-const T100: Size = Size {
-    w: MIN_WIDTH,
-    h: MIN_HEIGHT,
-};
-const T120: Size = Size { w: 120, h: 36 };
-
 /// An app on the Mixer screen sized for `w` x `h`, with `tracks` tracks.
 fn mixer_app(size: Size, tracks: usize) -> App {
     let mut app = App::new();
@@ -61,50 +44,6 @@ fn mixer_app(size: Size, tracks: usize) -> App {
 /// Adds a compressor to the cursor strip.
 fn add_compressor(app: &mut App) {
     press(app, &["a", "j", "j", "enter"]);
-}
-
-/// Cell access by strip index (`None` is the master) and offsets in the strip.
-struct Probe {
-    view: ViewSnapshot,
-    buffer: Buffer,
-}
-
-impl Probe {
-    fn new(app: &App, size: Size) -> Self {
-        Self::of(app.view(), size)
-    }
-
-    fn of(view: ViewSnapshot, size: Size) -> Self {
-        let buffer = render_buffer(&view, size.w, size.h);
-        Self { view, buffer }
-    }
-
-    fn mixer(&self) -> &MixerView {
-        self.view.mixer.as_ref().unwrap()
-    }
-
-    fn xy(&self, strip: Option<usize>, col: u16, row: u16) -> (u16, u16) {
-        let l = &self.mixer().layout;
-        let x = match strip {
-            Some(i) => l.first_strip_x + u16::try_from(i).unwrap() * l.strip_pitch,
-            None => l.master_x,
-        };
-        (l.origin.0 + x + col, BODY_Y + l.origin.1 + row)
-    }
-
-    fn cell(&self, strip: Option<usize>, col: u16, row: u16) -> &Cell {
-        let (x, y) = self.xy(strip, col, row);
-        &self.buffer[(x, y)]
-    }
-
-    /// The first bar row of the meter block (under the clip row).
-    fn bars_top(&self) -> u16 {
-        self.mixer().layout.rows.meter_top + 1
-    }
-
-    fn rows(&self) -> Vec<String> {
-        rows(&self.buffer)
-    }
 }
 
 /// The meter of the first strip, for a test to set.
