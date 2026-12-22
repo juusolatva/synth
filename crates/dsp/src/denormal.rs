@@ -7,7 +7,13 @@
 //! The guard saves the previous control register value and restores it on
 //! drop, because the audio host owns the thread.
 
-/// Enables FTZ and DAZ for the current thread while alive.
+/// Enables FTZ and DAZ for the current thread while alive. Not `Send`: the
+/// saved register value belongs to the creating thread.
+///
+/// ```compile_fail
+/// fn assert_send<T: Send>() {}
+/// assert_send::<dsp::denormal::FtzGuard>();
+/// ```
 #[derive(Debug)]
 #[must_use = "the guard restores the previous mode when dropped"]
 pub struct FtzGuard {
@@ -16,6 +22,9 @@ pub struct FtzGuard {
         allow(dead_code)
     )]
     prev: imp::Reg,
+    /// Makes the guard `!Send` (and `!Sync`): the saved register belongs to
+    /// the thread that created it.
+    _not_send: std::marker::PhantomData<*const ()>,
 }
 
 impl FtzGuard {
@@ -23,7 +32,10 @@ impl FtzGuard {
     pub fn new() -> Self {
         let prev = imp::read();
         imp::write(imp::enable(prev));
-        Self { prev }
+        Self {
+            prev,
+            _not_send: std::marker::PhantomData,
+        }
     }
 }
 

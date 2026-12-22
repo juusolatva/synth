@@ -19,6 +19,10 @@ const RELEASE_TARGET: f64 = -1e-4;
 /// Release distance ratio: from 1.0 down to [`END_EPSILON`], aiming at [`RELEASE_TARGET`].
 const RELEASE_RATIO: f64 = (1.0 - RELEASE_TARGET) / (END_EPSILON - RELEASE_TARGET);
 
+/// Time constant of the glide to a live sustain change. Independent of the
+/// decay time: a decay coefficient derived from sustain near 1.0 is ~0.
+const SUSTAIN_GLIDE_S: f32 = 0.02;
+
 pub const MIN_ATTACK_S: f32 = 0.001;
 pub const MIN_DECAY_S: f32 = 0.001;
 pub const MIN_RELEASE_S: f32 = 0.002;
@@ -88,6 +92,8 @@ pub struct Adsr {
     attack_coeff: f64,
     decay_coeff: f64,
     release_coeff: f64,
+    /// Glide toward a live sustain change (fixed time constant).
+    sustain_coeff: f64,
     /// The coefficient of the release in progress (normal or fast).
     active_release_coeff: f64,
 }
@@ -110,6 +116,7 @@ impl Adsr {
             attack_coeff: 1.0,
             decay_coeff: 1.0,
             release_coeff: 1.0,
+            sustain_coeff: 1.0,
             active_release_coeff: 1.0,
         };
         env.set_params(params);
@@ -128,6 +135,7 @@ impl Adsr {
         let decay_end = END_EPSILON + DECAY_UNDERSHOOT;
         self.decay_coeff = approach_coeff(p.decay_s, (decay_start / decay_end).max(1.0 + 1e-6), sr);
         self.release_coeff = approach_coeff(p.release_s, RELEASE_RATIO, sr);
+        self.sustain_coeff = approach_coeff(SUSTAIN_GLIDE_S, std::f64::consts::E, sr);
         if releasing_normally {
             self.active_release_coeff = self.release_coeff;
         }
@@ -228,7 +236,7 @@ impl Adsr {
                 // Follows a live sustain change smoothly instead of jumping.
                 let s = f64::from(self.params.sustain);
                 if self.level != s {
-                    self.level += (s - self.level) * self.decay_coeff;
+                    self.level += (s - self.level) * self.sustain_coeff;
                     if (self.level - s).abs() <= END_EPSILON * 0.1 {
                         self.level = s;
                     }
@@ -353,6 +361,21 @@ mod tests {
 
     fn close(samples: usize, seconds: f32) -> bool {
         (samples as f32 - seconds * SR).abs() <= 1.0 + seconds * SR * 0.002
+    }
+
+    #[test]
+    fn raising_sustain_to_one_mid_note_converges_quickly() {
+        let mut env = Adsr::new(params(0.001, 0.01, 0.5, 0.1), SR);
+        env.note_on();
+        for _ in 0..SR as usize / 2 {
+            env.next_value();
+        }
+        assert_eq!(env.stage(), Stage::Sustain);
+        env.set_params(params(0.001, 0.01, 1.0, 0.1));
+        for _ in 0..SR as usize {
+            env.next_value();
+        }
+        assert!(env.level() > 0.9999, "level {} after 1 s", env.level());
     }
 
     #[test]

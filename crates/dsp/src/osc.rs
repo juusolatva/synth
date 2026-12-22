@@ -10,8 +10,10 @@ use std::sync::LazyLock;
 
 const TABLE_SIZE: usize = 2048;
 
-/// Narrowest and widest pulse width. PolyBLEP needs both edges at least one
-/// sample apart, and a 2% pulse is already very thin.
+/// Narrowest and widest pulse width. A 2% pulse is already very thin. The two
+/// edges are at least one sample apart only up to about `0.02 * sample_rate`
+/// (960 Hz at 48 kHz); above that PolyBLEP corrections overlap and a narrow
+/// pulse is only approximately band-limited.
 pub const PW_MIN: f32 = 0.02;
 pub const PW_MAX: f32 = 0.98;
 
@@ -179,7 +181,9 @@ impl Osc {
                 let naive = if t < pw { 1.0 } else { -1.0 };
                 let edges = poly_blep(t, dt) - poly_blep(wrap01(t + 1.0 - pw), dt);
                 // Remove the DC a non-square pulse carries (as an AC-coupled
-                // analog output would), so narrow pulses do not eat headroom.
+                // analog output would). The peak is then `2 - 2 * min(pw, 1 - pw)`
+                // (1.96 at pw 0.02), so a narrow pulse is quiet in RMS terms but
+                // not lower in peak: it leaves no extra headroom.
                 (naive + edges - (2.0 * pw - 1.0)) as f32
             }
         };
@@ -208,10 +212,14 @@ impl SineOsc {
         }
     }
 
-    /// Sets the frequency, clamped to `0..0.45 * sample_rate`. Phase is kept,
-    /// so frequency changes are continuous.
+    /// Sets the frequency, clamped to `0..0.45 * sample_rate`; NaN means 0.
+    /// Phase is kept, so frequency changes are continuous.
     pub fn set_freq(&mut self, hz: f32) {
-        let hz = f64::from(hz).clamp(0.0, MAX_FREQ_RATIO * self.sample_rate);
+        let hz = if hz.is_nan() {
+            0.0
+        } else {
+            f64::from(hz).clamp(0.0, MAX_FREQ_RATIO * self.sample_rate)
+        };
         self.inc = hz / self.sample_rate;
     }
 
@@ -297,6 +305,21 @@ mod tests {
     }
 
     #[test]
+    fn pulse_peak_stays_within_two_over_the_pw_range() {
+        let sr = 48_000.0;
+        for pw in [PW_MIN, 0.1, 0.3, 0.5, 0.7, 0.9, PW_MAX] {
+            let mut o = osc(Waveform::Square, 100.0, sr);
+            o.set_pulse_width(pw);
+            let peak = (0..48_000)
+                .map(|_| o.next_sample().abs())
+                .fold(0.0f32, f32::max);
+            let want = 2.0 - 2.0 * pw.min(1.0 - pw);
+            assert!(peak <= want + 0.05, "pw {pw}: peak {peak} > {want}");
+            assert!(peak > want - 0.05, "pw {pw}: peak {peak} < {want}");
+        }
+    }
+
+    #[test]
     fn waveforms_start_at_zero_and_stay_in_range() {
         let sr = 48_000.0;
         for wave in Waveform::ALL {
@@ -371,6 +394,18 @@ mod tests {
             let duty = high as f32 / n as f32;
             assert!((duty - pw).abs() < 0.005, "pw {pw}: duty {duty}");
         }
+    }
+
+    #[test]
+    fn sine_osc_nan_frequency_is_silent_and_recovers() {
+        let mut s = SineOsc::new(48_000.0);
+        s.set_freq(f32::NAN);
+        for _ in 0..10 {
+            assert!(s.next_sample().is_finite());
+        }
+        s.set_freq(440.0);
+        let peak = (0..480).map(|_| s.next_sample().abs()).fold(0.0, f32::max);
+        assert!(peak > 0.9, "oscillator recovered after NaN, peak {peak}");
     }
 
     #[test]

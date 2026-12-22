@@ -15,10 +15,10 @@ pub struct Curve {
 
 /// Sanitising range for a detector level in dB (NaN becomes the lower bound).
 const LEVEL_MIN_DB: f32 = -120.0;
-const LEVEL_MAX_DB: f32 = 24.0;
+const LEVEL_MAX_DB: f32 = 100.0;
 
 /// Output level in dB for an input level in dB. The input is sanitised to
-/// -120 ..= 24 dB, so NaN and infinities give finite results.
+/// -120 ..= 100 dB, so NaN and infinities give finite results.
 #[must_use]
 pub fn static_out_db(x_db: f32, c: Curve) -> f32 {
     let x = limit(x_db, LEVEL_MIN_DB, LEVEL_MAX_DB);
@@ -174,6 +174,14 @@ mod tests {
         assert!(y < -20.0 && y > -20.0 - 3.0, "{y}");
         // Exact value: (1/4 - 1) * 6^2 / 24 = -1.125 dB.
         assert!((y - (-20.0 - 1.125)).abs() < 1e-5, "{y}");
+    }
+
+    #[test]
+    fn levels_far_above_full_scale_are_not_clamped_at_24_db() {
+        // Hard knee, -20 dB threshold, 4:1: reduction = 0.75 * (x + 20).
+        let c = curve(0.0);
+        assert!((reduction_db(36.0, c) - 42.0).abs() < 1e-4);
+        assert!((reduction_db(60.0, c) - 60.0).abs() < 1e-4);
     }
 
     #[test]
