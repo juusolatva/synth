@@ -63,6 +63,9 @@ pub(crate) struct NoteDrag {
     grabbed: NoteId,
     /// The drag acts on the frozen selection, not on the grabbed note alone.
     selection: bool,
+    /// The empty cell of the selection rectangle that was pressed, if no note
+    /// was: a release there without a drag is a plain click.
+    empty_cell: Option<(Tick, u8)>,
     /// The tick under the press column and the pitch under the press row.
     press_tick: Tick,
     press_pitch: u8,
@@ -127,7 +130,8 @@ impl App {
     }
 
     /// A press on the Pattern screen. A note starts a move or, on its last
-    /// cell, a resize; an empty cell starts a rectangle select.
+    /// cell, a resize; an empty cell moves the selection when it is inside its
+    /// rectangle, else starts a rectangle select.
     pub(crate) fn roll_press(
         &mut self,
         pointer: Pointer,
@@ -136,6 +140,9 @@ impl App {
     ) -> Option<DragKind> {
         match (button, self.roll_target(pointer)?) {
             (Button::Left, Target::RollCell { tick, pitch }) => {
+                if let Some(drag) = self.selection_drag(pointer, (tick, pitch)) {
+                    return Some(DragKind::NoteMove(drag));
+                }
                 self.roll_leave_selection();
                 self.roll_set_cursor(tick, pitch);
                 if double {
@@ -193,6 +200,36 @@ impl App {
         })
     }
 
+    /// The move of the whole selection for a press on the empty cell `at` of
+    /// its rectangle; `None` outside it or when no note is selected.
+    fn selection_drag(&mut self, pointer: Pointer, at: (Tick, u8)) -> Option<NoteDrag> {
+        let map = self.roll_map();
+        let column = map.tick_at(pointer.col);
+        let inside = self
+            .selection_rect()?
+            .overlaps(column..column + map.ticks_per_col, at.1);
+        if self.ui.mode != Mode::Visual || !inside {
+            return None;
+        }
+        let first = self.selected_notes().into_iter().min_by_key(|n| n.start)?;
+        self.ui.roll.lane_focus = false;
+        self.freeze_selection();
+        let drag = self.note_drag(pointer, (first.id, at.1), true)?;
+        Some(NoteDrag {
+            empty_cell: Some(at),
+            ..drag
+        })
+    }
+
+    /// A release without a drag on an empty cell of the selection: the plain
+    /// click it is elsewhere (leaves Visual, the cursor on the cell).
+    pub(crate) fn selection_click(&mut self, drag: &NoteDrag) {
+        if let Some((tick, pitch)) = drag.empty_cell {
+            self.roll_leave_selection();
+            self.roll_set_cursor(tick, pitch);
+        }
+    }
+
     /// Whether Visual mode is on and the note is part of the selection.
     fn note_is_selected(&self, id: NoteId) -> bool {
         let Some(note) = self
@@ -227,6 +264,7 @@ impl App {
             pattern,
             grabbed: id,
             selection,
+            empty_cell: None,
             press_tick: map.tick_at(pointer.col),
             press_pitch: pitch,
             start0: note.start,

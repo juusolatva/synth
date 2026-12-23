@@ -197,18 +197,26 @@ impl App {
         snapshot.patterns.iter().find(|p| p.id == id)
     }
 
+    /// Stores a drag position for the next frame. Whether the pointer left the
+    /// pressed cell is noted at once: a later position may replace this one
+    /// before it is applied.
+    pub(crate) fn drag_to(&mut self, pointer: Pointer) {
+        let Some(drag) = self.ui.drag.as_mut() else {
+            return;
+        };
+        drag.moved |= (pointer.col, pointer.row) != (drag.press.col, drag.press.row);
+        self.ui.pending_drag = Some(pointer);
+    }
+
     /// Applies the stored drag position, once. Every entry that must see the
     /// drag's latest state calls it first.
     pub(crate) fn apply_pending_drag(&mut self) {
         let Some(pointer) = self.ui.pending_drag.take() else {
             return;
         };
-        let Some(drag) = self.ui.drag.as_mut() else {
-            return;
-        };
-        drag.moved |= (pointer.col, pointer.row) != (drag.press.col, drag.press.row);
-        let kind = drag.kind;
-        self.drag_update(kind, pointer);
+        if let Some(kind) = self.ui.drag.as_ref().map(|d| d.kind) {
+            self.drag_update(kind, pointer);
+        }
     }
 
     fn drag_update(&mut self, kind: DragKind, pointer: Pointer) {
@@ -240,8 +248,13 @@ impl App {
         } else {
             self.history.end_gesture();
         }
-        if let (DragKind::LoopMarker(marker), false) = (drag.kind, drag.moved) {
-            self.loop_marker_click(&marker);
+        if drag.moved {
+            return;
+        }
+        match drag.kind {
+            DragKind::LoopMarker(marker) => self.loop_marker_click(&marker),
+            DragKind::NoteMove(note) => self.selection_click(&note),
+            _ => {}
         }
     }
 

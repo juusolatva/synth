@@ -206,3 +206,18 @@ fn footer_offers_solo_only_where_it_works() {
     press(&mut app, "R");
     assert!(!footer(&mut app, 120).contains("s:solo"), "return");
 }
+
+#[test]
+fn footer_says_how_to_move_a_selection() {
+    let mut app = App::new();
+    app.init_mouse(true);
+    app.ui.status = None;
+    press(&mut app, "v");
+    let line = footer(&mut app, 100);
+    for hint in ["drag/S-arrows:move", "y:copy", "x:delete", "q:quit"] {
+        assert!(line.contains(hint), "{hint} in {line}");
+    }
+    app.init_mouse(false);
+    app.ui.status = None;
+    assert!(footer(&mut app, 100).contains("  S-arrows:move"));
+}

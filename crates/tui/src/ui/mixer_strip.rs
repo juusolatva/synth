@@ -26,6 +26,8 @@ const FOCUS: Style = Style::new()
 /// The focused first row of an area that has nothing in it yet.
 const ADD_INSERT: &str = "+ insert";
 const ADD_SEND: &str = "+ send";
+/// The first column of a send's level bar.
+const SEND_BAR: u16 = 7;
 const FADER_TRACK: &str = "\u{2502}";
 const FADER_CAP: &str = "\u{25c6}";
 const ZERO_TICK: &str = "\u{2508}";
@@ -97,7 +99,8 @@ fn draw_name(canvas: &mut Canvas, strip: &StripView, layout: &MixerLayout) {
     } else {
         Style::new().fg(colour)
     };
-    let label = format!("{:<9}", format!("{} {}", strip.label, strip.name));
+    let width = usize::from(layout.strip_width);
+    let label = format!("{:<width$}", format!("{} {}", strip.label, strip.name));
     canvas.text((0, layout.rows.name), &label, style);
 }
 
@@ -135,7 +138,7 @@ fn draw_pan(canvas: &mut Canvas, strip: &StripView, layout: &MixerLayout) {
         let (symbol, style) = match i {
             _ if i == thumb => ("\u{25cf}", Style::new().add_modifier(Modifier::BOLD)),
             0 => ("\u{25c4}", DIM),
-            4 => ("\u{25ba}", DIM),
+            _ if col == u16::from(last) => ("\u{25ba}", DIM),
             _ => ("\u{b7}", DIM),
         };
         canvas.put((col, layout.rows.pan), symbol, style);
@@ -167,7 +170,7 @@ fn insert_text(slot: &InsertSlotView, room: usize) -> String {
     let mut text = format!("[{}]", slot.kind_label);
     if let Some(key) = &slot.key {
         text.push(if slot.listen { '>' } else { '<' });
-        text.extend(key.chars().take(4));
+        text.push_str(key);
     }
     text.chars().take(room).collect()
 }
@@ -181,7 +184,9 @@ fn draw_inserts(canvas: &mut Canvas, strip: &StripView, layout: &MixerLayout) {
             continue;
         };
         let last_with_more = i + 1 == rows && strip.insert_more > 0;
-        let room = if last_with_more { 6 } else { 9 };
+        // The `+n` mark and a space before it.
+        let room =
+            usize::from(layout.strip_width).saturating_sub(if last_with_more { 3 } else { 0 });
         let mut style = if slot.bypassed { DIM } else { PLAIN };
         if slot.selected {
             style = style.add_modifier(Modifier::REVERSED);
@@ -218,17 +223,14 @@ fn draw_send(canvas: &mut Canvas, row: u16, send: &SendView) {
     }
     canvas.text((0, row), &format!("{:<3}", send.name), name);
     canvas.text((3, row), &send.level_text, level);
-    let eighths = (send.fill.clamp(0.0, 1.0) * 16.0).round() as u16;
-    canvas.put(
-        (7, row),
-        hbar_cell(eighths.min(8)),
-        Style::new().fg(Color::Cyan),
-    );
-    canvas.put(
-        (8, row),
-        hbar_cell(eighths.saturating_sub(8)),
-        Style::new().fg(Color::Cyan),
-    );
+    // The bar takes the columns after the name and the level.
+    let cells = canvas.width.saturating_sub(SEND_BAR);
+    let eighths = (send.fill.clamp(0.0, 1.0) * f32::from(cells * 8)).round() as u16;
+    for cell in 0..cells {
+        let lit = eighths.saturating_sub(cell * 8).min(8);
+        let at = (SEND_BAR + cell, row);
+        canvas.put(at, hbar_cell(lit), Style::new().fg(Color::Cyan));
+    }
 }
 
 fn draw_sends(canvas: &mut Canvas, strip: &StripView, layout: &MixerLayout) {

@@ -203,15 +203,18 @@ fn mixer_pan_drag_one_step_and_current_thumb_press_is_noop() {
     let mut app = default_app();
     let id = track0(&app);
     let geo = Geo::of(&app);
-    gesture(&mut app, geo.pan(Some(0), 2), &[]);
+    gesture(&mut app, geo.pan(Some(0), 5), &[]);
     assert_eq!((app.history.undo_len(), pan_of(&app, id)), (0, 0.0));
+    gesture(&mut app, geo.pan(Some(0), 5), &[geo.pan(Some(0), 6)]);
+    assert_eq!(pan_of(&app, id), 0.2, "one cell is 20 %");
+    press(&mut app, "u");
     gesture(
         &mut app,
-        geo.pan(Some(0), 2),
-        &[geo.pan(Some(0), 3), geo.pan(Some(0), 4)],
+        geo.pan(Some(0), 5),
+        &[geo.pan(Some(0), 6), geo.pan(Some(0), 10)],
     );
     assert_eq!((app.history.undo_len(), pan_of(&app, id)), (1, 1.0));
-    assert_eq!(PanThumb::of(pan_of(&app, id)), PanThumb(4));
+    assert_eq!(PanThumb::of(pan_of(&app, id)), PanThumb(10));
     // Pressing the thumb where it is leaves a stored in-between value alone.
     app.mixer_set_pan(id, 0.37, false);
     let steps = app.history.undo_len();
@@ -371,7 +374,7 @@ fn mixer_pointer_mirror_matches_keys() {
     let geo = Geo::of(&app);
     gesture(&mut app, geo.fader(Some(0), 3), &[geo.fader(Some(0), 8)]);
     check(&mut app);
-    gesture(&mut app, geo.pan(Some(1), 2), &[geo.pan(Some(1), 0)]);
+    gesture(&mut app, geo.pan(Some(1), 5), &[geo.pan(Some(1), 0)]);
     check(&mut app);
     down(&mut app, geo.fader(Some(1), 1));
     drag(&mut app, geo.fader(Some(1), 9));

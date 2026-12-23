@@ -54,7 +54,7 @@ fn meter(view: &mut ViewSnapshot) -> &mut app_core::MeterView {
 #[test]
 fn mixer_fits_100x30() {
     let v = viewport(Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT)).mixer;
-    assert_eq!((v.strips, v.meter_rows), (8, 12));
+    assert_eq!((v.strips, v.meter_rows), (7, 12));
     let out = Probe::new(&mixer_app(T100, 1), T100).rows();
     assert!(
         out[5].contains("Track 1") && out[5].contains("Master"),
@@ -69,7 +69,7 @@ fn mixer_fits_100x30() {
 #[test]
 fn mixer_fits_120x36() {
     let v = viewport(Rect::new(0, 0, 120, 36)).mixer;
-    assert_eq!((v.strips, v.meter_rows), (10, 18));
+    assert_eq!((v.strips, v.meter_rows), (8, 18));
     let out = Probe::new(&mixer_app(T120, 1), T120).rows();
     assert!(
         out[33].contains("fader") && out[34].starts_with('\u{2514}'),
@@ -119,13 +119,13 @@ fn strips_scroll_with_cursor_and_title_shows_range() {
     let mut app = mixer_app(T100, 12);
     let out = Probe::new(&app, T100).rows();
     assert!(
-        out[4].contains("5-12 of 12") && out[4].contains('\u{2039}'),
+        out[4].contains("6-12 of 12") && out[4].contains('\u{2039}'),
         "{}",
         out[4]
     );
     repeat(&mut app, "h", 8);
     let out = Probe::new(&app, T100).rows();
-    assert!(out[4].contains("4-11 of 12"), "{}", out[4]);
+    assert!(out[4].contains("4-10 of 12"), "{}", out[4]);
     assert!(
         out[4].contains('\u{2039}') && out[4].contains('\u{203a}'),
         "{}",
@@ -142,7 +142,7 @@ fn returns_and_master_pinned_with_dividers() {
     let m = probe.mixer();
     assert_eq!(m.divider_before, Some(3));
     let x = |i: u16| m.layout.origin.0 + i * m.layout.strip_pitch - 1;
-    for divider in [x(3), x(8)] {
+    for divider in [x(3), x(7)] {
         for row in 0..m.layout.rows.meter_top {
             let cell = &probe.buffer[(divider, BODY_Y + 1 + row)];
             assert_eq!(cell.symbol(), "\u{2502}", "x {divider} row {row}");
@@ -303,27 +303,28 @@ fn key_listen_marker_on_insert_slot() {
     let row = |view: &ViewSnapshot| {
         let probe = Probe::of(view.clone(), T100);
         let r = probe.mixer().layout.rows.insert_first;
-        (0..9)
+        (0..11)
             .map(|c| probe.cell(Some(1), c, r).symbol().to_owned())
             .collect::<String>()
     };
     assert_eq!(slot(&view).key.as_deref(), Some("Track 1"));
-    assert_eq!(row(&view), "[CP]<Trac");
+    assert_eq!(row(&view), "[CP]<Track ");
     view.mixer.as_mut().unwrap().strips[1].inserts[0].listen = true;
-    assert_eq!(row(&view), "[CP]>Trac");
+    assert_eq!(row(&view), "[CP]>Track ");
 }
 
 #[test]
 fn pan_slider_positions() {
     let mut view = mixer_app(T100, 1).view();
     for (pan, want) in [
-        (-1.0, "\u{25cf}\u{b7}\u{b7}\u{b7}\u{25ba}"),
-        (0.0, "\u{25c4}\u{b7}\u{25cf}\u{b7}\u{25ba}"),
-        (1.0, "\u{25c4}\u{b7}\u{b7}\u{b7}\u{25cf}"),
+        (-1.0, "●·········►"),
+        (0.0, "◄····●····►"),
+        (0.2, "◄·····●···►"),
+        (1.0, "◄·········●"),
     ] {
         view.mixer.as_mut().unwrap().strips[0].pan = pan;
         let probe = Probe::of(view.clone(), T100);
-        let got: String = (2..=6)
+        let got: String = (0..=10)
             .map(|c| probe.cell(Some(0), c, 2).symbol().to_owned())
             .collect();
         assert_eq!(got, want, "pan {pan}");
@@ -354,12 +355,12 @@ fn insert_and_send_rows_and_overflow_marker() {
     let probe = Probe::of(view, T100);
     let l = probe.mixer().layout.clone();
     let text = |row: u16| -> String {
-        (0..9)
+        (0..11)
             .map(|c| probe.cell(Some(0), c, row).symbol().to_owned())
             .collect()
     };
-    assert_eq!(text(l.rows.insert_first), "[DL]     ");
-    assert_eq!(text(l.rows.send_first - 1), "[DL]   +3");
+    assert_eq!(text(l.rows.insert_first), "[DL]       ");
+    assert_eq!(text(l.rows.send_first - 1), "[DL]     +3");
     assert!(
         text(l.rows.send_first).starts_with("Rev -12"),
         "{}",
@@ -466,7 +467,7 @@ fn editor_panel_lists_param_rows() {
     press(&mut app, &["e"]);
     let probe = Probe::new(&app, T100);
     let m = probe.mixer();
-    assert!(m.strips.len() < 8, "the panel takes strip columns");
+    assert!(m.strips.len() < 7, "the panel takes strip columns");
     let all = probe.rows().join("\n");
     assert_shows(
         &all,

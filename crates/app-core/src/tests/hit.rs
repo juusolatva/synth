@@ -213,7 +213,7 @@ fn fader_and_pan_roundtrip() {
             let db = fader_db_at_row(got, rows);
             assert_eq!(fader_cap_row(scale_fill(db), rows), row, "{w}x{h}");
         }
-        for n in 0..5u8 {
+        for n in 0..=PanThumb::LAST {
             let cell = (
                 x0 + u16::from(layout.pan_cols.0) + u16::from(n),
                 y0 + layout.rows.pan,

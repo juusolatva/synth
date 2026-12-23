@@ -67,7 +67,7 @@ fn mixer_click_roundtrip_100x30_120x36() {
         assert!(view.master.fader_db < 0.0);
         assert_eq!(view.strips[0].fader_db, 6.0, "the track kept its level");
         // The track's thumb: the right end of the pan row.
-        drag(&mut app, thumbs[0], (thumbs[0].0 + 2, thumbs[0].1));
+        drag(&mut app, thumbs[0], (thumbs[0].0 + 5, thumbs[0].1));
         assert_eq!(app.view().mixer.unwrap().strips[0].pan, 1.0);
         // The master's pan row: refused.
         click(&mut app, PointerKind::Down(Button::Left), master_pan);

@@ -4,11 +4,12 @@
 //! functions. Every x and y here is a cell offset from [`MixerLayout::origin`].
 
 use crate::geom::{CellPos, CellRect};
+use crate::mixer_pan::PanThumb;
 use crate::roll_state::MixerViewport;
 
 /// Cells of one strip, and the distance between two strips (a 1-cell gap).
-pub const STRIP_WIDTH: u16 = 9;
-pub const STRIP_PITCH: u16 = 10;
+pub const STRIP_WIDTH: u16 = 11;
+pub const STRIP_PITCH: u16 = STRIP_WIDTH + 1;
 
 /// Cells of the insert editor's panel, borders included.
 pub const EDITOR_WIDTH: u16 = 46;
@@ -187,7 +188,8 @@ impl MixerLayout {
                 key_only: 5,
             },
             fader_col: 4,
-            pan_cols: (2, 6),
+            // The whole strip: one cell per thumb position.
+            pan_cols: (0, PanThumb::LAST),
             meter_cols: (1, 2),
             gr_col: 6,
             clip_row: 0,
@@ -210,7 +212,7 @@ pub enum MixerSlot {
 pub enum MixerHit {
     Name,
     Flags,
-    /// The pan row cell, 0..=4 from the left (the [`crate::PanThumb`] scale).
+    /// The pan row cell, 0..=10 from the left (the [`crate::PanThumb`] scale).
     Pan(u8),
     /// The dB and pan readout row.
     Db,

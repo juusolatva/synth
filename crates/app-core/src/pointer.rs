@@ -131,9 +131,7 @@ impl App {
         }
         match pointer.kind {
             PointerKind::Drag(_) => {
-                if self.ui.drag.is_some() {
-                    self.ui.pending_drag = Some(pointer);
-                }
+                self.drag_to(pointer);
                 return;
             }
             PointerKind::Wheel(wheel) => self.pointer_wheel(pointer, wheel),

@@ -47,7 +47,17 @@ const PATTERN: &[Hint] = &[
     (&[Action::LaneFocusToggle], "lane"),
     (&[Action::PickerOpen], "patch"),
 ];
+/// The selection's move keys, shown as one (`S-arrows`, as the help writes
+/// shift) when they are the shifted arrows.
+const MOVE: &[Action] = &[
+    Action::NoteMoveLeft,
+    Action::NoteMoveRight,
+    Action::NoteMoveUp,
+    Action::NoteMoveDown,
+];
+const SHIFT_ARROWS: &str = "shift-left/shift-right/shift-up/shift-down";
 const VISUAL: &[Hint] = &[
+    (MOVE, "move"),
     (&[Action::Yank], "copy"),
     (&[Action::SelectDelete], "delete"),
     (&[Action::NoteShorter, Action::NoteLonger], "length"),
@@ -204,9 +214,15 @@ impl App {
     }
 
     /// `j/k:fader`, or `None` if one of the actions has no key here.
-    fn hint_text(&self, (actions, label): &Hint) -> Option<String> {
+    fn hint_text(&self, &(actions, label): &Hint) -> Option<String> {
         let chords: Option<Vec<String>> = actions.iter().map(|a| self.chord_of(*a)).collect();
-        chords.map(|c| format!("{}:{label}", c.join("/")))
+        let chords = chords?.join("/").replace(SHIFT_ARROWS, "S-arrows");
+        let drag = if actions == MOVE && self.mouse_enabled() {
+            "drag/"
+        } else {
+            ""
+        };
+        Some(format!("{drag}{chords}:{label}"))
     }
 
     /// The shortest chord that runs `action` now (`x`, not `backspace`).
