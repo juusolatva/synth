@@ -15,9 +15,9 @@
 //! `[` `]` filter cutoff (a quarter octave), `,` `.` resonance (0.05), `9` filter
 //! mode, `0` LFO-to-cutoff depth (0, 1, 2, 4 octaves), `c` filter-envelope depth
 //! (0, 2, 4 octaves), `-` and `=` or `+` fader, space panic. `v` loads the next
-//! preset (Init, then the factory presets Sub Pluck Bass, Saw Lead, Warm Pad)
-//! with a live `SetPatch`; the other keys then continue from that preset's
-//! values (a value that is not one of a key's steps is shown as it is, and the
+//! preset (Init, then the factory presets Sub Pluck Bass, Saw Lead, Warm Pad,
+//! Kick, Snare, Closed Hat, Open Hat) with a live `SetPatch`; the other keys
+//! then continue from that preset's values (a value that is not one of a key's steps is shown as it is, and the
 //! next press goes to the next step above it). The status line shows all of it.
 //!
 //! The terminal is restored on quit, on errors and on panic. A kill signal
@@ -703,7 +703,19 @@ mod tests {
         let mut b = PresetBank::new();
         let press = |c| key(KeyCode::Char(c), KeyModifiers::NONE, KeyEventKind::Press);
         let names: Vec<&str> = b.presets.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(names, ["Init", "Sub Pluck Bass", "Saw Lead", "Warm Pad"]);
+        assert_eq!(
+            names,
+            [
+                "Init",
+                "Sub Pluck Bass",
+                "Saw Lead",
+                "Warm Pad",
+                "Kick",
+                "Snare",
+                "Closed Hat",
+                "Open Hat",
+            ]
+        );
         s.fader_db = -6.0;
         assert!(control_key(press('v'), &mut p, &mut s, &mut b, &mut h));
         assert_eq!(b.name(), "Sub Pluck Bass");
@@ -724,6 +736,10 @@ mod tests {
         assert!(control_key(press('v'), &mut p, &mut s, &mut b, &mut h));
         assert_eq!(b.name(), "Warm Pad");
         assert!(!s.mono, "8 voices is poly");
+        for name in ["Kick", "Snare", "Closed Hat", "Open Hat"] {
+            assert!(control_key(press('v'), &mut p, &mut s, &mut b, &mut h));
+            assert_eq!(b.name(), name);
+        }
         assert!(control_key(press('v'), &mut p, &mut s, &mut b, &mut h));
         assert_eq!(
             (b.name(), s),
@@ -738,7 +754,7 @@ mod tests {
         // The engine takes every swap and hands the boxes back.
         let mut out = vec![0.0; 2 * 128];
         engine.process(&mut out);
-        assert_eq!(h.collect_garbage(), 4);
+        assert_eq!(h.collect_garbage(), 8, "one per preset change");
     }
 
     #[test]

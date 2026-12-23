@@ -406,13 +406,20 @@ pub mod presets {
     use super::{PatchSpec, preset_from_ron};
 
     /// `(file stem, RON text)` of each factory preset, in menu order.
-    pub const FACTORY: [(&str, &str); 3] = [
+    pub const FACTORY: [(&str, &str); 7] = [
         (
             "sub-pluck-bass",
             include_str!("../../../presets/sub-pluck-bass.ron"),
         ),
         ("saw-lead", include_str!("../../../presets/saw-lead.ron")),
         ("warm-pad", include_str!("../../../presets/warm-pad.ron")),
+        ("kick", include_str!("../../../presets/kick.ron")),
+        ("snare", include_str!("../../../presets/snare.ron")),
+        (
+            "closed-hat",
+            include_str!("../../../presets/closed-hat.ron"),
+        ),
+        ("open-hat", include_str!("../../../presets/open-hat.ron")),
     ];
 
     /// The factory presets, parsed. Panics only if an embedded file is
@@ -622,7 +629,15 @@ mod tests {
 
     #[test]
     fn factory_presets_are_canonical() {
-        let names = ["Sub Pluck Bass", "Saw Lead", "Warm Pad"];
+        let names = [
+            "Sub Pluck Bass",
+            "Saw Lead",
+            "Warm Pad",
+            "Kick",
+            "Snare",
+            "Closed Hat",
+            "Open Hat",
+        ];
         let loaded = presets::factory();
         assert_eq!(loaded.len(), names.len());
         for (((stem, text), patch), name) in presets::FACTORY.iter().zip(&loaded).zip(names) {

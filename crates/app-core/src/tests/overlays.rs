@@ -10,15 +10,26 @@ fn the_picker_sends_the_chosen_preset() {
     let v = app.view().picker.unwrap();
     assert_eq!(
         v.items,
-        ["Init", "Sub Pluck Bass", "Saw Lead", "Warm Pad"].map(String::from)
+        [
+            "Init",
+            "Sub Pluck Bass",
+            "Saw Lead",
+            "Warm Pad",
+            "Kick",
+            "Snare",
+            "Closed Hat",
+            "Open Hat",
+        ]
+        .map(String::from)
     );
     assert_eq!(v.selected, 0, "starts on the current patch");
-    press(&mut app, "j");
-    press(&mut app, "j");
-    press(&mut app, "j");
-    press(&mut app, "j"); // clamps at the end
-    assert_eq!(app.view().picker.unwrap().selected, 3);
-    press(&mut app, "k");
+    for _ in 0..8 {
+        press(&mut app, "j"); // the last press clamps at the end
+    }
+    assert_eq!(app.view().picker.unwrap().selected, 7);
+    for _ in 0..5 {
+        press(&mut app, "k");
+    }
     press(&mut app, "enter");
     assert!(app.view().picker.is_none());
     let presets = project::patch::presets::factory();
