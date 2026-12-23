@@ -3,6 +3,8 @@
 
 use dsp::pitch::midi_to_hz;
 
+mod noise_attack;
+
 use super::*;
 
 /// A level decay time in seconds (0 = off).
@@ -293,6 +295,7 @@ fn percussion_settings_are_sanitized() {
     patch.pitch_env_decay_s = f32::NAN;
     patch.noise_env_decay_s = -1.0;
     patch.noise_env_hold_s = 99.0;
+    patch.noise_env_attack_s = 99.0;
     patch.oscs[0].fixed_freq_hz = 1.0;
     patch.oscs[0].env_decay_s = 99.0;
     patch.oscs[1].fixed_freq_hz = f32::NAN;
@@ -300,6 +303,7 @@ fn percussion_settings_are_sanitized() {
     let s = patch.sanitized();
     assert_eq!((s.pitch_env_semis, s.pitch_env_decay_s), (-48.0, 0.05));
     assert_eq!((s.noise_env_decay_s, s.noise_env_hold_s), (0.0, 4.0));
+    assert_eq!(s.noise_env_attack_s, 1.0);
     assert_eq!(
         (s.oscs[0].fixed_freq_hz, s.oscs[0].env_decay_s),
         (10.0, 30.0)

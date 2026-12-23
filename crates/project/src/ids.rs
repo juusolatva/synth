@@ -176,6 +176,9 @@ pub mod synth {
     /// Time the noise level stays full before its decay, in seconds, 0..=4
     /// (0 = none).
     pub const NOISE_ENV_HOLD_S: u16 = 0x0008;
+    /// Attack time of the noise level envelope in seconds, 0..=1 (0 = the
+    /// shortest).
+    pub const NOISE_ENV_ATTACK_S: u16 = 0x0009;
 
     pub const AMP_ATTACK_S: u16 = 0x0010;
     pub const AMP_DECAY_S: u16 = 0x0011;
@@ -459,7 +462,7 @@ mod tests {
     /// Saved projects and automation refer to these numbers.
     #[test]
     fn synth_param_ids_are_pinned_and_unique() {
-        let table: [(u16, u16); 33] = [
+        let table: [(u16, u16); 34] = [
             (synth::VOICES, 0x0000),
             (synth::LEGATO, 0x0001),
             (synth::GLIDE_S, 0x0002),
@@ -491,6 +494,7 @@ mod tests {
             (synth::LFO_TO_PW, 0x004C),
             (synth::NOISE_ENV_DECAY_S, 0x0007),
             (synth::NOISE_ENV_HOLD_S, 0x0008),
+            (synth::NOISE_ENV_ATTACK_S, 0x0009),
             (synth::PITCH_ENV_SEMIS, 0x0050),
             (synth::PITCH_ENV_DECAY_S, 0x0051),
         ];

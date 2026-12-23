@@ -89,6 +89,11 @@ pub struct NoiseEnvSpec {
     /// 0.001..=4 s. No effect while the decay is off.
     #[serde(skip_serializing_if = "is_default")]
     pub hold_s: f32,
+    /// Time the noise takes to reach full level: 0 = the shortest attack
+    /// (1 ms), else 0.001..=1 s. The hold follows it. No effect while the
+    /// decay is off.
+    #[serde(skip_serializing_if = "is_default")]
+    pub attack_s: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -460,6 +465,7 @@ mod tests {
             level_env: NoiseEnvSpec {
                 decay_s: 0.2,
                 hold_s: 0.03,
+                attack_s: 0.04,
             },
         }
     }

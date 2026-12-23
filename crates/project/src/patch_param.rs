@@ -611,10 +611,11 @@ const NOISE_ROW: PatchParamDesc = PatchParamDesc::new(
     default: 0.0,
 });
 
-const NOISE_ROWS: [PatchParamDesc; 3] = [
+const NOISE_ROWS: [PatchParamDesc; 4] = [
     NOISE_ROW,
     percussion::NOISE_DECAY_ROW,
     percussion::NOISE_HOLD_ROW,
+    percussion::NOISE_ATTACK_ROW,
 ];
 
 const TABLE_LEN: usize = GLOBAL_ROWS.len()
@@ -760,6 +761,7 @@ macro_rules! f32_slot {
                 p::NOISE_LEVEL => &$($m)? self.noise.level,
                 p::NOISE_ENV_DECAY_S => &$($m)? self.noise.level_env.decay_s,
                 p::NOISE_ENV_HOLD_S => &$($m)? self.noise.level_env.hold_s,
+                p::NOISE_ENV_ATTACK_S => &$($m)? self.noise.level_env.attack_s,
                 p::PITCH_ENV_SEMIS => &$($m)? self.pitch_env.amount_semis,
                 p::PITCH_ENV_DECAY_S => &$($m)? self.pitch_env.decay_s,
                 p::FILTER_CUTOFF_HZ => &$($m)? f.cutoff_hz,

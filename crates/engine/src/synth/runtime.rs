@@ -221,6 +221,7 @@ fn level_settings(patch: &SynthPatch) -> LevelSettings {
                 .map_or(patch.noise_env_decay_s, |o| o.env_decay_s)
         }),
         noise_hold_s: patch.noise_env_hold_s,
+        noise_attack_s: patch.noise_env_attack_s,
     }
 }
 

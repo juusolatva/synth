@@ -30,16 +30,6 @@ pub(crate) const SOURCES: usize = OSCS + 1;
 /// `ln(1000)`: the pitch envelope is 60 dB down after its decay time.
 const PITCH_ENV_RATE: f32 = 6.908;
 
-/// A one-shot level envelope: a fast attack and a decay to silence.
-fn level_env_params(decay_s: f32) -> AdsrParams {
-    AdsrParams {
-        attack_s: MIN_ATTACK_S,
-        decay_s,
-        sustain: 0.0,
-        release_s: MIN_RELEASE_S,
-    }
-}
-
 /// The level envelope settings of the sources.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LevelSettings {
@@ -47,6 +37,24 @@ pub(crate) struct LevelSettings {
     pub(crate) decays_s: [f32; SOURCES],
     /// Time the noise stays full before its decay (0 = none).
     pub(crate) noise_hold_s: f32,
+    /// Attack time of the noise envelope (0 = the shortest, as the others).
+    pub(crate) noise_attack_s: f32,
+}
+
+impl LevelSettings {
+    /// The one-shot envelope of each source: an attack and a decay to silence.
+    fn envelopes(&self) -> [AdsrParams; SOURCES] {
+        std::array::from_fn(|k| AdsrParams {
+            attack_s: if k == OSCS {
+                self.noise_attack_s.max(MIN_ATTACK_S)
+            } else {
+                MIN_ATTACK_S
+            },
+            decay_s: self.decays_s[k],
+            sustain: 0.0,
+            release_s: MIN_RELEASE_S,
+        })
+    }
 }
 
 /// Holds the noise level envelope at its peak between attack and decay.
@@ -208,9 +216,7 @@ impl Voice {
             env: Adsr::new(envs[0], sample_rate),
             filter: Svf::new(sample_rate),
             filter_env: Adsr::new(envs[1], sample_rate),
-            level_envs: levels
-                .decays_s
-                .map(|d| Adsr::new(level_env_params(d), sample_rate)),
+            level_envs: levels.envelopes().map(|p| Adsr::new(p, sample_rate)),
             noise_hold,
             pitch_env_now: 0.0,
             lfo: Lfo::new(index.wrapping_add(LFO_SEED_OFFSET)),
@@ -309,8 +315,8 @@ impl Voice {
     }
 
     pub(crate) fn set_level_envs(&mut self, levels: LevelSettings) {
-        for (env, decay_s) in self.level_envs.iter_mut().zip(levels.decays_s) {
-            env.set_params(level_env_params(decay_s));
+        for (env, params) in self.level_envs.iter_mut().zip(levels.envelopes()) {
+            env.set_params(params);
         }
         self.noise_hold.set(levels.noise_hold_s, self.sample_rate);
     }

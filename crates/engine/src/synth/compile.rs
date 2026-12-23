@@ -81,6 +81,7 @@ pub fn compile_patch(spec: &spec::PatchSpec) -> SynthPatch {
         noise_level: spec.noise.level,
         noise_env_decay_s: spec.noise.level_env.decay_s,
         noise_env_hold_s: spec.noise.level_env.hold_s,
+        noise_env_attack_s: spec.noise.level_env.attack_s,
         pitch_env_semis: spec.pitch_env.amount_semis,
         pitch_env_decay_s: spec.pitch_env.decay_s,
         filter: FilterSettings {
@@ -251,6 +252,7 @@ mod tests {
             level_env: spec::NoiseEnvSpec {
                 decay_s: 0.6,
                 hold_s: 0.04,
+                attack_s: 0.05,
             },
             ..spec::NoiseSpec::default()
         }
@@ -265,9 +267,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn every_field_maps_to_its_counterpart() {
-        let p = PatchSpec {
+    /// A project patch with every field set.
+    fn full_spec() -> PatchSpec {
+        PatchSpec {
             voices: 5,
             legato: true,
             glide_ms: 123.0,
@@ -318,8 +320,12 @@ mod tests {
                 decay_s: 0.3,
             },
             ..PatchSpec::default()
-        };
-        let expect = SynthPatch {
+        }
+    }
+
+    /// What [`full_spec`] compiles to.
+    fn full_patch() -> SynthPatch {
+        SynthPatch {
             voices: 5,
             legato: true,
             glide_s: 0.123,
@@ -331,6 +337,7 @@ mod tests {
             noise_level: 0.13,
             noise_env_decay_s: 0.6,
             noise_env_hold_s: 0.04,
+            noise_env_attack_s: 0.05,
             pitch_env_semis: -9.0,
             pitch_env_decay_s: 0.3,
             filter: FilterSettings {
@@ -359,8 +366,13 @@ mod tests {
             vel_sens: 0.15,
             pan: -0.3,
             trim_db: -7.7,
-        };
-        let got = compile_patch(&p);
+        }
+    }
+
+    #[test]
+    fn every_field_maps_to_its_counterpart() {
+        let expect = full_patch();
+        let got = compile_patch(&full_spec());
         // glide_ms / 1000 is not exact in f32.
         assert!((got.glide_s - expect.glide_s).abs() < 1e-6);
         assert_eq!(
