@@ -47,6 +47,9 @@ fn crossing_hz(x: &[f32]) -> f32 {
     crossings as f32 * SR as f32 / (2.0 * x.len() as f32)
 }
 
+/// Every drum preset.
+const DRUMS: [&str; 5] = ["Kick", "Snare", "Closed Hat", "Open Hat", "Crash"];
+
 #[test]
 fn the_kick_is_low_and_the_hats_are_high() {
     let kick = render_hits("Kick", 1);
@@ -62,7 +65,7 @@ fn the_kick_is_low_and_the_hats_are_high() {
 #[test]
 fn drum_presets_stay_audible_and_below_minus_6_dbfs() {
     // Several hits each: the noise differs from hit to hit.
-    for name in ["Kick", "Snare", "Closed Hat", "Open Hat"] {
+    for name in DRUMS {
         for hit in render_hits(name, 8).chunks(SECOND) {
             let peak = hit.iter().fold(0.0f32, |m, x| m.max(x.abs()));
             assert!((0.05..0.5).contains(&peak), "{name}: peak {peak}");
@@ -84,7 +87,7 @@ fn minus_40_db_s(x: &[f32]) -> f32 {
 #[test]
 fn drum_presets_are_one_voice_one_shots() {
     let factory = presets::factory();
-    for name in ["Kick", "Snare", "Closed Hat", "Open Hat"] {
+    for name in DRUMS {
         let p = factory.iter().find(|p| p.name == name).expect(name);
         assert_eq!((p.voices, p.amp_env.sustain), (1, 0.0), "{name}");
         let ratio = p.amp_env.release_s / p.amp_env.decay_s;
@@ -106,6 +109,19 @@ fn between(x: &[f32], from_ms: usize, to_ms: usize) -> &[f32] {
     &x[onset..][from_ms * SECOND / 1000..to_ms * SECOND / 1000]
 }
 
+fn rms(x: &[f32]) -> f32 {
+    (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
+}
+
+/// The strongest autocorrelation at lags of 100 Hz to 1 kHz: 1 for a steady
+/// pitch, near 0 for noise.
+fn periodicity(x: &[f32]) -> f32 {
+    let n = x.len() - SECOND / 100;
+    let at = |lag: usize| -> f32 { (0..n).map(|i| x[i] * x[i + lag]).sum() };
+    let best = (SECOND / 1000..SECOND / 100).map(at).fold(0.0, f32::max);
+    best / at(0)
+}
+
 /// Mean second difference: large for noise, near zero for a low tone.
 fn roughness(x: &[f32]) -> f32 {
     let sum: f32 = x.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).sum();
@@ -125,6 +141,25 @@ fn the_kick_clicks_and_sweeps_and_the_snare_is_a_tone_then_noise() {
     let brightness =
         |x: &[f32]| roughness(x) / (x.iter().map(|v| v.abs()).sum::<f32>() / x.len() as f32);
     let body = brightness(between(&snare, 10, 60));
-    let tail = brightness(between(&snare, 300, 400));
-    assert!(tail > 1.3 * body, "snare body {body}, tail {tail}");
+    let wires = brightness(between(&snare, 100, 150));
+    assert!(wires > 3.0 * body, "snare body {body}, wires {wires}");
+}
+
+#[test]
+fn the_snare_wires_drop_away_after_their_hold() {
+    let snare = render_hits("Snare", 1);
+    let [held, after, gone] =
+        [(60, 90), (120, 150), (180, 210)].map(|(from, to)| rms(between(&snare, from, to)));
+    assert!(held > 2.0 * after, "held {held}, after it {after}");
+    assert!(after > 8.0 * gone, "after it {after}, gone {gone}");
+}
+
+#[test]
+fn the_crash_rings_long_without_a_steady_pitch() {
+    let crash = render_hits("Crash", 1);
+    assert!(rms(between(&crash, 900, 960)) > 0.05 * rms(between(&crash, 0, 60)));
+    // Pitch noise smears the partials: no lag in the ring repeats it.
+    let ring = between(&crash, 200, 400);
+    let steady = periodicity(ring);
+    assert!(steady < 0.5, "crash periodicity {steady}");
 }

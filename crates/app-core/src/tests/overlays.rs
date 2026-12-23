@@ -19,15 +19,16 @@ fn the_picker_sends_the_chosen_preset() {
             "Snare",
             "Closed Hat",
             "Open Hat",
+            "Crash",
         ]
         .map(String::from)
     );
     assert_eq!(v.selected, 0, "starts on the current patch");
-    for _ in 0..8 {
+    for _ in 0..9 {
         press(&mut app, "j"); // the last press clamps at the end
     }
-    assert_eq!(app.view().picker.unwrap().selected, 7);
-    for _ in 0..5 {
+    assert_eq!(app.view().picker.unwrap().selected, 8);
+    for _ in 0..6 {
         press(&mut app, "k");
     }
     press(&mut app, "enter");

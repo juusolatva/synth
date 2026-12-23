@@ -453,7 +453,7 @@ pub mod presets {
     use super::{PatchSpec, preset_from_ron};
 
     /// `(file stem, RON text)` of each factory preset, in menu order.
-    pub const FACTORY: [(&str, &str); 7] = [
+    pub const FACTORY: [(&str, &str); 8] = [
         (
             "sub-pluck-bass",
             include_str!("../../../presets/sub-pluck-bass.ron"),
@@ -467,6 +467,7 @@ pub mod presets {
             include_str!("../../../presets/closed-hat.ron"),
         ),
         ("open-hat", include_str!("../../../presets/open-hat.ron")),
+        ("crash", include_str!("../../../presets/crash.ron")),
     ];
 
     /// The factory presets, parsed. Panics only if an embedded file is
@@ -694,6 +695,7 @@ mod tests {
             "Snare",
             "Closed Hat",
             "Open Hat",
+            "Crash",
         ];
         let loaded = presets::factory();
         assert_eq!(loaded.len(), names.len());

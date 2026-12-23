@@ -138,6 +138,7 @@ fn picker_overlay_lists_the_presets() {
             "Snare",
             "Closed Hat",
             "Open Hat",
+            "Crash",
         ],
     );
 }
