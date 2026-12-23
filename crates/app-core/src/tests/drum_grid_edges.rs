@@ -290,6 +290,27 @@ fn the_cursor_is_one_column_where_the_hit_is_drawn() {
 }
 
 #[test]
+fn a_scrolled_grid_shows_the_cursor_only_where_its_hit_is() {
+    // A hit late in the cursor's step of 480 ticks.
+    let mut app = drum_app(vec![note(1, 720, 240, KICK)]);
+    press(&mut app, ".");
+    press(&mut app, ".");
+    put_cursor(&mut app, 480, KICK);
+    let (per_col, cols) = {
+        let roll = app.view().roll;
+        (roll.ticks_per_col, Tick::from(roll.cols))
+    };
+    // The step starts left of the window: the hit keeps the cursor.
+    app.ui.roll.scroll_tick = 600;
+    let (cursor, hit) = cursor_and_hit(&app);
+    assert_eq!(cursor, Some(hit));
+    // The hit is right of the window, its step's start still inside.
+    app.ui.roll.scroll_tick = 720 - cols * per_col;
+    let roll = app.view().roll;
+    assert_eq!((roll.cursor.col, roll.notes.len()), (None, 0));
+}
+
+#[test]
 fn the_cursor_stays_as_narrow_as_a_hit_at_every_zoom() {
     let mut app = drum_app(vec![note(1, 1440, 240, KICK)]);
     let mut zooms = Vec::new();

@@ -69,8 +69,8 @@ pub struct RollNote {
 /// one in the drum grid).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CursorView {
-    /// `None` when the cursor's tick is outside the window (it was scrolled
-    /// away): nothing is drawn.
+    /// `None` when the cursor's tick (in the drum grid, the hit it is on) is
+    /// outside the window (it was scrolled away): nothing is drawn.
     pub col: Option<u16>,
     pub width_cols: u16,
     pub pitch: u8,
@@ -191,8 +191,7 @@ impl App {
         let (tick, snap) = (ui.cursor_tick, ui.snap_ticks());
         let shown = columns.shown();
         let (at, width) = if self.edited_kit().is_some() {
-            let mark = note.map_or_else(|| snap_floor(tick, snap), |n| n.start);
-            (if shown.contains(&mark) { mark } else { tick }, 1)
+            (note.map_or_else(|| snap_floor(tick, snap), |n| n.start), 1)
         } else {
             (tick, snap / columns.ticks_per_col)
         };
