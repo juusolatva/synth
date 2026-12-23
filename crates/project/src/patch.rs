@@ -463,10 +463,13 @@ pub mod presets {
         ("kick", include_str!("../../../presets/kick.ron")),
         ("snare", include_str!("../../../presets/snare.ron")),
         (
-            "closed-hat",
-            include_str!("../../../presets/closed-hat.ron"),
+            "closed-hi-hat",
+            include_str!("../../../presets/closed-hi-hat.ron"),
         ),
-        ("open-hat", include_str!("../../../presets/open-hat.ron")),
+        (
+            "open-hi-hat",
+            include_str!("../../../presets/open-hi-hat.ron"),
+        ),
         ("crash", include_str!("../../../presets/crash.ron")),
     ];
 
@@ -693,8 +696,8 @@ mod tests {
             "Warm Pad",
             "Kick",
             "Snare",
-            "Closed Hat",
-            "Open Hat",
+            "Closed Hi-hat",
+            "Open Hi-hat",
             "Crash",
         ];
         let loaded = presets::factory();

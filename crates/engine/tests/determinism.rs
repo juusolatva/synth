@@ -689,7 +689,7 @@ fn drum_script() -> Vec<(usize, Command)> {
     };
     let factory = presets::factory();
     vec![
-        (100, note_on(65, 110)), // open hat,
+        (100, note_on(65, 110)), // open hi-hat,
         (130, note_on(64, 90)),  // choked by the closed one
         (131, note_on(64, 90)),
         (150, note_on(65, 100)), // both in one block

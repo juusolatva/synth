@@ -256,14 +256,14 @@ pub fn max_step(x: &[f32]) -> f32 {
 }
 
 /// The factory drum presets as pads on notes 60, 62, 64 and 65, which
-/// `song_a` plays: Kick, Snare and the two hats in one choke group.
+/// `song_a` plays: Kick, Snare and the two hi-hats in one choke group.
 pub fn drum_pads() -> Vec<PadConfig> {
     let factory = project::patch::presets::factory();
     [
         ("Kick", 60, 0),
         ("Snare", 62, 0),
-        ("Closed Hat", 64, 1),
-        ("Open Hat", 65, 1),
+        ("Closed Hi-hat", 64, 1),
+        ("Open Hi-hat", 65, 1),
     ]
     .into_iter()
     .map(|(name, note, choke)| {

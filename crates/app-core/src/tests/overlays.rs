@@ -17,8 +17,8 @@ fn the_picker_sends_the_chosen_preset() {
             "Warm Pad",
             "Kick",
             "Snare",
-            "Closed Hat",
-            "Open Hat",
+            "Closed Hi-hat",
+            "Open Hi-hat",
             "Crash",
         ]
         .map(String::from)

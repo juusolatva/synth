@@ -48,15 +48,15 @@ fn crossing_hz(x: &[f32]) -> f32 {
 }
 
 /// Every drum preset.
-const DRUMS: [&str; 5] = ["Kick", "Snare", "Closed Hat", "Open Hat", "Crash"];
+const DRUMS: [&str; 5] = ["Kick", "Snare", "Closed Hi-hat", "Open Hi-hat", "Crash"];
 
 #[test]
-fn the_kick_is_low_and_the_hats_are_high() {
+fn the_kick_is_low_and_the_hi_hats_are_high() {
     let kick = render_hits("Kick", 1);
     // After the pitch sweep and the noise click: the 50 Hz body.
     let body = crossing_hz(&kick[SECOND / 10..SECOND * 3 / 10]);
     assert!((45.0..60.0).contains(&body), "kick body {body} Hz");
-    for name in ["Closed Hat", "Open Hat"] {
+    for name in ["Closed Hi-hat", "Open Hi-hat"] {
         let hz = crossing_hz(&render_hits(name, 1)[..SECOND / 20]);
         assert!(hz > 4000.0, "{name}: {hz} Hz");
     }
@@ -96,9 +96,9 @@ fn drum_presets_are_one_voice_one_shots() {
 }
 
 #[test]
-fn the_open_hat_rings_longer_than_the_closed_one() {
+fn the_open_hi_hat_rings_longer_than_the_closed_one() {
     let [closed, open] =
-        ["Closed Hat", "Open Hat"].map(|name| minus_40_db_s(&render_hits(name, 1)));
+        ["Closed Hi-hat", "Open Hi-hat"].map(|name| minus_40_db_s(&render_hits(name, 1)));
     assert!(open > 3.0 * closed, "closed {closed} s, open {open} s");
 }
 

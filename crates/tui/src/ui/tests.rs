@@ -136,8 +136,8 @@ fn picker_overlay_lists_the_presets() {
             "Warm Pad",
             "Kick",
             "Snare",
-            "Closed Hat",
-            "Open Hat",
+            "Closed Hi-hat",
+            "Open Hi-hat",
             "Crash",
         ],
     );

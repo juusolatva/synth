@@ -91,7 +91,7 @@ fn swap_round(rig: &mut Rig, size: usize) {
     );
     rig.step(
         vec![
-            note(65), // the open hat again, then choked
+            note(65), // the open hi-hat again, then choked
             pad_patch_cmd(Pad(1), kick),
             note(62),
             note(64),

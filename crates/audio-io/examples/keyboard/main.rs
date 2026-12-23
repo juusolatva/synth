@@ -16,7 +16,7 @@
 //! mode, `0` LFO-to-cutoff depth (0, 1, 2, 4 octaves), `c` filter-envelope depth
 //! (0, 2, 4 octaves), `-` and `=` or `+` fader, space panic. `v` loads the next
 //! preset (Init, then the factory presets Sub Pluck Bass, Saw Lead, Warm Pad,
-//! Kick, Snare, Closed Hat, Open Hat, Crash) with a live `SetPatch`; the other keys
+//! Kick, Snare, Closed Hi-hat, Open Hi-hat, Crash) with a live `SetPatch`; the other keys
 //! then continue from that preset's values (a value that is not one of a key's steps is shown as it is, and the
 //! next press goes to the next step above it). The status line shows all of it.
 //!
@@ -712,8 +712,8 @@ mod tests {
                 "Warm Pad",
                 "Kick",
                 "Snare",
-                "Closed Hat",
-                "Open Hat",
+                "Closed Hi-hat",
+                "Open Hi-hat",
                 "Crash",
             ]
         );
@@ -737,7 +737,7 @@ mod tests {
         assert!(control_key(press('v'), &mut p, &mut s, &mut b, &mut h));
         assert_eq!(b.name(), "Warm Pad");
         assert!(!s.mono, "8 voices is poly");
-        for name in ["Kick", "Snare", "Closed Hat", "Open Hat", "Crash"] {
+        for name in ["Kick", "Snare", "Closed Hi-hat", "Open Hi-hat", "Crash"] {
             assert!(control_key(press('v'), &mut p, &mut s, &mut b, &mut h));
             assert_eq!(b.name(), name);
         }
