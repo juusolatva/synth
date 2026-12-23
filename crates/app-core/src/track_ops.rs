@@ -148,7 +148,7 @@ impl App {
     }
 
     /// Makes `pattern` the edited pattern on `track`, cursor at its start.
-    fn select_new_pattern(&mut self, pattern: PatternId, track: TrackId) {
+    pub(crate) fn select_new_pattern(&mut self, pattern: PatternId, track: TrackId) {
         self.leave_visual();
         self.ui.pattern = Some(pattern);
         self.ui.track = Some(track);

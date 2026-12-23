@@ -76,6 +76,16 @@ const INSTRUMENT: &[Hint] = &[
     (&[Action::InstrumentAudition], "play note"),
     (&[Action::PickerOpen], "patch"),
 ];
+/// The Instrument screen of a drum track.
+const KIT_INSTRUMENT: &[Hint] = &[
+    (&[Action::CursorOctaveUp, Action::CursorOctaveDown], "pad"),
+    (&[Action::ParamNext, Action::ParamPrev], "row"),
+    (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
+    (&[Action::ParamEnterValue], "type value"),
+    (&[Action::ParamDefault], "default"),
+    (&[Action::InstrumentAudition], "audition"),
+    (&[Action::PickerOpen], "sound"),
+];
 const MIXER_EDITOR: &[Hint] = &[
     (&[Action::MixerEditorDown, Action::MixerEditorUp], "row"),
     (
@@ -166,6 +176,7 @@ impl App {
             (Screen::Pattern, Mode::Visual) => VISUAL.to_vec(),
             (Screen::Pattern, _) if self.ui.roll.lane_focus => LANE.to_vec(),
             (Screen::Pattern, _) => PATTERN.to_vec(),
+            (Screen::Instrument, _) if self.edited_kit().is_some() => KIT_INSTRUMENT.to_vec(),
             (Screen::Instrument, _) => INSTRUMENT.to_vec(),
             (Screen::Mixer, _) if self.ui.mixer.editor.is_some() => MIXER_EDITOR.to_vec(),
             (Screen::Mixer, _) => self.mixer_hints(),

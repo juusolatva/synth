@@ -67,6 +67,7 @@ impl App {
     /// or the master the edited track stays as it was.
     pub(crate) fn sync_track_to_row(&mut self) {
         self.sync_track_to_row_inner();
+        self.snap_cursor_to_pad();
         self.clamp_instrument_row();
     }
 

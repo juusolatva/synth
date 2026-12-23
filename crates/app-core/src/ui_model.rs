@@ -15,11 +15,23 @@ use crate::view::Screen;
 /// How long a status message stays, in milliseconds.
 pub const STATUS_MS: u64 = 4000;
 
+/// One entry of the patch picker.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PickChoice {
+    /// Load this patch: onto the synth, or onto the current pad.
+    Patch(PatchSpec),
+    /// Make the track a drum track.
+    DrumKit,
+    /// Make the drum track a synth track.
+    Synth,
+}
+
 /// What the open picker chooses for.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PickerPurpose {
-    /// A patch for the edited track; one spec per item, in item order.
-    Patch(Vec<PatchSpec>),
+    /// The sound or instrument of the edited track; one choice per item, in
+    /// item order.
+    Patch(Vec<PickChoice>),
     /// The kind of a new insert on the strip.
     InsertKind(StripId),
     /// The return a new send of the strip goes to.
@@ -32,6 +44,8 @@ impl PickerPurpose {
     /// The word the overlay's title shows.
     pub(crate) fn title(&self) -> &'static str {
         match self {
+            // On a drum track the entry picks the current pad's sound.
+            Self::Patch(choices) if choices.contains(&PickChoice::Synth) => "Sound",
             Self::Patch(_) => "Patch",
             Self::InsertKind(_) => "Insert",
             Self::SendTarget(_) => "Send to",

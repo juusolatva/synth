@@ -176,3 +176,50 @@ fn too_small_message_at_99x30_on_instrument() {
     let out = render_view(&instrument_app().view(), 99, 30);
     assert!(out.contains("Terminal too small: 99x30"), "{out}");
 }
+
+/// An app whose track is a drum track, on the Instrument screen.
+fn pad_app() -> App {
+    let mut app = App::new();
+    app.dispatch(Action::PickerOpen);
+    for _ in 0..20 {
+        app.dispatch(Action::PickerDown);
+    }
+    app.dispatch(Action::PickerConfirm);
+    app.dispatch(Action::ScreenInstrument);
+    app
+}
+
+#[test]
+fn a_drum_pad_shows_its_header_kit_label_and_hints() {
+    let mut app = pad_app();
+    app.dispatch(Action::CursorOctaveUp);
+    app.dispatch(Action::CursorOctaveUp);
+    for (w, h) in [(MIN_WIDTH, MIN_HEIGHT), (120, 36)] {
+        app.set_viewport(super::viewport(ratatui::layout::Rect::new(0, 0, w, h)));
+        let out = render_view(&app.view(), w, h);
+        assert_shows(
+            &out,
+            &[
+                "pad Closed Hi-hat  (note 42, 3 of 5)  kit Basic Kit",
+                "kit: Basic Kit",
+                "K/J:pad",
+                "q:quit",
+            ],
+        );
+        assert!(!out.contains("patch:"), "{out}");
+    }
+}
+
+#[test]
+fn the_kit_picker_is_not_cut_off() {
+    let mut app = pad_app();
+    app.dispatch(Action::PickerOpen);
+    for _ in 0..20 {
+        app.dispatch(Action::PickerDown);
+    }
+    let out = render_view(&app.view(), MIN_WIDTH, MIN_HEIGHT);
+    assert_shows(
+        &out,
+        &["Sound  enter:choose esc:cancel", "Crash", "> Synth track"],
+    );
+}

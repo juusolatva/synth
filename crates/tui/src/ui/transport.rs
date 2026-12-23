@@ -23,15 +23,19 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
         Line::from(Span::styled(format!(" synth  {}", view.title), bold)),
         title,
     );
+    let sound = view.kit_name.as_ref().map_or_else(
+        || format!("patch: {}", view.patch_name),
+        |kit| format!("kit: {kit}"),
+    );
     frame.render_widget(
-        transport_line(&view.transport, &view.patch_name, usize::from(area.width)),
+        transport_line(&view.transport, &sound, usize::from(area.width)),
         transport,
     );
     frame.render_widget(audio_line(view, usize::from(area.width)), audio);
 }
 
 /// The transport line; the FOLLOW flag is dropped first when it does not fit `width`.
-fn transport_line(t: &TransportView, patch: &str, width: usize) -> Line<'static> {
+fn transport_line(t: &TransportView, sound: &str, width: usize) -> Line<'static> {
     let (glyph, color) = if t.playing {
         ("\u{25b6}", Color::Green)
     } else {
@@ -40,7 +44,7 @@ fn transport_line(t: &TransportView, patch: &str, width: usize) -> Line<'static>
     let (num, den) = t.time_signature;
     let text = |follow: &str| {
         format!(
-            "{}  {}  {:.1} BPM {num}/{den}  {}  SNAP {}{follow}  patch: {patch}",
+            "{}  {}  {:.1} BPM {num}/{den}  {}  SNAP {}{follow}  {sound}",
             t.position_bbt(),
             t.position_time(),
             t.bpm,

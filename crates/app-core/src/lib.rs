@@ -35,6 +35,7 @@ mod instrument;
 mod instrument_view;
 mod key;
 mod keymap;
+mod kit_ops;
 mod meter_ballistics;
 mod meter_state;
 mod mixer_detail;
@@ -112,8 +113,8 @@ pub use snap::{
 };
 pub use song::{INIT_PATCH_NAME, default_song, load_song};
 pub use view::{
-    AudioView, Curve, HelpEntry, HelpGroup, InstrumentView, ParamRowView, PickerView, Screen,
-    TransportView, ViewSnapshot, bar_beat_tick,
+    AudioView, Curve, HelpEntry, HelpGroup, InstrumentView, PadHeader, ParamRowView, PickerView,
+    Screen, TransportView, ViewSnapshot, bar_beat_tick,
 };
 pub use view_arr::{ArrangementView, ClipView, TrackRowView};
 pub use view_roll::{

@@ -3,6 +3,7 @@
 use project::timing::{Tick, frame_of, tempo_segments};
 use unicode_width::UnicodeWidthStr;
 
+use crate::action::Action;
 use crate::app::{App, AudioState};
 use crate::key::KeyChord;
 use crate::keymap::{Mode, Scope};
@@ -41,6 +42,7 @@ impl App {
             patch_name: self
                 .edited_patch_spec()
                 .map_or_else(String::new, |p| p.name.clone()),
+            kit_name: self.edited_kit().map(|k| k.name.clone()),
             instrument: (self.ui.screen == Screen::Instrument).then(|| self.instrument_view()),
             mixer: (self.ui.screen == Screen::Mixer).then(|| self.mixer_view()),
             picker: self.ui.picker.as_ref().map(|p| PickerView {
@@ -222,11 +224,24 @@ impl App {
                 _ => entries.push(HelpEntry {
                     chords: chord.to_string(),
                     action,
-                    description: action.description(),
+                    description: self.help_description(scope, action),
                 }),
             }
         }
         entries
+    }
+
+    /// The action's description, or what it does on a drum track instead.
+    fn help_description(&self, scope: Scope, action: Action) -> &'static str {
+        match (scope, action) {
+            (Scope::Instrument, Action::CursorOctaveUp) if self.edited_kit().is_some() => {
+                "Next pad"
+            }
+            (Scope::Instrument, Action::CursorOctaveDown) if self.edited_kit().is_some() => {
+                "Previous pad"
+            }
+            _ => action.description(),
+        }
     }
 
     /// The scope that takes the keys before Global: the insert editor's while

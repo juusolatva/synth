@@ -7,9 +7,8 @@ use engine::Command;
 use project::dirty::Dirty;
 use project::edit::Edit;
 use project::ids::{PatternId, Slot, TrackId};
-use project::model::{InstrumentRef, LoopRegion, PadSpec, Pattern, TempoPoint, Track};
+use project::model::{InstrumentRef, LoopRegion, Pattern, TempoPoint, Track};
 use project::patch::PatchSpec;
-use project::patch_param::rows_for;
 use project::timing::{Tick, bar_len_ticks, bar_ticks};
 use project::validate::{clamp_bpm, find_pattern};
 
@@ -17,8 +16,7 @@ use crate::app::{App, Audition, AuditionReq, GATE_RANGE_MS, HOLD_BRIDGE_MS};
 use crate::command_line::{self, CommandLine};
 use crate::keymap::Mode;
 use crate::mixer_inserts::InsertAt;
-use crate::song::INIT_PATCH_NAME;
-use crate::ui_model::{Picker, PickerItem, PickerPurpose};
+use crate::ui_model::PickerPurpose;
 use crate::view::Screen;
 
 /// The clips of `pattern` spanning `old` ticks, grown to `new` ticks, when
@@ -97,19 +95,6 @@ impl App {
         self.project.patch(id)
     }
 
-    /// The pad of the edited drum track that is being worked on: the one on the
-    /// cursor's note, else the lowest.
-    pub(crate) fn current_pad(&self) -> Option<&PadSpec> {
-        let InstrumentRef::DrumKit(id) = self.edited_track()?.instrument else {
-            return None;
-        };
-        let pads = &self.project.kit(id)?.pads;
-        let cursor = self.ui.roll.cursor_pitch;
-        pads.iter()
-            .find(|p| p.note == cursor)
-            .or_else(|| pads.first())
-    }
-
     /// The pattern of the first clip of the slot-0 track, else the first pattern.
     pub(crate) fn default_pattern(&self) -> Option<PatternId> {
         self.slot0_track()
@@ -178,7 +163,7 @@ impl App {
             self.ensure_cursor_visible();
             self.ensure_arr_visible();
         }
-        let rows = self.edited_patch_spec().map_or(0, |p| rows_for(p).count());
+        let rows = self.edited_rows().count();
         self.ui.instrument.row = self.ui.instrument.row.min(rows.saturating_sub(1));
         self.instrument_fit_list();
     }
@@ -444,32 +429,7 @@ impl App {
         (edits, skipped)
     }
 
-    // ---- patch picker ----------------------------------------------------
-
-    pub(crate) fn picker_open(&mut self) {
-        let Some(current) = self.edited_patch_spec().map(|p| p.name.clone()) else {
-            self.set_error("The track has no patch");
-            return;
-        };
-        let mut specs = vec![PatchSpec {
-            name: INIT_PATCH_NAME.to_owned(),
-            ..PatchSpec::default()
-        }];
-        specs.extend(project::patch::presets::factory());
-        let selected = specs.iter().position(|p| p.name == current).unwrap_or(0);
-        let items = specs
-            .iter()
-            .map(|p| PickerItem {
-                label: p.name.clone(),
-                detail: String::new(),
-            })
-            .collect();
-        self.ui.picker = Some(Picker {
-            purpose: PickerPurpose::Patch(specs),
-            items,
-            selected,
-        });
-    }
+    // ---- picker ----------------------------------------------------------
 
     pub(crate) fn picker_move(&mut self, delta: isize) {
         if let Some(p) = &mut self.ui.picker {
@@ -483,7 +443,7 @@ impl App {
             return;
         };
         match picker.purpose {
-            PickerPurpose::Patch(specs) => self.patch_picked(specs, picker.selected),
+            PickerPurpose::Patch(choices) => self.patch_picked(choices, picker.selected),
             PickerPurpose::InsertKind(strip) => self.mixer_insert_picked(strip, picker.selected),
             PickerPurpose::SendTarget(strip) => self.mixer_send_picked(strip, picker.selected),
             PickerPurpose::Sidechain { strip, index } => {
@@ -491,22 +451,6 @@ impl App {
                 self.mixer_sidechain_picked(at, picker.selected);
             }
         }
-    }
-
-    /// Replaces the edited track's patch with item `selected` of `specs`.
-    fn patch_picked(&mut self, specs: Vec<PatchSpec>, selected: usize) {
-        let Some(chosen) = specs.get(selected) else {
-            return;
-        };
-        let Some(id) = self.edited_patch_spec().map(|p| p.id) else {
-            return;
-        };
-        let patch = PatchSpec {
-            id,
-            ..chosen.clone()
-        };
-        let label = format!("Patch: {}", patch.name);
-        self.edit(&label, Edit::SetPatch { patch }, None);
     }
 
     // ---- command line ----------------------------------------------------

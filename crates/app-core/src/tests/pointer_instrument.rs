@@ -17,7 +17,7 @@ use crate::{
 pub(super) const BAR_X: u16 = 32;
 const LAST_CELL: u16 = BAR_CELLS as u16 - 1;
 
-fn set_inst_body(app: &mut App, body: CellRect) {
+pub(super) fn set_inst_body(app: &mut App, body: CellRect) {
     app.set_viewport(Viewport {
         inst_rows: InstGeom::new(body).rows(),
         body,
@@ -63,13 +63,13 @@ fn window_row(app: &mut App, label: &str) -> u16 {
 }
 
 /// The cell at column `dx` of the row `label`.
-fn row_at(app: &mut App, label: &str, dx: u16) -> (u16, u16) {
+pub(super) fn row_at(app: &mut App, label: &str, dx: u16) -> (u16, u16) {
     let dy = window_row(app, label);
     list_cell(app, dy, dx)
 }
 
 /// The cell of bar cell `cell` on the row `label`.
-fn bar_at(app: &mut App, label: &str, cell: u16) -> (u16, u16) {
+pub(super) fn bar_at(app: &mut App, label: &str, cell: u16) -> (u16, u16) {
     row_at(app, label, BAR_X + cell)
 }
 

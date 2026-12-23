@@ -19,6 +19,13 @@ use crate::view::Screen;
 impl App {
     /// Carries out the Pattern screen's actions.
     pub(crate) fn dispatch_pattern(&mut self, action: Action) {
+        // `K`/`J` pick the pad on a drum track's Instrument screen.
+        let pads = self.ui.screen == Screen::Instrument && self.edited_kit().is_some();
+        match action {
+            Action::CursorOctaveUp if pads => return self.select_pad(true),
+            Action::CursorOctaveDown if pads => return self.select_pad(false),
+            _ => {}
+        }
         let snap = self.ui.roll.snap_ticks();
         match action {
             Action::CursorLeft => self.move_cursor(-snap, 0),
@@ -118,6 +125,7 @@ impl App {
             .and_then(highest_pitch)
             .unwrap_or(DEFAULT_PITCH);
         self.ui.center_pitch();
+        self.snap_cursor_to_pad();
     }
 
     /// Moves the cursor. A horizontal step lands on the snap grid (floored),

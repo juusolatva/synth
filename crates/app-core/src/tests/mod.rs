@@ -16,6 +16,7 @@ mod hit;
 mod instrument;
 mod instrument_scroll;
 mod instrument_view;
+mod kit_ops;
 mod live_edit;
 mod mirror;
 mod mirror_arr;
