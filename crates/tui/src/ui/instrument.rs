@@ -3,7 +3,7 @@
 
 use app_core::{
     BAR_CELLS, ChannelRowView, ChannelView, Curve, InstGeom, InstrumentView, LABEL_CHARS,
-    ParamRowView, VALUE_CHARS, ViewSnapshot, note_name,
+    PAD_ARROWS, ParamRowView, VALUE_CHARS, ViewSnapshot, note_name, page_title,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -46,7 +46,7 @@ fn header_line(inst: &InstrumentView, cursor_pitch: u8) -> Line<'static> {
         },
         |pad| {
             format!(
-                " pad {}{marks}  (note {}, {} of {})  kit {}",
+                "{PAD_ARROWS}pad {}{marks}  (note {}, {} of {})  kit {}",
                 inst.patch_name, pad.note, pad.number, pad.pads, pad.kit_name
             )
         },
@@ -93,17 +93,6 @@ fn draw_list(frame: &mut Frame, area: Rect, inst: &InstrumentView) {
             .collect(),
     };
     frame.render_widget(Paragraph::new(lines), inner);
-}
-
-/// ` [Sound]  Channel `: the two pages, the shown one in brackets, `Channel*`
-/// when the channel is not at its default.
-fn page_title(inst: &InstrumentView) -> String {
-    let star = if inst.channel_changed { "*" } else { "" };
-    if inst.channel.is_some() {
-        format!("  Sound  [Channel{star}] ")
-    } else {
-        format!(" [Sound]  Channel{star} ")
-    }
 }
 
 /// The visible lines of the Channel page. While the editor has the keys the

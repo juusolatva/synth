@@ -47,6 +47,7 @@ mod percussion_params;
 mod piano_roll;
 mod pointer;
 mod pointer_arr;
+mod pointer_channel;
 mod pointer_instrument;
 mod pointer_mixer;
 mod pointer_roll;

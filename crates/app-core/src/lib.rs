@@ -91,11 +91,12 @@ pub use engine::StreamErrorCode;
 pub use geom::{CellPos, CellRect};
 pub use geom_arr::{ArrGeom, LaneCell, TRACK_ROWS};
 pub use geom_inst::{
-    BAR_CELLS, InstGeom, LABEL_CHARS, LAST_BAR_CELL, LIST_WIDTH, VALUE_CHARS, scroll_offset,
+    BAR_CELLS, CLOSE_MARK, EditorGeom, InstGeom, LABEL_CHARS, LAST_BAR_CELL, LIST_WIDTH,
+    PAD_ARROWS, VALUE_CHARS, page_title, scroll_offset,
 };
 pub use geom_roll::{BORDER_COLS, CHROME_ROWS, KEY_WIDTH, LANE_ROWS, RollGeom};
 pub use grid::{DEFAULT_PITCH, STEP_TICKS};
-pub use hit::{ClipPart, LoopEnd, NotePart, Target};
+pub use hit::{ClipPart, LoopEnd, NotePart, RowPart, Target};
 pub use hit_arr::{LoopMarkers, hit_arr, loop_marker_cols};
 pub use hit_inst::hit_inst;
 pub use hit_mixer::hit_mixer;

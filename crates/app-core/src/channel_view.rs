@@ -5,7 +5,7 @@ use project::ids::{MAX_CHANNEL_INSERTS, PatchId, StripId};
 
 use crate::app::{App, FADER_MIN_DB};
 use crate::channel_page::{ChannelRow, NO_RETURN, PAN_ROW};
-use crate::geom_inst::scroll_offset;
+use crate::geom_inst::{SEND_NAME_CHARS, scroll_offset};
 use crate::mixer_layout::scale_fill;
 use crate::mixer_view::{kind_name, pan_text};
 use crate::param_list::{EntryTarget, fill, prompt};
@@ -133,7 +133,7 @@ impl App {
                 .find(|r| r.id == send.to)
                 .map_or("?", |r| r.name.as_str());
             let tap = if send.pre_fader { "pre" } else { "post" };
-            let label = format!("{name:<14.14} {tap}");
+            let label = format!("{name:<SEND_NAME_CHARS$.SEND_NAME_CHARS$} {tap}");
             rows.push(ChannelRowView {
                 removable: true,
                 ..level_item(ChannelRow::Send(i), label, send.level_db)

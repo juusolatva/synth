@@ -33,6 +33,8 @@ mod tests_pattern;
 #[cfg(test)]
 mod tests_pointer_arr;
 #[cfg(test)]
+mod tests_pointer_channel;
+#[cfg(test)]
 mod tests_pointer_common;
 #[cfg(test)]
 mod tests_pointer_inst;

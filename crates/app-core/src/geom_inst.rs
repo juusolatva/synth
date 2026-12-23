@@ -1,9 +1,12 @@
 //! The Instrument screen's geometry (PLAN.md 6.4, 6.7): the one-line header,
-//! the parameter list on the left and the plots on the right, and where a
-//! row's value bar lies. The frontend draws from it and the pointer hit-test
-//! inverts it, so the two cannot drift.
+//! the parameter list on the left and the plots on the right, where a row's
+//! value bar and remove mark lie, the page names, the pad arrows and the
+//! effect editor. The frontend draws from it and the pointer hit-test inverts
+//! it, so the two cannot drift.
 
 use crate::geom::CellRect;
+use crate::mixer_editor_view::InsertEditorView;
+use crate::view::InstrumentView;
 
 /// Width of the list column, borders included.
 pub const LIST_WIDTH: u16 = 46;
@@ -16,8 +19,35 @@ pub const VALUE_CHARS: usize = 10;
 /// Offset of the value bar in a list row: the label, a space, the value and
 /// a space.
 const BAR_X: u16 = (LABEL_CHARS + 1 + VALUE_CHARS + 1) as u16;
+/// Offset of the `x` of an effect or send row: the bar and a space.
+pub(crate) const REMOVE_X: u16 = BAR_X + BAR_CELLS as u16 + 1;
+/// Characters of the return's name in a send row's label; a space and `pre`
+/// or `post` follow.
+pub(crate) const SEND_NAME_CHARS: usize = 14;
+/// What the header of a drum track starts with: the previous and next pad.
+pub const PAD_ARROWS: &str = " < >  ";
+/// The offsets of `<` and `>` in [`PAD_ARROWS`].
+const ARROW_X: (u16, u16) = (1, 3);
+/// The offset from the list's left edge and the width of `Sound` and of
+/// `Channel` in the title of [`page_title`], brackets and `*` included.
+const SOUND_NAME: (u16, u16) = (2, 7);
+const CHANNEL_NAME: (u16, u16) = (10, 10);
+/// The mark that closes the effect editor.
+pub const CLOSE_MARK: &str = "[x]";
 /// The bar's last cell (cells count from 0).
 pub const LAST_BAR_CELL: u8 = (BAR_CELLS - 1) as u8;
+
+/// The list's title: the two pages, the shown one in brackets, `Channel*`
+/// when the channel is not at its default.
+#[must_use]
+pub fn page_title(view: &InstrumentView) -> String {
+    let star = if view.channel_changed { "*" } else { "" };
+    if view.channel.is_some() {
+        format!("  Sound  [Channel{star}] ")
+    } else {
+        format!(" [Sound]  Channel{star} ")
+    }
+}
 
 /// The first visible list row so that `selected` is in view, centred when it
 /// can be.
@@ -59,6 +89,28 @@ impl InstGeom {
         )
     }
 
+    /// Where the page name `Channel` (or `Sound`) is in the list's border.
+    #[must_use]
+    pub fn page_name(&self, channel: bool) -> CellRect {
+        let list = self.list();
+        let (x, w) = if channel { CHANNEL_NAME } else { SOUND_NAME };
+        CellRect::new(list.x + x, list.y, w, 1.min(list.h))
+    }
+
+    /// The `>` (`next`) or `<` of a drum track's header.
+    #[must_use]
+    pub fn pad_arrow(&self, next: bool) -> CellRect {
+        let header = self.header();
+        let x = if next { ARROW_X.1 } else { ARROW_X.0 };
+        CellRect::new(header.x + x, header.y, 1, header.h)
+    }
+
+    /// The effect editor's panel, over the plots.
+    #[must_use]
+    pub fn editor(&self, view: &InsertEditorView) -> EditorGeom {
+        EditorGeom::new(self.plots(), view)
+    }
+
     /// The plots column.
     #[must_use]
     pub fn plots(&self) -> CellRect {
@@ -98,6 +150,80 @@ impl InstGeom {
     pub fn bar(&self, dy: u16) -> CellRect {
         let i = self.inner();
         CellRect::new(i.x + BAR_X, i.y + dy, BAR_CELLS as u16, 1)
+    }
+}
+
+/// The lines of an insert editor in its panel: the `state` line, the key
+/// line, the parameter rows that are in view and the typed value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditorGeom {
+    panel: CellRect,
+    /// The editor has a `state` line between two blank ones.
+    state: bool,
+    /// Lines above the first parameter.
+    lead: u16,
+    /// Index of the first parameter shown.
+    first: usize,
+    /// How many parameter lines there is room for.
+    room: u16,
+    /// How many parameters there are.
+    total: usize,
+}
+
+/// Lines of the `state` block: blank, `state`, blank.
+const STATE_LINES: u16 = 3;
+
+impl EditorGeom {
+    /// The editor drawn over `panel`, border included.
+    #[must_use]
+    pub fn new(panel: CellRect, view: &InsertEditorView) -> Self {
+        let state = view.state.is_some();
+        let lead = u16::from(view.key.is_some()) + if state { STATE_LINES } else { 0 };
+        let reserved = u16::from(view.entry.is_some());
+        let room = panel.inner().h.saturating_sub(lead + reserved);
+        Self {
+            panel,
+            state,
+            lead,
+            first: scroll_offset(view.rows.len(), view.selected, usize::from(room)),
+            room,
+            total: view.rows.len(),
+        }
+    }
+
+    /// The whole panel, border included.
+    #[must_use]
+    pub fn panel(&self) -> CellRect {
+        self.panel
+    }
+
+    /// The parameters in view, by index.
+    #[must_use]
+    pub fn visible(&self) -> std::ops::Range<usize> {
+        self.first..self.total.min(self.first + usize::from(self.room))
+    }
+
+    /// The `state` line, which bypasses.
+    #[must_use]
+    pub fn state_line(&self) -> Option<CellRect> {
+        let i = self.panel.inner();
+        (self.state && i.h > 1).then(|| CellRect::new(i.x, i.y + 1, i.w, 1))
+    }
+
+    /// The `[x]` in the top border, on the editor that has a `state` line.
+    #[must_use]
+    pub fn close(&self) -> Option<CellRect> {
+        let p = self.panel;
+        let width = CLOSE_MARK.len() as u16;
+        (self.state && p.w > width + 2).then(|| CellRect::new(p.x + p.w - width - 2, p.y, width, 1))
+    }
+
+    /// The parameter under the absolute cell and the cell's column in its row.
+    #[must_use]
+    pub fn row_cell(&self, (col, row): (u16, u16)) -> Option<(usize, u16)> {
+        let (dx, dy) = self.panel.inner().rel(col, row)?;
+        let index = self.first + usize::from(dy.checked_sub(self.lead)?);
+        self.visible().contains(&index).then_some((index, dx))
     }
 }
 

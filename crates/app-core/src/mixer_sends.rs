@@ -172,6 +172,12 @@ impl App {
     /// held key one undo step.
     pub(crate) fn mixer_set_send_level(&mut self, at: SendRef, db: f32, coalesce: bool) {
         let level_db = (SEND_ROW.clamp(db) * 10.0).round() / 10.0;
+        self.mixer_put_send_level(at, level_db, coalesce);
+    }
+
+    /// Writes a send's level as given, when it differs from the stored one
+    /// (the gesture's restore of an unrounded stored value).
+    pub(crate) fn mixer_put_send_level(&mut self, at: SendRef, level_db: f32, coalesce: bool) {
         let Some((index, send)) = self.send_of(at) else {
             return;
         };

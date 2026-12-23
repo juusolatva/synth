@@ -17,7 +17,7 @@ use crate::app::App;
 use crate::keymap::Mode;
 use crate::pointer::{Button, Pointer};
 use crate::pointer_arr::{ClipDrag, LoopDrag};
-use crate::pointer_inst::ParamBarDrag;
+use crate::pointer_inst::{KnobDrag, ParamBarDrag};
 use crate::pointer_mixer::{FaderDrag, PanDrag};
 use crate::pointer_roll::{NoteDrag, RectDrag};
 use crate::view::Screen;
@@ -45,6 +45,9 @@ pub(crate) enum DragKind {
     /// The value of an Instrument parameter follows the pointer column on its
     /// bar.
     ParamBar(ParamBarDrag),
+    /// A level, pan, send level or effect parameter of a channel follows the
+    /// pointer column on its bar.
+    Knob(KnobDrag),
     /// Test gesture: the tempo follows the pointer column.
     #[cfg(test)]
     Probe,
@@ -60,7 +63,10 @@ impl DragKind {
     /// Whether the press itself sets the value under the pointer (a fader
     /// jumps to the row), as opposed to waiting for the first move.
     fn updates_on_press(self) -> bool {
-        matches!(self, Self::Fader(_) | Self::Pan(_) | Self::ParamBar(_))
+        matches!(
+            self,
+            Self::Fader(_) | Self::Pan(_) | Self::ParamBar(_) | Self::Knob(_)
+        )
     }
 }
 
@@ -230,6 +236,7 @@ impl App {
             DragKind::NoteResize(drag) => self.note_resize_update(drag, pointer),
             DragKind::Rect(drag) => self.rect_update(drag, pointer),
             DragKind::ParamBar(drag) => self.param_bar_update(drag, pointer),
+            DragKind::Knob(drag) => self.knob_update(drag, pointer),
             #[cfg(test)]
             DragKind::Probe => self.probe_update(pointer),
         }
