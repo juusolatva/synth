@@ -46,6 +46,38 @@ pub enum NoiseKind {
     White,
 }
 
+/// Whether `value` is its type's default, so it is not written to a file.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+/// The patch-level pitch envelope: a one-shot drop of all oscillators.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PitchEnvSpec {
+    /// Semitones added at note-on, -48..=48 (0 = off).
+    pub amount_semis: f32,
+    /// Time to -60 dB of the amount, 0.001..=4 s.
+    pub decay_s: f32,
+}
+
+impl Default for PitchEnvSpec {
+    fn default() -> Self {
+        Self {
+            amount_semis: 0.0,
+            decay_s: 0.05,
+        }
+    }
+}
+
+/// A one-shot decay of one source's level. It ignores note-off.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LevelEnvSpec {
+    /// 0 = off, else 0.001..=30 s.
+    pub decay_s: f32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OscSpec {
@@ -55,6 +87,11 @@ pub struct OscSpec {
     pub semis: f32,
     pub cents: f32,
     pub pulse_width: f32,
+    /// 0 = off, else 10..=20000 Hz whatever the note.
+    #[serde(skip_serializing_if = "is_default")]
+    pub fixed_freq_hz: f32,
+    #[serde(skip_serializing_if = "is_default")]
+    pub level_env: LevelEnvSpec,
 }
 
 impl Default for OscSpec {
@@ -65,6 +102,8 @@ impl Default for OscSpec {
             semis: 0.0,
             cents: 0.0,
             pulse_width: 0.5,
+            fixed_freq_hz: 0.0,
+            level_env: LevelEnvSpec::default(),
         }
     }
 }
@@ -75,6 +114,8 @@ pub struct NoiseSpec {
     pub kind: NoiseKind,
     /// Linear 0..1.
     pub level: f32,
+    #[serde(skip_serializing_if = "is_default")]
+    pub level_env: LevelEnvSpec,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -187,6 +228,22 @@ pub struct PatchSpec {
     pub pan: f32,
     pub vel_sens: f32,
     pub trim_db: f32,
+    #[serde(skip_serializing_if = "is_default")]
+    pub pitch_env: PitchEnvSpec,
+}
+
+impl PatchSpec {
+    /// Whether any percussion field is off its default, which needs project
+    /// file version 2 (PLAN.md 7.1).
+    #[must_use]
+    pub fn uses_percussion(&self) -> bool {
+        !is_default(&self.pitch_env)
+            || !is_default(&self.noise.level_env)
+            || self
+                .oscs
+                .iter()
+                .any(|o| !is_default(&o.fixed_freq_hz) || !is_default(&o.level_env))
+    }
 }
 
 impl Default for PatchSpec {
@@ -231,6 +288,7 @@ impl Default for PatchSpec {
             pan: 0.0,
             vel_sens: 0.6,
             trim_db: -3.0,
+            pitch_env: PitchEnvSpec::default(),
         }
     }
 }
@@ -382,6 +440,7 @@ mod tests {
             semis: 7.0 + k,
             cents: -3.3 - k,
             pulse_width: 0.15 + k / 10.0,
+            ..OscSpec::default()
         };
         PatchSpec {
             id: PatchId(0),
@@ -398,6 +457,7 @@ mod tests {
             noise: NoiseSpec {
                 kind: NoiseKind::White,
                 level: 0.1,
+                level_env: LevelEnvSpec { decay_s: 0.2 },
             },
             filter: FilterSpec {
                 mode: FilterMode::Notch,
@@ -435,6 +495,10 @@ mod tests {
             pan: -0.3,
             vel_sens: 0.1,
             trim_db: -7.7,
+            pitch_env: PitchEnvSpec {
+                amount_semis: 12.0,
+                decay_s: 0.08,
+            },
         }
     }
 

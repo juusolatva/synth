@@ -13,6 +13,10 @@
 //! `SynthPatch`. Fields without a `ParamId` (name, oscillator count, noise
 //! kind) are not in the table.
 
+mod percussion;
+
+use std::ops::RangeInclusive;
+
 use crate::ids::PatchId;
 use crate::ids::synth as p;
 use crate::patch::{FilterMode, LfoWave, PatchSpec, Wave};
@@ -43,13 +47,30 @@ pub enum Section {
 }
 
 /// How steps and typed values map onto the range.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ParamScale {
     Linear,
     /// Steps are factors `2^x` (`coarse` and `fine` are in octaves).
     Log,
     /// Whole numbers.
     Stepped,
+    /// 0 is off; other values are a log axis from `floor` to the maximum
+    /// (steps are octaves). Stepping up from off goes to `on`.
+    LogOrOff {
+        floor: f32,
+        on: f32,
+    },
+}
+
+/// The [`ParamScale::LogOrOff`] rule: 0 or less (and NaN) is off (0), and a
+/// value that is on lies in `on_range` (its floor to the row's maximum).
+#[must_use]
+pub fn log_or_off(value: f32, on_range: RangeInclusive<f32>) -> f32 {
+    if value > 0.0 {
+        value.clamp(*on_range.start(), *on_range.end())
+    } else {
+        0.0
+    }
 }
 
 /// The unit a row is shown and typed in.
@@ -110,6 +131,9 @@ impl PatchParamDesc {
     /// default.
     #[must_use]
     pub fn clamp(&self, value: f32) -> f32 {
+        if let ParamScale::LogOrOff { floor, .. } = self.scale {
+            return log_or_off(value, floor..=self.max);
+        }
         if value.is_nan() {
             return self.default;
         }
@@ -174,6 +198,7 @@ impl PatchParamDesc {
             ParamScale::Linear => ((max - min) / 20.0, (max - min) / 200.0),
             ParamScale::Log => (1.0 / 3.0, 1.0 / 12.0),
             ParamScale::Stepped => (1.0, 1.0),
+            ParamScale::LogOrOff { .. } => (0.25, 0.025),
         };
         self
     }
@@ -221,7 +246,7 @@ const fn time(id: PatchParamId, name: &'static str, range: Range) -> PatchParamD
         .range(range)
 }
 
-/// The five rows of oscillator `$i`.
+/// The rows of oscillator `$i`.
 macro_rules! osc_rows {
     ($i:literal, wave $wave:literal, level $level:literal, semis $semis:literal, cents $cents:literal) => {
         [
@@ -287,13 +312,15 @@ macro_rules! osc_rows {
                 default: 0.5,
             })
             .on_osc($i),
+            percussion::fixed_freq($i),
+            percussion::level_decay($i),
         ]
     };
 }
 
-const OSC_0: [PatchParamDesc; 5] = osc_rows!(0, wave 2.0, level 0.5, semis 0.0, cents -7.0);
-const OSC_1: [PatchParamDesc; 5] = osc_rows!(1, wave 2.0, level 0.5, semis 0.0, cents 7.0);
-const OSC_2: [PatchParamDesc; 5] = osc_rows!(2, wave 3.0, level 0.3, semis -12.0, cents 0.0);
+const OSC_0: [PatchParamDesc; 7] = osc_rows!(0, wave 2.0, level 0.5, semis 0.0, cents -7.0);
+const OSC_1: [PatchParamDesc; 7] = osc_rows!(1, wave 2.0, level 0.5, semis 0.0, cents 7.0);
+const OSC_2: [PatchParamDesc; 7] = osc_rows!(2, wave 3.0, level 0.3, semis -12.0, cents 0.0);
 
 /// A routing amount in octaves.
 const fn oct(id: PatchParamId, name: &'static str, default: f32) -> PatchParamDesc {
@@ -584,24 +611,28 @@ const NOISE_ROW: PatchParamDesc = PatchParamDesc::new(
     default: 0.0,
 });
 
+const NOISE_ROWS: [PatchParamDesc; 2] = [NOISE_ROW, percussion::NOISE_DECAY_ROW];
+
 const TABLE_LEN: usize = GLOBAL_ROWS.len()
     + 3 * OSC_0.len()
-    + 1
+    + NOISE_ROWS.len()
     + FILTER_ROWS.len()
     + ENV_ROWS.len()
+    + percussion::PITCH_ROWS.len()
     + LFO_ROWS.len()
     + MOD_ROWS.len();
 
 /// Concatenates the row groups, in display order.
 const fn build_table() -> [PatchParamDesc; TABLE_LEN] {
-    let groups: [&[PatchParamDesc]; 9] = [
+    let groups: [&[PatchParamDesc]; 10] = [
         &GLOBAL_ROWS,
         &OSC_0,
         &OSC_1,
         &OSC_2,
-        &[NOISE_ROW],
+        &NOISE_ROWS,
         &FILTER_ROWS,
         &ENV_ROWS,
+        &percussion::PITCH_ROWS,
         &LFO_ROWS,
         &MOD_ROWS,
     ];
@@ -712,6 +743,8 @@ macro_rules! f32_slot {
                     p::OSC_SEMIS => Some(&$($m)? o.semis),
                     p::OSC_CENTS => Some(&$($m)? o.cents),
                     p::OSC_PULSE_WIDTH => Some(&$($m)? o.pulse_width),
+                    p::OSC_FIXED_HZ => Some(&$($m)? o.fixed_freq_hz),
+                    p::OSC_ENV_DECAY_S => Some(&$($m)? o.level_env.decay_s),
                     _ => None,
                 };
             }
@@ -721,6 +754,9 @@ macro_rules! f32_slot {
                 p::PAN => &$($m)? self.pan,
                 p::TRIM_DB => &$($m)? self.trim_db,
                 p::NOISE_LEVEL => &$($m)? self.noise.level,
+                p::NOISE_ENV_DECAY_S => &$($m)? self.noise.level_env.decay_s,
+                p::PITCH_ENV_SEMIS => &$($m)? self.pitch_env.amount_semis,
+                p::PITCH_ENV_DECAY_S => &$($m)? self.pitch_env.decay_s,
                 p::FILTER_CUTOFF_HZ => &$($m)? f.cutoff_hz,
                 p::FILTER_RESONANCE => &$($m)? f.resonance,
                 p::FILTER_KEYTRACK => &$($m)? f.keytrack,

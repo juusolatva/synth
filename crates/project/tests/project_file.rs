@@ -9,8 +9,8 @@ use project::model::{
     SidechainModel, Tap, TempoPoint, Track,
 };
 use project::{
-    PROJECT_FORMAT, Project, ProjectError, load_project, project_from_ron, project_to_ron,
-    save_project,
+    PROJECT_FORMAT, PROJECT_VERSION, Project, ProjectError, load_project, project_from_ron,
+    project_to_ron, save_project,
 };
 
 const PLAN: &str = include_str!("../../../PLAN.md");
@@ -236,10 +236,12 @@ fn saved_layout_claims() {
 
 #[test]
 fn newer_version_with_unknown_shape_is_too_new() {
-    let text = r#"(format: "synth-project", version: 2, project: [1, (a: "x"), Foo(3)])"#;
+    let newer = PROJECT_VERSION + 1;
+    let text =
+        format!(r#"(format: "synth-project", version: {newer}, project: [1, (a: "x"), Foo(3)])"#);
     assert!(matches!(
-        project_from_ron(text),
-        Err(ProjectError::TooNew(2))
+        project_from_ron(&text),
+        Err(ProjectError::TooNew(v)) if v == newer
     ));
 }
 

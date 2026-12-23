@@ -15,7 +15,7 @@ use note_stack::NoteStack;
 pub use patch::{
     FilterSettings, FixedRouting, LfoSettings, MAX_VOICES, OSCS, OscSettings, SynthPatch,
 };
-use voice::{BlockParams, Ramp, Voice};
+use voice::{BlockParams, Ramp, SOURCES, Voice, VoiceConfig};
 
 /// Peak of one full-velocity voice playing a single full-level sine: about
 /// -12 dBFS, leaving headroom for chords (PLAN.md 5.6).
@@ -48,15 +48,14 @@ impl SynthInstrument {
     pub fn new(sample_rate: f32, patch: SynthPatch) -> Self {
         let patch = patch.sanitized();
         let block_rate = sample_rate / BLOCK as f32;
+        let config = VoiceConfig {
+            envs: [patch.amp_env, patch.filter_env],
+            level_decays: level_decays(&patch),
+            glide_s: patch.glide_s,
+            sample_rate,
+        };
         let voices = (0..MAX_VOICES as u32)
-            .map(|i| {
-                Voice::new(
-                    i,
-                    [patch.amp_env, patch.filter_env],
-                    patch.glide_s,
-                    sample_rate,
-                )
-            })
+            .map(|i| Voice::new(i, &config))
             .collect();
         let mut synth = Self {
             sample_rate,
@@ -111,7 +110,11 @@ impl SynthInstrument {
         for (k, o) in self.patch.oscs.iter().enumerate() {
             self.bp.waves[k] = o.wave;
             self.bp.detune[k] = o.semis + o.cents / 100.0;
+            self.bp.fixed_hz[k] = o.fixed_freq_hz;
         }
+        self.bp.env_on = level_decays(&self.patch).map(|d| d > 0.0);
+        self.bp.pitch_env_semis = self.patch.pitch_env_semis;
+        self.bp.pitch_env_decay_s = self.patch.pitch_env_decay_s;
         self.bp.filter_mode = self.patch.filter.mode;
         self.bp.keytrack = self.patch.filter.keytrack;
         self.bp.drive = self.patch.filter.drive;
@@ -244,31 +247,37 @@ impl SynthInstrument {
         }
     }
 
+    /// Gives every voice the envelopes that differ from `old`'s. Idle voices
+    /// too: they play with these at their next note.
+    fn push_envelopes(&mut self, old: &SynthPatch) {
+        let patch = self.patch;
+        let decays = level_decays(&patch);
+        let decays_changed = decays != level_decays(old);
+        for v in self.voices.iter_mut() {
+            if patch.amp_env != old.amp_env {
+                v.set_env(patch.amp_env);
+            }
+            if patch.filter_env != old.filter_env {
+                v.set_filter_env(patch.filter_env);
+            }
+            if decays_changed {
+                v.set_level_envs(decays);
+            }
+        }
+    }
+
     fn apply_patch(&mut self, new: SynthPatch) {
         let old = std::mem::replace(&mut self.patch, new);
         if new.voices != old.voices {
             self.release_all();
         }
-        if new.amp_env != old.amp_env {
-            for v in self.voices.iter_mut() {
-                v.set_env(new.amp_env);
-            }
-        }
-        if new.filter_env != old.filter_env {
-            for v in self.voices.iter_mut() {
-                v.set_filter_env(new.filter_env);
-            }
-        }
+        self.push_envelopes(&old);
         if new.glide_s != old.glide_s {
             for v in self.voices.iter_mut() {
                 v.set_glide(new.glide_s, self.sample_rate);
             }
         }
-        if new.oscs != old.oscs
-            || new.filter != old.filter
-            || new.lfo != old.lfo
-            || new.routing != old.routing
-        {
+        if block_params_changed(&new, &old) {
             self.refresh_discrete();
             for v in self.voices.iter_mut().filter(|v| !v.is_idle()) {
                 v.update_freqs(&self.bp);
@@ -283,6 +292,28 @@ impl SynthInstrument {
             }
         }
     }
+}
+
+/// The level decay of each source: the oscillators, then the noise.
+fn level_decays(patch: &SynthPatch) -> [f32; SOURCES] {
+    std::array::from_fn(|k| {
+        patch
+            .oscs
+            .get(k)
+            .map_or(patch.noise_env_decay_s, |o| o.env_decay_s)
+    })
+}
+
+/// Whether a setting that [`SynthInstrument::refresh_discrete`] copies, or
+/// one that sets frequencies, differs.
+fn block_params_changed(new: &SynthPatch, old: &SynthPatch) -> bool {
+    new.oscs != old.oscs
+        || new.filter != old.filter
+        || new.lfo != old.lfo
+        || new.routing != old.routing
+        || new.noise_env_decay_s != old.noise_env_decay_s
+        || new.pitch_env_semis != old.pitch_env_semis
+        || new.pitch_env_decay_s != old.pitch_env_decay_s
 }
 
 impl Instrument for SynthInstrument {

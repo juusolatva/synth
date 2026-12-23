@@ -5,6 +5,8 @@ use project::ids::synth as p;
 use super::voice::PANIC_RELEASE_S;
 use super::*;
 
+mod percussion;
+
 const SR: f32 = 48_000.0;
 
 fn synth(patch: SynthPatch) -> SynthInstrument {
@@ -568,6 +570,7 @@ fn every_oscillator_has_its_own_detune_wave_and_level() {
             semis,
             cents,
             pulse_width: 0.5,
+            ..OscSettings::default()
         };
     }
     let mut s = synth(patch);

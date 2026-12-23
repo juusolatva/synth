@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use dsp::adsr::{Adsr, AdsrParams};
+use dsp::adsr::{Adsr, AdsrParams, MIN_ATTACK_S, MIN_RELEASE_S};
 use dsp::lfo::Lfo;
 use dsp::noise::WhiteNoise;
 use dsp::osc::{Osc, Waveform};
@@ -23,6 +23,31 @@ const VEL_SMOOTH_S: f32 = 0.005;
 pub(crate) const PANIC_RELEASE_S: f32 = 0.03;
 /// The LFO's noise seeds differ from the voice noise seeds (the voice index).
 const LFO_SEED_OFFSET: u32 = 0x100;
+/// Sound sources with a level envelope: the oscillators, then the noise.
+pub(crate) const SOURCES: usize = OSCS + 1;
+/// `ln(1000)`: the pitch envelope is 60 dB down after its decay time.
+const PITCH_ENV_RATE: f32 = 6.908;
+
+/// A one-shot level envelope: a fast attack and a decay to silence.
+fn level_env_params(decay_s: f32) -> AdsrParams {
+    AdsrParams {
+        attack_s: MIN_ATTACK_S,
+        decay_s,
+        sustain: 0.0,
+        release_s: MIN_RELEASE_S,
+    }
+}
+
+/// What every voice of an instrument is built with.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct VoiceConfig {
+    /// Amp and filter envelope.
+    pub(crate) envs: [AdsrParams; 2],
+    /// Level decay per source (0 = off).
+    pub(crate) level_decays: [f32; SOURCES],
+    pub(crate) glide_s: f32,
+    pub(crate) sample_rate: f32,
+}
 
 /// A per-block linear ramp: the value at frame `i` is `start + step * i`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -60,6 +85,12 @@ pub(crate) struct BlockParams {
     pub(crate) pulse_widths: [Ramp; OSCS],
     /// `semis + cents / 100` per oscillator.
     pub(crate) detune: [f32; OSCS],
+    /// Fixed frequency per oscillator (0 = follow the note).
+    pub(crate) fixed_hz: [f32; OSCS],
+    /// Whether each source (oscillators, then noise) has a level envelope.
+    pub(crate) env_on: [bool; SOURCES],
+    pub(crate) pitch_env_semis: f32,
+    pub(crate) pitch_env_decay_s: f32,
     /// Oscillator levels, then the noise level.
     pub(crate) levels: [Ramp; OSCS + 1],
     pub(crate) out_l: Ramp,
@@ -74,6 +105,12 @@ pub(crate) struct BlockParams {
     pub(crate) routing: FixedRouting,
 }
 
+/// A source's sample under its level envelope, if it has one.
+#[inline]
+fn shaped(sample: f32, env_on: bool, env: f32) -> f32 {
+    if env_on { sample * env } else { sample }
+}
+
 #[derive(Debug)]
 pub(crate) struct Voice {
     oscs: [Osc; OSCS],
@@ -81,6 +118,10 @@ pub(crate) struct Voice {
     env: Adsr,
     filter: Svf,
     filter_env: Adsr,
+    /// One-shot level envelopes of the sources.
+    level_envs: [Adsr; SOURCES],
+    /// The pitch envelope at the last control tick, in semitones.
+    pitch_env_now: f32,
     lfo: Lfo,
     /// The LFO output (after the fade) at the last control tick.
     lfo_value: f32,
@@ -108,13 +149,21 @@ pub(crate) struct Voice {
 }
 
 impl Voice {
-    pub(crate) fn new(index: u32, envs: [AdsrParams; 2], glide_s: f32, sample_rate: f32) -> Self {
+    pub(crate) fn new(index: u32, config: &VoiceConfig) -> Self {
+        let VoiceConfig {
+            envs,
+            level_decays,
+            glide_s,
+            sample_rate,
+        } = *config;
         Self {
             oscs: std::array::from_fn(|_| Osc::new(sample_rate)),
             noise: WhiteNoise::new(index),
             env: Adsr::new(envs[0], sample_rate),
             filter: Svf::new(sample_rate),
             filter_env: Adsr::new(envs[1], sample_rate),
+            level_envs: level_decays.map(|d| Adsr::new(level_env_params(d), sample_rate)),
+            pitch_env_now: 0.0,
             lfo: Lfo::new(index.wrapping_add(LFO_SEED_OFFSET)),
             lfo_value: 0.0,
             fresh: false,
@@ -210,6 +259,13 @@ impl Voice {
         self.filter_env.set_params(params);
     }
 
+    /// The level decay of each source.
+    pub(crate) fn set_level_envs(&mut self, decays_s: [f32; SOURCES]) {
+        for (env, decay_s) in self.level_envs.iter_mut().zip(decays_s) {
+            env.set_params(level_env_params(decay_s));
+        }
+    }
+
     pub(crate) fn set_glide(&mut self, glide_s: f32, sample_rate: f32) {
         self.pitch
             .set_time(glide_s, sample_rate / CONTROL_FRAMES as f32);
@@ -234,6 +290,7 @@ impl Voice {
             // Everything that carries state from the last note starts clean.
             self.filter.reset();
             self.filter_env.reset();
+            self.level_envs.iter_mut().for_each(Adsr::reset);
             self.lfo_value = 0.0;
             self.trem = 1.0;
             self.trem_target = 1.0;
@@ -253,10 +310,12 @@ impl Voice {
         self.update_freqs(bp);
     }
 
-    /// A new attack: both envelopes, the LFO fade and (if set) the LFO phase.
+    /// A new attack: the envelopes, the LFO fade and (if set) the LFO phase.
     fn retrigger(&mut self, bp: &BlockParams) {
         self.env.note_on();
         self.filter_env.note_on();
+        self.level_envs.iter_mut().for_each(Adsr::note_on);
+        self.pitch_env_now = bp.pitch_env_semis;
         self.fade_elapsed_s = 0.0;
         if bp.lfo.retrigger {
             self.lfo.reset();
@@ -296,11 +355,22 @@ impl Voice {
         self.filter_env.fast_release(PANIC_RELEASE_S);
     }
 
-    /// Recomputes oscillator frequencies from the current pitch and the LFO.
+    /// Recomputes oscillator frequencies from the current pitch, the LFO and
+    /// the pitch envelope. A fixed oscillator takes the last two only.
     pub(crate) fn update_freqs(&mut self, bp: &BlockParams) {
-        let pitch = self.pitch.value() + self.lfo_value * bp.routing.lfo_to_pitch_semis;
-        for (o, d) in self.oscs.iter_mut().zip(bp.detune) {
-            o.set_freq(midi_to_hz(pitch + d));
+        let vibrato = self.lfo_value * bp.routing.lfo_to_pitch_semis;
+        let mut pitch = self.pitch.value() + vibrato;
+        let mut offset = vibrato;
+        if bp.pitch_env_semis != 0.0 {
+            pitch += self.pitch_env_now;
+            offset += self.pitch_env_now;
+        }
+        for ((o, d), fixed) in self.oscs.iter_mut().zip(bp.detune).zip(bp.fixed_hz) {
+            if fixed > 0.0 {
+                o.set_freq(fixed * (offset / 12.0).exp2());
+            } else {
+                o.set_freq(midi_to_hz(pitch + d));
+            }
         }
     }
 
@@ -324,6 +394,11 @@ impl Voice {
         } else {
             1.0
         };
+        if bp.pitch_env_semis != 0.0 {
+            // Before the clock advances: the first tick has the full amount.
+            let fallen = PITCH_ENV_RATE * self.fade_elapsed_s / bp.pitch_env_decay_s;
+            self.pitch_env_now = bp.pitch_env_semis * (-fallen).exp();
+        }
         self.fade_elapsed_s += dt_s;
         let lfo_raw = self.lfo.next(bp.lfo.rate_hz, dt_s);
         self.lfo_value = lfo_raw * fade;
@@ -348,6 +423,29 @@ impl Voice {
         self.trem_step = (self.trem_target - self.trem) / span as f32;
     }
 
+    /// The oscillators and noise at frame `i`, under their level envelopes.
+    #[inline]
+    fn mix_sources(&mut self, bp: &BlockParams, active: &[bool; SOURCES], i: usize) -> f32 {
+        // A level envelope keeps time while its source is turned down.
+        let mut envs = [1.0; SOURCES];
+        for ((g, env), on) in envs.iter_mut().zip(&mut self.level_envs).zip(bp.env_on) {
+            if on {
+                *g = env.next_value();
+            }
+        }
+        let mut s = 0.0;
+        for (k, o) in self.oscs.iter_mut().enumerate() {
+            if active[k] {
+                s += shaped(o.next_sample() * bp.levels[k].at(i), bp.env_on[k], envs[k]);
+            }
+        }
+        if active[OSCS] {
+            let noise = self.noise.next_sample() * bp.levels[OSCS].at(i);
+            s += shaped(noise, bp.env_on[OSCS], envs[OSCS]);
+        }
+        s
+    }
+
     /// Adds frames `range` of this voice into `out`.
     pub(crate) fn render(&mut self, bp: &BlockParams, out: &mut StereoBuf, range: Range<usize>) {
         if self.env.is_idle() {
@@ -363,7 +461,7 @@ impl Voice {
             let pw = self.pulse_width(bp, k, range.start);
             self.oscs[k].set_pulse_width(pw);
         }
-        let active: [bool; OSCS + 1] = std::array::from_fn(|k| !bp.levels[k].is_silent());
+        let active: [bool; SOURCES] = std::array::from_fn(|k| !bp.levels[k].is_silent());
         for i in range {
             let phase = i % CONTROL_FRAMES;
             if phase == 0 || self.fresh {
@@ -374,15 +472,7 @@ impl Voice {
             } else {
                 self.trem += self.trem_step;
             }
-            let mut s = 0.0;
-            for ((o, level), on) in self.oscs.iter_mut().zip(bp.levels).zip(active) {
-                if on {
-                    s += o.next_sample() * level.at(i);
-                }
-            }
-            if active[OSCS] {
-                s += self.noise.next_sample() * bp.levels[OSCS].at(i);
-            }
+            let s = self.mix_sources(bp, &active, i);
             self.filter_env.next_value();
             let s = self.filter.process(s);
             let v = s * self.env.next_value() * self.vel_gain.next_value() * self.trem;

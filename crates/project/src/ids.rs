@@ -171,6 +171,8 @@ pub mod synth {
     pub const TRIM_DB: u16 = 0x0005;
     /// White noise level 0..1.
     pub const NOISE_LEVEL: u16 = 0x0006;
+    /// One-shot decay of the noise level in seconds, 0..=30 (0 = off).
+    pub const NOISE_ENV_DECAY_S: u16 = 0x0007;
 
     pub const AMP_ATTACK_S: u16 = 0x0010;
     pub const AMP_DECAY_S: u16 = 0x0011;
@@ -215,6 +217,11 @@ pub mod synth {
     /// Velocity (0..1) to cutoff, in octaves at full velocity, -5..=5.
     pub const VEL_TO_CUTOFF_OCT: u16 = 0x004D;
 
+    /// Pitch envelope amount in semitones, -48..=48 (0 = off).
+    pub const PITCH_ENV_SEMIS: u16 = 0x0050;
+    /// Pitch envelope decay to -60 dB in seconds, 0.001..=4.
+    pub const PITCH_ENV_DECAY_S: u16 = 0x0051;
+
     /// Number of oscillators per voice.
     pub const OSCS: u8 = 3;
     const OSC_BASE: u16 = 0x0100;
@@ -225,6 +232,25 @@ pub mod synth {
     pub const OSC_SEMIS: u16 = 2;
     pub const OSC_CENTS: u16 = 3;
     pub const OSC_PULSE_WIDTH: u16 = 4;
+    /// Fixed frequency in Hz, 10..=20000 (0 = off, follow the note).
+    pub const OSC_FIXED_HZ: u16 = 5;
+    /// One-shot decay of the oscillator level in seconds, 0..=30 (0 = off).
+    pub const OSC_ENV_DECAY_S: u16 = 6;
+
+    /// A drum kit pad's parameters are a synth index with the pad number
+    /// above [`PAD_SHIFT`] bits.
+    pub const PAD_SHIFT: u16 = 10;
+    pub const INDEX_MASK: u16 = 0x3FF;
+
+    /// The address of parameter `index` of pad `pad`.
+    #[must_use]
+    pub const fn pad_param(pad: u8, index: u16) -> u16 {
+        assert!(
+            (pad as u16) < 1 << (16 - PAD_SHIFT) && index <= INDEX_MASK,
+            "pad parameter out of range"
+        );
+        ((pad as u16) << PAD_SHIFT) | index
+    }
 
     /// The parameter index of `field` (an `OSC_*` constant) on oscillator `index`.
     #[must_use]
@@ -430,7 +456,7 @@ mod tests {
     /// Saved projects and automation refer to these numbers.
     #[test]
     fn synth_param_ids_are_pinned_and_unique() {
-        let table: [(u16, u16); 29] = [
+        let table: [(u16, u16); 32] = [
             (synth::VOICES, 0x0000),
             (synth::LEGATO, 0x0001),
             (synth::GLIDE_S, 0x0002),
@@ -460,6 +486,9 @@ mod tests {
             (synth::LFO_TO_CUTOFF_OCT, 0x004A),
             (synth::LFO_TO_AMP, 0x004B),
             (synth::LFO_TO_PW, 0x004C),
+            (synth::NOISE_ENV_DECAY_S, 0x0007),
+            (synth::PITCH_ENV_SEMIS, 0x0050),
+            (synth::PITCH_ENV_DECAY_S, 0x0051),
         ];
         for (got, want) in table {
             assert_eq!(got, want, "{want:#06x}");
@@ -474,14 +503,28 @@ mod tests {
                 synth::OSC_SEMIS,
                 synth::OSC_CENTS,
                 synth::OSC_PULSE_WIDTH,
+                synth::OSC_FIXED_HZ,
+                synth::OSC_ENV_DECAY_S,
             ] {
                 ids.push(synth::osc(k, f));
             }
         }
+        assert_eq!((synth::OSC_FIXED_HZ, synth::OSC_ENV_DECAY_S), (5, 6));
+        // Every synth index leaves the pad bits free.
+        assert!(ids.iter().all(|&id| id < 1 << synth::PAD_SHIFT), "{ids:?}");
         let n = ids.len();
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), n, "duplicate synth param id");
+    }
+
+    #[test]
+    fn pad_parameters_pack_the_pad_above_the_index() {
+        assert_eq!((synth::PAD_SHIFT, synth::INDEX_MASK), (10, 0x3FF));
+        assert_eq!(synth::pad_param(0, synth::PAN), synth::PAN);
+        let id = synth::pad_param(3, synth::osc(2, synth::OSC_ENV_DECAY_S));
+        assert_eq!(id >> synth::PAD_SHIFT, 3);
+        assert_eq!(id & synth::INDEX_MASK, 0x126);
     }
 
     #[test]
