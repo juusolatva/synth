@@ -3,12 +3,12 @@
 
 use project::edit::Edit;
 use project::ids::PatchId;
-use project::patch_param::{PatchParamDesc, rows_for};
+use project::patch_param::PatchParamDesc;
 
 use crate::action::Action;
 use crate::app::{App, AuditionReq};
 use crate::geom_inst::scroll_offset;
-use crate::instrument_view::{list_shape, prompt, row_label};
+use crate::instrument_view::{list_shape, prompt, row_label, shown_rows};
 use crate::param_list::{
     EntryTarget, ParamRow, StepSize, format_value, parse_entry, stepped_value,
 };
@@ -44,7 +44,7 @@ impl App {
 
     pub(crate) fn selected_param(&self) -> Option<Selected> {
         let patch = self.edited_patch_spec()?;
-        let desc = rows_for(patch).nth(self.ui.instrument.row)?;
+        let desc = self.edited_rows().nth(self.ui.instrument.row)?;
         Some(Selected {
             patch: patch.id,
             desc,
@@ -56,9 +56,10 @@ impl App {
     /// Keeps the selected row inside the edited patch's list; called when the
     /// edited track (and so maybe the patch) changed.
     pub(crate) fn clamp_instrument_row(&mut self) {
-        let Some(rows) = self.edited_patch_spec().map(|p| rows_for(p).count()) else {
+        if self.edited_patch_spec().is_none() {
             return;
-        };
+        }
+        let rows = self.edited_rows().count();
         let row = &mut self.ui.instrument.row;
         let clamped = (*row).min(rows.saturating_sub(1));
         if clamped != *row {
@@ -70,7 +71,7 @@ impl App {
     }
 
     fn param_move(&mut self, delta: isize) {
-        let rows = self.edited_patch_spec().map_or(0, |p| rows_for(p).count());
+        let rows = self.edited_rows().count();
         let at = self.ui.instrument.row.saturating_add_signed(delta);
         self.ui.instrument.row = at.min(rows.saturating_sub(1));
         self.instrument_reveal();
@@ -79,8 +80,10 @@ impl App {
     /// The list's rows (headers included) and where the selected parameter
     /// is among them; zeros while the track has no patch.
     fn instrument_list_shape(&self) -> (usize, usize) {
-        self.edited_patch_spec()
-            .map_or((0, 0), |p| list_shape(p, self.ui.instrument.row))
+        self.edited_patch_spec().map_or((0, 0), |p| {
+            let pad = self.edited_kit().is_some();
+            list_shape(shown_rows(p, pad), p, self.ui.instrument.row)
+        })
     }
 
     /// Scrolls the list so the selected row is in the middle, as far as the
@@ -137,7 +140,8 @@ impl App {
         self.edit(&label, edit, Some(sel.desc.id.coalesce_key(sel.patch)));
     }
 
-    /// `a`: sounds the edited track at the cursor pitch for the gate. A key
+    /// `a`: sounds the edited track at the cursor pitch (on a drum track, the
+    /// current pad) for the gate. A key
     /// repeat extends the note instead of retriggering it.
     fn instrument_audition(&mut self) {
         if self.engine_rate().is_none() {

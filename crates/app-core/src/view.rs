@@ -155,7 +155,7 @@ impl TransportView {
 /// The patch picker overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerView {
-    /// What the picker chooses: `Patch`, `Insert`, `Send` or `Key`.
+    /// What the picker chooses: `Patch`, `Sound`, `Insert`, `Send` or `Key`.
     pub title: &'static str,
     pub items: Vec<String>,
     pub selected: usize,
@@ -213,6 +213,19 @@ pub struct InstrumentView {
     pub wave: Curve,
     /// How many tracks use the patch; more than 1 means edits change them all.
     pub shared_by_tracks: usize,
+    /// On a drum track, the pad the rows belong to (`patch_name` is its name).
+    pub pad: Option<PadHeader>,
+}
+
+/// The drum pad the Instrument screen edits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PadHeader {
+    /// The note that triggers the pad.
+    pub note: u8,
+    /// Which pad it is, counted from 1 at the lowest note.
+    pub number: usize,
+    pub pads: usize,
+    pub kit_name: String,
 }
 
 /// One line of the help overlay: all chords of one action.
@@ -264,6 +277,8 @@ pub struct ViewSnapshot {
     pub arrangement: Option<ArrangementView>,
     /// Name of the edited track's patch (empty if there is none).
     pub patch_name: String,
+    /// The name of the edited track's drum kit; `None` on a synth track.
+    pub kit_name: Option<String>,
     /// `Some` only while the Instrument screen is shown.
     pub instrument: Option<InstrumentView>,
     /// `Some` only while the Mixer screen is shown.

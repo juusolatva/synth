@@ -683,10 +683,6 @@ fn callback_size_invariance_with_all_effects() {
 /// swap to a synth and back.
 fn drum_script() -> Vec<(usize, Command)> {
     use common::rig::*;
-    let synth_cmd = |patch| {
-        let synth = engine::synth::SynthInstrument::new(SR as f32, patch);
-        instrument_cmd(0, synth)
-    };
     let factory = presets::factory();
     vec![
         (100, note_on(65, 110)), // open hi-hat,
@@ -699,7 +695,7 @@ fn drum_script() -> Vec<(usize, Command)> {
         (220, pad_param_cmd(Pad(3), (synth::AMP_SUSTAIN, 0.5))),
         (260, pad_patch_cmd(Pad(1), compile_patch(&factory[0]))),
         (261, note_on(62, 100)),
-        (400, synth_cmd(compile_patch(&factory[1]))),
+        (400, preset_synth(1).0),
         (401, note_on(48, 100)),
         (500, kit_cmd()),
         (501, note_on(60, 100)),

@@ -33,6 +33,7 @@ fn a_note_past_the_pattern_end_does_not_block_a_paste() {
         dpitch: 0,
         length_ticks: 480,
         velocity: 100,
+        pitch: 0,
     }];
     app.ui.roll.cursor_pitch = 60;
     press(&mut app, "ctrl-p");

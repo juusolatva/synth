@@ -8,6 +8,7 @@
 
 use dsp::adsr::{self, AdsrParams};
 use dsp::svf::{self, MagnitudeQuery};
+use project::ids::synth as ids;
 use project::patch::{AdsrSpec, FilterMode, OscSpec, PatchSpec, Wave};
 use project::patch_param::{PatchParamDesc, Section as ParamSection, rows_for};
 
@@ -57,20 +58,38 @@ pub(crate) fn prompt(row: &PatchParamDesc) -> String {
     param_list::prompt(&row_label(row), &ParamRow::from_patch(row))
 }
 
-/// How many list rows (headers included) the patch has, and the position of
-/// parameter `selected` among them.
-pub(crate) fn list_shape(patch: &PatchSpec, selected: usize) -> (usize, usize) {
-    let (rows, at) = param_rows(patch, selected);
+/// The parameters listed for `patch`. On a drum pad the voice settings are
+/// left out: they do nothing there.
+pub(crate) fn shown_rows(
+    patch: &PatchSpec,
+    pad: bool,
+) -> impl Iterator<Item = &'static PatchParamDesc> {
+    const NOT_ON_PADS: [u16; 3] = [ids::VOICES, ids::LEGATO, ids::GLIDE_S];
+    rows_for(patch).filter(move |d| !(pad && NOT_ON_PADS.contains(&d.id.0)))
+}
+
+/// How many list rows (headers included) `params` of the patch make, and the
+/// position of parameter `selected` among them.
+pub(crate) fn list_shape(
+    params: impl Iterator<Item = &'static PatchParamDesc>,
+    patch: &PatchSpec,
+    selected: usize,
+) -> (usize, usize) {
+    let (rows, at) = param_rows(params, patch, selected);
     (rows.len(), at)
 }
 
 /// The list: a header at the start of each section, then its parameters.
 /// Returns the rows and the index in them of parameter `selected`.
-fn param_rows(patch: &PatchSpec, selected: usize) -> (Vec<ParamRowView>, usize) {
+fn param_rows(
+    params: impl Iterator<Item = &'static PatchParamDesc>,
+    patch: &PatchSpec,
+    selected: usize,
+) -> (Vec<ParamRowView>, usize) {
     let mut rows: Vec<ParamRowView> = Vec::new();
     let mut at = 0;
     let mut section = None;
-    for (i, row) in rows_for(patch).enumerate() {
+    for (i, row) in params.enumerate() {
         if section != Some(row.section) {
             section = Some(row.section);
             rows.push(ParamRowView {
@@ -235,10 +254,11 @@ impl App {
                 filter: Curve::default(),
                 wave: Curve::default(),
                 shared_by_tracks: 0,
+                pad: None,
             };
         };
-        let (rows, selected) = param_rows(patch, ui.row);
-        let current = rows_for(patch).nth(ui.row);
+        let (rows, selected) = param_rows(self.edited_rows(), patch, ui.row);
+        let current = self.edited_rows().nth(ui.row);
         let entry = self
             .ui
             .entry
@@ -261,6 +281,7 @@ impl App {
             filter: filter_curve(patch, self.engine_rate().unwrap_or(DISPLAY_SAMPLE_RATE)),
             wave: wave_curve(patch, current.and_then(|r| r.osc)),
             shared_by_tracks: self.tracks_using(patch.id),
+            pad: self.pad_header(),
         }
     }
 
@@ -275,12 +296,15 @@ impl App {
             .map(|a| a.pitch)
     }
 
-    /// How many tracks play `patch`.
+    /// How many tracks play `patch`, as their synth's or on a drum pad.
     fn tracks_using(&self, patch: project::ids::PatchId) -> usize {
         self.project
             .tracks
             .iter()
-            .filter(|t| t.instrument == project::model::InstrumentRef::Synth(patch))
+            .filter(|t| {
+                let played = self.project.played_patches(t.instrument);
+                played.iter().any(|&(_, id)| id == patch)
+            })
             .count()
     }
 }

@@ -63,6 +63,23 @@ const VISUAL: &[Hint] = &[
     (&[Action::NoteShorter, Action::NoteLonger], "length"),
     (&[Action::SelectCancel], "cancel"),
 ];
+/// The drum grid, and a selection in it.
+const DRUMS: &[Hint] = &[
+    (&[Action::NoteToggle], "hit"),
+    (
+        &[Action::StepVelocityDown, Action::StepVelocityUp],
+        "velocity",
+    ),
+    (&[Action::RollSnapNext, Action::RollSnapPrev], "step"),
+    (&[Action::SelectToggle], "select"),
+    (&[Action::PickerOpen], "sound"),
+];
+const DRUMS_VISUAL: &[Hint] = &[
+    (MOVE, "move"),
+    (&[Action::Yank], "copy"),
+    (&[Action::SelectDelete], "delete"),
+    (&[Action::SelectCancel], "cancel"),
+];
 const LANE: &[Hint] = &[
     (&[Action::LanePrevNote, Action::LaneNextNote], "note"),
     (&[Action::LaneVelDown, Action::LaneVelUp], "velocity"),
@@ -75,6 +92,16 @@ const INSTRUMENT: &[Hint] = &[
     (&[Action::ParamDefault], "default"),
     (&[Action::InstrumentAudition], "play note"),
     (&[Action::PickerOpen], "patch"),
+];
+/// The Instrument screen of a drum track.
+const KIT_INSTRUMENT: &[Hint] = &[
+    (&[Action::CursorOctaveUp, Action::CursorOctaveDown], "pad"),
+    (&[Action::ParamNext, Action::ParamPrev], "row"),
+    (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
+    (&[Action::ParamEnterValue], "type value"),
+    (&[Action::ParamDefault], "default"),
+    (&[Action::InstrumentAudition], "audition"),
+    (&[Action::PickerOpen], "sound"),
 ];
 const MIXER_EDITOR: &[Hint] = &[
     (&[Action::MixerEditorDown, Action::MixerEditorUp], "row"),
@@ -163,12 +190,22 @@ impl App {
             // Typed entry and the command line take every key themselves.
             (_, Mode::Text | Mode::Command) => Vec::new(),
             (Screen::Arrangement, _) => ARRANGEMENT.to_vec(),
-            (Screen::Pattern, Mode::Visual) => VISUAL.to_vec(),
-            (Screen::Pattern, _) if self.ui.roll.lane_focus => LANE.to_vec(),
-            (Screen::Pattern, _) => PATTERN.to_vec(),
+            (Screen::Pattern, _) => self.pattern_hints().to_vec(),
+            (Screen::Instrument, _) if self.edited_kit().is_some() => KIT_INSTRUMENT.to_vec(),
             (Screen::Instrument, _) => INSTRUMENT.to_vec(),
             (Screen::Mixer, _) if self.ui.mixer.editor.is_some() => MIXER_EDITOR.to_vec(),
             (Screen::Mixer, _) => self.mixer_hints(),
+        }
+    }
+
+    fn pattern_hints(&self) -> &'static [Hint] {
+        let drums = self.edited_kit().is_some();
+        match self.ui.mode {
+            Mode::Visual if drums => DRUMS_VISUAL,
+            Mode::Visual => VISUAL,
+            _ if self.ui.roll.lane_focus => LANE,
+            _ if drums => DRUMS,
+            _ => PATTERN,
         }
     }
 
@@ -217,7 +254,9 @@ impl App {
     fn hint_text(&self, &(actions, label): &Hint) -> Option<String> {
         let chords: Option<Vec<String>> = actions.iter().map(|a| self.chord_of(*a)).collect();
         let chords = chords?.join("/").replace(SHIFT_ARROWS, "S-arrows");
-        let drag = if actions == MOVE && self.mouse_enabled() {
+        // The drum grid has no drag.
+        let drags = self.mouse_enabled() && self.edited_kit().is_none();
+        let drag = if actions == MOVE && drags {
             "drag/"
         } else {
             ""

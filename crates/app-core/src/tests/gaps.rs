@@ -107,7 +107,9 @@ fn help_wins_over_nothing_and_the_picker_over_help() {
     let mut app = App::recording(default_song());
     press(&mut app, "?");
     app.ui.picker = Some(crate::ui_model::Picker {
-        purpose: crate::ui_model::PickerPurpose::Patch(vec![project::patch::PatchSpec::default()]),
+        purpose: crate::ui_model::PickerPurpose::Patch(vec![crate::ui_model::PickChoice::Patch(
+            Default::default(),
+        )]),
         items: vec![crate::ui_model::PickerItem {
             label: "Init".to_owned(),
             detail: String::new(),

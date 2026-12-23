@@ -3,10 +3,10 @@
 use project::timing::{Tick, frame_of, tempo_segments};
 use unicode_width::UnicodeWidthStr;
 
+use crate::action::Action;
 use crate::app::{App, AudioState};
 use crate::key::KeyChord;
 use crate::keymap::{Mode, Scope};
-use crate::note_name;
 use crate::snap::SNAPS;
 use crate::view::{
     AudioView, HelpEntry, HelpGroup, PickerView, Screen, TransportView, ViewSnapshot,
@@ -41,6 +41,7 @@ impl App {
             patch_name: self
                 .edited_patch_spec()
                 .map_or_else(String::new, |p| p.name.clone()),
+            kit_name: self.edited_kit().map(|k| k.name.clone()),
             instrument: (self.ui.screen == Screen::Instrument).then(|| self.instrument_view()),
             mixer: (self.ui.screen == Screen::Mixer).then(|| self.mixer_view()),
             picker: self.ui.picker.as_ref().map(|p| PickerView {
@@ -88,7 +89,7 @@ impl App {
             let steps = (roll.length_ticks.max(1) + roll.snap_ticks - 1) / roll.snap_ticks.max(1);
             line.push_str(&format!(
                 "  {} step {step}/{steps} vel {vel}",
-                note_name(ui.cursor_pitch)
+                self.cursor_row_name()
             ));
             if self.ui.mode == Mode::Visual {
                 line.push_str(&format!("  {} notes", self.selected_notes().len()));
@@ -222,11 +223,26 @@ impl App {
                 _ => entries.push(HelpEntry {
                     chords: chord.to_string(),
                     action,
-                    description: action.description(),
+                    description: self.help_description(scope, action),
                 }),
             }
         }
         entries
+    }
+
+    /// The action's description, or what it does on a drum track instead.
+    fn help_description(&self, scope: Scope, action: Action) -> &'static str {
+        match (scope, action) {
+            (Scope::Instrument, Action::CursorOctaveUp) if self.edited_kit().is_some() => {
+                "Next pad"
+            }
+            (Scope::Instrument, Action::CursorOctaveDown) if self.edited_kit().is_some() => {
+                "Previous pad"
+            }
+            (_, Action::PickerOpen) if self.edited_kit().is_some() => "Choose the pad's sound",
+            (Scope::Pattern, _) if self.edited_kit().is_some() => drum_description(action),
+            _ => action.description(),
+        }
     }
 
     /// The scope that takes the keys before Global: the insert editor's while
@@ -246,5 +262,16 @@ impl App {
                 .keymap
                 .lookup(mode, &[self.help_screen_scope()], chord)
                 .is_some()
+    }
+}
+
+/// What an action of the Pattern screen does in the drum grid.
+fn drum_description(action: Action) -> &'static str {
+    match action {
+        Action::CursorOctaveUp => "Top pad",
+        Action::CursorOctaveDown => "Bottom pad",
+        Action::NoteToggle => "Toggle the hit",
+        Action::NoteShorter | Action::NoteLonger => "No length for drum hits",
+        _ => action.description(),
     }
 }

@@ -9,12 +9,12 @@ use std::sync::Arc;
 
 use engine::{Command, Engine, EngineConfig, EngineHandle, TransportCmd};
 use project::compile::compile_all;
-use project::ids::{PatchId, PatternId, ReturnId, Slot, TrackId};
+use project::ids::{KitId, PatchId, PatternId, ReturnId, Slot, TrackId};
 use project::model::{
-    Clip, EffectKind, InsertModel, InstrumentRef, Note, Pattern, Project, ReturnModel, SendModel,
-    SidechainModel, StripModel, Tap, Track,
+    Clip, EffectKind, InsertModel, InstrumentRef, KitSpec, Note, PadSource, PadSpec, Pattern,
+    Project, ReturnModel, SendModel, SidechainModel, StripModel, Tap, Track,
 };
-use project::patch::PatchSpec;
+use project::patch::{PatchSpec, presets};
 use project::timing::bar_ticks;
 
 /// Bars in the one long pattern; at 120 bpm this is 128 s, far longer than a run.
@@ -214,6 +214,72 @@ pub fn reference_plus_fx_project(load: Load, returns: usize) -> Project {
             &[("threshold_db", -12.0), ("ratio", 2.0)],
         ),
     ];
+    project.recompute_next_id();
+    project
+}
+
+/// Ids of the kit, its pattern and its track in [`reference_plus_kit_project`],
+/// clear of the reference's; the pads' patches follow [`FIRST_PAD_PATCH`].
+const KIT_ID: u32 = 100;
+const FIRST_PAD_PATCH: u32 = 101;
+
+/// A pattern that hits every one of `pads` on every 1/16.
+fn sixteenths(pads: &[PadSpec]) -> Pattern {
+    let length = bar_ticks(4, 4) * PATTERN_BARS;
+    let step = bar_ticks(4, 4) / 16;
+    let notes = (0..PATTERN_BARS * 16)
+        .flat_map(|i| {
+            pads.iter().map(move |pad| Note {
+                start: i * step,
+                length: step,
+                pitch: pad.note,
+                velocity: 100,
+                ..Note::default()
+            })
+        })
+        .collect();
+    Pattern {
+        id: PatternId(KIT_ID),
+        name: "Sixteenths".to_owned(),
+        length,
+        notes,
+        ..Pattern::default()
+    }
+}
+
+/// The reference project plus one more track that plays the factory drum kit,
+/// every pad on every 1/16 (M13).
+#[must_use]
+pub fn reference_plus_kit_project(load: Load) -> Project {
+    let mut project = reference_project(load);
+    let mut pads = Vec::new();
+    for (id, (pad, preset)) in (FIRST_PAD_PATCH..).zip(presets::basic_kit()) {
+        let id = PatchId(id);
+        project.patches.push(PatchSpec { id, ..preset });
+        pads.push(PadSpec {
+            source: PadSource::Patch(id),
+            ..pad
+        });
+    }
+    let pattern = sixteenths(&pads);
+    project.drum_kits.push(KitSpec {
+        id: KitId(KIT_ID),
+        name: presets::BASIC_KIT_NAME.to_owned(),
+        pads,
+    });
+    project.tracks.push(Track {
+        id: TrackId(KIT_ID),
+        name: "Drums".to_owned(),
+        instrument: InstrumentRef::DrumKit(KitId(KIT_ID)),
+        clips: vec![Clip {
+            pattern: pattern.id,
+            length: pattern.length,
+            ..Clip::default()
+        }],
+        slot: Slot(u8::try_from(load.tracks).unwrap_or(0)),
+        ..Track::default()
+    });
+    project.patterns.push(pattern);
     project.recompute_next_id();
     project
 }

@@ -30,22 +30,44 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
     draw_plots(frame, rect_of(geom.plots()), inst);
 }
 
-/// Patch, the track it belongs to, the audition pitch and the shared note.
+/// The sound (a patch and its track, or a drum pad and its kit), the audition
+/// pitch and the shared note.
 fn header_line(inst: &InstrumentView, cursor_pitch: u8) -> Line<'static> {
-    let mut text = format!(
-        " {}  track {} (from Pattern)  ",
-        inst.patch_name, inst.track_name
+    let mut text = inst.pad.as_ref().map_or_else(
+        || {
+            format!(
+                " {}  track {} (from Pattern)",
+                inst.patch_name, inst.track_name
+            )
+        },
+        |pad| {
+            format!(
+                " pad {}  (note {}, {} of {})  kit {}",
+                inst.patch_name, pad.note, pad.number, pad.pads, pad.kit_name
+            )
+        },
     );
-    match inst.audition {
-        Some(pitch) => text.push_str(&format!(
+    let audition = match inst.audition {
+        Some(pitch) => Some(format!(
             "AUD {} (gate {} ms, no key release)",
             note_name(pitch),
             inst.gate_ms
         )),
-        None => text.push_str(&format!("AUD pitch {}", note_name(cursor_pitch))),
-    }
-    if inst.shared_by_tracks > 1 {
-        text.push_str(&format!("  shared by {} tracks", inst.shared_by_tracks));
+        // A pad's note is already in the header.
+        None if inst.pad.is_some() => None,
+        None => Some(format!("AUD pitch {}", note_name(cursor_pitch))),
+    };
+    let shared =
+        (inst.shared_by_tracks > 1).then(|| format!("shared by {} tracks", inst.shared_by_tracks));
+    // The pad header is long: the shared note goes first so it is not cut off.
+    let tail = if inst.pad.is_some() {
+        [shared, audition]
+    } else {
+        [audition, shared]
+    };
+    for part in tail.into_iter().flatten() {
+        text.push_str("  ");
+        text.push_str(&part);
     }
     Line::styled(text, Style::new().add_modifier(Modifier::BOLD))
 }

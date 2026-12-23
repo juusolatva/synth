@@ -341,15 +341,15 @@ const TAIL_SILENCE_PEAK: f32 = 1e-4;
 const TAIL_SILENCE_S: f32 = 0.5;
 
 /// The compiled patch of the track in slot 0, or the default patch when there
-/// is no such track or patch (a fallback for tools that use `Engine::new`).
+/// is no such track or patch or it plays a drum kit (a fallback for tools that use `Engine::new`).
 pub fn slot0_patch(project: &Project) -> SynthPatch {
     project
         .tracks
         .iter()
         .find(|t| t.slot == Slot(0))
-        .and_then(|t| {
-            let InstrumentRef::Synth(id) = t.instrument;
-            project.patches.iter().find(|p| p.id == id)
+        .and_then(|t| match t.instrument {
+            InstrumentRef::Synth(id) => project.patch(id),
+            InstrumentRef::DrumKit(_) => None,
         })
         .map_or_else(SynthPatch::default, compile_patch)
 }

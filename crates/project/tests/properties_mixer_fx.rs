@@ -22,7 +22,9 @@ const SR: u32 = 48_000;
 /// The scaffold plus `n - 1` more tracks (ids and slots from the allocators).
 fn with_tracks(n: usize) -> Project {
     let mut p = scaffold();
-    let InstrumentRef::Synth(patch) = p.tracks[0].instrument;
+    let InstrumentRef::Synth(patch) = p.tracks[0].instrument else {
+        panic!("a synth track");
+    };
     for i in 1..n {
         let id = TrackId(p.alloc_id());
         let slot = p.free_slot().unwrap();

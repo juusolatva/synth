@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::ids::{PatchId, ReturnId, Slot, StripId, TrackId};
+use crate::ids::{KitId, PatchId, ReturnId, Slot, StripId, TrackId};
 use crate::model::{
-    EffectKind, InsertModel, InstrumentRef, LimiterModel, MasterModel, PanLaw, SendModel,
+    EffectKind, InsertModel, InstrumentRef, LimiterModel, MasterModel, PadSpec, PanLaw, SendModel,
     StripModel,
 };
 use crate::patch::PatchSpec;
@@ -25,15 +25,40 @@ pub enum StripFlag {
     Solo,
 }
 
+/// An instrument as it was when an op ran, with the patches it plays.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InstrumentSnapshot {
+    Synth {
+        id: PatchId,
+        patch: Option<PatchSpec>,
+    },
+    /// Each pad with its patch, in the kit's pad order.
+    Kit {
+        id: KitId,
+        pads: Vec<(PadSpec, PatchSpec)>,
+    },
+}
+
+impl InstrumentSnapshot {
+    /// The reference the snapshot was taken of.
+    #[must_use]
+    pub fn instrument(&self) -> InstrumentRef {
+        match self {
+            Self::Synth { id, .. } => InstrumentRef::Synth(*id),
+            Self::Kit { id, .. } => InstrumentRef::DrumKit(*id),
+        }
+    }
+}
+
 /// A strip as it was when an op ran: model (inserts, sends, flags), id, slot,
-/// instrument and its resolved patch (`None` for returns), and the
+/// instrument with its resolved patches (`None` for returns), and the
 /// `(ReturnId, Slot)` map needed to turn `SendModel.to` into return slots.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StripSnapshot {
     pub id: StripId,
     pub slot: Slot,
     pub strip: StripModel,
-    pub instrument: Option<(InstrumentRef, Option<PatchSpec>)>,
+    pub instrument: Option<InstrumentSnapshot>,
     pub return_slots: Vec<(ReturnId, Slot)>,
 }
 
@@ -123,11 +148,14 @@ pub enum MixerOp {
     TrackRemoved {
         slot: Slot,
     },
-    /// `patch` is resolved at the time of the op.
+    /// `instrument` is resolved at the time of the op. `rebuild` is true when
+    /// the old or the new instrument is a drum kit, so the engine needs another
+    /// instrument object; a synth that stays a synth only needs the patch.
     InstrumentChanged {
         track: TrackId,
         slot: Slot,
-        patch: Option<PatchSpec>,
+        instrument: InstrumentSnapshot,
+        rebuild: bool,
     },
     PanLaw(PanLaw),
     Limiter(LimiterModel),

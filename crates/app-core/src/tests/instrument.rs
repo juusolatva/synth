@@ -294,10 +294,12 @@ fn revalidate_after_undo_clamps_row() {
     let one = crate::Action::PickerOpen;
     app.dispatch(one);
     app.ui.picker.as_mut().unwrap().purpose =
-        crate::ui_model::PickerPurpose::Patch(vec![PatchSpec {
-            name: "One".into(),
-            ..one_osc
-        }]);
+        crate::ui_model::PickerPurpose::Patch(vec![crate::ui_model::PickChoice::Patch(
+            PatchSpec {
+                name: "One".into(),
+                ..one_osc
+            },
+        )]);
     press(&mut app, "enter");
     let v = app.view().instrument.unwrap();
     assert!(v.rows.len() < full, "hidden oscillator rows");

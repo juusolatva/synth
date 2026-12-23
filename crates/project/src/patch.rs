@@ -451,6 +451,7 @@ pub fn preset_from_ron(text: &str) -> Result<PatchSpec, PresetError> {
 /// The factory presets, embedded at build time.
 pub mod presets {
     use super::{PatchSpec, preset_from_ron};
+    use crate::model::PadSpec;
 
     /// `(file stem, RON text)` of each factory preset, in menu order.
     pub const FACTORY: [(&str, &str); 8] = [
@@ -472,6 +473,39 @@ pub mod presets {
         ),
         ("crash", include_str!("../../../presets/crash.ron")),
     ];
+
+    /// The name of the factory drum kit.
+    pub const BASIC_KIT_NAME: &str = "Basic Kit";
+
+    /// `(file stem, note, choke group)` of each pad of the factory kit, by note.
+    const BASIC_KIT: [(&str, u8, u8); 5] = [
+        ("kick", 36, 0),
+        ("snare", 38, 0),
+        ("closed-hi-hat", 42, 1),
+        ("open-hi-hat", 46, 1),
+        ("crash", 49, 0),
+    ];
+
+    /// The pads of the factory kit with the preset each plays. A pad's `source`
+    /// is a placeholder: the caller adds each preset to the project under a new
+    /// id and names that id in the pad.
+    #[must_use]
+    pub fn basic_kit() -> Vec<(PadSpec, PatchSpec)> {
+        let presets = factory();
+        BASIC_KIT
+            .iter()
+            .map(|&(stem, note, choke)| {
+                let at = FACTORY.iter().position(|(s, _)| *s == stem);
+                let patch = at.and_then(|i| presets.get(i)).cloned();
+                let pad = PadSpec {
+                    note,
+                    choke,
+                    ..PadSpec::default()
+                };
+                (pad, patch.expect("the factory kit names factory presets"))
+            })
+            .collect()
+    }
 
     /// The factory presets, parsed. Panics only if an embedded file is
     /// broken, which a test guards against.

@@ -17,6 +17,7 @@ mod audio_supervisor;
 mod coalesce;
 mod command_line;
 mod drag;
+mod drum_roll;
 mod edits;
 mod fader;
 mod file_ops;
@@ -35,6 +36,7 @@ mod instrument;
 mod instrument_view;
 mod key;
 mod keymap;
+mod kit_ops;
 mod meter_ballistics;
 mod meter_state;
 mod mixer_detail;
@@ -59,6 +61,7 @@ mod pointer_roll;
 pub mod roll_math;
 mod roll_select;
 mod roll_state;
+mod row_map;
 mod snap;
 mod snapshot;
 mod song;
@@ -112,12 +115,13 @@ pub use snap::{
 };
 pub use song::{INIT_PATCH_NAME, default_song, load_song};
 pub use view::{
-    AudioView, Curve, HelpEntry, HelpGroup, InstrumentView, ParamRowView, PickerView, Screen,
-    TransportView, ViewSnapshot, bar_beat_tick,
+    AudioView, Curve, HelpEntry, HelpGroup, InstrumentView, PadHeader, ParamRowView, PickerView,
+    Screen, TransportView, ViewSnapshot, bar_beat_tick,
 };
 pub use view_arr::{ArrangementView, ClipView, TrackRowView};
 pub use view_roll::{
-    CursorView, LaneView, RollNote, RollView, RulerKind, RulerMark, SelectionView,
+    CursorView, DrumGrid, LaneView, RollNote, RollRow, RollView, RulerKind, RulerMark,
+    SelectionView,
 };
 
 /// Scientific pitch name, e.g. 69 -> "A4", 61 -> "C#4".

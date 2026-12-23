@@ -10,11 +10,12 @@
 use std::collections::BTreeSet;
 
 use crate::ids::{
-    MAX_INSERTS, MAX_RETURNS, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, TrackId,
+    KitId, MAX_INSERTS, MAX_RETURNS, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot,
+    TrackId,
 };
 use crate::model::{
-    Clip, InsertModel, LimiterModel, LoopRegion, MasterModel, Note, Output, Pattern, Project,
-    ReturnModel, StripModel, TempoPoint,
+    Clip, InsertModel, InstrumentRef, KitSpec, LimiterModel, LoopRegion, MAX_CHOKE, MAX_PADS,
+    MasterModel, Note, Output, Pattern, Project, ReturnModel, StripModel, TempoPoint, Track,
 };
 use crate::patch::PatchSpec;
 use crate::routing::build_routing;
@@ -55,6 +56,42 @@ pub fn clamp_note(n: &mut Note) {
     n.length = n.length.clamp(1, MAX_TICK);
     n.pitch = n.pitch.min(127);
     n.velocity = n.velocity.clamp(1, 127);
+}
+
+/// Clamps a kit's numbers (note and tune `0..=127`, choke `0..=8`) and sorts
+/// its pads by note.
+pub fn clamp_kit(kit: &mut KitSpec) {
+    for pad in &mut kit.pads {
+        pad.note = pad.note.min(127);
+        pad.tune = pad.tune.min(127);
+        pad.choke = pad.choke.min(MAX_CHOKE);
+    }
+    kit.pads.sort_by_key(|p| p.note);
+}
+
+/// Reports a kit without pads or with more than [`MAX_PADS`], two pads on one
+/// note and pads naming a patch that is not in `patches`.
+pub fn check_kit(kit: &KitSpec, patches: &BTreeSet<PatchId>, problems: &mut Vec<String>) {
+    let owner = format!("kit \"{}\"", kit.name);
+    if kit.pads.is_empty() || kit.pads.len() > MAX_PADS {
+        problems.push(format!(
+            "{owner}: {} pads, but a kit has 1 to {MAX_PADS}",
+            kit.pads.len()
+        ));
+    }
+    let mut notes = BTreeSet::new();
+    for pad in &kit.pads {
+        if !notes.insert(pad.note) {
+            problems.push(format!("{owner}: two pads on note {}", pad.note));
+        }
+        if !patches.contains(&pad.patch()) {
+            problems.push(format!(
+                "{owner}: pad on note {} names missing patch {}",
+                pad.note,
+                pad.patch().0
+            ));
+        }
+    }
 }
 
 /// Clamps a clip: start and offset `0..=MAX_TICK`, length `1..=MAX_TICK`.
@@ -332,6 +369,8 @@ fn normalize_numbers(p: &mut Project) {
     // so an edit and its inverse restore the same order.
     p.patches.sort_by_key(|x| x.id);
     p.patches.iter_mut().for_each(PatchSpec::clamp_params);
+    p.drum_kits.sort_by_key(|x| x.id);
+    p.drum_kits.iter_mut().for_each(clamp_kit);
     p.patterns.sort_by_key(|x| x.id);
     for pt in &mut p.timing.tempo {
         pt.bpm = clamp_bpm(pt.bpm);
@@ -384,6 +423,7 @@ fn check_reserved_ids(p: &Project, problems: &mut Vec<String>) {
         .map(|t| ("track", t.id.0))
         .chain(p.patterns.iter().map(|x| ("pattern", x.id.0)))
         .chain(p.patches.iter().map(|x| ("patch", x.id.0)))
+        .chain(p.drum_kits.iter().map(|x| ("kit", x.id.0)))
         .chain(p.mixer.returns.iter().map(|x| ("return", x.id.0)));
     for (kind, id) in ids.filter(|&(_, id)| id == u32::MAX) {
         problems.push(format!("{kind} id {id} is reserved"));
@@ -404,6 +444,11 @@ fn check_all_duplicates(p: &Project, problems: &mut Vec<String>) {
     check_duplicates(
         "patch",
         p.patches.iter().map(|t| (t.id.0, t.name.clone())),
+        problems,
+    );
+    check_duplicates(
+        "kit",
+        p.drum_kits.iter().map(|t| (t.id.0, t.name.clone())),
         problems,
     );
     check_duplicates(
@@ -429,15 +474,14 @@ fn check_structure(p: &Project, problems: &mut Vec<String>) {
     let returns: BTreeSet<ReturnId> = p.mixer.returns.iter().map(|x| x.id).collect();
     let tracks: BTreeSet<TrackId> = p.tracks.iter().map(|x| x.id).collect();
 
+    for kit in &p.drum_kits {
+        check_kit(kit, &patches, problems);
+    }
+    let kits: BTreeSet<KitId> = p.drum_kits.iter().map(|x| x.id).collect();
+
     for t in &p.tracks {
         let owner = format!("track \"{}\"", t.name);
-        let crate::model::InstrumentRef::Synth(patch) = t.instrument;
-        if !patches.contains(&patch) {
-            problems.push(format!(
-                "{owner}: instrument names missing patch {}",
-                patch.0
-            ));
-        }
+        check_track_instrument(t, (&patches, &kits), problems);
         for c in &t.clips {
             if !patterns.contains(&c.pattern) {
                 problems.push(format!(
@@ -459,6 +503,24 @@ fn check_structure(p: &Project, problems: &mut Vec<String>) {
     check_inserts_refs("master", &p.mixer.master.inserts, &tracks, problems);
     check_insert_count("master", &p.mixer.master.inserts, problems);
     check_routing(p, problems);
+}
+
+/// Reports a track whose instrument names a missing patch or kit.
+fn check_track_instrument(
+    track: &Track,
+    (patches, kits): (&BTreeSet<PatchId>, &BTreeSet<KitId>),
+    problems: &mut Vec<String>,
+) {
+    let (kind, id, found) = match track.instrument {
+        InstrumentRef::Synth(id) => ("patch", id.0, patches.contains(&id)),
+        InstrumentRef::DrumKit(id) => ("kit", id.0, kits.contains(&id)),
+    };
+    if !found {
+        problems.push(format!(
+            "track \"{}\": instrument names missing {kind} {id}",
+            track.name
+        ));
+    }
 }
 
 /// Runs the routing build and reports its error, unless the project is

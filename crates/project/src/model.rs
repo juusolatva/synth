@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ClipId, MAX_RETURNS, NoteId, PatchId, PatternId, ReturnId, Slot, TrackId};
+use crate::ids::{ClipId, KitId, MAX_RETURNS, NoteId, PatchId, PatternId, ReturnId, Slot, TrackId};
 use crate::patch::PatchSpec;
 use crate::timing::{PPQ, Tick};
 
@@ -173,11 +173,79 @@ impl PartialEq for Clip {
     }
 }
 
-/// What makes the sound on a track. DrumKit (M13) and Sampler (M19) variants
-/// are added with those milestones; adding variants keeps old files readable.
+/// The most pads a drum kit has.
+pub const MAX_PADS: usize = 16;
+
+/// The highest choke group of a pad; 0 is no group.
+pub const MAX_CHOKE: u8 = 8;
+
+/// What a pad plays. M19 adds samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PadSource {
+    Patch(PatchId),
+}
+
+impl Default for PadSource {
+    fn default() -> Self {
+        Self::Patch(PatchId(0))
+    }
+}
+
+/// One pad of a drum kit. Its name is its patch's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PadSpec {
+    /// The MIDI note in patterns that triggers the pad.
+    pub note: u8,
+    pub source: PadSource,
+    /// The note the pad's patch plays at.
+    pub tune: u8,
+    /// Pads of one group cut each other off; 0 is no group.
+    pub choke: u8,
+}
+
+impl Default for PadSpec {
+    fn default() -> Self {
+        Self {
+            note: 36,
+            source: PadSource::default(),
+            tune: 60,
+            choke: 0,
+        }
+    }
+}
+
+impl PadSpec {
+    /// The patch the pad plays.
+    #[must_use]
+    pub fn patch(&self) -> PatchId {
+        let PadSource::Patch(id) = self.source;
+        id
+    }
+}
+
+/// A drum kit: 1 to [`MAX_PADS`] pads over pool patches, sorted by note.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KitSpec {
+    pub id: KitId,
+    pub name: String,
+    pub pads: Vec<PadSpec>,
+}
+
+/// What makes the sound on a track. A Sampler variant (M19) is added with
+/// that milestone; adding variants keeps old files readable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InstrumentRef {
     Synth(PatchId),
+    DrumKit(KitId),
+}
+
+impl InstrumentRef {
+    #[must_use]
+    pub fn is_kit(self) -> bool {
+        matches!(self, Self::DrumKit(_))
+    }
 }
 
 impl Default for InstrumentRef {
@@ -394,7 +462,7 @@ impl PartialEq for Track {
 
 /// A whole song.
 ///
-/// `next_id` (the next free saved id for tracks, patterns, patches and
+/// `next_id` (the next free saved id for tracks, patterns, patches, kits and
 /// returns) and `next_session_id` (notes and clips) are never saved and never
 /// trusted from a file; loading recomputes them. Equality ignores both.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -405,6 +473,10 @@ pub struct Project {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loop_region: Option<LoopRegion>,
     pub patches: Vec<PatchSpec>,
+    /// Sorted by id. Not written when empty, so files without kits are
+    /// unchanged.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drum_kits: Vec<KitSpec>,
     pub patterns: Vec<Pattern>,
     pub tracks: Vec<Track>,
     pub mixer: MixerModel,
@@ -421,6 +493,7 @@ impl Default for Project {
             timing: Timing::default(),
             loop_region: None,
             patches: Vec::new(),
+            drum_kits: Vec::new(),
             patterns: Vec::new(),
             tracks: Vec::new(),
             mixer: MixerModel::default(),
@@ -438,6 +511,7 @@ impl PartialEq for Project {
             && self.timing == other.timing
             && self.loop_region == other.loop_region
             && self.patches == other.patches
+            && self.drum_kits == other.drum_kits
             && self.patterns == other.patterns
             && self.tracks == other.tracks
             && self.mixer == other.mixer
@@ -445,7 +519,7 @@ impl PartialEq for Project {
 }
 
 impl Project {
-    /// Takes the next free saved id (tracks, patterns, patches and returns
+    /// Takes the next free saved id (tracks, patterns, patches, kits and returns
     /// share one counter, so ids never collide across kinds either).
     pub fn alloc_id(&mut self) -> u32 {
         let id = self.next_id;
@@ -469,6 +543,33 @@ impl Project {
             .map(Slot)
     }
 
+    /// The patch with `id`.
+    #[must_use]
+    pub fn patch(&self, id: PatchId) -> Option<&PatchSpec> {
+        self.patches.iter().find(|p| p.id == id)
+    }
+
+    /// The drum kit with `id`.
+    #[must_use]
+    pub fn kit(&self, id: KitId) -> Option<&KitSpec> {
+        self.drum_kits.iter().find(|k| k.id == id)
+    }
+
+    /// The patches `instrument` plays: a synth's (no pad), or each pad's with
+    /// the pad's position in the kit.
+    #[must_use]
+    pub fn played_patches(&self, instrument: InstrumentRef) -> Vec<(Option<u8>, PatchId)> {
+        match instrument {
+            InstrumentRef::Synth(id) => vec![(None, id)],
+            InstrumentRef::DrumKit(id) => self.kit(id).map_or_else(Vec::new, |kit| {
+                (0..=u8::MAX)
+                    .zip(&kit.pads)
+                    .map(|(i, pad)| (Some(i), pad.patch()))
+                    .collect()
+            }),
+        }
+    }
+
     /// Recomputes `next_id` as one past the largest saved id in use.
     pub fn recompute_next_id(&mut self) {
         let ids = self
@@ -477,6 +578,7 @@ impl Project {
             .map(|t| t.id.0)
             .chain(self.patterns.iter().map(|p| p.id.0))
             .chain(self.patches.iter().map(|p| p.id.0))
+            .chain(self.drum_kits.iter().map(|k| k.id.0))
             .chain(self.mixer.returns.iter().map(|r| r.id.0));
         self.next_id = ids.max().map_or(1, |m| m.saturating_add(1)).max(1);
     }

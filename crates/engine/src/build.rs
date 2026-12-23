@@ -5,9 +5,10 @@
 //! These constructors take snapshots, never a `&Project`, except
 //! [`routing_command`], which needs the whole project.
 
-use project::dirty::{MixerSnapshot, StripSnapshot};
+use project::dirty::{InstrumentSnapshot, MixerSnapshot, StripSnapshot};
 use project::ids::{MAX_RETURNS, MAX_TRACKS, ParamId, Slot, StripId, strip};
-use project::model::{InsertModel, InstrumentRef, Project, StripModel};
+use project::model::{InsertModel, PadSpec, Project, StripModel};
+use project::patch::PatchSpec;
 use project::routing::{RoutingError, build_routing};
 
 use crate::effects::create_configured;
@@ -15,7 +16,7 @@ use crate::mixer::{
     EffectBox, InsertConfig, InsertSlot, InsertSwap, InstrumentBox, InstrumentSwap, Strip,
     StripInit, StripKind, StripRef, StripSwap,
 };
-use crate::synth::{SynthInstrument, SynthPatch, compile_patch};
+use crate::synth::{DrumKit, PadConfig, SynthInstrument, SynthPatch, compile_patch};
 use crate::{Command, INSTRUMENT_TRACK};
 
 /// The sample rate the builders configure strips, effects and instruments
@@ -135,27 +136,58 @@ pub fn insert_swap(
     })
 }
 
-/// The instrument of a track strip (a synth with its resolved patch, or the
-/// default patch when the project has none). `None` for returns and master.
+/// The instrument of a track strip (see [`instrument_box`]). `None` for
+/// returns and master.
 #[must_use]
 pub fn instrument_swap(
     snap: &StripSnapshot,
     sample_rate: impl Into<SampleRate>,
 ) -> Option<Box<InstrumentSwap>> {
-    let sample_rate: SampleRate = sample_rate.into();
     let StripId::Track(_) = snap.id else {
         return None;
     };
-    let (InstrumentRef::Synth(_), spec) = snap.instrument.as_ref()?;
-    let patch = spec
-        .as_ref()
-        .map_or_else(SynthPatch::default, compile_patch);
-    let instrument = SynthInstrument::new(sample_rate.hz(), patch);
-    Some(Box::new(InstrumentSwap {
-        track: snap.slot.0,
-        patch: Some(patch),
-        instrument: Some(InstrumentBox(Box::new(instrument))),
-    }))
+    let instrument = snap.instrument.as_ref()?;
+    Some(instrument_box(snap.slot, instrument, sample_rate))
+}
+
+fn pad_config((pad, patch): &(PadSpec, PatchSpec)) -> PadConfig {
+    PadConfig {
+        note: pad.note,
+        tune: pad.tune,
+        choke: pad.choke,
+        patch: compile_patch(patch),
+    }
+}
+
+/// The instrument for the track in `slot`: a synth with its resolved patch (the
+/// default patch when the project has none), or a drum kit with its pads.
+#[must_use]
+pub fn instrument_box(
+    slot: Slot,
+    instrument: &InstrumentSnapshot,
+    sample_rate: impl Into<SampleRate>,
+) -> Box<InstrumentSwap> {
+    let sample_rate: SampleRate = sample_rate.into();
+    let (patch, instrument) = match instrument {
+        InstrumentSnapshot::Synth { patch, .. } => {
+            let patch = patch
+                .as_ref()
+                .map_or_else(SynthPatch::default, compile_patch);
+            let synth = SynthInstrument::new(sample_rate.hz(), patch);
+            (Some(patch), InstrumentBox(Box::new(synth)))
+        }
+        // A kit has no patch of its own.
+        InstrumentSnapshot::Kit { pads, .. } => {
+            let configs: Vec<PadConfig> = pads.iter().map(pad_config).collect();
+            let kit = DrumKit::new(sample_rate.hz(), &configs);
+            (None, InstrumentBox(Box::new(kit)))
+        }
+    };
+    Box::new(InstrumentSwap {
+        track: slot.0,
+        patch,
+        instrument: Some(instrument),
+    })
 }
 
 /// `AddStrip` and, for a track with an instrument, `SetInstrument`.
@@ -312,7 +344,10 @@ mod tests {
                 inserts: vec![eq],
                 ..StripModel::default()
             },
-            instrument: Some((InstrumentRef::Synth(PatchId(0)), None)),
+            instrument: Some(InstrumentSnapshot::Synth {
+                id: PatchId(0),
+                patch: None,
+            }),
             return_slots: vec![(ReturnId(5), Slot(3))],
         }
     }

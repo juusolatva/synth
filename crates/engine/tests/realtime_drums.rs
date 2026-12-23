@@ -1,12 +1,13 @@
 //! Drum kits on the audio thread: swapping a track between synth and kit with
 //! notes sounding, pad patches and knobs, and chokes never allocate or free
-//! (PLAN.md 10).
+//! (PLAN.md 10). Every instrument is built from a project snapshot with
+//! `engine::build::instrument_swap`, as the UI builds it.
 
 mod common;
 
-use common::rig::{Pad, drum_pads, instrument_cmd, kit_cmd, pad_param_cmd, pad_patch_cmd};
-use engine::mixer::{InstrumentBox, InstrumentSwap};
-use engine::synth::{SynthInstrument, SynthPatch};
+use common::rig::{
+    Pad, instrument_cmd, kit_cmd, pad_param_cmd, pad_patch_cmd, pad_preset, preset_synth,
+};
 use engine::{Command, Engine, EngineConfig, EngineHandle, TransportCmd};
 use project::ids::synth;
 
@@ -19,18 +20,6 @@ use alloc_guard::{AudioThreadGuard, violations};
 static GUARD: AudioThreadGuard = AudioThreadGuard;
 
 const SIZES: [usize; 4] = [1, 17, 64, 1021];
-
-/// A synth swap as the UI builds it, with the patch for introspection.
-fn synth_cmd(patch: SynthPatch) -> Command {
-    Command::SetInstrument(Box::new(InstrumentSwap {
-        track: 0,
-        patch: Some(patch),
-        instrument: Some(InstrumentBox(Box::new(SynthInstrument::new(
-            common::SR as f32,
-            patch,
-        )))),
-    }))
-}
 
 /// Engine, handle and buffer, processing under the guard.
 struct Rig {
@@ -81,7 +70,9 @@ fn note(pitch: u8) -> Command {
 /// Synth with held notes to kit; pads changed, hit and choked; back to synth
 /// with pads sounding.
 fn swap_round(rig: &mut Rig, size: usize) {
-    let kick = drum_pads()[0].patch;
+    let kick = pad_preset(Pad(0));
+    // Built outside the audio scope, as on the UI thread.
+    let (synth_cmd, synth_patch) = preset_synth(1);
     let synth_peak = rig.step(vec![note(48), note(55)], size);
     rig.step(vec![kit_cmd()], size);
     let kit_peak = rig.step(vec![note(60), note(65)], size);
@@ -121,10 +112,10 @@ fn swap_round(rig: &mut Rig, size: usize) {
         None,
         "not recorded for a kit"
     );
-    rig.step(vec![synth_cmd(SynthPatch::default()), note(52)], size);
+    rig.step(vec![synth_cmd, note(52)], size);
     // And a pad patch for a synth.
     rig.step(vec![pad_patch_cmd(Pad(0), kick)], size);
-    assert_eq!(rig.engine.live_patch(0), Some(SynthPatch::default()));
+    assert_eq!(rig.engine.live_patch(0), Some(synth_patch));
 }
 
 #[test]

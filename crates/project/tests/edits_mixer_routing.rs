@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 
-use project::dirty::{MixerOp, StripFlag, StripParam};
+use project::dirty::{InstrumentSnapshot, MixerOp, StripFlag, StripParam};
 use project::ids::{MAX_INSERTS, MAX_RETURNS, PatchId, ReturnId, Slot, StripId, TrackId};
 use project::model::{
     EffectKind, InstrumentRef, LimiterModel, Output, PanLaw, ReturnModel, SidechainModel,
@@ -473,13 +473,17 @@ fn existing_edits_emit_mixer_ops() {
             armed: false,
         })
         .unwrap();
-    let [MixerOp::InstrumentChanged { track, slot, patch }] = &dirty.mixer_ops[..] else {
-        panic!("expected InstrumentChanged");
+    let instrument = InstrumentSnapshot::Synth {
+        id: PatchId(2),
+        patch: p.patch(PatchId(2)).cloned(),
     };
-    assert_eq!(
-        (*track, *slot, patch.as_ref().map(|s| s.id)),
-        (TrackId(5), Slot(0), Some(PatchId(2)))
-    );
+    let changed = MixerOp::InstrumentChanged {
+        track: TrackId(5),
+        slot: Slot(0),
+        instrument,
+        rebuild: false,
+    };
+    assert_eq!(dirty.mixer_ops, [changed]);
 }
 
 const T9: StripId = StripId::Track(TrackId(9));

@@ -93,7 +93,8 @@ impl std::error::Error for ProjectError {
 /// model in [`migrate`], one step at a time (`v1 -> v2 -> ...`). Version 1 is
 /// a subset of version 2 (every struct has `#[serde(default)]`), so there is
 /// nothing here yet. Version 2 exists so that an older build reports a
-/// percussion project as too new instead of dropping the new fields.
+/// percussion project (a drum kit or a percussion field) as too new instead of
+/// dropping the new fields or failing to parse.
 pub mod legacy {}
 
 /// Turns the text of a file of `version` (1..=[`PROJECT_VERSION`]) into the
@@ -130,10 +131,10 @@ pub fn project_from_ron(text: &str) -> Result<Project, ProjectError> {
     Ok(project)
 }
 
-/// The version `project` is saved as: 2 if a patch uses a percussion field,
-/// else 1, so that older builds still open it.
+/// The version `project` is saved as: 2 if it has a drum kit or a patch uses a
+/// percussion field, else 1, so that older builds still open it.
 fn file_version(project: &Project) -> u32 {
-    if project.patches.iter().any(PatchSpec::uses_percussion) {
+    if !project.drum_kits.is_empty() || project.patches.iter().any(PatchSpec::uses_percussion) {
         PROJECT_VERSION
     } else {
         1

@@ -4,14 +4,13 @@
 use dsp::StereoBuf;
 use project::ids::synth::{INDEX_MASK, PAD_SHIFT};
 use project::ids::{NO_INSERT, ParamId, ParamKind};
+use project::model::MAX_PADS;
 
 use super::patch::SynthPatch;
 use super::runtime::{BlockRender, PatchRuntime, render_block};
 use super::voice::Voice;
 use crate::instrument::{Instrument, NoteEvent, TimedEvent};
 
-/// The most pads a kit has; further ones are ignored.
-pub const MAX_PADS: usize = 16;
 /// Voices per pad: a new hit, and the previous one fading out.
 const PAD_VOICES: usize = 2;
 /// `pad_of_note` entry of a note no pad plays.

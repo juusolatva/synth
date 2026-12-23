@@ -48,9 +48,8 @@ pub fn hit_roll(geom: &RollGeom, view: &RollView, cell: (u16, u16)) -> Option<Ta
     if dx >= view.cols || dy >= u16::from(view.rows) {
         return None;
     }
-    let pitch = u8::try_from(i32::from(view.pitch_top) - i32::from(dy))
-        .ok()
-        .filter(|p| *p <= 127)?;
+    // Below the last row there is nothing.
+    let pitch = view.row_list.get(usize::from(dy))?.pitch;
     let tick = col_tick(view, dx);
     if let Some(note) = note_at(view, dx, pitch) {
         return Some(Target::RollNote {

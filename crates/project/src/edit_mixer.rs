@@ -7,12 +7,14 @@
 
 use std::collections::BTreeSet;
 
-use crate::dirty::{Dirty, MixerOp, MixerSnapshot, StripFlag, StripParam, StripSnapshot};
+use crate::dirty::{
+    Dirty, InstrumentSnapshot, MixerOp, MixerSnapshot, StripFlag, StripParam, StripSnapshot,
+};
 use crate::edit::{Applied, Edit, EditError, problems_to_result};
 use crate::ids::{MAX_INSERTS, MAX_RETURNS, ReturnId, Slot, StripId, TrackId};
 use crate::model::{
-    InsertModel, InstrumentRef, LimiterModel, Output, PanLaw, Project, ReturnModel, SendModel,
-    SidechainModel, StripModel,
+    InsertModel, InstrumentRef, LimiterModel, Output, PadSpec, PanLaw, Project, ReturnModel,
+    SendModel, SidechainModel, StripModel,
 };
 use crate::validate::{
     check_return_rules, check_strip_limits, check_strip_refs, clamp_fader_db, clamp_insert,
@@ -174,19 +176,36 @@ impl Project {
         self.mixer.returns.iter().map(|r| (r.id, r.slot)).collect()
     }
 
+    /// `instrument` as it is now.
+    pub(crate) fn instrument_snapshot(&self, instrument: InstrumentRef) -> InstrumentSnapshot {
+        match instrument {
+            InstrumentRef::Synth(id) => InstrumentSnapshot::Synth {
+                id,
+                patch: self.patch(id).cloned(),
+            },
+            InstrumentRef::DrumKit(id) => InstrumentSnapshot::Kit {
+                id,
+                pads: self.kit(id).map_or_else(Vec::new, |kit| {
+                    // A missing patch (refused by every check) keeps its place,
+                    // so that pad positions stay those of the kit.
+                    let spec = |p: &PadSpec| self.patch(p.patch()).cloned().unwrap_or_default();
+                    kit.pads.iter().map(|p| (*p, spec(p))).collect()
+                }),
+            },
+        }
+    }
+
     /// The strip of a track or return as it is now (`None` for the master or a missing id).
     #[must_use]
     pub fn strip_snapshot(&self, id: StripId) -> Option<StripSnapshot> {
         match id {
             StripId::Track(t) => {
                 let track = self.tracks.iter().find(|x| x.id == t)?;
-                let InstrumentRef::Synth(patch) = track.instrument;
-                let spec = self.patches.iter().find(|p| p.id == patch).cloned();
                 Some(StripSnapshot {
                     id,
                     slot: track.slot,
                     strip: track.strip.clone(),
-                    instrument: Some((track.instrument, spec)),
+                    instrument: Some(self.instrument_snapshot(track.instrument)),
                     return_slots: self.return_slots(),
                 })
             }

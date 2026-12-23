@@ -3,12 +3,13 @@
 
 use project::edit::Edit;
 use project::ids::{NoteId, PatternId};
-use project::model::Note;
+use project::model::{MAX_PADS, Note};
 use project::timing::{Tick, snap_floor};
 
 use crate::action::Action;
 use crate::app::{AUDITION_MS, App, AuditionReq};
 use crate::coalesce::{note_len_key, velocity_key};
+use crate::drum_roll::hit_in_step;
 use crate::grid::{DEFAULT_PITCH, NEW_NOTE_VELOCITY, VELOCITY_STEP, highest_pitch};
 use crate::keymap::Mode;
 use crate::roll_math::{
@@ -19,7 +20,20 @@ use crate::view::Screen;
 impl App {
     /// Carries out the Pattern screen's actions.
     pub(crate) fn dispatch_pattern(&mut self, action: Action) {
+        // `K`/`J` pick the pad on a drum track's Instrument screen.
+        let pads = self.ui.screen == Screen::Instrument && self.edited_kit().is_some();
+        match action {
+            Action::CursorOctaveUp if pads => return self.select_pad(true),
+            Action::CursorOctaveDown if pads => return self.select_pad(false),
+            _ => {}
+        }
         let snap = self.ui.roll.snap_ticks();
+        // `K`/`J` jump an octave, or to the top and bottom pad.
+        let jump = if self.edited_kit().is_some() {
+            MAX_PADS as i32
+        } else {
+            12
+        };
         match action {
             Action::CursorLeft => self.move_cursor(-snap, 0),
             Action::CursorRight => self.move_cursor(snap, 0),
@@ -27,8 +41,8 @@ impl App {
             Action::CursorDown => self.move_cursor(0, -1),
             Action::CursorPageLeft => self.move_cursor(-self.bar_ticks(), 0),
             Action::CursorPageRight => self.move_cursor(self.bar_ticks(), 0),
-            Action::CursorOctaveUp => self.move_cursor(0, 12),
-            Action::CursorOctaveDown => self.move_cursor(0, -12),
+            Action::CursorOctaveUp => self.move_cursor(0, jump),
+            Action::CursorOctaveDown => self.move_cursor(0, -jump),
             Action::NoteToggle => self.note_toggle(),
             Action::StepDelete => self.note_delete(),
             Action::StepVelocityUp | Action::LaneVelUp => {
@@ -45,8 +59,8 @@ impl App {
             Action::RollSnapPrev => self.change_snap(false),
             Action::RollZoomIn => self.change_zoom(true),
             Action::RollZoomOut => self.change_zoom(false),
-            Action::NoteLonger => self.note_length(true),
-            Action::NoteShorter => self.note_length(false),
+            Action::NoteLonger => self.length_key(true),
+            Action::NoteShorter => self.length_key(false),
             Action::NoteMoveLeft => self.note_move(-snap, 0),
             Action::NoteMoveRight => self.note_move(snap, 0),
             Action::NoteMoveUp => self.note_move(0, 1),
@@ -105,7 +119,8 @@ impl App {
             self.roll_window(),
             margin,
         );
-        self.ui.ensure_pitch_visible();
+        let map = self.row_map();
+        self.ui.ensure_pitch_visible(&map);
     }
 
     /// Puts the cursor on tick 0 at the default pitch (the highest note of a
@@ -117,13 +132,16 @@ impl App {
             .edited_pattern()
             .and_then(highest_pitch)
             .unwrap_or(DEFAULT_PITCH);
-        self.ui.center_pitch();
+        self.ui.roll.synth_pitch = None;
+        let map = self.row_map();
+        self.ui.center_pitch(&map);
+        self.snap_cursor_to_pad();
     }
 
-    /// Moves the cursor. A horizontal step lands on the snap grid (floored),
+    /// Moves the cursor by time and by rows. A horizontal step lands on the snap grid (floored),
     /// also after the lane put the cursor on an off-grid note or a bar is not
     /// a whole number of snaps.
-    pub(crate) fn move_cursor(&mut self, dt_ticks: Tick, semitones: i32) {
+    pub(crate) fn move_cursor(&mut self, dt_ticks: Tick, rows: i32) {
         let last = self.last_cursor_tick().max(0);
         let mut tick = self.ui.roll.cursor_tick + dt_ticks;
         if dt_ticks != 0 {
@@ -131,8 +149,7 @@ impl App {
         }
         self.ui.roll.cursor_tick = tick.clamp(0, last);
         self.ui.roll.selected = None;
-        let pitch = (i32::from(self.ui.roll.cursor_pitch) + semitones).clamp(0, 127);
-        self.ui.roll.cursor_pitch = u8::try_from(pitch).unwrap_or(DEFAULT_PITCH);
+        self.ui.roll.cursor_pitch = self.row_map().step(self.ui.roll.cursor_pitch, rows);
         self.ensure_cursor_visible();
     }
 
@@ -203,10 +220,17 @@ impl App {
 
     // ---- notes at the cursor ---------------------------------------------
 
-    /// The note under the roll's cursor.
+    /// The note under the roll's cursor. In the drum grid it is the hit in
+    /// the cursor's step, except while the velocity lane has the cursor on a
+    /// note's exact start.
     pub(crate) fn note_under_cursor(&self) -> Option<&Note> {
         let roll = &self.ui.roll;
-        note_under(self.edited_pattern()?, roll.cursor_tick, roll.cursor_pitch)
+        let pattern = self.edited_pattern()?;
+        let (tick, pitch) = (roll.cursor_tick, roll.cursor_pitch);
+        if self.edited_kit().is_some() && !roll.lane_focus {
+            return hit_in_step(pattern, pitch, tick, roll.snap_ticks());
+        }
+        note_under(pattern, tick, pitch)
     }
 
     fn note_toggle(&mut self) {
@@ -214,6 +238,9 @@ impl App {
             self.set_error("No pattern to edit");
             return;
         };
+        if self.edited_kit().is_some() {
+            return self.drum_toggle(pattern);
+        }
         if let Some(id) = self.note_under_cursor().map(|n| n.id) {
             self.edit("Remove note", Edit::RemoveNote { pattern, id }, None);
             return;
@@ -237,13 +264,18 @@ impl App {
             velocity: NEW_NOTE_VELOCITY,
         };
         if self.edit("Add note", Edit::AddNote { pattern, note }, None) {
-            self.audition(AuditionReq {
-                pitch,
-                vel: NEW_NOTE_VELOCITY,
-                gate_ms: AUDITION_MS as u32,
-                retrigger: true,
-            });
+            self.audition_new_note(pitch);
         }
+    }
+
+    /// Sounds a note that was just added.
+    pub(crate) fn audition_new_note(&mut self, pitch: u8) {
+        self.audition(AuditionReq {
+            pitch,
+            vel: NEW_NOTE_VELOCITY,
+            gate_ms: AUDITION_MS as u32,
+            retrigger: true,
+        });
     }
 
     /// The length of a note added at the cursor: one snap, or what fits
@@ -257,7 +289,7 @@ impl App {
         (want > 0 && room >= want).then_some(want)
     }
 
-    fn note_delete(&mut self) {
+    pub(crate) fn note_delete(&mut self) {
         let Some(pattern) = self.ui.pattern else {
             return;
         };
@@ -285,6 +317,15 @@ impl App {
             })
             .collect();
         self.apply_note_edits("Note velocity", changed, key);
+    }
+
+    /// `<` and `>`, which the drum grid has no use for.
+    fn length_key(&mut self, longer: bool) {
+        if self.edited_kit().is_some() {
+            self.set_status("Drum hits have no length");
+        } else {
+            self.note_length(longer);
+        }
     }
 
     /// Lengthens or shortens the note under the cursor or the selected notes
@@ -362,10 +403,11 @@ impl App {
     fn neighbour_note(&self, forward: bool) -> Option<(Tick, u8)> {
         let pattern = self.edited_pattern()?;
         let here = (self.ui.roll.cursor_tick, self.ui.roll.cursor_pitch);
+        let map = self.row_map();
         let mut keys: Vec<(Tick, u8)> = pattern
             .notes
             .iter()
-            .filter(|n| n.start < pattern.length)
+            .filter(|n| n.start < pattern.length && map.holds(n))
             .map(|n| (n.start, n.pitch))
             .collect();
         keys.sort_unstable();
@@ -410,8 +452,15 @@ impl App {
             self.set_error("No pattern to edit");
             return;
         }
+        // The hit of the cursor's step may start later than the cursor.
+        let hit = self
+            .edited_kit()
+            .and_then(|_| self.note_under_cursor())
+            .map(|n| (n.start, n.pitch));
         self.ui.roll.lane_focus = true;
-        if self.note_under_cursor().is_none() {
+        if let Some(key) = hit {
+            self.jump_to_note(key);
+        } else if self.note_under_cursor().is_none() {
             let target = self
                 .neighbour_note(true)
                 .or_else(|| self.neighbour_note(false));

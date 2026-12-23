@@ -9,6 +9,7 @@ use project::timing::{Tick, snap_floor};
 use crate::geom::CellRect;
 use crate::grid::DEFAULT_PITCH;
 use crate::roll_math::zoom_scroll_at;
+use crate::row_map::{RowMap, RowWindow};
 use crate::snap::{DEFAULT_ROLL_ZOOM_INDEX, DEFAULT_SNAP_INDEX, ROLL_ZOOMS_TICKS_PER_COL, SNAPS};
 
 /// Pitch rows and columns assumed until the frontend reports its own.
@@ -27,6 +28,8 @@ pub struct ClipNote {
     pub dpitch: i16,
     pub length_ticks: Tick,
     pub velocity: u8,
+    /// The pitch it was copied from: the drum grid pastes onto this pad.
+    pub pitch: u8,
 }
 
 /// What the frontend can show, in its own cells. One struct instead of one
@@ -116,6 +119,9 @@ pub struct RollUi {
     /// velocity lane jumped onto a note that starts off the grid.
     pub cursor_tick: Tick,
     pub cursor_pitch: u8,
+    /// The piano roll's cursor pitch, kept while a drum track has the cursor on
+    /// a pad.
+    pub synth_pitch: Option<u8>,
     /// Index into [`SNAPS`].
     pub snap_index: usize,
     /// Index into [`ROLL_ZOOMS_TICKS_PER_COL`].
@@ -140,6 +146,7 @@ impl Default for RollUi {
         Self {
             cursor_tick: 0,
             cursor_pitch: DEFAULT_PITCH,
+            synth_pitch: None,
             snap_index: DEFAULT_SNAP_INDEX,
             zoom_index: DEFAULT_ROLL_ZOOM_INDEX,
             scroll_tick: 0,
@@ -213,26 +220,62 @@ impl RollUi {
     /// Scrolls the pitch rows by `delta` (positive: towards higher pitches),
     /// keeping the top row in `[rows - 1, 127]` so no row falls below pitch 0.
     pub fn scroll_pitch(&mut self, delta: i32, rows: u8) {
-        let lowest = i32::from(rows.max(1) - 1).min(127);
-        let top = (i32::from(self.pitch_top) + delta).clamp(lowest, 127);
-        self.pitch_top = u8::try_from(top).unwrap_or(127);
+        self.scroll_rows_of(chromatic(rows), delta);
     }
 
     /// Scrolls so the cursor row is in the middle (used when it jumps).
     pub fn center_pitch(&mut self, rows: u8) {
-        self.pitch_top = self.cursor_pitch.saturating_add(rows / 2).min(127);
+        self.center_row_of(chromatic(rows));
     }
 
     /// Scrolls the least that keeps the cursor row visible.
     pub fn ensure_pitch_visible(&mut self, rows: u8) {
-        let rows = rows.max(1);
-        if self.cursor_pitch > self.pitch_top {
-            self.pitch_top = self.cursor_pitch;
+        self.reveal_row_of(chromatic(rows));
+    }
+
+    /// [`Self::scroll_pitch`] over the rows of `window`.
+    pub(crate) fn scroll_rows_of(&mut self, window: RowWindow, delta: i32) {
+        let RowWindow { map, rows } = window;
+        if map.fits(rows) {
+            return;
         }
-        let bottom = self.pitch_top.saturating_sub(rows - 1);
-        if self.cursor_pitch < bottom {
-            self.pitch_top = self.cursor_pitch.saturating_add(rows - 1).min(127);
+        let top = map.top_index(self.pitch_top, rows);
+        let lowest = map.index(map.pitch(usize::from(rows.max(1) - 1)));
+        let delta = isize::try_from(delta).unwrap_or(0);
+        self.pitch_top = map.pitch(top.saturating_add_signed(delta).max(lowest));
+    }
+
+    /// [`Self::center_pitch`] over the rows of `window`.
+    pub(crate) fn center_row_of(&mut self, window: RowWindow) {
+        let RowWindow { map, rows } = window;
+        if !map.fits(rows) {
+            let cursor = map.index(self.cursor_pitch);
+            self.pitch_top = map.pitch(cursor + usize::from(rows / 2));
         }
+    }
+
+    /// [`Self::ensure_pitch_visible`] over the rows of `window`.
+    pub(crate) fn reveal_row_of(&mut self, window: RowWindow) {
+        let RowWindow { map, rows } = window;
+        if map.fits(rows) {
+            return;
+        }
+        let below = usize::from(rows.max(1) - 1);
+        let cursor = map.index(self.cursor_pitch);
+        let top = map.top_index(self.pitch_top, rows);
+        if cursor > top {
+            self.pitch_top = map.pitch(cursor);
+        } else if cursor < top.saturating_sub(below) {
+            self.pitch_top = map.pitch(cursor + below);
+        }
+    }
+}
+
+/// The piano roll's `rows` rows.
+fn chromatic(rows: u8) -> RowWindow {
+    RowWindow {
+        map: RowMap::Chromatic,
+        rows,
     }
 }
 

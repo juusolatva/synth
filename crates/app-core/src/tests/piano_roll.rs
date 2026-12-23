@@ -206,7 +206,8 @@ fn yank_in_visual_esc_paste_in_normal_at_cursor() {
             dt_ticks: 0,
             dpitch: 0,
             length_ticks: 240,
-            velocity: 90
+            velocity: 90,
+            pitch: 64,
         }
     );
     press(&mut app, "esc"); // a no-op in Normal mode
@@ -237,12 +238,14 @@ fn paste_past_pattern_end_drops_and_reports() {
             dpitch: 0,
             length_ticks: 240,
             velocity: 100,
+            pitch: 0,
         },
         ClipNote {
             dt_ticks: 480,
             dpitch: 0,
             length_ticks: 240,
             velocity: 100,
+            pitch: 0,
         },
     ];
     app.ui.roll.cursor_tick = 15_360 - 240;
@@ -264,12 +267,14 @@ fn paste_drops_out_of_range_pitches() {
             dpitch: -10,
             length_ticks: 240,
             velocity: 100,
+            pitch: 0,
         },
         ClipNote {
             dt_ticks: 0,
             dpitch: 5,
             length_ticks: 240,
             velocity: 100,
+            pitch: 0,
         },
     ];
     app.ui.roll.cursor_pitch = 125;
@@ -295,6 +300,7 @@ fn enter_and_ctrl_p_are_inert_in_visual() {
         dpitch: 0,
         length_ticks: 240,
         velocity: 100,
+        pitch: 0,
     }];
     press(&mut app, "v");
     for key in ["enter", "ctrl-p", "p"] {

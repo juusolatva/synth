@@ -10,14 +10,16 @@ use std::collections::BTreeMap;
 use proptest::prelude::*;
 
 use project::compile::{Compiler, compile_all};
-use project::dirty::{MixerOp, MixerSnapshot, StripFlag, StripParam, StripSnapshot};
+use project::dirty::{
+    InstrumentSnapshot, MixerOp, MixerSnapshot, StripFlag, StripParam, StripSnapshot,
+};
 use project::ids::{
-    ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, StripId, TrackId,
+    ClipId, KitId, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, StripId, TrackId,
 };
 use project::model::{
-    Clip, EffectKind, InsertModel, InstrumentRef, LimiterModel, LoopRegion, MasterModel, Meta,
-    MixerModel, Note, Output, PanLaw, Pattern, Project, ReturnModel, SendModel, SidechainModel,
-    StripModel, Tap, TempoPoint, Track,
+    Clip, EffectKind, InsertModel, InstrumentRef, KitSpec, LimiterModel, LoopRegion, MasterModel,
+    Meta, MixerModel, Note, Output, PadSource, PadSpec, PanLaw, Pattern, Project, ReturnModel,
+    SendModel, SidechainModel, StripModel, Tap, TempoPoint, Track,
 };
 use project::patch::PatchSpec;
 use project::routing::build_routing;
@@ -41,9 +43,10 @@ struct Op {
     fv: f32,
 }
 
-/// 22 older kinds, 18 mixer kinds, then `Group`.
-const KINDS: u8 = 41;
+/// 22 older kinds, 18 mixer kinds, 2 drum kit kinds, then `Group`.
+const KINDS: u8 = 43;
 const FIRST_MIXER_KIND: u8 = 22;
+const FIRST_KIT_KIND: u8 = 40;
 const GROUP_KIND: u8 = KINDS - 1;
 
 fn op_strategy() -> impl Strategy<Value = Op> {
@@ -339,9 +342,7 @@ fn make_track_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
                 id,
                 name: format!("T{}", op.e % 100),
                 color: (op.a % 12) as u8,
-                instrument: InstrumentRef::Synth(
-                    pick(&p.patches, op.b).map_or(PatchId(9999), |x| x.id),
-                ),
+                instrument: instrument_from(p, op.b),
                 strip: strip_from(p, op),
                 armed: op.a & 1 == 1,
                 slot,
@@ -370,11 +371,7 @@ fn make_track_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
             id: trk_id,
             name: format!("Renamed {}", op.c % 10),
             color: (op.d % 12) as u8,
-            instrument: InstrumentRef::Synth(if op.e.is_multiple_of(7) {
-                PatchId(9999)
-            } else {
-                pick(&p.patches, op.e).map_or(PatchId(9999), |x| x.id)
-            }),
+            instrument: instrument_from(p, op.e),
             armed: op.a & 1 == 1,
         },
         13 => Edit::SetStrip {
@@ -382,6 +379,51 @@ fn make_track_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
             strip: strip_from(p, op),
         },
         _ => unreachable!("not a track edit: {kind}"),
+    }
+}
+
+/// An instrument for a track: mostly the synth of a random patch, sometimes a
+/// random kit, and rarely a missing one.
+fn instrument_from(p: &Project, x: u32) -> InstrumentRef {
+    if x.is_multiple_of(3) {
+        InstrumentRef::DrumKit(pick(&p.drum_kits, x / 3).map_or(KitId(9999), |k| k.id))
+    } else if x.is_multiple_of(7) {
+        InstrumentRef::Synth(PatchId(9999))
+    } else {
+        InstrumentRef::Synth(pick(&p.patches, x).map_or(PatchId(9999), |x| x.id))
+    }
+}
+
+/// Builds the drum kit edits: `AddKit` and `RemoveKit`. Some have no pads, two
+/// pads on a note, a missing patch or a used id.
+fn make_kit_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
+    if kind != FIRST_KIT_KIND {
+        return Edit::RemoveKit {
+            id: pick(&p.drum_kits, op.b).map_or(KitId(9999), |k| k.id),
+        };
+    }
+    let id = match pick(&p.drum_kits, op.d) {
+        Some(kit) if op.c.is_multiple_of(6) => kit.id,
+        _ => KitId(p.alloc_id()),
+    };
+    let patch = |i: u32| match pick(&p.patches, op.a.wrapping_add(i)) {
+        Some(x) if !op.e.is_multiple_of(11) => x.id,
+        _ => PatchId(9999),
+    };
+    let pads = (0..op.e % 5)
+        .map(|i| PadSpec {
+            note: (30 + (op.a >> (3 * i)) % 140) as u8,
+            source: PadSource::Patch(patch(i)),
+            tune: (op.b % 200) as u8,
+            choke: (op.d % 12) as u8,
+        })
+        .collect();
+    Edit::AddKit {
+        kit: KitSpec {
+            id,
+            name: format!("Kit {}", op.d % 10),
+            pads,
+        },
     }
 }
 
@@ -453,6 +495,7 @@ fn make_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
                     .collect(),
             )
         }
+        k if k >= FIRST_KIT_KIND => make_kit_edit(p, k, op),
         k => make_mixer_edit(p, k - FIRST_MIXER_KIND, op),
     }
 }
@@ -696,14 +739,59 @@ fn check_invariants(p: &Project) {
                 .all(|w| w[0].start + w[0].length <= w[1].start)
         );
     }
+    check_kit_invariants(p);
     // Everything the edits accept must also load.
     let loaded = project_from_ron(&project_to_ron(p));
     assert!(loaded.is_ok(), "saved project fails to load: {loaded:?}");
 }
 
+/// Kits sorted by id and pads by note (one per note), ids below `next_id`, and
+/// every reference to a patch or kit resolves.
+fn check_kit_invariants(p: &Project) {
+    assert!(p.drum_kits.windows(2).all(|w| w[0].id < w[1].id));
+    for kit in &p.drum_kits {
+        assert!(kit.id.0 < p.next_id, "kit id {} not passed", kit.id.0);
+        assert!((1..=16).contains(&kit.pads.len()));
+        assert!(kit.pads.windows(2).all(|w| w[0].note < w[1].note));
+        assert!(kit.pads.iter().all(|pad| p.patch(pad.patch()).is_some()));
+    }
+    for t in &p.tracks {
+        match t.instrument {
+            InstrumentRef::Synth(id) => assert!(p.patch(id).is_some()),
+            InstrumentRef::DrumKit(id) => assert!(p.kit(id).is_some()),
+        }
+    }
+}
+
+/// The scaffold plus a one-pad kit and a track that plays it, so that random
+/// edits reach kit tracks and instrument kind changes often.
+fn kit_scaffold() -> Project {
+    let mut p = scaffold();
+    let id = KitId(p.alloc_id());
+    let pad = PadSpec {
+        source: PadSource::Patch(p.patches[0].id),
+        ..PadSpec::default()
+    };
+    let kit = KitSpec {
+        id,
+        name: "Kit".into(),
+        pads: vec![pad],
+    };
+    p.apply(Edit::AddKit { kit }).unwrap();
+    let track = Track {
+        id: TrackId(p.alloc_id()),
+        name: "Drums".into(),
+        instrument: InstrumentRef::DrumKit(id),
+        slot: p.free_slot().unwrap(),
+        ..Track::default()
+    };
+    p.apply(Edit::AddTrack { index: 1, track }).unwrap();
+    p
+}
+
 /// Builds a random project by applying a random edit sequence to the scaffold.
 fn build(seeds: &[Op]) -> Project {
-    let mut p = scaffold();
+    let mut p = kit_scaffold();
     for op in seeds {
         let e = make_edit(&mut p, op.kind, op);
         let _ = p.apply(e);
@@ -722,7 +810,7 @@ proptest! {
     /// edit changes nothing; replaying the edit gives the same state again.
     #[test]
     fn apply_inverse_round_trip(seeds in ops(40)) {
-        let mut p = scaffold();
+        let mut p = kit_scaffold();
         for op in &seeds {
             let edit = make_edit(&mut p, op.kind, op);
             let before = p.clone();
@@ -762,7 +850,7 @@ proptest! {
     /// gives the same score as compiling from scratch.
     #[test]
     fn incremental_compile_matches_full(seeds in ops(40)) {
-        let mut p = scaffold();
+        let mut p = kit_scaffold();
         let mut compiler = Compiler::new();
         let _ = compiler.compile(&p, &Dirty::default(), SR);
         for op in &seeds {
@@ -780,7 +868,7 @@ proptest! {
     /// everything returns to the original and redoing everything to the end.
     #[test]
     fn history_matches_snapshots(seeds in ops(40), moves in prop::collection::vec(0u8..4, 40)) {
-        let mut p = scaffold();
+        let mut p = kit_scaffold();
         let mut h = History::new();
         // States to return to on undo (oldest first) and on redo (newest last).
         let mut undo_snaps: Vec<Project> = Vec::new();
@@ -844,7 +932,7 @@ proptest! {
     /// Property 5b: pushes with one key inside the window are one undo step.
     #[test]
     fn coalesced_pushes_undo_as_one_step(seeds in ops(30)) {
-        let mut p = scaffold();
+        let mut p = kit_scaffold();
         let original = p.clone();
         let mut h = History::new();
         let mut applied = 0u64;
@@ -880,10 +968,10 @@ fn every_edit_kind_is_exercised_both_ways() {
     };
     let mut ok = [0u32; KINDS as usize];
     let mut err = [0u32; KINDS as usize];
-    let mut p = scaffold();
+    let mut p = kit_scaffold();
     for i in 0..6000 {
         if i % 600 == 0 {
-            p = scaffold();
+            p = kit_scaffold();
         }
         let op = Op {
             kind: (next() % u32::from(KINDS)) as u8,
@@ -938,7 +1026,7 @@ impl ShadowStrip {
         Self {
             id: s.id,
             strip: s.strip.clone(),
-            instrument: s.instrument.as_ref().map(|(i, _)| *i),
+            instrument: s.instrument.as_ref().map(InstrumentSnapshot::instrument),
         }
     }
 
@@ -1162,10 +1250,18 @@ impl MixerShadow {
             }
             MixerOp::Output { .. } | MixerOp::InsertSidechain { .. } => {}
             MixerOp::SendSet { .. } => self.apply_send(op),
-            MixerOp::InstrumentChanged { track, slot, patch } => {
+            MixerOp::InstrumentChanged {
+                track,
+                slot,
+                instrument,
+                rebuild,
+            } => {
                 let t = self.tracks.get_mut(&slot.0).expect("the track exists");
                 assert_eq!(t.id, StripId::Track(*track));
-                t.instrument = patch.as_ref().map(|s| InstrumentRef::Synth(s.id));
+                let new = instrument.instrument();
+                let kit = new.is_kit() || t.instrument.is_some_and(InstrumentRef::is_kit);
+                assert_eq!(*rebuild, kit, "a kit on either side needs a rebuild");
+                t.instrument = Some(new);
             }
             MixerOp::PanLaw(law) => self.pan_law = *law,
             MixerOp::Limiter(l) => self.master.limiter = *l,
@@ -1224,7 +1320,7 @@ proptest! {
     /// the edited project: the ops are complete.
     #[test]
     fn ops_replay_to_the_same_mixer(seeds in ops(60)) {
-        let mut p = scaffold();
+        let mut p = kit_scaffold();
         for op in &seeds {
             let edit = make_edit(&mut p, op.kind, op);
             let before = p.clone();
