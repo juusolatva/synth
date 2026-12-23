@@ -14,7 +14,6 @@ use crate::grid::NEW_NOTE_VELOCITY;
 use crate::hit::Target;
 use crate::note_name;
 use crate::pointer::Button;
-use crate::roll_math::same_pitch_overlap;
 use crate::row_map::RowMap;
 use crate::view_roll::DrumGrid;
 
@@ -31,11 +30,12 @@ pub(crate) fn hit_in_step(pattern: &Pattern, pitch: u8, tick: Tick, snap: Tick) 
         .max_by_key(|n| n.start)
 }
 
-/// Whether `other` is in the way of `hit` placed in the grid: it sounds with it
-/// on the same pad and starts in the same step of `snap` ticks. A longer
-/// overlap is not seen there, so [`fit_hits`] cuts it instead.
+/// Whether `other` is in the way of `hit` placed in the grid: it is on the same
+/// pad and starts in the same step of `snap` ticks, also when the two do not
+/// overlap, since the grid edits one hit per step. An overlap with a hit of
+/// another step is not seen there, so [`fit_hits`] cuts it instead.
 pub(crate) fn hit_in_the_way(other: &Note, hit: &Note, snap: Tick) -> bool {
-    same_pitch_overlap(other, hit) && snap_floor(other.start, snap) == snap_floor(hit.start, snap)
+    other.pitch == hit.pitch && snap_floor(other.start, snap) == snap_floor(hit.start, snap)
 }
 
 /// Fits hits that are placed in the grid, and have nothing in their way, among

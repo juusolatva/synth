@@ -11,6 +11,7 @@ use super::{note, press, status, type_command};
 use crate::{Action, App, Button, Pointer, PointerKind, Wheel};
 
 const KICK: u8 = 36;
+const SNARE: u8 = 38;
 const CLOSED: u8 = 42;
 const OPEN: u8 = 46;
 
@@ -70,6 +71,60 @@ fn a_move_onto_a_hit_is_still_blocked() {
     put_cursor(&mut app, 0, KICK);
     press(&mut app, "shift-right");
     assert_eq!(status(&app), "Note blocked");
+}
+
+/// Two short kicks, the second off the grid at sixteenths, and a short snare
+/// beside the first: hits that share no time but would share a step.
+fn short_hits() -> App {
+    let app = drum_app(vec![
+        note(1, 0, 60, KICK),
+        note(2, 360, 60, KICK),
+        note(3, 120, 60, SNARE),
+    ]);
+    assert_eq!(app.ui.roll.snap_ticks(), 240);
+    app
+}
+
+#[test]
+fn a_move_never_puts_a_second_hit_in_a_step() {
+    for (tick, key) in [(240, "shift-left"), (0, "shift-right"), (0, "shift-up")] {
+        let mut app = short_hits();
+        let before = all(&app);
+        put_cursor(&mut app, tick, KICK);
+        press(&mut app, key);
+        assert_eq!(status(&app), "Note blocked", "{key}");
+        assert_eq!(all(&app), before, "{key}");
+        assert_eq!(app.history.undo_len(), 0, "{key}");
+    }
+}
+
+#[test]
+fn a_paste_never_puts_a_second_hit_in_a_step() {
+    let mut app = short_hits();
+    let before = all(&app);
+    put_cursor(&mut app, 240, KICK);
+    press(&mut app, "v");
+    press(&mut app, "y");
+    put_cursor(&mut app, 0, KICK);
+    press(&mut app, "ctrl-p");
+    assert_eq!(status(&app), "Pasted 0, dropped 1");
+    assert_eq!(all(&app), before);
+}
+
+#[test]
+fn hits_that_share_a_step_move_and_paste_together() {
+    let mut app = drum_app(vec![note(1, 0, 60, KICK), note(2, 120, 60, KICK)]);
+    put_cursor(&mut app, 0, KICK);
+    press(&mut app, "v");
+    press(&mut app, "y");
+    put_cursor(&mut app, 480, KICK);
+    press(&mut app, "ctrl-p");
+    assert_eq!(status(&app), "Pasted 2, dropped 0");
+    put_cursor(&mut app, 0, KICK);
+    press(&mut app, "v");
+    press(&mut app, "shift-right");
+    let starts: Vec<Tick> = all(&app).iter().map(|n| n.0).collect();
+    assert_eq!(starts, [240, 360, 480, 600]);
 }
 
 #[test]

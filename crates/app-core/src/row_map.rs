@@ -45,6 +45,11 @@ impl RowMap {
         }
     }
 
+    /// The index of the top row; 0 also if there were no rows.
+    fn last(&self) -> usize {
+        self.len().saturating_sub(1)
+    }
+
     /// The row of `pitch`, counted from the lowest; a pitch between rows
     /// belongs to the one below it, one under all rows to the lowest.
     pub fn index(&self, pitch: u8) -> usize {
@@ -58,7 +63,7 @@ impl RowMap {
 
     /// The pitch of row `index` (from the lowest), clamped to the rows.
     pub fn pitch(&self, index: usize) -> u8 {
-        let index = index.min(self.len() - 1);
+        let index = index.min(self.last());
         match self {
             Self::Chromatic => u8::try_from(index).unwrap_or(TOP_PITCH),
             Self::Listed { pitches, .. } => pitches[index],
@@ -80,7 +85,7 @@ impl RowMap {
 
     /// [`Self::offset`] stopping at the ends.
     pub fn step(&self, pitch: u8, rows: i32) -> u8 {
-        let end = if rows < 0 { 0 } else { self.len() - 1 };
+        let end = if rows < 0 { 0 } else { self.last() };
         self.offset(pitch, rows).unwrap_or_else(|| self.pitch(end))
     }
 
@@ -94,7 +99,7 @@ impl RowMap {
     /// and has `rows` rows. A listed map leaves no row empty that it could
     /// fill; the chromatic one is shown from `pitch_top` as it is.
     pub fn top_index(&self, pitch_top: u8, rows: u8) -> usize {
-        let last = self.len() - 1;
+        let last = self.last();
         match self {
             Self::Chromatic => self.index(pitch_top),
             Self::Listed { .. } if self.fits(rows) => last,
