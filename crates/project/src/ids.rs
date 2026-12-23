@@ -124,6 +124,13 @@ pub const MAX_RETURNS: usize = 8;
 /// The most insert effects on one strip (fits the 4-bit `insert` field below [`NO_INSERT`]).
 pub const MAX_INSERTS: usize = 8;
 
+/// The most insert effects on one instrument channel.
+pub const MAX_CHANNEL_INSERTS: usize = 4;
+
+/// The sub of a synth's channel on its track; a drum pad's sub is its position
+/// in the kit, below this.
+pub const SYNTH_SUB: u8 = 16;
+
 /// Parameter indexes of a strip itself (`insert == NO_INSERT`).
 pub mod strip {
     /// Fader level in dB; valid on tracks, returns and master.
@@ -376,6 +383,8 @@ pub enum StripId {
     Track(TrackId),
     Return(ReturnId),
     Master,
+    /// The instrument channel of a patch (`Project::channels`).
+    Channel(PatchId),
 }
 
 /// Identifies a note within a session. Not saved: reassigned on load.

@@ -4,6 +4,7 @@
 //!
 //! Edits that can change keys, outputs, slots or insert positions finish with
 //! the routing check through `Project::routed`, which rolls back on an error.
+//! Edits of a `StripId::Channel` go through `edit_channel` first.
 
 use std::collections::BTreeSet;
 
@@ -11,7 +12,8 @@ use crate::dirty::{
     Dirty, InstrumentSnapshot, MixerOp, MixerSnapshot, StripFlag, StripParam, StripSnapshot,
 };
 use crate::edit::{Applied, Edit, EditError, problems_to_result};
-use crate::ids::{MAX_INSERTS, MAX_RETURNS, ReturnId, Slot, StripId, TrackId};
+use crate::edit_channel::channel_of;
+use crate::ids::{MAX_CHANNEL_INSERTS, MAX_INSERTS, MAX_RETURNS, ReturnId, Slot, StripId, TrackId};
 use crate::model::{
     InsertModel, InstrumentRef, LimiterModel, Output, PadSpec, PanLaw, Project, ReturnModel,
     SendModel, SidechainModel, StripModel,
@@ -46,6 +48,13 @@ fn out_of_range(what: &str, index: usize, len: usize) -> EditError {
 impl Project {
     /// Applies one of the mixer edits (called by `apply`).
     pub(crate) fn apply_mixer(&mut self, edit: Edit) -> Applied {
+        match channel_of(&edit) {
+            Some(patch) => self.apply_channel(patch, edit),
+            None => self.apply_strip_edit(edit),
+        }
+    }
+
+    pub(crate) fn apply_strip_edit(&mut self, edit: Edit) -> Applied {
         match edit {
             Edit::SetStripParam {
                 target,
@@ -101,9 +110,17 @@ impl Project {
 
     fn apply_send(&mut self, edit: Edit) -> Applied {
         match edit {
-            Edit::AddSend { track, index, send } => self.add_send(track, index, send),
-            Edit::RemoveSend { track, index } => self.remove_send(track, index),
-            Edit::SetSend { track, index, send } => self.set_send(track, index, send),
+            Edit::AddSend {
+                target,
+                index,
+                send,
+            } => self.add_send(target, index, send),
+            Edit::RemoveSend { target, index } => self.remove_send(target, index),
+            Edit::SetSend {
+                target,
+                index,
+                send,
+            } => self.set_send(target, index, send),
             other => unreachable!("not a mixer edit: {other:?}"),
         }
     }
@@ -122,7 +139,8 @@ impl Project {
         Ok(self.mixer.returns[self.return_index(id)?].slot)
     }
 
-    /// A track's or return's strip. The master has no `StripModel`.
+    /// The strip of a track, return or existing channel. The master has no
+    /// `StripModel`.
     fn strip_mut(&mut self, id: StripId) -> Result<&mut StripModel, EditError> {
         match id {
             StripId::Track(t) => {
@@ -135,6 +153,20 @@ impl Project {
             }
             StripId::Master => Err(EditError::Invalid(
                 "the master has only a fader and inserts".to_string(),
+            )),
+            StripId::Channel(p) => self
+                .channels
+                .get_mut(&p)
+                .ok_or_else(|| EditError::Missing(format!("channel of patch {}", p.0))),
+        }
+    }
+
+    /// The sends of a track or channel.
+    fn sends_mut(&mut self, id: StripId) -> Result<&mut Vec<SendModel>, EditError> {
+        match id {
+            StripId::Track(_) | StripId::Channel(_) => Ok(&mut self.strip_mut(id)?.sends),
+            StripId::Return(_) | StripId::Master => Err(EditError::Invalid(
+                "only a track or a channel has sends".to_string(),
             )),
         }
     }
@@ -172,7 +204,7 @@ impl Project {
 
     // ---- snapshots ----
 
-    fn return_slots(&self) -> Vec<(ReturnId, Slot)> {
+    pub(crate) fn return_slots(&self) -> Vec<(ReturnId, Slot)> {
         self.mixer.returns.iter().map(|r| (r.id, r.slot)).collect()
     }
 
@@ -195,7 +227,8 @@ impl Project {
         }
     }
 
-    /// The strip of a track or return as it is now (`None` for the master or a missing id).
+    /// The strip of a track or return as it is now (`None` for the master, a
+    /// channel, which travels with its track, or a missing id).
     #[must_use]
     pub fn strip_snapshot(&self, id: StripId) -> Option<StripSnapshot> {
         match id {
@@ -206,6 +239,7 @@ impl Project {
                     slot: track.slot,
                     strip: track.strip.clone(),
                     instrument: Some(self.instrument_snapshot(track.instrument)),
+                    channels: self.channel_subs(track.instrument),
                     return_slots: self.return_slots(),
                 })
             }
@@ -216,10 +250,11 @@ impl Project {
                     slot: ret.slot,
                     strip: ret.strip.clone(),
                     instrument: None,
+                    channels: Vec::new(),
                     return_slots: Vec::new(),
                 })
             }
-            StripId::Master => None,
+            StripId::Master | StripId::Channel(_) => None,
         }
     }
 
@@ -334,10 +369,14 @@ impl Project {
 
     fn add_insert(&mut self, target: StripId, index: usize, mut insert: InsertModel) -> Applied {
         clamp_insert(&mut insert);
+        let max = match target {
+            StripId::Channel(_) => MAX_CHANNEL_INSERTS,
+            StripId::Track(_) | StripId::Return(_) | StripId::Master => MAX_INSERTS,
+        };
         let list = self.inserts_mut(target)?;
-        if list.len() >= MAX_INSERTS {
+        if list.len() >= max {
             return Err(EditError::Invalid(format!(
-                "at most {MAX_INSERTS} inserts are supported"
+                "at most {max} inserts are supported"
             )));
         }
         if index > list.len() {
@@ -458,11 +497,10 @@ impl Project {
 
     // ---- sends ----
 
-    fn add_send(&mut self, track: TrackId, index: usize, mut send: SendModel) -> Applied {
+    fn add_send(&mut self, target: StripId, index: usize, mut send: SendModel) -> Applied {
         send.level_db = clamp_send_db(send.level_db);
         let slot = self.return_slot(send.to)?;
-        let ti = self.track_index(track)?;
-        let sends = &mut self.tracks[ti].strip.sends;
+        let sends = self.sends_mut(target)?;
         if sends.iter().any(|s| s.to == send.to) {
             return Err(EditError::Duplicate(format!(
                 "send to return {}",
@@ -474,36 +512,39 @@ impl Project {
         }
         sends.insert(index, send);
         let op = MixerOp::SendSet {
-            track,
+            target,
             to: send.to,
             slot,
             send: Some(send),
         };
-        Ok((Edit::RemoveSend { track, index }, Dirty::op(op)))
+        Ok((Edit::RemoveSend { target, index }, Dirty::op(op)))
     }
 
-    fn remove_send(&mut self, track: TrackId, index: usize) -> Applied {
-        let ti = self.track_index(track)?;
-        let sends = &self.tracks[ti].strip.sends;
+    fn remove_send(&mut self, target: StripId, index: usize) -> Applied {
+        let sends = self.sends_mut(target)?;
         let send = *sends
             .get(index)
             .ok_or_else(|| out_of_range("send", index, sends.len()))?;
         let slot = self.return_slot(send.to)?;
-        self.tracks[ti].strip.sends.remove(index);
+        self.sends_mut(target)?.remove(index);
         let op = MixerOp::SendSet {
-            track,
+            target,
             to: send.to,
             slot,
             send: None,
         };
-        Ok((Edit::AddSend { track, index, send }, Dirty::op(op)))
+        let inverse = Edit::AddSend {
+            target,
+            index,
+            send,
+        };
+        Ok((inverse, Dirty::op(op)))
     }
 
-    fn set_send(&mut self, track: TrackId, index: usize, mut send: SendModel) -> Applied {
+    fn set_send(&mut self, target: StripId, index: usize, mut send: SendModel) -> Applied {
         send.level_db = clamp_send_db(send.level_db);
         let slot = self.return_slot(send.to)?;
-        let ti = self.track_index(track)?;
-        let sends = &mut self.tracks[ti].strip.sends;
+        let sends = self.sends_mut(target)?;
         let len = sends.len();
         let cur = sends
             .get_mut(index)
@@ -515,13 +556,13 @@ impl Project {
         }
         let old = std::mem::replace(cur, send);
         let op = MixerOp::SendSet {
-            track,
+            target,
             to: send.to,
             slot,
             send: Some(send),
         };
         let inverse = Edit::SetSend {
-            track,
+            target,
             index,
             send: old,
         };
@@ -588,6 +629,16 @@ impl Project {
             return Err(EditError::InUse(format!(
                 "return {} is the target of a send on track \"{}\"",
                 id.0, t.name
+            )));
+        }
+        if let Some((patch, _)) = self
+            .channels
+            .iter()
+            .find(|(_, strip)| strip.sends.iter().any(|s| s.to == id))
+        {
+            return Err(EditError::InUse(format!(
+                "return {} is the target of a send on the channel of patch {}",
+                id.0, patch.0
             )));
         }
         let ret = self.mixer.returns.remove(ri);

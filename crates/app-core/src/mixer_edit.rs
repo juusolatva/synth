@@ -50,7 +50,8 @@ pub(crate) fn rounded(value: f32, scale: f32) -> f32 {
 }
 
 impl App {
-    /// The strip model of a track or a return (the master has none).
+    /// The strip model of a track, return or channel (the master has none, nor
+    /// has a channel still at its default).
     pub(crate) fn strip_model(&self, id: StripId) -> Option<&StripModel> {
         match id {
             StripId::Track(t) => self
@@ -67,6 +68,7 @@ impl App {
                 .find(|x| x.id == r)
                 .map(|r| &r.strip),
             StripId::Master => None,
+            StripId::Channel(p) => self.project.channels.get(&p),
         }
     }
 

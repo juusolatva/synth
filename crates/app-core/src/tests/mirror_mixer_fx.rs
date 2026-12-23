@@ -108,6 +108,7 @@ fn add_keyed_compressor(app: &mut App, target: StripId, source: TrackId, tap: Ta
             .inserts
             .len(),
         StripId::Master => mixer.master.inserts.len(),
+        StripId::Channel(_) => unreachable!("the mirror does not key channels"),
     };
     let insert = InsertModel {
         kind: EffectKind::Compressor,

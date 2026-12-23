@@ -43,6 +43,8 @@ fn strip_target(project: &Project, id: StripId) -> Option<StripRef> {
             let ret = project.mixer.returns.iter().find(|x| x.id == r)?;
             Some(strip_ref(id, ret.slot))
         }
+        // M13b S3: a channel is one strip per (track, sub) that plays it.
+        StripId::Channel(_) => None,
     }
 }
 
@@ -342,8 +344,15 @@ impl Translator<'_> {
         }
     }
 
-    fn send_op(&mut self, track: TrackId, to_slot: u8, send: Option<&SendModel>) {
-        if let Some(slot) = track_slot(self.project, track) {
+    fn send_op(&mut self, target: StripId, to_slot: u8, send: Option<&SendModel>) {
+        let slot = match target {
+            StripId::Track(t) => track_slot(self.project, t),
+            // M13b S3 fans a channel send out to its subs.
+            StripId::Channel(_) => None,
+            // Never has sends.
+            StripId::Return(_) | StripId::Master => None,
+        };
+        if let Some(slot) = slot {
             self.out.cmds.extend(send_commands(slot, to_slot, send));
         }
     }
@@ -366,7 +375,10 @@ impl Translator<'_> {
                 slot,
                 instrument,
                 rebuild,
-                ..
+                track: _,
+                // M13b S3 sends the channels with the instrument.
+                channels: _,
+                return_slots: _,
             } => self.instrument(*slot, instrument, *rebuild),
             MixerOp::ResyncMixer(snap) => {
                 self.out.cmds.extend(build::resync_commands(snap, self.sr));
@@ -392,8 +404,10 @@ impl Translator<'_> {
             MixerOp::SoloSafe { target, value } => self.solo_safe(*target, *value),
             MixerOp::Output { .. } => self.out.routing = true,
             MixerOp::SendSet {
-                track, slot, send, ..
-            } => self.send_op(*track, slot.0, send.as_ref()),
+                target, slot, send, ..
+            } => self.send_op(*target, slot.0, send.as_ref()),
+            // M13b S3 adds the neutral sub strips.
+            MixerOp::ChannelCreated { .. } => {}
             MixerOp::PanLaw(law) => self.push(Command::SetPanLaw(*law)),
             MixerOp::Limiter(l) => self.out.cmds.extend(limiter_commands(l)),
             MixerOp::PatchParam { patch, id, value } => self.patch_param(*patch, *id, *value),

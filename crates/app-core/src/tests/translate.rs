@@ -239,7 +239,7 @@ fn sends_set_and_clear_level_and_position_on_the_return_slot() {
     let on = commands_of(
         &mut app,
         Edit::AddSend {
-            track: TrackId(1),
+            target: StripId::Track(TrackId(1)),
             index: 0,
             send,
         },
@@ -247,7 +247,7 @@ fn sends_set_and_clear_level_and_position_on_the_return_slot() {
     let off = commands_of(
         &mut app,
         Edit::RemoveSend {
-            track: TrackId(1),
+            target: StripId::Track(TrackId(1)),
             index: 0,
         },
     );

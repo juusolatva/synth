@@ -89,7 +89,8 @@ fn off_values_are_not_written_and_the_version_stays_one() {
 
 #[test]
 fn each_field_round_trips_and_makes_the_file_version_two() {
-    assert_eq!(PROJECT_VERSION, 2);
+    // Version 3 is for instrument channels; percussion alone stays 2.
+    assert_eq!(PROJECT_VERSION, 3);
     for spec in one_field_each() {
         assert!(spec.uses_percussion());
         let text = project_to_ron(&project_with(spec.clone()));
@@ -106,12 +107,13 @@ fn each_field_round_trips_and_makes_the_file_version_two() {
 }
 
 #[test]
-fn a_version_three_file_is_too_new() {
+fn a_file_newer_than_this_build_is_too_new() {
     let text = project_to_ron(&project_with(PatchSpec::default()));
-    let newer = text.replacen("version: 1,", "version: 3,", 1);
+    let next = PROJECT_VERSION + 1;
+    let newer = text.replacen("version: 1,", &format!("version: {next},"), 1);
     assert!(matches!(
         project_from_ron(&newer),
-        Err(ProjectError::TooNew(3))
+        Err(ProjectError::TooNew(v)) if v == next
     ));
 }
 

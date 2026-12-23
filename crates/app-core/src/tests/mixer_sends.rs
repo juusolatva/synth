@@ -1,8 +1,9 @@
 //! The Mixer's sends and returns, and `:return`, `:delreturn`,
 //! `:returnname` and `:panlaw` (M12 S9).
 
+use project::Edit;
 use project::ids::StripId;
-use project::model::{EffectKind, PanLaw};
+use project::model::{EffectKind, PanLaw, SendModel};
 
 use super::mixer_screen::{mixer_app, press_keys};
 use super::{press, status, type_command};
@@ -261,4 +262,28 @@ fn returnname_and_panlaw_commands() {
     type_command(&mut app, "panlaw -2");
     assert_eq!(status(&app), "usage: panlaw 0|-3|-4.5|-6");
     assert_eq!(app.project.mixer.pan_law, PanLaw::Minus6dB);
+}
+
+#[test]
+fn delreturn_removes_channel_sends_in_the_same_step() {
+    let mut app = mixer_app(1, 0, 8);
+    press(&mut app, "R");
+    let send = SendModel {
+        to: app.project.mixer.returns[0].id,
+        level_db: -12.0,
+        pre_fader: false,
+    };
+    let target = StripId::Channel(app.project.patches[0].id);
+    let edit = Edit::AddSend {
+        target,
+        index: 0,
+        send,
+    };
+    assert!(app.edit("Add send", edit, None));
+    let before = app.project.clone();
+    type_command(&mut app, "delreturn");
+    assert!(app.project.mixer.returns.is_empty(), "{}", status(&app));
+    assert!(app.project.channels.is_empty());
+    press(&mut app, "u");
+    assert_eq!(app.project, before);
 }

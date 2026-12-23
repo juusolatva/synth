@@ -219,7 +219,15 @@ fn full_strip_app() -> App {
             pre_fader: index == 1,
         };
         let track = app.project.tracks[0].id;
-        assert!(app.edit("Add send", Edit::AddSend { track, index, send }, None));
+        assert!(app.edit(
+            "Add send",
+            Edit::AddSend {
+                target: StripId::Track(track),
+                index,
+                send
+            },
+            None
+        ));
     }
     app
 }

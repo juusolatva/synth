@@ -43,6 +43,8 @@ pub fn strip_ref(id: StripId, slot: Slot) -> StripRef {
         StripId::Track(_) => StripRef::Track(slot.0),
         StripId::Return(_) => StripRef::Return(slot.0),
         StripId::Master => StripRef::Master,
+        // M13b S2 adds `StripRef::Sub`; until then nothing asks for one.
+        StripId::Channel(_) => unreachable!("a channel has no engine strip yet"),
     }
 }
 
@@ -51,6 +53,8 @@ fn strip_kind(id: StripId) -> StripKind {
         StripId::Track(_) => StripKind::Track,
         StripId::Return(_) => StripKind::Return,
         StripId::Master => StripKind::Master,
+        // M13b S2 adds `StripKind::Channel`.
+        StripId::Channel(_) => unreachable!("a channel has no engine strip yet"),
     }
 }
 
@@ -217,6 +221,7 @@ fn master_snapshot(snap: &MixerSnapshot) -> StripSnapshot {
             ..StripModel::default()
         },
         instrument: None,
+        channels: Vec::new(),
         return_slots: Vec::new(),
     }
 }
@@ -348,6 +353,7 @@ mod tests {
                 id: PatchId(0),
                 patch: None,
             }),
+            channels: Vec::new(),
             return_slots: vec![(ReturnId(5), Slot(3))],
         }
     }
