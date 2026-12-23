@@ -54,11 +54,11 @@ impl App {
             }
             Screen::Mixer => self.mixer_scroll_strips(notches),
             Screen::Pattern => {
-                let rows = self.ui.viewport.roll_rows;
                 let delta = i32::try_from(notches)
                     .unwrap_or(0)
                     .saturating_mul(-(WHEEL_ROWS as i32));
-                self.ui.roll.scroll_pitch(delta, rows);
+                let window = self.ui.row_window(self.row_map());
+                self.ui.roll.scroll_rows_of(window, delta);
             }
             // The list offset is its own state: the keys that move the
             // selection reset it, nothing else scrolls it, so nothing is

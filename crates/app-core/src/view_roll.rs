@@ -6,6 +6,7 @@ use project::model::{Note, Pattern};
 use project::timing::{Tick, bar_len_ticks, beat_len_ticks};
 
 use crate::app::App;
+use crate::note_name;
 use crate::roll_math::{SelRect, Window, note_under, visible_range};
 use crate::snap::SNAPS;
 
@@ -22,6 +23,14 @@ pub struct RulerMark {
     pub col: u16,
     pub kind: RulerKind,
     /// The bar number (from 1) or the beat number inside the bar (from 2).
+    pub label: String,
+}
+
+/// One pitch row of the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RollRow {
+    pub pitch: u8,
+    /// The text of the key column.
     pub label: String,
 }
 
@@ -97,9 +106,11 @@ pub struct RollView {
     pub scroll_tick: Tick,
     pub cols: u16,
     pub ticks_per_col: Tick,
-    /// The highest pitch the view shows and how many rows it has.
+    /// The highest pitch the view shows and how many rows it has room for.
     pub pitch_top: u8,
     pub rows: u8,
+    /// The rows shown, top to bottom; there may be fewer than `rows`.
+    pub row_list: Vec<RollRow>,
     /// Bar and beat lines before the pattern end, by column.
     pub ruler: Vec<RulerMark>,
     /// The column where the pattern ends, if that is inside the window.
@@ -149,6 +160,17 @@ impl Columns {
 }
 
 impl App {
+    /// The pitch rows shown, top to bottom.
+    fn row_list(&self, rows: u8) -> Vec<RollRow> {
+        self.row_map()
+            .shown(self.ui.roll.pitch_top, rows)
+            .map(|pitch| RollRow {
+                pitch,
+                label: note_name(pitch),
+            })
+            .collect()
+    }
+
     pub(crate) fn roll_view(&self) -> RollView {
         let ui = &self.ui.roll;
         let pattern = self.edited_pattern();
@@ -165,10 +187,9 @@ impl App {
         let length = pattern.map_or(0, |p| p.length);
         let selection = self.selection_rect();
         let cursor_note = pattern.and_then(|p| note_under(p, ui.cursor_tick, ui.cursor_pitch));
+        let row_list = self.row_list(rows);
         let mut notes = pattern.map_or_else(Vec::new, |p| {
-            roll_notes(p, columns, (ui.pitch_top, rows), &|n| {
-                self.is_selected(n, selection)
-            })
+            roll_notes(p, columns, &row_list, &|n| self.is_selected(n, selection))
         });
         notes.sort_by_key(|n| (n.col, n.pitch));
         RollView {
@@ -179,8 +200,9 @@ impl App {
             scroll_tick: ui.scroll_tick,
             cols: window.cols,
             ticks_per_col: window.ticks_per_col,
-            pitch_top: ui.pitch_top,
+            pitch_top: row_list.first().map_or(ui.pitch_top, |r| r.pitch),
             rows,
+            row_list,
             ruler: ruler_marks(self.project.timing.time_signature, columns, length, true),
             end_col: (length > ui.scroll_tick && columns.end_col(length) < window.cols)
                 .then(|| columns.end_col(length)),
@@ -253,13 +275,12 @@ pub(crate) fn ruler_marks(
         .collect()
 }
 
-/// The notes of `pattern` that touch the window and the `rows` pitch rows
-/// below `top`. Notes starting at or after the pattern end never play and are
+/// The notes of `pattern` that touch the window on one of the `rows`. Notes starting at or after the pattern end never play and are
 /// left out.
 fn roll_notes(
     pattern: &Pattern,
     columns: Columns,
-    (top, rows): (u8, u8),
+    rows: &[RollRow],
     is_selected: &dyn Fn(&Note) -> bool,
 ) -> Vec<RollNote> {
     let shown = columns.shown();
@@ -269,7 +290,8 @@ fn roll_notes(
         .filter(|n| n.start < pattern.length)
         .filter(|n| n.start < shown.end && n.start + n.length > shown.start)
         .filter_map(|n| {
-            let row = top.checked_sub(n.pitch).filter(|r| *r < rows)?;
+            let row = rows.iter().position(|r| r.pitch == n.pitch)?;
+            let row = u8::try_from(row).ok()?;
             let col = columns.col(n.start);
             let end = columns.end_col(n.start + n.length).max(col + 1);
             Some(RollNote {

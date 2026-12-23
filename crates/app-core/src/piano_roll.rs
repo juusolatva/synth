@@ -14,6 +14,7 @@ use crate::keymap::Mode;
 use crate::roll_math::{
     Window, ensure_visible, note_under, page_scroll, room_after, visible_range,
 };
+use crate::row_map::RowMap;
 use crate::view::Screen;
 
 impl App {
@@ -69,6 +70,11 @@ impl App {
 
     // ---- cursor ----------------------------------------------------------
 
+    /// The pitches of the roll's rows.
+    pub(crate) fn row_map(&self) -> RowMap {
+        RowMap::Chromatic
+    }
+
     /// The last tick the cursor can stand on: the start of the pattern's last
     /// snap cell.
     pub(crate) fn last_cursor_tick(&self) -> Tick {
@@ -112,7 +118,8 @@ impl App {
             self.roll_window(),
             margin,
         );
-        self.ui.ensure_pitch_visible();
+        let map = self.row_map();
+        self.ui.ensure_pitch_visible(&map);
     }
 
     /// Puts the cursor on tick 0 at the default pitch (the highest note of a
@@ -124,14 +131,15 @@ impl App {
             .edited_pattern()
             .and_then(highest_pitch)
             .unwrap_or(DEFAULT_PITCH);
-        self.ui.center_pitch();
+        let map = self.row_map();
+        self.ui.center_pitch(&map);
         self.snap_cursor_to_pad();
     }
 
-    /// Moves the cursor. A horizontal step lands on the snap grid (floored),
+    /// Moves the cursor by time and by rows. A horizontal step lands on the snap grid (floored),
     /// also after the lane put the cursor on an off-grid note or a bar is not
     /// a whole number of snaps.
-    pub(crate) fn move_cursor(&mut self, dt_ticks: Tick, semitones: i32) {
+    pub(crate) fn move_cursor(&mut self, dt_ticks: Tick, rows: i32) {
         let last = self.last_cursor_tick().max(0);
         let mut tick = self.ui.roll.cursor_tick + dt_ticks;
         if dt_ticks != 0 {
@@ -139,8 +147,7 @@ impl App {
         }
         self.ui.roll.cursor_tick = tick.clamp(0, last);
         self.ui.roll.selected = None;
-        let pitch = (i32::from(self.ui.roll.cursor_pitch) + semitones).clamp(0, 127);
-        self.ui.roll.cursor_pitch = u8::try_from(pitch).unwrap_or(DEFAULT_PITCH);
+        self.ui.roll.cursor_pitch = self.row_map().step(self.ui.roll.cursor_pitch, rows);
         self.ensure_cursor_visible();
     }
 

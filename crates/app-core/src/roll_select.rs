@@ -170,7 +170,7 @@ impl App {
     }
 
     /// Moves the note under the cursor or the selection by `dt` ticks and
-    /// `dpitch` semitones, and the cursor (and anchor) with it, so the next
+    /// `dpitch` rows, and the cursor (and anchor) with it, so the next
     /// press moves the same notes. All or nothing: one note that would leave
     /// the pattern or the pitch range, or land on a note of its pitch that
     /// stays, blocks the move.
@@ -181,9 +181,13 @@ impl App {
             return;
         }
         let length = self.edited_pattern().map_or(0, |p| p.length);
+        let map = self.row_map();
         let moved_notes: Option<Vec<Note>> = targets
             .iter()
-            .map(|n| moved(n, dt, dpitch, length))
+            .map(|n| {
+                let pitch = map.offset(n.pitch, dpitch)?;
+                moved(n, dt, i32::from(pitch) - i32::from(n.pitch), length)
+            })
             .collect();
         let blocked = |notes: &[Note]| {
             self.edited_pattern()
@@ -201,10 +205,9 @@ impl App {
 
     fn shift_cursor_with_notes(&mut self, dt: Tick, dpitch: i32) {
         let last = self.last_cursor_tick().max(0);
-        let shift = |(tick, pitch): (Tick, u8)| {
-            let pitch = (i32::from(pitch) + dpitch).clamp(0, 127);
-            ((tick + dt).clamp(0, last), u8::try_from(pitch).unwrap_or(0))
-        };
+        let map = self.row_map();
+        let shift =
+            |(tick, pitch): (Tick, u8)| ((tick + dt).clamp(0, last), map.step(pitch, dpitch));
         let roll = &mut self.ui.roll;
         (roll.cursor_tick, roll.cursor_pitch) = shift((roll.cursor_tick, roll.cursor_pitch));
         roll.anchor = roll.anchor.map(shift);

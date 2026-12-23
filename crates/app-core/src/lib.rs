@@ -60,6 +60,7 @@ mod pointer_roll;
 pub mod roll_math;
 mod roll_select;
 mod roll_state;
+mod row_map;
 mod snap;
 mod snapshot;
 mod song;
@@ -118,7 +119,7 @@ pub use view::{
 };
 pub use view_arr::{ArrangementView, ClipView, TrackRowView};
 pub use view_roll::{
-    CursorView, LaneView, RollNote, RollView, RulerKind, RulerMark, SelectionView,
+    CursorView, LaneView, RollNote, RollRow, RollView, RulerKind, RulerMark, SelectionView,
 };
 
 /// Scientific pitch name, e.g. 69 -> "A4", 61 -> "C#4".

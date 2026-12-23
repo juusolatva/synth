@@ -4,8 +4,7 @@
 //! zoom belong to app-core.
 
 use app_core::{
-    KEY_WIDTH, LANE_ROWS, RollGeom, RollNote, RollView, RulerKind, ViewSnapshot, Viewport,
-    note_name,
+    KEY_WIDTH, LANE_ROWS, RollGeom, RollNote, RollRow, RollView, RulerKind, ViewSnapshot, Viewport,
 };
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -68,15 +67,7 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
     let rows = usize::from(roll.rows.min(u8::try_from(avail.h).unwrap_or(u8::MAX)));
     let grid = Grid::new(roll, cols);
     let mut lines = vec![ruler::line(&roll.ruler, cols, KEY_WIDTH)];
-    for i in 0..rows {
-        let Some(pitch) = u8::try_from(i32::from(roll.pitch_top) - i32::try_from(i).unwrap_or(0))
-            .ok()
-            .filter(|p| *p <= 127)
-        else {
-            break;
-        };
-        lines.push(grid.row(pitch));
-    }
+    lines.extend(roll.row_list.iter().take(rows).map(|row| grid.row(row)));
     frame.render_widget(Paragraph::new(lines), roll_area);
     velocity_lane::draw(frame, lane_area, &roll.lane, (KEY_WIDTH, cols));
 }
@@ -86,17 +77,13 @@ const fn is_black_key(pitch: u8) -> bool {
 }
 
 /// The piano key at the left of a row.
-fn key_cell(pitch: u8, on_cursor_row: bool) -> Span<'static> {
-    let style = match (is_black_key(pitch), on_cursor_row) {
+fn key_cell(row: &RollRow, on_cursor_row: bool) -> Span<'static> {
+    let style = match (is_black_key(row.pitch), on_cursor_row) {
         (_, true) => CURSOR_EMPTY,
         (true, false) => Style::new().fg(Color::White).bg(Color::Black),
         (false, false) => Style::new().fg(Color::Black).bg(Color::Gray),
     };
-    let text = format!(
-        "{:<width$}",
-        note_name(pitch),
-        width = usize::from(KEY_WIDTH)
-    );
+    let text = format!("{:<width$}", row.label, width = usize::from(KEY_WIDTH));
     Span::styled(text, style)
 }
 
@@ -135,8 +122,8 @@ impl<'a> Grid<'a> {
         Self { roll, cols, lines }
     }
 
-    fn row(&self, pitch: u8) -> Line<'static> {
-        let roll = self.roll;
+    fn row(&self, row: &RollRow) -> Line<'static> {
+        let (roll, pitch) = (self.roll, row.pitch);
         let mut notes: Vec<Option<&RollNote>> = vec![None; usize::from(self.cols)];
         for note in roll.notes.iter().filter(|n| n.pitch == pitch) {
             let end = (note.col + note.width_cols).min(self.cols);
@@ -148,7 +135,7 @@ impl<'a> Grid<'a> {
                 *slot = Some(note);
             }
         }
-        let mut spans = vec![key_cell(pitch, pitch == roll.cursor.pitch)];
+        let mut spans = vec![key_cell(row, pitch == roll.cursor.pitch)];
         spans.extend(
             (0..self.cols).map(|col| self.cell(Pos { col, pitch }, notes[usize::from(col)])),
         );

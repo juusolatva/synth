@@ -10,6 +10,7 @@ use crate::mixer_ui::MixerUi;
 use crate::param_list::Entry;
 use crate::pointer::Pointer;
 use crate::roll_state::{RollUi, Viewport};
+use crate::row_map::{RowMap, RowWindow};
 use crate::view::Screen;
 
 /// How long a status message stays, in milliseconds.
@@ -149,17 +150,25 @@ impl UiModel {
             view_pinned: false,
             next_gesture: 1,
         };
-        ui.center_pitch();
+        ui.center_pitch(&RowMap::Chromatic);
         ui
     }
 
+    /// The roll's rows of `map` as the frontend shows them.
+    pub(crate) fn row_window(&self, map: RowMap) -> RowWindow {
+        RowWindow {
+            map,
+            rows: self.viewport.roll_rows,
+        }
+    }
+
     /// Scrolls so the cursor row is in the middle (used when it jumps).
-    pub fn center_pitch(&mut self) {
-        self.roll.center_pitch(self.viewport.roll_rows);
+    pub fn center_pitch(&mut self, map: &RowMap) {
+        self.roll.center_row_of(self.row_window(*map));
     }
 
     /// Scrolls the least that keeps the cursor row visible.
-    pub fn ensure_pitch_visible(&mut self) {
-        self.roll.ensure_pitch_visible(self.viewport.roll_rows);
+    pub fn ensure_pitch_visible(&mut self, map: &RowMap) {
+        self.roll.reveal_row_of(self.row_window(*map));
     }
 }

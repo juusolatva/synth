@@ -95,7 +95,8 @@ impl App {
     fn set_cursor_pad(&mut self, note: u8) {
         self.ui.roll.cursor_pitch = note;
         if !self.scroll_frozen() {
-            self.ui.ensure_pitch_visible();
+            let map = self.row_map();
+            self.ui.ensure_pitch_visible(&map);
         }
     }
 
