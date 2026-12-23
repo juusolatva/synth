@@ -14,6 +14,7 @@ mod arr_transport;
 mod arrangement;
 mod audio_backend;
 mod audio_supervisor;
+mod chain;
 mod coalesce;
 mod command_line;
 mod drag;

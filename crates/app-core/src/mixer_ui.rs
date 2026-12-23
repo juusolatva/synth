@@ -7,6 +7,7 @@ use project::model::{InsertModel, SendModel};
 use project::routing::{MASTER_INDEX, RETURN_BASE, TRACK_BASE};
 
 use crate::app::App;
+use crate::chain::{InsertEditor, takes_sends};
 use crate::view::Screen;
 
 /// The part of a strip that has the keys.
@@ -16,28 +17,12 @@ pub enum Area {
     #[default]
     Level,
     Inserts,
-    /// Tracks only.
+    /// Strips with sends only.
     Sends,
 }
 
 impl Area {
     const CYCLE: [Self; 3] = [Self::Level, Self::Inserts, Self::Sends];
-}
-
-/// The open insert editor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct InsertEditor {
-    pub strip: StripId,
-    pub index: u8,
-    /// The selected parameter row.
-    pub row: usize,
-}
-
-impl InsertEditor {
-    /// Whether the editor still has an insert to edit on the cursor strip.
-    fn is_open_on(&self, cursor: StripId, inserts: usize) -> bool {
-        self.strip == cursor && usize::from(self.index) < inserts
-    }
 }
 
 /// The Mixer screen's cursor and windows.
@@ -130,12 +115,10 @@ impl App {
 
     /// The sends of a track or channel (returns and the master have none).
     pub(crate) fn strip_sends(&self, id: StripId) -> &[SendModel] {
-        match id {
-            StripId::Track(_) | StripId::Channel(_) => {
-                self.strip_model(id).map_or(&[], |s| &s.sends)
-            }
-            StripId::Return(_) | StripId::Master => &[],
+        if !takes_sends(id) {
+            return &[];
         }
+        self.strip_model(id).map_or(&[], |s| &s.sends)
     }
 
     /// The number of inserts on a strip.
@@ -150,7 +133,7 @@ impl App {
 
     /// Whether the strip has the area (returns and the master lack Sends).
     pub(crate) fn strip_has_area(id: StripId, area: Area) -> bool {
-        area != Area::Sends || matches!(id, StripId::Track(_))
+        area != Area::Sends || takes_sends(id)
     }
 
     /// Puts the cursor on `id` and keeps it in view; a new strip starts at

@@ -74,8 +74,20 @@ impl App {
 
     /// The fader of any strip, in dB.
     pub(crate) fn strip_fader_db(&self, id: StripId) -> f32 {
-        self.strip_model(id)
-            .map_or(self.project.mixer.master.fader_db, |s| s.fader_db)
+        if id == StripId::Master {
+            return self.project.mixer.master.fader_db;
+        }
+        self.strip_model(id).map_or(0.0, |s| s.fader_db)
+    }
+
+    /// The pan of a strip that has one. A channel still at its default has no
+    /// model yet, but is centred.
+    fn strip_pan(&self, id: StripId) -> Option<f32> {
+        match (self.strip_model(id), id) {
+            (Some(s), _) => Some(s.pan),
+            (None, StripId::Channel(_)) => Some(0.0),
+            (None, _) => None,
+        }
     }
 
     /// Carries out the Mixer screen's actions on the cursor strip and the
@@ -109,7 +121,7 @@ impl App {
             Action::MixerAdd if self.ui.mixer.area == Area::Sends => self.mixer_open_send_picker(),
             Action::MixerAdd => self.mixer_open_insert_picker(),
             Action::MixerAddReturn => self.new_return(None),
-            Action::MixerEditorClose => self.ui.mixer.editor = None,
+            Action::MixerEditorClose => self.chain_close_editor(),
             Action::MixerClearClip => self.mixer_clear_clip(),
             Action::MixerClearAllClips => self.meters.clear_all_clips(),
             _ => return self.dispatch_editor(action),
@@ -226,7 +238,7 @@ impl App {
 
     fn mixer_nudge_pan(&mut self, step: f32) {
         let strip = self.cursor();
-        let Some(pan) = self.strip_model(strip).map(|s| s.pan) else {
+        let Some(pan) = self.strip_pan(strip) else {
             return self.set_status(NO_TRIM_PAN);
         };
         self.mixer_set_pan(strip, (pan + step).clamp(-1.0, 1.0), true);
@@ -240,7 +252,7 @@ impl App {
     /// Writes a pan as given, when it differs from the stored one (the gesture's
     /// restore of an unrounded stored value).
     pub(crate) fn mixer_put_pan(&mut self, strip: StripId, pan: f32, coalesce: bool) {
-        let Some(now) = self.strip_model(strip).map(|s| s.pan) else {
+        let Some(now) = self.strip_pan(strip) else {
             return self.set_status(NO_TRIM_PAN);
         };
         if pan == now {
@@ -284,6 +296,7 @@ impl App {
             (StripId::Master, StripFlag::Mute) => Some("master cannot be muted"),
             (StripId::Master, StripFlag::Solo) => Some("master cannot be soloed"),
             (StripId::Return(_), StripFlag::Solo) if setting => Some("returns are solo-safe"),
+            (StripId::Channel(_), StripFlag::Solo) if setting => Some("a channel has no solo"),
             (StripId::Track(_), StripFlag::Solo) if setting && key_only => {
                 Some("key-only track: solo has no effect")
             }

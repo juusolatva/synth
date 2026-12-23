@@ -30,7 +30,7 @@ pub struct InsertEditorView {
 impl App {
     /// The editor's view, when it is open.
     pub(crate) fn insert_editor_view(&self) -> Option<InsertEditorView> {
-        let editor = self.ui.mixer.editor?;
+        let editor = self.chain_cursor().editor?;
         let at = InsertAt {
             strip: editor.strip,
             index: editor.index,

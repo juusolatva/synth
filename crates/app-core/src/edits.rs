@@ -254,11 +254,11 @@ impl App {
         }
     }
 
-    /// The Mixer's insert editor addresses an insert by index, which undo or
+    /// The insert editor addresses an insert by index, which undo or
     /// redo may have moved or removed: it closes rather than point at
     /// another effect.
     fn close_insert_editor(&mut self) {
-        self.ui.mixer.editor = None;
+        self.chain_close_editor();
     }
 
     fn project_changed(&mut self, dirty: &Dirty) {

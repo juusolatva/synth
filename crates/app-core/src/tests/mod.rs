@@ -5,6 +5,7 @@ mod arr_clips;
 mod arrangement;
 mod audio;
 mod audition;
+mod chain;
 mod channel_audio;
 mod command_line;
 mod compose_song;
