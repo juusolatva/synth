@@ -65,7 +65,8 @@ pub struct RollNote {
     pub cut_right: bool,
 }
 
-/// The cursor cell: `width_cols` wide (one snap, at least one column).
+/// The cursor cell: `width_cols` wide (one snap, at least one column; always
+/// one in the drum grid).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CursorView {
     /// `None` when the cursor's tick is outside the window (it was scrolled
@@ -183,19 +184,20 @@ impl App {
             .collect()
     }
 
-    /// The cursor cell. In the drum grid it covers the columns of its step,
-    /// which at a triplet step are not all the same number.
+    /// The cursor cell. In the drum grid it is one column wide, like the hits:
+    /// on the hit of its step, else where a new hit would be drawn.
     fn cursor_view(&self, columns: Columns, note: Option<&Note>) -> CursorView {
         let ui = &self.ui.roll;
         let (tick, snap) = (ui.cursor_tick, ui.snap_ticks());
-        let width = if self.edited_kit().is_some() {
-            let col = |t: Tick| (t - columns.scroll_tick).div_euclid(columns.ticks_per_col);
-            col(snap_floor(tick, snap) + snap) - col(tick)
+        let shown = columns.shown();
+        let (at, width) = if self.edited_kit().is_some() {
+            let mark = note.map_or_else(|| snap_floor(tick, snap), |n| n.start);
+            (if shown.contains(&mark) { mark } else { tick }, 1)
         } else {
-            snap / columns.ticks_per_col
+            (tick, snap / columns.ticks_per_col)
         };
         CursorView {
-            col: columns.shown().contains(&tick).then(|| columns.col(tick)),
+            col: shown.contains(&at).then(|| columns.col(at)),
             width_cols: u16::try_from(width).unwrap_or(1).clamp(1, columns.cols),
             pitch: ui.cursor_pitch,
             note_velocity: note.map(|n| n.velocity),

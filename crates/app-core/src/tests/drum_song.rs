@@ -3,12 +3,12 @@
 //! swap to a synth, undo, save and reload.
 
 use engine::synth::compile_patch;
-use project::model::{EffectKind, InstrumentRef, Project};
+use project::model::{EffectKind, InstrumentRef, LoopRegion, Project};
 
 use super::kit_ops::choose;
 use super::mixer_screen::press_keys;
 use super::mixer_song::{Rig, SR, assert_mixers_equal, render_song, rms_db};
-use super::{cleanup, press, temp_path, type_command};
+use super::{cleanup, press, render, running, temp_path, type_command};
 use crate::default_song;
 
 /// One 1/16 step at the default 120 bpm, in seconds.
@@ -229,4 +229,32 @@ fn the_readme_drum_loop_keys_make_a_loop() {
         r.app.project.patterns[0].notes,
         default_song().patterns[0].notes
     );
+}
+
+/// Seconds 0 to 4 of playing one bar with a crash on step 16, looped or not.
+fn play_last_step_crash(looped: bool) -> Vec<f32> {
+    let mut r = Rig::new();
+    r.command("track", 1);
+    choose(&mut r.app, "Drum Kit");
+    press_keys(&mut r.app, &format!("2 K {} enter", times("l", 15)));
+    let mut project = r.app.project;
+    let bar = 16 * 240;
+    project.loop_region = looped.then_some(LoopRegion { start: 0, end: bar });
+    project.tracks[1].clips[0].length = bar;
+    let (mut app, mut engine) = running(project);
+    app.tick(10);
+    // Past the fade-in of the mixer, so both runs start settled.
+    render(&mut engine, 48_000);
+    press(&mut app, "space");
+    app.tick(20);
+    render(&mut engine, 48_000 * 7 / 2)
+}
+
+/// A crash on the last step rings on over the loop point, as without a loop.
+#[test]
+fn a_crash_rings_through_the_loop_point() {
+    let (looped, once) = (play_last_step_crash(true), play_last_step_crash(false));
+    let after_wrap = &looped[48_000 * 2 * 2..];
+    assert!(rms_db(after_wrap) > -45.0, "{} dB", rms_db(after_wrap));
+    assert_eq!(bits(&looped), bits(&once));
 }

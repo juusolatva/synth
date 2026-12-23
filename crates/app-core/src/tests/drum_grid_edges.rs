@@ -261,15 +261,44 @@ fn a_press_after_the_last_step_of_its_column_takes_the_step_it_lies_in() {
     assert_eq!(all(&app), [(480, 160, KICK)]);
 }
 
+/// The columns of the cursor and of the first hit.
+fn cursor_and_hit(app: &App) -> (Option<u16>, u16) {
+    let roll = app.view().roll;
+    assert_eq!(roll.cursor.width_cols, 1);
+    (roll.cursor.col, roll.notes[0].col)
+}
+
 #[test]
-fn the_cursor_covers_the_columns_of_a_triplet_step() {
-    let mut app = drum_app(vec![]);
+fn the_cursor_is_one_column_where_the_hit_is_drawn() {
+    // Sixteenths, then triplet sixteenths, whose steps start inside columns.
+    for (keys, step) in [(&[][..], 240), (&[".", ",", ","][..], 160)] {
+        let mut app = drum_app(vec![]);
+        for key in keys {
+            press(&mut app, key);
+        }
+        assert_eq!(app.ui.roll.snap_ticks(), step);
+        for n in 0..5 {
+            put_cursor(&mut app, n * step, KICK);
+            let before = app.view().roll.cursor.col;
+            press(&mut app, "enter");
+            let (cursor, hit) = cursor_and_hit(&app);
+            assert_eq!((before, cursor), (Some(hit), Some(hit)), "step {n}");
+            press(&mut app, "u");
+        }
+    }
+}
+
+#[test]
+fn the_cursor_is_on_a_hit_that_starts_late_in_its_step() {
+    let mut app = drum_app(vec![note(1, 720, 240, KICK)]);
     press(&mut app, ".");
-    press(&mut app, ",");
-    press(&mut app, ",");
-    put_cursor(&mut app, 320, KICK);
-    let cursor = app.view().roll.cursor;
-    assert_eq!((cursor.col, cursor.width_cols), (Some(2), 2));
+    press(&mut app, ".");
+    assert_eq!(app.ui.roll.snap_ticks(), 480);
+    put_cursor(&mut app, 480, KICK);
+    let (cursor, hit) = cursor_and_hit(&app);
+    assert_eq!(cursor, Some(hit));
+    put_cursor(&mut app, 480, KICK + 2);
+    assert_ne!(app.view().roll.cursor.col, Some(hit), "another pad");
 }
 
 #[test]

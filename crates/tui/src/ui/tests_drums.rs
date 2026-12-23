@@ -68,16 +68,12 @@ fn the_pads_sit_at_the_top_with_hits_beats_and_bars() {
         // No black-key styling on the names (C#2 would be a black key).
         let names = |row: u16| (buffer[(1, TOP + row)].fg, buffer[(1, TOP + row)].bg);
         assert!((0..4).all(|row| names(row) == (Color::Black, Color::Gray)));
-        // The cursor covers the step, reversed, also over a hit.
-        for col in [8, 9] {
+        // The cursor is the hit's one column, reversed.
+        let reversed = |col: u16| {
             let cell = &buffer[(LEFT + col, TOP + 4)];
-            assert!(cell.modifier.contains(Modifier::REVERSED), "col {col}");
-        }
-        assert!(
-            !buffer[(LEFT + 10, TOP + 4)]
-                .modifier
-                .contains(Modifier::REVERSED)
-        );
+            cell.modifier.contains(Modifier::REVERSED)
+        };
+        assert_eq!([7, 8, 9].map(reversed), [false, true, false]);
         assert_shows(
             &text.join("\n"),
             &["Pattern 1  drums  step 1/16", "Kick step 5/64 vel 100"],
