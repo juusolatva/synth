@@ -308,6 +308,11 @@ fn a_key_only_tracks_channels_are_silent_on_the_master_but_still_send() {
     let dry = play(&kit(), Vec::new(), &[SNARE]);
     assert!(peak(&out) > 0.0);
     assert!(max_diff(&out, &dry) > 0.001);
+    // Without the send, nothing of the channel is left to hear.
+    let mut unsent = kit();
+    unsent.channels.insert(pad_patch(&unsent, SNARE), drive());
+    let silent = play(&unsent, vec![routing_with_key_only(&[0])], &[SNARE]);
+    assert_eq!(peak(&silent), 0.0);
 }
 
 #[test]
