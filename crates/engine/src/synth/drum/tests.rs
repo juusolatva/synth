@@ -3,6 +3,8 @@ use project::ids::synth as p;
 
 use super::*;
 
+mod hits;
+
 const SR: f32 = 48_000.0;
 
 /// A plain sine with a long one-shot amp decay.
@@ -255,4 +257,16 @@ fn a_live_level_decay_change_reaches_idle_and_sounding_pad_voices() {
         let level = peak(&run(&mut sounding, &[], 0.1));
         assert!(level < 0.001, "the sounding hit decayed: {level}");
     }
+}
+
+#[test]
+fn a_choked_voice_keeps_a_release_as_long_as_the_choke_through_a_patch_change() {
+    let mut patch = one_shot();
+    patch.amp_env.release_s = 0.005; // the choke time
+    let mut kit = kit(&[(1, patch), (1, silent())]);
+    run(&mut kit, &[on(36)], 0.05);
+    run(&mut kit, &[on(37)], 0.001);
+    kit.set_pad_patch(0, &one_shot()); // its release is 2 s
+    run(&mut kit, &[], 0.01);
+    assert_eq!(kit.active_voices(), 1, "only the choking pad is left");
 }

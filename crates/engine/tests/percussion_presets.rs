@@ -69,3 +69,62 @@ fn drum_presets_stay_audible_and_below_minus_6_dbfs() {
         }
     }
 }
+
+fn peak(x: &[f32]) -> f32 {
+    x.iter().fold(0.0, |m, v| m.max(v.abs()))
+}
+
+/// Seconds until a hit stays more than 40 dB below its peak.
+fn minus_40_db_s(x: &[f32]) -> f32 {
+    let floor = peak(x) / 100.0;
+    let last = x.iter().rposition(|v| v.abs() >= floor).expect("sounds");
+    last as f32 / SR as f32
+}
+
+#[test]
+fn drum_presets_are_one_voice_one_shots() {
+    let factory = presets::factory();
+    for name in ["Kick", "Snare", "Closed Hat", "Open Hat"] {
+        let p = factory.iter().find(|p| p.name == name).expect(name);
+        assert_eq!((p.voices, p.amp_env.sustain), (1, 0.0), "{name}");
+        let ratio = p.amp_env.release_s / p.amp_env.decay_s;
+        assert!((ratio - 1.25).abs() < 0.02, "{name}: {ratio}");
+    }
+}
+
+#[test]
+fn the_open_hat_rings_longer_than_the_closed_one() {
+    let [closed, open] =
+        ["Closed Hat", "Open Hat"].map(|name| minus_40_db_s(&render_hits(name, 1)));
+    assert!(open > 3.0 * closed, "closed {closed} s, open {open} s");
+}
+
+/// The part of a hit between two times, in milliseconds after it is first
+/// heard (the limiter delays it).
+fn between(x: &[f32], from_ms: usize, to_ms: usize) -> &[f32] {
+    let onset = x.iter().position(|v| v.abs() > 1e-4).expect("sounds");
+    &x[onset..][from_ms * SECOND / 1000..to_ms * SECOND / 1000]
+}
+
+/// Mean second difference: large for noise, near zero for a low tone.
+fn roughness(x: &[f32]) -> f32 {
+    let sum: f32 = x.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).sum();
+    sum / x.len() as f32
+}
+
+#[test]
+fn the_kick_clicks_and_sweeps_and_the_snare_is_a_tone_then_noise() {
+    let kick = render_hits("Kick", 1);
+    let click = roughness(between(&kick, 0, 5));
+    let after = roughness(between(&kick, 10, 15));
+    assert!(click > 4.5 * after, "kick click {click}, after it {after}");
+    let sweep = crossing_hz(between(&kick, 0, 20));
+    assert!((90.0..300.0).contains(&sweep), "kick sweep {sweep} Hz");
+
+    let snare = render_hits("Snare", 1);
+    let brightness =
+        |x: &[f32]| roughness(x) / (x.iter().map(|v| v.abs()).sum::<f32>() / x.len() as f32);
+    let body = brightness(between(&snare, 10, 60));
+    let tail = brightness(between(&snare, 300, 400));
+    assert!(tail > 1.3 * body, "snare body {body}, tail {tail}");
+}
