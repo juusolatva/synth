@@ -116,17 +116,30 @@ fn add_eq_and_reverb_send(r: &mut Rig) {
     r.cursor_to(project::ids::StripId::Track(r.track("Track 2")));
     press_keys(&mut r.app, "J");
     r.step("a enter", 1);
-    press_keys(&mut r.app, "J");
+    // A boost on the low shelf: a default EQ changes nothing.
+    r.step("enter j j j l l l l l l", 1);
+    press_keys(&mut r.app, "esc J");
     r.step("a enter", 1);
     r.step("L L L", 1);
     press_keys(&mut r.app, "K K");
     let strip = &r.app.project.tracks[1].strip;
     assert_eq!(strip.inserts[0].kind, EffectKind::Eq);
+    assert!(strip.inserts[0].params["b1_gain_db"] > 0.0);
     assert_eq!(strip.sends.len(), 1);
     assert_eq!(
         r.app.project.mixer.returns[0].strip.inserts[0].kind,
         EffectKind::Reverb
     );
+}
+
+/// The render changes without the drum strip's EQ, and without its send.
+fn eq_and_send_are_heard(p: &Project, playing: &[f32]) {
+    let mut flat = p.clone();
+    flat.tracks[1].strip.inserts.clear();
+    assert_ne!(bits(&render_song(&flat)), bits(playing), "the EQ");
+    let mut dry = p.clone();
+    dry.tracks[1].strip.sends.clear();
+    assert_ne!(bits(&render_song(&dry)), bits(playing), "the reverb send");
 }
 
 /// A knob of the snare, then the track turned into a synth and back by undo.
@@ -184,6 +197,7 @@ fn a_drum_loop_plays_through_the_mixer_and_survives_swap_save_and_reload() {
     let playing = render_song(&r.app.project);
     assert!(playing.iter().all(|x| x.is_finite()));
     assert!(!silent(&playing));
+    eq_and_send_are_heard(&r.app.project, &playing);
     r.step("m", 1);
     assert!(silent(&render_song(&r.app.project)), "muted");
     r.step("m", 1);

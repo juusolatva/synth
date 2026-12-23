@@ -116,6 +116,25 @@ fn drum_kit_on_a_track_without_clips_adds_a_drum_pattern_over_the_loop() {
 }
 
 #[test]
+fn redo_from_a_screen_on_another_track_moves_to_the_drum_track() {
+    // The Arrangement's highlighted row and the Mixer's cursor strip both
+    // decide the edited track.
+    for (screen, away) in [("1", "k"), ("4", "h")] {
+        let mut app = App::recording(default_song());
+        type_command(&mut app, "track");
+        choose(&mut app, "Drum Kit");
+        let (track, pattern) = (app.project.tracks[1].id, app.ui.pattern);
+        press(&mut app, screen);
+        press(&mut app, away);
+        assert_ne!(app.edited_track().map(|t| t.id), Some(track), "{screen}");
+        press(&mut app, "u");
+        press(&mut app, "ctrl-r");
+        assert_eq!(app.ui.pattern, pattern, "{screen}");
+        assert_eq!(app.edited_track().map(|t| t.id), Some(track), "{screen}");
+    }
+}
+
+#[test]
 fn a_second_drum_track_gets_the_next_drum_pattern_name() {
     let mut app = App::recording(default_song());
     for _ in 0..2 {

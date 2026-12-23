@@ -152,6 +152,12 @@ impl App {
         self.leave_visual();
         self.ui.pattern = Some(pattern);
         self.ui.track = Some(track);
+        // The Arrangement's row and the Mixer's strip move along, else
+        // revalidating would take the edited track back from them.
+        self.arr_row_to_edited_track();
+        if self.ui.screen == Screen::Mixer {
+            self.mixer_set_cursor(StripId::Track(track));
+        }
         self.ui.roll.cursor_tick = 0;
         self.ui.roll.scroll_tick = 0;
         self.revalidate_ui();
