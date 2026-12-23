@@ -6,29 +6,42 @@ use project::ids::{MAX_INSERTS, MAX_TRACKS, NO_INSERT, ParamId};
 
 use super::events::take_track_events;
 use super::{Engine, InstrumentSlot};
-use crate::PatchSwap;
 use crate::garbage::{Garbage, Retire};
 use crate::mixer::{
     InsertConfig, InsertSlot, InsertSwap, InstrumentSwap, Mixer, Strip, StripRef, StripSwap,
 };
+use crate::{PadPatchSwap, PatchSwap};
 
 impl Engine {
-    /// Hands any pending events of the track to its instrument first, so
-    /// "note-on, patch, note-on" keeps its order, then swaps the patch.
+    /// The instrument of `track`, after handing it the track's pending events,
+    /// so "note-on, patch, note-on" keeps its order across a patch swap.
+    fn flushed_instrument(&mut self, track: u8) -> Option<&mut InstrumentSlot> {
+        let slot = self.instruments.get_mut(usize::from(track))?.as_mut()?;
+        let inst = &mut slot.instrument.0;
+        take_track_events(&mut self.live, &mut self.live_count, track, |e| {
+            inst.handle(e);
+        });
+        Some(slot)
+    }
+
     pub(super) fn set_patch(&mut self, swap: Box<PatchSwap>) {
-        let track = usize::from(swap.track);
-        if track < MAX_TRACKS
-            && let Some(slot) = self.instruments[track].as_mut()
-        {
-            let inst = &mut slot.instrument.0;
-            take_track_events(&mut self.live, &mut self.live_count, swap.track, |e| {
-                inst.handle(e);
-            });
-            inst.set_patch(&swap.patch);
-            slot.patch = Some(swap.patch);
+        if let Some(slot) = self.flushed_instrument(swap.track) {
+            slot.instrument.0.set_patch(&swap.patch);
+            // A drum kit has no patch of its own to record.
+            if let Some(patch) = &mut slot.patch {
+                *patch = swap.patch;
+            }
         }
         self.garbage
             .retire(Garbage::Patch(Retire::new(swap)), &self.shared);
+    }
+
+    pub(super) fn set_pad_patch(&mut self, swap: Box<PadPatchSwap>) {
+        if let Some(slot) = self.flushed_instrument(swap.track) {
+            slot.instrument.0.set_pad_patch(swap.pad, &swap.patch);
+        }
+        self.garbage
+            .retire(Garbage::PadPatch(Retire::new(swap)), &self.shared);
     }
 
     /// Installs the instrument; the new one starts clean, so pending events

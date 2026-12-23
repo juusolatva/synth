@@ -602,3 +602,45 @@ fn callback_size_invariance_with_all_effects() {
     };
     assert_size_invariant(0.05, render);
 }
+
+/// A kit on slot 0 under the song, with live hits, chokes, pad changes and a
+/// swap to a synth and back.
+fn drum_script() -> Vec<(usize, Command)> {
+    use common::rig::*;
+    let synth_cmd = |patch| {
+        let synth = engine::synth::SynthInstrument::new(SR as f32, patch);
+        instrument_cmd(0, synth)
+    };
+    let factory = presets::factory();
+    vec![
+        (100, note_on(65, 110)), // open hat,
+        (130, note_on(64, 90)),  // choked by the closed one
+        (131, note_on(64, 90)),
+        (150, note_on(65, 100)), // both in one block
+        (150, note_on(64, 100)),
+        (200, pad_param_cmd(Pad(0), (synth::AMP_DECAY_S, 0.2))),
+        (201, note_on(60, 127)),
+        (220, pad_param_cmd(Pad(3), (synth::AMP_SUSTAIN, 0.5))),
+        (260, pad_patch_cmd(Pad(1), compile_patch(&factory[0]))),
+        (261, note_on(62, 100)),
+        (400, synth_cmd(compile_patch(&factory[1]))),
+        (401, note_on(48, 100)),
+        (500, kit_cmd()),
+        (501, note_on(60, 100)),
+        (600, note_on(65, 100)),
+        (700, Command::Panic),
+    ]
+}
+
+#[test]
+fn a_drum_kit_is_callback_size_invariant() {
+    let render = |sizes: &[usize]| {
+        let upfront = vec![
+            common::rig::kit_cmd(),
+            Command::SetScore(common::song_a()),
+            Command::Transport(engine::TransportCmd::Play),
+        ];
+        render_script(sizes, upfront, drum_script())
+    };
+    assert_size_invariant(0.05, render);
+}

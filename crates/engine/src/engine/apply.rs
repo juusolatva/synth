@@ -99,6 +99,7 @@ impl Engine {
             }
             Command::Panic => self.push_event(ALL, NoteEvent::AllOff),
             Command::SetPatch(swap) => self.set_patch(swap),
+            Command::SetPadPatch(swap) => self.set_pad_patch(swap),
             Command::SetScore(score) => self.set_score(score),
             Command::Transport(cmd) => self.transport(cmd),
             // Handled by `drain_commands`.

@@ -1,21 +1,26 @@
-//! The polyphonic subtractive synth instrument (PLAN.md 3).
+//! The polyphonic subtractive synth instrument (PLAN.md 3), and the drum kit
+//! built from the same voices.
 
 mod compile;
+mod drum;
 mod note_stack;
 mod patch;
 mod runtime;
 mod voice;
 
-use dsp::{BLOCK, StereoBuf};
+#[cfg(test)]
+use dsp::BLOCK;
+use dsp::StereoBuf;
 use project::ids::{NO_INSERT, ParamId, ParamKind};
 
 use crate::instrument::{Instrument, NoteEvent, TimedEvent};
 pub use compile::compile_patch;
+pub use drum::{DrumKit, MAX_PADS, PadConfig};
 use note_stack::NoteStack;
 pub use patch::{
     FilterSettings, FixedRouting, LfoSettings, MAX_VOICES, OSCS, OscSettings, SynthPatch,
 };
-use runtime::PatchRuntime;
+use runtime::{BlockRender, PatchRuntime, render_block};
 use voice::Voice;
 
 /// Peak of one full-velocity voice playing a single full-level sine: about
@@ -174,6 +179,12 @@ impl SynthInstrument {
         }
         self.runtime.apply(new, &mut self.voices);
     }
+}
+
+impl BlockRender for SynthInstrument {
+    fn start_ramps(&mut self) {
+        self.runtime.start_ramps();
+    }
 
     fn render_range(&mut self, out: &mut StereoBuf, from: usize, to: usize) {
         if from < to {
@@ -217,25 +228,7 @@ impl Instrument for SynthInstrument {
     }
 
     fn render(&mut self, events: &[TimedEvent], out: &mut StereoBuf) {
-        // Frame-0 events first, so parameter changes there shape this block's
-        // ramps. Later events split the block at their frames.
-        let mut rest = events;
-        while let Some((e, tail)) = rest.split_first() {
-            if e.frame != 0 {
-                break;
-            }
-            self.handle(e.event);
-            rest = tail;
-        }
-        self.runtime.start_ramps();
-        let mut pos = 0;
-        for e in rest {
-            let at = usize::from(e.frame).clamp(pos, BLOCK);
-            self.render_range(out, pos, at);
-            self.handle(e.event);
-            pos = at;
-        }
-        self.render_range(out, pos, BLOCK);
+        render_block(self, events, out);
     }
 
     fn all_notes_off(&mut self) {

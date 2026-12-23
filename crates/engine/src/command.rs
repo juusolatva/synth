@@ -17,6 +17,15 @@ pub struct PatchSwap {
     pub patch: SynthPatch,
 }
 
+/// A whole compiled patch for one pad of a track's drum kit, boxed and retired
+/// like a [`PatchSwap`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct PadPatchSwap {
+    pub track: u8,
+    pub pad: u8,
+    pub patch: SynthPatch,
+}
+
 /// Transport commands (PLAN.md 2.5, 4.3). Applied at the 64-frame block
 /// boundary where they are drained. The loop is not a transport command: it
 /// always comes from [`Score::loop_region`].
@@ -54,7 +63,7 @@ pub enum Event {
 }
 
 /// UI-to-engine messages (PLAN.md 2.5): live notes, panic, parameters (synth,
-/// strip, insert and master), patch and instrument swaps, strips, inserts,
+/// strip, insert and master), patch, pad patch and instrument swaps, strips, inserts,
 /// solo and mute, scores, transport, routing tables and batch brackets.
 /// Anything larger
 /// than a few words is boxed so this stays <= 32 bytes.
@@ -82,6 +91,10 @@ pub enum Command {
     /// order with the notes around it. Ignored when the track has no
     /// instrument; the box is retired either way.
     SetPatch(Box<PatchSwap>),
+    /// Replaces one drum pad's whole patch, in order with the notes around it.
+    /// Ignored when the track has no instrument with that pad; the box is
+    /// retired either way.
+    SetPadPatch(Box<PadPatchSwap>),
     /// Installs a compiled score. The previous one is retired through the
     /// garbage queue. A score with no tempo or another sample rate than the
     /// engine's is retired and counted in `EngineShared::rejected_scores`.

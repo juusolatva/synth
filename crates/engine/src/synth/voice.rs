@@ -21,6 +21,8 @@ pub(crate) const CONTROL_FRAMES: usize = 16;
 const VEL_SMOOTH_S: f32 = 0.005;
 /// Full-range release time of panic and all-notes-off.
 pub(crate) const PANIC_RELEASE_S: f32 = 0.03;
+/// Full-range release time of a choked drum voice.
+pub(crate) const CHOKE_S: f32 = 0.005;
 /// The LFO's noise seeds differ from the voice noise seeds (the voice index).
 const LFO_SEED_OFFSET: u32 = 0x100;
 /// Sound sources with a level envelope: the oscillators, then the noise.
@@ -350,9 +352,23 @@ impl Voice {
 
     /// Quick release for panic and all-notes-off.
     pub(crate) fn kill(&mut self) {
+        self.fade_out(PANIC_RELEASE_S);
+    }
+
+    /// Cut off by another drum hit.
+    pub(crate) fn choke(&mut self) {
+        self.fade_out(CHOKE_S);
+    }
+
+    fn fade_out(&mut self, time_s: f32) {
         self.gate = false;
-        self.env.fast_release(PANIC_RELEASE_S);
-        self.filter_env.fast_release(PANIC_RELEASE_S);
+        self.env.fast_release(time_s);
+        self.filter_env.fast_release(time_s);
+    }
+
+    /// Takes the key off a one-shot: the envelopes run on as they are.
+    pub(crate) fn lift_gate(&mut self) {
+        self.gate = false;
     }
 
     /// Recomputes oscillator frequencies from the current pitch, the LFO and

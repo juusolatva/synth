@@ -11,11 +11,13 @@ use engine::mixer::{
     EffectBox, InsertSwap, InstrumentBox, InstrumentSwap, Strip, StripInit, StripKind, StripRef,
     StripSwap,
 };
+use engine::synth::{DrumKit, PadConfig, SynthPatch, compile_patch};
 use engine::{
     Command, Effect, Engine, EngineConfig, EngineHandle, Instrument, MeterReading, NoteEvent,
-    ProcessCtx, TimedEvent,
+    PadPatchSwap, ProcessCtx, TimedEvent,
 };
-use project::ids::MAX_INSERTS;
+use project::ids::synth::pad_param;
+use project::ids::{MAX_INSERTS, ParamId};
 use project::model::InsertModel;
 use project::model::{EffectKind, Output, Tap};
 use project::routing::{KeyRoute, RoutingTable, TRACK_BASE};
@@ -251,4 +253,52 @@ pub fn max_step(x: &[f32]) -> f32 {
     x.windows(2)
         .map(|w| (w[1] - w[0]).abs())
         .fold(0.0, f32::max)
+}
+
+/// The factory drum presets as pads on notes 60, 62, 64 and 65, which
+/// `song_a` plays: Kick, Snare and the two hats in one choke group.
+pub fn drum_pads() -> Vec<PadConfig> {
+    let factory = project::patch::presets::factory();
+    [
+        ("Kick", 60, 0),
+        ("Snare", 62, 0),
+        ("Closed Hat", 64, 1),
+        ("Open Hat", 65, 1),
+    ]
+    .into_iter()
+    .map(|(name, note, choke)| {
+        let spec = factory.iter().find(|p| p.name == name).expect(name);
+        PadConfig {
+            note,
+            tune: 60,
+            choke,
+            patch: compile_patch(spec),
+        }
+    })
+    .collect()
+}
+
+/// The drum kit, on track slot 0.
+pub fn kit_cmd() -> Command {
+    instrument_cmd(0, DrumKit::new(SRF, &drum_pads()))
+}
+
+/// A pad of that kit, by position in [`drum_pads`].
+#[derive(Clone, Copy)]
+pub struct Pad(pub u8);
+
+pub fn pad_patch_cmd(Pad(pad): Pad, patch: SynthPatch) -> Command {
+    Command::SetPadPatch(Box::new(PadPatchSwap {
+        track: 0,
+        pad,
+        patch,
+    }))
+}
+
+/// Sets one synth parameter, `(index, value)`, of a pad.
+pub fn pad_param_cmd(Pad(pad): Pad, (index, value): (u16, f32)) -> Command {
+    Command::SetParam {
+        id: ParamId::synth(0, pad_param(pad, index)),
+        value,
+    }
 }

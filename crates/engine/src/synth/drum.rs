@@ -1,0 +1,250 @@
+//! The drum kit: one patch per pad, each with its own two voices, triggered by
+//! note (PLAN.md 3.3). The voices and the patch code are the synth's.
+
+use dsp::StereoBuf;
+use project::ids::synth::{INDEX_MASK, PAD_SHIFT};
+use project::ids::{NO_INSERT, ParamId, ParamKind};
+
+use super::patch::SynthPatch;
+use super::runtime::{BlockRender, PatchRuntime, render_block};
+use super::voice::Voice;
+use crate::instrument::{Instrument, NoteEvent, TimedEvent};
+
+/// The most pads a kit has; further ones are ignored.
+pub const MAX_PADS: usize = 16;
+/// Voices per pad: a new hit, and the previous one fading out.
+const PAD_VOICES: usize = 2;
+/// `pad_of_note` entry of a note no pad plays.
+const NO_PAD: u8 = 0xFF;
+
+/// What a pad is built from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PadConfig {
+    /// The MIDI note that triggers the pad.
+    pub note: u8,
+    /// The note the pad's patch plays at.
+    pub tune: u8,
+    /// Pads of one group cut each other off; 0 is no group.
+    pub choke: u8,
+    pub patch: SynthPatch,
+}
+
+#[derive(Debug)]
+struct Pad {
+    runtime: PatchRuntime,
+    voices: [Voice; PAD_VOICES],
+    tune: u8,
+    choke: u8,
+}
+
+impl Pad {
+    /// `index` is the pad's position, which seeds its voices' noise.
+    fn new(sample_rate: f32, index: u32, config: &PadConfig) -> Self {
+        let runtime = PatchRuntime::new(sample_rate, config.patch);
+        let seed = index * PAD_VOICES as u32;
+        Self {
+            voices: std::array::from_fn(|v| runtime.voice(seed + v as u32)),
+            runtime,
+            tune: config.tune.min(127),
+            choke: config.choke,
+        }
+    }
+
+    fn choke_voices(&mut self) {
+        for v in self.voices.iter_mut().filter(|v| !v.is_idle()) {
+            v.choke();
+        }
+    }
+
+    /// Starts a hit on an idle voice, else the oldest, and cuts off the other.
+    fn hit(&mut self, vel: u8, age: u64) {
+        let index = self
+            .voices
+            .iter()
+            .position(Voice::is_idle)
+            .or_else(|| (0..PAD_VOICES).min_by_key(|&i| self.voices[i].age()))
+            .unwrap_or(0);
+        self.choke_voices_except(index);
+        let gain = self.runtime.vel_gain(vel);
+        let vel_norm = PatchRuntime::vel_norm(vel);
+        self.voices[index].start(self.tune, gain, vel_norm, age, false, &self.runtime.bp);
+    }
+
+    fn choke_voices_except(&mut self, keep: usize) {
+        for (i, v) in self.voices.iter_mut().enumerate() {
+            if i != keep && !v.is_idle() {
+                v.choke();
+            }
+        }
+    }
+
+    /// Whether the patch holds a note until it is let go.
+    fn sustains(&self) -> bool {
+        self.runtime.patch.amp_env.sustain > 0.0
+    }
+
+    /// A pad without sustain is a one-shot: it plays to its end.
+    fn note_off(&mut self) {
+        let sustains = self.sustains();
+        for v in self.voices.iter_mut().filter(|v| v.gate()) {
+            if sustains {
+                v.release();
+            } else {
+                v.lift_gate();
+            }
+        }
+    }
+
+    /// Switches to `patch` (already sanitized).
+    fn apply(&mut self, patch: SynthPatch) {
+        self.runtime.apply(patch, &mut self.voices);
+        if self.sustains() {
+            self.release_lifted();
+        }
+    }
+
+    /// Releases the one-shots whose note-off already came. With a sustain they
+    /// would hold until Stop, as no second note-off follows. Choked and killed
+    /// voices are releasing already and keep their fast release.
+    fn release_lifted(&mut self) {
+        let lifted = |v: &&mut Voice| !v.gate() && !v.is_idle() && !v.is_releasing();
+        self.voices
+            .iter_mut()
+            .filter(lifted)
+            .for_each(Voice::release);
+    }
+}
+
+#[derive(Debug)]
+pub struct DrumKit {
+    pads: Box<[Pad]>,
+    /// The pad each MIDI note triggers, or [`NO_PAD`].
+    pad_of_note: [u8; 128],
+    next_age: u64,
+}
+
+impl DrumKit {
+    /// Allocates the pads and their voices. Call off the audio thread.
+    #[must_use]
+    pub fn new(sample_rate: f32, pads: &[PadConfig]) -> Self {
+        let pads = &pads[..pads.len().min(MAX_PADS)];
+        let mut pad_of_note = [NO_PAD; 128];
+        for (i, config) in pads.iter().enumerate() {
+            if let Some(slot) = pad_of_note.get_mut(usize::from(config.note)) {
+                *slot = i as u8;
+            }
+        }
+        Self {
+            pads: pads
+                .iter()
+                .enumerate()
+                .map(|(i, config)| Pad::new(sample_rate, i as u32, config))
+                .collect(),
+            pad_of_note,
+            next_age: 0,
+        }
+    }
+
+    /// Number of voices currently making sound.
+    #[must_use]
+    pub fn active_voices(&self) -> usize {
+        let voices = self.pads.iter().flat_map(|p| &p.voices);
+        voices.filter(|v| !v.is_idle()).count()
+    }
+
+    fn pad_index(&self, pitch: u8) -> Option<usize> {
+        let pad = *self.pad_of_note.get(usize::from(pitch))?;
+        (pad != NO_PAD).then_some(usize::from(pad))
+    }
+
+    fn note_on(&mut self, pitch: u8, vel: u8) {
+        let Some(hit) = self.pad_index(pitch) else {
+            return;
+        };
+        let group = self.pads[hit].choke;
+        if group != 0 {
+            for (i, pad) in self.pads.iter_mut().enumerate() {
+                if i != hit && pad.choke == group {
+                    pad.choke_voices();
+                }
+            }
+        }
+        self.next_age += 1;
+        self.pads[hit].hit(vel, self.next_age);
+    }
+
+    fn note_off(&mut self, pitch: u8) {
+        if let Some(pad) = self.pad_index(pitch) {
+            self.pads[pad].note_off();
+        }
+    }
+}
+
+impl BlockRender for DrumKit {
+    /// Every pad steps, sounding or not, so that the ramps do not depend on
+    /// when a pad was last hit.
+    fn start_ramps(&mut self) {
+        for pad in &mut self.pads {
+            pad.runtime.start_ramps();
+        }
+    }
+
+    fn render_range(&mut self, out: &mut StereoBuf, from: usize, to: usize) {
+        if from >= to {
+            return;
+        }
+        for pad in &mut self.pads {
+            for v in &mut pad.voices {
+                v.render(&pad.runtime.bp, out, from..to);
+            }
+        }
+    }
+}
+
+impl Instrument for DrumKit {
+    fn handle(&mut self, event: NoteEvent) {
+        match event {
+            NoteEvent::On { pitch, vel: 0 } | NoteEvent::Off { pitch } => self.note_off(pitch),
+            NoteEvent::On { pitch, vel } => self.note_on(pitch, vel),
+            NoteEvent::AllOff => self.all_notes_off(),
+            NoteEvent::Param { id, value } => self.set_param(id, value),
+        }
+    }
+
+    /// The pad is in the bits above the synth parameter index.
+    fn set_param(&mut self, id: ParamId, value: f32) {
+        if id.kind() != Some(ParamKind::Synth) || id.insert() != NO_INSERT {
+            return;
+        }
+        let Some(pad) = self.pads.get_mut(usize::from(id.param() >> PAD_SHIFT)) else {
+            return;
+        };
+        let mut next = pad.runtime.patch;
+        if next.set(id.param() & INDEX_MASK, value) {
+            pad.apply(next.sanitized());
+        }
+    }
+
+    fn set_pad_patch(&mut self, pad: u8, patch: &SynthPatch) {
+        if let Some(pad) = self.pads.get_mut(usize::from(pad)) {
+            pad.apply(patch.sanitized());
+        }
+    }
+
+    fn live_pad_patch(&self, pad: u8) -> Option<SynthPatch> {
+        self.pads.get(usize::from(pad)).map(|p| p.runtime.patch)
+    }
+
+    fn render(&mut self, events: &[TimedEvent], out: &mut StereoBuf) {
+        render_block(self, events, out);
+    }
+
+    fn all_notes_off(&mut self) {
+        for pad in &mut self.pads {
+            pad.voices.iter_mut().for_each(Voice::kill);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

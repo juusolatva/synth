@@ -24,7 +24,7 @@ mod shared;
 pub mod state;
 pub mod synth;
 
-pub use command::{Command, Event, PatchSwap, TransportCmd};
+pub use command::{Command, Event, PadPatchSwap, PatchSwap, TransportCmd};
 pub use effects::{Effect, ProcessCtx};
 pub use engine::{Engine, EngineHandle, INSTRUMENT_TRACK};
 pub use garbage::{GARBAGE_PENDING, GARBAGE_QUEUE_CAPACITY};

@@ -1,12 +1,14 @@
 //! A patch as it plays: the smoothed gains, the block parameters and the way a
 //! new patch reaches a set of voices. Each sound of an instrument has one.
+//! Also how the instruments built on it split a block at its events.
 
-use dsp::BLOCK;
 use dsp::smoothed::Smoothed;
+use dsp::{BLOCK, StereoBuf};
 
 use super::VOICE_GAIN;
 use super::patch::{OSCS, SynthPatch};
 use super::voice::{BlockParams, Ramp, SOURCES, Voice, VoiceConfig};
+use crate::instrument::{Instrument, TimedEvent};
 
 /// Time constant of level, pan and trim changes (applied per block).
 const GAIN_SMOOTH_S: f32 = 0.010;
@@ -18,6 +20,40 @@ const GAIN_SMOOTH_S: f32 = 0.010;
 const GAINS: usize = OSCS + 3 + OSCS + 2;
 const PW_INDEX: usize = OSCS + 3;
 const CUTOFF_INDEX: usize = PW_INDEX + OSCS;
+
+/// An instrument that renders a block in parts, between its events.
+pub(crate) trait BlockRender: Instrument {
+    /// Steps the smoothers once, for the whole block.
+    fn start_ramps(&mut self);
+    /// Adds frames `from..to` of every voice into `out`.
+    fn render_range(&mut self, out: &mut StereoBuf, from: usize, to: usize);
+}
+
+/// Renders one block. Frame-0 events go first, so parameter changes there
+/// shape this block's ramps; later events split the block at their frames.
+pub(crate) fn render_block(
+    inst: &mut impl BlockRender,
+    events: &[TimedEvent],
+    out: &mut StereoBuf,
+) {
+    let mut rest = events;
+    while let Some((e, tail)) = rest.split_first() {
+        if e.frame != 0 {
+            break;
+        }
+        inst.handle(e.event);
+        rest = tail;
+    }
+    inst.start_ramps();
+    let mut pos = 0;
+    for e in rest {
+        let at = usize::from(e.frame).clamp(pos, BLOCK);
+        inst.render_range(out, pos, at);
+        inst.handle(e.event);
+        pos = at;
+    }
+    inst.render_range(out, pos, BLOCK);
+}
 
 #[derive(Debug)]
 pub struct PatchRuntime {

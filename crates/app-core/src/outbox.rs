@@ -278,12 +278,13 @@ fn same_slot(a: &Command, b: &Command) -> bool {
 /// addressed by position and strips by slot; extend this when new ones are
 /// added). `SetPatch` replaces a whole synth patch, so a knob value merged
 /// into a `SetParam` queued before it would be overwritten by the older
-/// patch.
+/// patch. `SetPadPatch` does the same for one drum pad.
 fn is_structural(cmd: &Command) -> bool {
     matches!(
         cmd,
         Command::SetRouting(_)
             | Command::SetPatch(_)
+            | Command::SetPadPatch(_)
             | Command::InsertEffect(_)
             | Command::RemoveInsert { .. }
             | Command::MoveInsert { .. }
@@ -988,6 +989,11 @@ mod tests {
                 track: 0,
                 patch: None,
                 instrument: None,
+            })),
+            Command::SetPadPatch(Box::new(engine::PadPatchSwap {
+                track: 0,
+                pad: 0,
+                patch: engine::synth::SynthPatch::sine(),
             })),
         ];
         for barrier in barriers {
