@@ -7,7 +7,7 @@ use engine::Command;
 use project::dirty::Dirty;
 use project::edit::Edit;
 use project::ids::{PatternId, Slot, TrackId};
-use project::model::{InstrumentRef, LoopRegion, Pattern, TempoPoint, Track};
+use project::model::{InstrumentRef, LoopRegion, PadSpec, Pattern, TempoPoint, Track};
 use project::patch::PatchSpec;
 use project::patch_param::rows_for;
 use project::timing::{Tick, bar_len_ticks, bar_ticks};
@@ -88,10 +88,26 @@ impl App {
         owner.or_else(|| self.project.tracks.iter().min_by_key(by_slot))
     }
 
-    /// The patch of the edited track.
+    /// The patch of the edited track: the synth's, or the current pad's.
     pub(crate) fn edited_patch_spec(&self) -> Option<&PatchSpec> {
-        let InstrumentRef::Synth(id) = self.edited_track()?.instrument;
-        self.project.patches.iter().find(|p| p.id == id)
+        let id = match self.edited_track()?.instrument {
+            InstrumentRef::Synth(id) => id,
+            InstrumentRef::DrumKit(_) => self.current_pad()?.patch(),
+        };
+        self.project.patch(id)
+    }
+
+    /// The pad of the edited drum track that is being worked on: the one on the
+    /// cursor's note, else the lowest.
+    pub(crate) fn current_pad(&self) -> Option<&PadSpec> {
+        let InstrumentRef::DrumKit(id) = self.edited_track()?.instrument else {
+            return None;
+        };
+        let pads = &self.project.kit(id)?.pads;
+        let cursor = self.ui.roll.cursor_pitch;
+        pads.iter()
+            .find(|p| p.note == cursor)
+            .or_else(|| pads.first())
     }
 
     /// The pattern of the first clip of the slot-0 track, else the first pattern.

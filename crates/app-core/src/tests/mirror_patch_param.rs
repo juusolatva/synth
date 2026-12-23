@@ -77,7 +77,9 @@ fn check_live(app: &mut App) {
         .tracks
         .iter()
         .map(|t| {
-            let InstrumentRef::Synth(id) = t.instrument;
+            let InstrumentRef::Synth(id) = t.instrument else {
+                panic!("a synth track");
+            };
             let spec = app.project.patches.iter().find(|p| p.id == id).unwrap();
             (usize::from(t.slot.0), compile_patch(spec))
         })

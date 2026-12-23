@@ -302,6 +302,23 @@ pub mod synth {
 #[serde(transparent)]
 pub struct PatchId(pub u32);
 
+/// Identifies a drum kit within a project (saved; a track's instrument names it).
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(transparent)]
+pub struct KitId(pub u32);
+
 /// Identifies a track within a project (saved; used by sidechain references).
 #[derive(
     Debug,

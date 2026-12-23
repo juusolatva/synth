@@ -10,12 +10,12 @@ use engine::build::{self, strip_ref};
 use engine::effects::{param_descs, param_index};
 use engine::mixer::StripRef;
 use engine::synth::compile_patch;
-use engine::{Command, PatchSwap};
-use project::dirty::{Dirty, MixerOp, StripFlag, StripParam, StripSnapshot};
+use engine::{Command, PadPatchSwap, PatchSwap};
+use project::dirty::{Dirty, InstrumentSnapshot, MixerOp, StripFlag, StripParam, StripSnapshot};
 use project::ids::{
-    MAX_INSERTS, ParamId, ParamKind, PatchId, StripId, TrackId, insert, strip, synth,
+    MAX_INSERTS, ParamId, ParamKind, PatchId, Slot, StripId, TrackId, insert, strip, synth,
 };
-use project::model::{EffectKind, InstrumentRef, LimiterModel, Project, SendModel};
+use project::model::{EffectKind, LimiterModel, Project, SendModel};
 use project::patch::PatchSpec;
 use project::patch_param::{PatchParamId, desc};
 
@@ -114,18 +114,29 @@ fn patch_command(slot: u8, spec: &PatchSpec) -> Command {
     }))
 }
 
-/// The track a command replaces the instrument or patch of.
-pub(crate) fn instrument_track(cmd: &Command) -> Option<u8> {
+/// `SetPadPatch` for the compiled patch of `spec` on `pad` of the kit on `slot`.
+fn pad_patch_command(slot: u8, pad: u8, spec: &PatchSpec) -> Command {
+    Command::SetPadPatch(Box::new(PadPatchSwap {
+        track: slot,
+        pad,
+        patch: compile_patch(spec),
+    }))
+}
+
+/// The track a command replaces the instrument or a patch of, with the pad for
+/// one drum pad's patch. No pad means the whole instrument, every pad of it.
+pub(crate) fn instrument_track(cmd: &Command) -> Option<(u8, Option<u8>)> {
     match cmd {
-        Command::SetPatch(swap) => Some(swap.track),
-        Command::SetInstrument(swap) => Some(swap.track),
+        Command::SetPatch(swap) => Some((swap.track, None)),
+        Command::SetInstrument(swap) => Some((swap.track, None)),
+        Command::SetPadPatch(swap) => Some((swap.track, Some(swap.pad))),
         _ => None,
     }
 }
 
 /// The tracks whose held notes the engine drops or releases when it applies
 /// `cmds`: a new instrument or patch, or a changed voice count (which
-/// releases every held key).
+/// releases every held key). A pad's patch keeps its notes.
 fn reset_tracks(cmds: &[Command]) -> BTreeSet<u8> {
     cmds.iter()
         .filter_map(|cmd| match cmd {
@@ -134,22 +145,29 @@ fn reset_tracks(cmds: &[Command]) -> BTreeSet<u8> {
             {
                 Some(id.slot())
             }
-            _ => instrument_track(cmd),
+            _ => match instrument_track(cmd) {
+                Some((track, None)) => Some(track),
+                _ => None,
+            },
         })
         .collect()
 }
 
-/// Whether `cmd` (a `SetPatch`) equals the last command in `cmds` that sets
-/// the instrument or patch of the same track. An identical `SetPatch` earlier
-/// in the list does not count when a later `SetInstrument` or `SetPatch`
-/// replaced it (a group that switches a track to another patch and back).
+/// Whether `cmd` (a `SetPatch` or `SetPadPatch`) equals the last command in
+/// `cmds` that sets what it sets. An identical one earlier in the list does not
+/// count when a later command replaced it (a group that switches a track to
+/// another instrument and back).
 fn is_last_instrument_command(cmds: &[Command], cmd: &Command) -> bool {
-    let Some(track) = instrument_track(cmd) else {
+    let Some((track, pad)) = instrument_track(cmd) else {
         return false;
+    };
+    let overlaps = |c: &&Command| {
+        instrument_track(c)
+            .is_some_and(|(t, p)| t == track && (p == pad || p.is_none() || pad.is_none()))
     };
     cmds.iter()
         .rev()
-        .find(|c| instrument_track(c) == Some(track))
+        .find(overlaps)
         .is_some_and(|last| last == cmd)
 }
 
@@ -279,19 +297,38 @@ impl Translator<'_> {
         }
     }
 
-    /// One `SetParam` per track whose instrument is `patch` in the end state.
-    /// Skipped when the batch sends the whole patch, which carries the end
-    /// state (and a group may have switched a track's patch around the knob).
+    /// One `SetParam` per synth track and drum pad that plays `patch` in the
+    /// end state. Skipped when the batch sends the whole patch, which carries
+    /// the end state (and a group may have switched a track's patch around the
+    /// knob).
     fn patch_param(&mut self, patch: PatchId, id: PatchParamId, value: f32) {
         if self.whole_patches.contains(&patch) {
             return;
         }
+        let value = desc(id).map_or(value, |row| row.engine_value(value));
         for track in &self.project.tracks {
-            let InstrumentRef::Synth(used) = track.instrument;
-            if used == patch {
-                let value = desc(id).map_or(value, |row| row.engine_value(value));
-                self.push(set(ParamId::synth(track.slot, id.0), value));
+            for (pad, used) in self.project.played_patches(track.instrument) {
+                if used == patch {
+                    let index = pad.map_or(id.0, |pad| synth::pad_param(pad, id.0));
+                    self.out
+                        .cmds
+                        .push(set(ParamId::synth(track.slot, index), value));
+                }
             }
+        }
+    }
+
+    /// A track's new instrument: another object when a kit is involved, else
+    /// the patch of the synth it keeps.
+    fn instrument(&mut self, slot: Slot, instrument: &InstrumentSnapshot, rebuild: bool) {
+        if rebuild {
+            let swap = build::instrument_box(slot, instrument, self.sr);
+            self.push(Command::SetInstrument(swap));
+        } else if let InstrumentSnapshot::Synth {
+            patch: Some(spec), ..
+        } = instrument
+        {
+            self.push(patch_command(slot.0, spec));
         }
     }
 
@@ -315,11 +352,12 @@ impl Translator<'_> {
                 self.out.routing = true;
                 self.push(Command::RemoveStrip(StripRef::Return(slot.0)));
             }
-            MixerOp::InstrumentChanged { slot, patch, .. } => {
-                self.out
-                    .cmds
-                    .extend(patch.as_ref().map(|s| patch_command(slot.0, s)));
-            }
+            MixerOp::InstrumentChanged {
+                slot,
+                instrument,
+                rebuild,
+                ..
+            } => self.instrument(*slot, instrument, *rebuild),
             MixerOp::ResyncMixer(snap) => {
                 self.out.cmds.extend(build::resync_commands(snap, self.sr));
                 self.out.routing = true;
@@ -408,18 +446,23 @@ impl App {
         }
     }
 
-    /// `SetPatch` for every track whose instrument is a patch the edit
-    /// changed. A track an op already built is sent again unless the patch is
-    /// the same: the end state is the right one when a group edits it after
-    /// the op.
+    /// `SetPatch` for every synth track, and `SetPadPatch` for every drum pad,
+    /// whose patch the edit changed. A track an op already built is sent again
+    /// unless the patch is the same: the end state is the right one when a
+    /// group edits it after the op.
     fn patch_commands(&self, dirty: &Dirty) -> Vec<Command> {
         let mut cmds = Vec::new();
         for track in &self.project.tracks {
-            let InstrumentRef::Synth(id) = track.instrument;
-            if dirty.patches.contains(&id)
-                && let Some(spec) = self.project.patches.iter().find(|p| p.id == id)
-            {
-                cmds.push(patch_command(track.slot.0, spec));
+            for (pad, id) in self.project.played_patches(track.instrument) {
+                if dirty.patches.contains(&id)
+                    && let Some(spec) = self.project.patch(id)
+                {
+                    let slot = track.slot.0;
+                    cmds.push(pad.map_or_else(
+                        || patch_command(slot, spec),
+                        |pad| pad_patch_command(slot, pad, spec),
+                    ));
+                }
             }
         }
         cmds

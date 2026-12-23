@@ -11,15 +11,18 @@ use engine::mixer::{
     EffectBox, InsertSwap, InstrumentBox, InstrumentSwap, Strip, StripInit, StripKind, StripRef,
     StripSwap,
 };
-use engine::synth::{DrumKit, PadConfig, SynthPatch, compile_patch};
+use engine::synth::{SynthPatch, compile_patch};
 use engine::{
     Command, Effect, Engine, EngineConfig, EngineHandle, Instrument, MeterReading, NoteEvent,
     PadPatchSwap, ProcessCtx, TimedEvent,
 };
 use project::ids::synth::pad_param;
-use project::ids::{MAX_INSERTS, ParamId};
-use project::model::InsertModel;
-use project::model::{EffectKind, Output, Tap};
+use project::ids::{KitId, MAX_INSERTS, ParamId, PatchId, StripId, TrackId};
+use project::model::{
+    EffectKind, InsertModel, InstrumentRef, KitSpec, Output, PadSource, PadSpec, Project, Tap,
+    Track,
+};
+use project::patch::{PatchSpec, presets};
 use project::routing::{KeyRoute, RoutingTable, TRACK_BASE};
 
 pub const SR: u32 = 48_000;
@@ -255,35 +258,84 @@ pub fn max_step(x: &[f32]) -> f32 {
         .fold(0.0, f32::max)
 }
 
-/// The factory drum presets as pads on notes 60, 62, 64 and 65, which
-/// `song_a` plays: Kick, Snare and the two hi-hats in one choke group.
-pub fn drum_pads() -> Vec<PadConfig> {
-    let factory = project::patch::presets::factory();
-    [
-        ("Kick", 60, 0),
-        ("Snare", 62, 0),
-        ("Closed Hi-hat", 64, 1),
-        ("Open Hi-hat", 65, 1),
-    ]
-    .into_iter()
-    .map(|(name, note, choke)| {
-        let spec = factory.iter().find(|p| p.name == name).expect(name);
-        PadConfig {
-            note,
-            tune: 60,
-            choke,
-            patch: compile_patch(spec),
-        }
-    })
-    .collect()
+/// The notes the pads of the test kit sit on, in the factory kit's order
+/// (Kick, Snare, the two hi-hats, Crash). `song_a` plays the first four.
+const TEST_PAD_NOTES: [u8; 5] = [60, 62, 64, 65, 67];
+const TEST_KIT: KitId = KitId(100);
+const TEST_TRACK: TrackId = TrackId(101);
+
+/// A project with one track in slot 0 playing `instrument`: the factory drum
+/// kit on [`TEST_PAD_NOTES`], or the factory synth preset at `Synth(id)`
+/// (patch `id` is preset `id - 1`, as in the kit's own patches).
+pub fn drum_project(instrument: InstrumentRef) -> Project {
+    let mut project = Project::default();
+    let presets = presets::factory();
+    project.patches = (1..)
+        .zip(presets)
+        .map(|(id, patch)| PatchSpec {
+            id: PatchId(id),
+            ..patch
+        })
+        .collect();
+    let pads = presets::basic_kit()
+        .into_iter()
+        .zip(TEST_PAD_NOTES)
+        .map(|((pad, preset), note)| {
+            let patch = project.patches.iter().find(|p| p.name == preset.name);
+            PadSpec {
+                note,
+                source: PadSource::Patch(patch.expect("a factory preset").id),
+                ..pad
+            }
+        })
+        .collect();
+    project.drum_kits.push(KitSpec {
+        id: TEST_KIT,
+        name: presets::BASIC_KIT_NAME.to_owned(),
+        pads,
+    });
+    project.tracks.push(Track {
+        id: TEST_TRACK,
+        instrument,
+        ..Track::default()
+    });
+    project
+}
+
+/// `SetInstrument` for that track, built from a project snapshot the way the
+/// UI builds it.
+pub fn snapshot_cmd(instrument: InstrumentRef) -> Command {
+    let project = drum_project(instrument);
+    let snapshot = project
+        .strip_snapshot(StripId::Track(TEST_TRACK))
+        .expect("the track is there");
+    let swap = engine::build::instrument_swap(&snapshot, SR);
+    Command::SetInstrument(swap.expect("a track has an instrument"))
+}
+
+/// The instrument reference of the test kit.
+pub fn kit_drums() -> InstrumentRef {
+    InstrumentRef::DrumKit(TEST_KIT)
 }
 
 /// The drum kit, on track slot 0.
 pub fn kit_cmd() -> Command {
-    instrument_cmd(0, DrumKit::new(SRF, &drum_pads()))
+    snapshot_cmd(kit_drums())
 }
 
-/// A pad of that kit, by position in [`drum_pads`].
+/// The synth playing factory preset `index`, on track slot 0, and its patch.
+pub fn preset_synth(index: u32) -> (Command, SynthPatch) {
+    let patch = compile_patch(&presets::factory()[index as usize]);
+    let synth = InstrumentRef::Synth(PatchId(index + 1));
+    (snapshot_cmd(synth), patch)
+}
+
+/// The compiled patch the test kit's pad plays.
+pub fn pad_preset(Pad(pad): Pad) -> SynthPatch {
+    compile_patch(&presets::basic_kit()[usize::from(pad)].1)
+}
+
+/// A pad of that kit, by position.
 #[derive(Clone, Copy)]
 pub struct Pad(pub u8);
 

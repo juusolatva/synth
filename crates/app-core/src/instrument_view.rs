@@ -275,12 +275,15 @@ impl App {
             .map(|a| a.pitch)
     }
 
-    /// How many tracks play `patch`.
+    /// How many tracks play `patch`, as their synth's or on a drum pad.
     fn tracks_using(&self, patch: project::ids::PatchId) -> usize {
         self.project
             .tracks
             .iter()
-            .filter(|t| t.instrument == project::model::InstrumentRef::Synth(patch))
+            .filter(|t| {
+                let played = self.project.played_patches(t.instrument);
+                played.iter().any(|&(_, id)| id == patch)
+            })
             .count()
     }
 }

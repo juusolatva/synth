@@ -16,11 +16,12 @@ use project::ids::{NO_INSERT, ParamId, ParamKind};
 
 use crate::instrument::{Instrument, NoteEvent, TimedEvent};
 pub use compile::compile_patch;
-pub use drum::{DrumKit, MAX_PADS, PadConfig};
+pub use drum::{DrumKit, PadConfig};
 use note_stack::NoteStack;
 pub use patch::{
     FilterSettings, FixedRouting, LfoSettings, MAX_VOICES, OSCS, OscSettings, SynthPatch,
 };
+pub use project::model::MAX_PADS;
 use runtime::{BlockRender, PatchRuntime, render_block};
 use voice::Voice;
 

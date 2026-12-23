@@ -41,7 +41,9 @@ fn fixture(notes: &[NoteSeed]) -> Project {
         p.apply(Edit::AddNote { pattern, note }).unwrap();
     }
     let lead = p.tracks[0].id;
-    let InstrumentRef::Synth(patch) = p.tracks[0].instrument;
+    let InstrumentRef::Synth(patch) = p.tracks[0].instrument else {
+        panic!("a synth track");
+    };
     let bass = TrackId(p.alloc_id());
     let slot = p.free_slot().unwrap();
     let track = Track {

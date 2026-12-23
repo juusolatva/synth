@@ -7,6 +7,7 @@ pub mod compile;
 pub mod demo;
 pub mod dirty;
 pub mod edit;
+mod edit_kit;
 mod edit_mixer;
 mod edit_patch;
 pub mod file;

@@ -130,14 +130,19 @@ pub(super) fn check(app: &mut App) {
     settle(app);
     let want_mixer = fresh_state(app);
     let expected = compile_all(&app.project, 48_000);
+    // Every synth's patch and every drum pad's, as `(slot, pad, patch)`.
     let patches: Vec<_> = app
         .project
         .tracks
         .iter()
-        .map(|t| {
-            let project::model::InstrumentRef::Synth(id) = t.instrument;
-            let spec = app.project.patches.iter().find(|p| p.id == id).unwrap();
-            (usize::from(t.slot.0), compile_patch(spec))
+        .flat_map(|t| {
+            let played = app.project.played_patches(t.instrument);
+            let slot = usize::from(t.slot.0);
+            played.into_iter().map(move |(pad, id)| (slot, pad, id))
+        })
+        .map(|(slot, pad, id)| {
+            let spec = app.project.patch(id).unwrap();
+            (slot, pad, compile_patch(spec))
         })
         .collect();
     let engine = &mirror(app).engine;
@@ -153,9 +158,12 @@ pub(super) fn check(app: &mut App) {
         same_content(got, &expected),
         "the score differs from a full compile:\n got {got:?}\n want {expected:?}"
     );
-    for (slot, patch) in patches {
-        let held = state.instruments[slot].as_ref().and_then(|i| i.patch);
-        assert_eq!(held, Some(patch), "track slot {slot}");
+    for (slot, pad, patch) in patches {
+        let held = match pad {
+            None => state.instruments[slot].as_ref().and_then(|i| i.patch),
+            Some(pad) => engine.live_pad_patch(slot, pad),
+        };
+        assert_eq!(held, Some(patch), "track slot {slot}, pad {pad:?}");
     }
 }
 

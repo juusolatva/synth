@@ -18,13 +18,14 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::dirty::{Dirty, MixerOp, StripFlag, StripParam};
+use crate::edit_kit::TrackProps;
 use crate::ids::{
-    ClipId, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, StripId, TrackId,
+    ClipId, KitId, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, StripId, TrackId,
 };
 use crate::model::{
-    Clip, InsertModel, InstrumentRef, LimiterModel, LoopRegion, Meta, MixerModel, Note, Output,
-    PanLaw, Pattern, Project, ReturnModel, SendModel, SidechainModel, StripModel, TempoPoint,
-    Track,
+    Clip, InsertModel, InstrumentRef, KitSpec, LimiterModel, LoopRegion, Meta, MixerModel, Note,
+    Output, PanLaw, Pattern, Project, ReturnModel, SendModel, SidechainModel, StripModel,
+    TempoPoint, Track,
 };
 use crate::patch::PatchSpec;
 use crate::patch_param::PatchParamId;
@@ -95,7 +96,7 @@ pub enum Edit {
         from: usize,
         to: usize,
     },
-    /// The instrument must name an existing patch.
+    /// The instrument must name an existing patch or kit.
     SetTrackProps {
         id: TrackId,
         name: String,
@@ -112,7 +113,7 @@ pub enum Edit {
     AddPatch {
         patch: PatchSpec,
     },
-    /// Fails while a track uses the patch.
+    /// Fails while a track or a drum pad uses the patch.
     RemovePatch {
         id: PatchId,
     },
@@ -128,6 +129,15 @@ pub enum Edit {
         patch: PatchId,
         id: PatchParamId,
         value: f32,
+    },
+    /// Adds a drum kit, clamped and with its pads sorted like a load. It has
+    /// 1 to 16 pads on different notes, each naming an existing patch.
+    AddKit {
+        kit: KitSpec,
+    },
+    /// Fails while a track uses the kit.
+    RemoveKit {
+        id: KitId,
     },
     SetTempo {
         tempo: Vec<TempoPoint>,
@@ -261,6 +271,7 @@ fn reject_reserved_id(edit: &Edit) -> Result<(), EditError> {
         Edit::AddTrack { track, .. } => ("track", track.id.0),
         Edit::AddPattern { pattern } => ("pattern", pattern.id.0),
         Edit::AddPatch { patch } => ("patch", patch.id.0),
+        Edit::AddKit { kit } => ("kit", kit.id.0),
         Edit::AddReturn { ret, .. } => ("return", ret.id.0),
         Edit::SetMixer { mixer } => (
             "return",
@@ -290,7 +301,7 @@ impl std::error::Error for EditError {}
 /// An applied edit: its inverse and what it touched.
 pub type Applied = Result<(Edit, Dirty), EditError>;
 
-fn track_dirty(id: TrackId) -> Dirty {
+pub(crate) fn track_dirty(id: TrackId) -> Dirty {
     Dirty {
         tracks: BTreeSet::from([id]),
         ..Dirty::default()
@@ -343,12 +354,20 @@ impl Project {
                 color,
                 instrument,
                 armed,
-            } => self.set_track_props(id, name, color, instrument, armed),
+            } => self.set_track_props(TrackProps {
+                id,
+                name,
+                color,
+                instrument,
+                armed,
+            }),
             Edit::SetStrip { track, strip } => self.routed(|p| p.set_strip(track, strip)),
             Edit::AddPatch { patch } => self.add_patch(patch),
             Edit::RemovePatch { id } => self.remove_patch(id),
             Edit::SetPatch { patch } => self.set_patch(patch),
             Edit::SetPatchParam { patch, id, value } => self.set_patch_param(patch, id, value),
+            Edit::AddKit { kit } => self.add_kit(kit),
+            Edit::RemoveKit { id } => self.remove_kit(id),
             Edit::SetTempo { tempo } => self.set_tempo(tempo),
             Edit::SetTimeSignature { sig } => self.set_time_signature(sig),
             Edit::SetLoop { region } => self.set_loop(region),
@@ -631,7 +650,7 @@ impl Project {
         )
     }
 
-    /// Position, limit, id, slot and patch checks for a track about to be added.
+    /// Position, limit, id, slot and instrument checks for a track about to be added.
     fn check_track_placement(&self, index: usize, track: &Track) -> Result<(), EditError> {
         if index > self.tracks.len() {
             return Err(EditError::Invalid(format!(
@@ -656,9 +675,7 @@ impl Project {
         if self.tracks.iter().any(|t| t.slot == track.slot) {
             return Err(EditError::Duplicate(format!("slot {}", track.slot.0)));
         }
-        let InstrumentRef::Synth(patch) = track.instrument;
-        self.patch_index(patch)?;
-        Ok(())
+        self.check_instrument(track.instrument)
     }
 
     fn add_track(&mut self, index: usize, mut track: Track) -> Applied {
@@ -756,37 +773,6 @@ impl Project {
         Ok((Edit::MoveTrack { from: to, to: from }, dirty))
     }
 
-    fn set_track_props(
-        &mut self,
-        id: TrackId,
-        name: String,
-        color: u8,
-        instrument: InstrumentRef,
-        armed: bool,
-    ) -> Applied {
-        let ti = self.track_index(id)?;
-        let InstrumentRef::Synth(patch) = instrument;
-        let spec = self.patches[self.patch_index(patch)?].clone();
-        let t = &mut self.tracks[ti];
-        let mut dirty = track_dirty(id);
-        if t.instrument != instrument {
-            dirty.patches.insert(patch);
-            dirty.merge(Dirty::op(MixerOp::InstrumentChanged {
-                track: id,
-                slot: t.slot,
-                patch: Some(spec),
-            }));
-        }
-        let inverse = Edit::SetTrackProps {
-            id,
-            name: std::mem::replace(&mut t.name, name),
-            color: std::mem::replace(&mut t.color, color),
-            instrument: std::mem::replace(&mut t.instrument, instrument),
-            armed: std::mem::replace(&mut t.armed, armed),
-        };
-        Ok((inverse, dirty))
-    }
-
     fn set_strip(&mut self, track: TrackId, mut strip: StripModel) -> Applied {
         let ti = self.track_index(track)?;
         clamp_strip(&mut strip);
@@ -823,16 +809,7 @@ impl Project {
 
     fn remove_patch(&mut self, id: PatchId) -> Applied {
         let pi = self.patch_index(id)?;
-        if let Some(t) = self
-            .tracks
-            .iter()
-            .find(|t| t.instrument == InstrumentRef::Synth(id))
-        {
-            return Err(EditError::InUse(format!(
-                "patch {} is the instrument of track \"{}\"",
-                id.0, t.name
-            )));
-        }
+        self.check_patch_unused(id)?;
         let patch = self.patches.remove(pi);
         Ok((Edit::AddPatch { patch }, patch_dirty(id)))
     }
