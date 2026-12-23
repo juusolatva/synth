@@ -485,3 +485,63 @@ fn roll_100_note_drag_chain_count() {
     press(&mut app, "u");
     assert_eq!(app.project, before);
 }
+
+/// An empty cell of the rectangle grabs the whole selection, like a selected
+/// note does.
+#[test]
+fn roll_empty_cell_in_the_selection_moves_it_like_a_note() {
+    let mut by_note = selection_app();
+    let from = cell(&by_note, 0, 60);
+    gesture_to(&mut by_note, from, 4, -1);
+
+    let mut by_cell = selection_app();
+    let from = cell(&by_cell, 720, 62);
+    gesture_to(&mut by_cell, from, 4, -1);
+    assert_same_outcome(&by_cell, &by_note);
+    assert_eq!(by_cell.ui.mode, Mode::Visual);
+
+    // The rectangle moved along: its cells grab it again.
+    let from = cell(&by_cell, 1_200, 63);
+    gesture_to(&mut by_cell, from, -4, 1);
+    assert_eq!(notes_of(&by_cell), notes_of(&selection_app()));
+    assert_eq!(by_cell.history.undo_len(), 2);
+}
+
+#[test]
+fn roll_click_in_the_selection_is_a_plain_click() {
+    let mut app = selection_app();
+    let at = cell(&app, 720, 62);
+    down(&mut app, at);
+    assert_eq!(app.ui.mode, Mode::Visual, "not decided at the press");
+    up(&mut app, at);
+    assert_eq!(roll_state(&app), (720, 62, None, Mode::Normal));
+    assert_eq!(app.history.undo_len(), 0);
+    // The second click of a double click adds a note, as anywhere else.
+    down(&mut app, at);
+    up(&mut app, at);
+    assert_eq!(notes_of(&app).len(), 4);
+}
+
+#[test]
+fn roll_esc_restores_a_selection_dragged_by_an_empty_cell() {
+    let mut app = selection_app();
+    let before = outcome(&app);
+    let from = cell(&app, 720, 62);
+    down(&mut app, from);
+    drag(&mut app, (from.0 + 4, from.1));
+    press(&mut app, "esc");
+    assert_eq!(outcome(&app), before);
+}
+
+#[test]
+fn roll_empty_cell_starts_a_rectangle_outside_or_without_notes() {
+    let mut app = selection_app();
+    let from = cell(&app, 1_680, 66);
+    gesture_to(&mut app, from, 2, -1);
+    assert_eq!(app.ui.roll.anchor, Some((1_680, 66)), "outside: a new one");
+    assert!(app.selected_notes().is_empty());
+    let from = cell(&app, 1_680, 67);
+    gesture_to(&mut app, from, 2, -1);
+    assert_eq!(app.ui.roll.anchor, Some((1_680, 67)), "nothing to move");
+    assert_eq!(app.history.undo_len(), 0);
+}

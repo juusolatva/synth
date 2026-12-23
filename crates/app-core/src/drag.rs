@@ -240,8 +240,13 @@ impl App {
         } else {
             self.history.end_gesture();
         }
-        if let (DragKind::LoopMarker(marker), false) = (drag.kind, drag.moved) {
-            self.loop_marker_click(&marker);
+        if drag.moved {
+            return;
+        }
+        match drag.kind {
+            DragKind::LoopMarker(marker) => self.loop_marker_click(&marker),
+            DragKind::NoteMove(note) => self.selection_click(&note),
+            _ => {}
         }
     }
 

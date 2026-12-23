@@ -114,8 +114,14 @@ impl SelRect {
     /// Whether `note` starts inside the rectangle.
     #[must_use]
     pub fn contains(&self, note: &Note) -> bool {
-        (self.tick_lo..self.tick_hi).contains(&note.start)
-            && (self.pitch_lo..=self.pitch_hi).contains(&note.pitch)
+        self.contains_cell((note.start, note.pitch))
+    }
+
+    /// Whether the cell at `(tick, pitch)` is inside the rectangle.
+    #[must_use]
+    pub fn contains_cell(&self, (tick, pitch): (Tick, u8)) -> bool {
+        (self.tick_lo..self.tick_hi).contains(&tick)
+            && (self.pitch_lo..=self.pitch_hi).contains(&pitch)
     }
 }
 

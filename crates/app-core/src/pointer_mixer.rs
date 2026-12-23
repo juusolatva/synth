@@ -21,9 +21,6 @@ use crate::mixer_pan::PanThumb;
 use crate::mixer_ui::Area;
 use crate::pointer::Pointer;
 
-/// The last pan cell (the thumb scale is 0..=4).
-const LAST_PAN_CELL: u8 = 4;
-
 /// A fader drag, frozen at the press.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct FaderDrag {
@@ -67,10 +64,10 @@ impl FaderDrag {
 
 impl PanDrag {
     /// The pan for the pointer at `col`: the stored one on the thumb's cell,
-    /// else the cell's value (steps of 0.5).
+    /// else the cell's value (steps of 0.2).
     fn pan_at(self, col: u16) -> f32 {
         let cell = u8::try_from(col.saturating_sub(self.left)).unwrap_or(u8::MAX);
-        let cell = cell.min(LAST_PAN_CELL);
+        let cell = cell.min(PanThumb::LAST);
         if cell == PanThumb::of(self.start_pan).0 {
             self.start_pan
         } else {

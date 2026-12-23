@@ -126,11 +126,11 @@ fn fader_over_flag_above_zero_db() {
 fn layout_geometry_for_hit_testing() {
     let app = mixer_app(3, 2, 8);
     let layout = view(&app).layout;
-    assert_eq!((layout.strip_width, layout.strip_pitch), (9, 10));
-    assert_eq!(layout.master_x, 80);
+    assert_eq!((layout.strip_width, layout.strip_pitch), (11, 12));
+    assert_eq!(layout.master_x, 96);
     assert_eq!(
         layout.divider_x,
-        [29, 79],
+        [35, 95],
         "before the first return, before the master"
     );
     let rows = layout.rows;
@@ -180,7 +180,7 @@ fn scrolled_window_hides_the_divider_when_no_track_precedes_it() {
     let v = view(&app);
     assert_eq!(v.first, 3);
     assert_eq!(v.divider_before, None, "both visible strips are returns");
-    assert_eq!(v.layout.divider_x, [19]);
+    assert_eq!(v.layout.divider_x, [23]);
 }
 
 /// One track with six inserts (one of each kind) and three sends.
