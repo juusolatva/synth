@@ -247,6 +247,68 @@ fn undo_closes_the_editor_only_when_its_effect_goes_or_moves() {
 }
 
 #[test]
+fn undoing_an_effect_after_the_edited_one_keeps_the_editor() {
+    let mut app = snare();
+    add_effect(&mut app, 2);
+    add_effect(&mut app, 0);
+    keys(&mut app, "k e u");
+    assert_eq!(kinds(&app), [EffectKind::Compressor]);
+    assert!(editor_open(&app), "the append's undo");
+    keys(&mut app, "ctrl-r");
+    assert_eq!(kinds(&app), [EffectKind::Compressor, EffectKind::Eq]);
+    assert!(editor_open(&app), "and its redo");
+}
+
+#[test]
+fn redoing_a_removal_before_the_edited_effect_closes_the_editor() {
+    let mut app = snare();
+    add_effect(&mut app, 2);
+    add_effect(&mut app, 0);
+    keys(&mut app, "k x u j e");
+    assert!(editor_open(&app));
+    keys(&mut app, "ctrl-r");
+    assert_eq!(kinds(&app), [EffectKind::Eq]);
+    assert!(!editor_open(&app));
+}
+
+#[test]
+fn a_typed_level_and_send_level_show_their_prompt() {
+    let mut app = snare();
+    let entry = |app: &App| app.view().instrument.unwrap().entry;
+    keys(&mut app, "enter - 6");
+    assert_eq!(entry(&app).as_deref(), Some("Level (dB)> -6"));
+    keys(&mut app, "esc R S enter enter - 3");
+    assert_eq!(row(&app), ChannelRow::Send(0));
+    assert_eq!(entry(&app).as_deref(), Some("Send (dB)> -3"));
+}
+
+#[test]
+fn the_help_says_what_the_keys_do_on_the_channel_page() {
+    let described = |app: &App| -> Vec<(Action, &'static str)> {
+        let groups = app.view().help.expect("help");
+        let entries = groups.into_iter().flat_map(|g| g.entries);
+        entries.map(|e| (e.action, e.description)).collect()
+    };
+    let mut app = snare();
+    press(&mut app, "?");
+    let page = described(&app);
+    for expected in [
+        (Action::ParamCoarseUp, "Level/pan/send up"),
+        (Action::ParamCoarseDown, "Level/pan/send down"),
+        (Action::ParamFineUp, "Fine step up"),
+        (Action::ParamFineDown, "Fine step down"),
+    ] {
+        assert!(page.contains(&expected), "{expected:?} in {page:?}");
+    }
+    press(&mut app, "?");
+    add_effect(&mut app, 2);
+    keys(&mut app, "e ?");
+    let editor = described(&app);
+    assert!(!editor.is_empty());
+    assert!(editor.iter().all(|(a, _)| *a != Action::MixerSidechain));
+}
+
+#[test]
 fn undo_labels_name_the_pad() {
     let mut app = snare();
     add_effect(&mut app, 2);

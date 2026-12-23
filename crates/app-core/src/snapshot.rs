@@ -298,8 +298,10 @@ fn channel_description(action: Action) -> Option<&'static str> {
     Some(match action {
         Action::ParamNext => "Next row",
         Action::ParamPrev => "Previous row",
-        Action::ParamCoarseUp => "Level, pan, send up",
-        Action::ParamCoarseDown => "Level, pan, send down",
+        Action::ParamCoarseUp => "Level/pan/send up",
+        Action::ParamCoarseDown => "Level/pan/send down",
+        Action::ParamFineUp => "Fine step up",
+        Action::ParamFineDown => "Fine step down",
         Action::ParamDefault => "0 dB / centre",
         Action::ParamEnterValue => "Type, edit, add, mute",
         Action::MixerEdit => "Edit the effect",

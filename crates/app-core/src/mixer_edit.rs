@@ -18,8 +18,8 @@ use crate::mixer_ui::Area;
 use crate::param_list::{ParamRow, ScaleKind, StepSize, UnitKind};
 
 /// The fader step of `j` / `k`, and of the fine keys, in dB.
-const FADER_STEP_DB: f32 = 1.0;
-const FADER_FINE_DB: f32 = 0.1;
+pub(crate) const FADER_STEP_DB: f32 = 1.0;
+pub(crate) const FADER_FINE_DB: f32 = 0.1;
 /// The pan step of `H` / `L`, and of the fine keys.
 const PAN_STEP: f32 = 0.05;
 const PAN_FINE: f32 = 0.01;
@@ -149,10 +149,10 @@ impl App {
     /// The fader, pan and trim keys; `e`, `enter` and `S` on the selected insert.
     fn dispatch_level(&mut self, action: Action) {
         match action {
-            Action::MixerDown => self.mixer_nudge_fader(-1.0, FADER_STEP_DB),
-            Action::MixerUp => self.mixer_nudge_fader(1.0, FADER_STEP_DB),
-            Action::MixerFineDown => self.mixer_nudge_fader(-1.0, FADER_FINE_DB),
-            Action::MixerFineUp => self.mixer_nudge_fader(1.0, FADER_FINE_DB),
+            Action::MixerDown => self.mixer_nudge_fader(self.cursor(), -1.0, FADER_STEP_DB),
+            Action::MixerUp => self.mixer_nudge_fader(self.cursor(), 1.0, FADER_STEP_DB),
+            Action::MixerFineDown => self.mixer_nudge_fader(self.cursor(), -1.0, FADER_FINE_DB),
+            Action::MixerFineUp => self.mixer_nudge_fader(self.cursor(), 1.0, FADER_FINE_DB),
             Action::MixerMinus => self.mixer_nudge_pan(-PAN_STEP),
             Action::MixerPlus => self.mixer_nudge_pan(PAN_STEP),
             Action::MixerFineMinus => self.mixer_nudge_pan(-PAN_FINE),
@@ -209,9 +209,9 @@ impl App {
         self.ui.mixer.cursor
     }
 
-    /// `j` / `k` and the fine keys on the Level area.
-    fn mixer_nudge_fader(&mut self, dir: f32, step_db: f32) {
-        let strip = self.cursor();
+    /// One step of a fader: `j` / `k` and the fine keys on the Level area, and
+    /// the level row of the Channel page.
+    pub(crate) fn mixer_nudge_fader(&mut self, strip: StripId, dir: f32, step_db: f32) {
         let now = self.strip_fader_db(strip);
         let value = rounded(fader_step(now, dir, step_db), DB_SCALE);
         self.mixer_set_fader_db(strip, value, true);

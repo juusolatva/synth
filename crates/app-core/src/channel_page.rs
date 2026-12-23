@@ -11,9 +11,8 @@ use project::model::InsertModel;
 use crate::action::Action;
 use crate::app::App;
 use crate::chain::{ChainCursor, InsertEditor};
-use crate::fader::fader_step;
 use crate::keymap::Scope;
-use crate::mixer_edit::{DB_SCALE, rounded};
+use crate::mixer_edit::{FADER_FINE_DB, FADER_STEP_DB};
 use crate::mixer_sends::{SEND_FINE_DB, SEND_STEP_DB};
 use crate::param_list::{
     EntryTarget, ParamRow, ScaleKind, StepSize, UnitKind, parse_entry, stepped_value,
@@ -106,14 +105,16 @@ fn fitted(rows: &[ChannelRow], wanted: ChannelRow) -> ChannelRow {
         .unwrap_or(ChannelRow::AddInsert)
 }
 
-/// Whether an editor on `before` still shows the same effect on `after`: the
-/// same kinds in the same places, and at most one insert changed (a move
-/// changes two).
-fn same_chain(before: &[InsertModel], after: &[InsertModel]) -> bool {
+/// Whether an editor on the insert at `index` of `before` still shows the same
+/// effect on `after`. With as many inserts as before: the same kinds in the
+/// same places, and at most one changed (a move changes two). With more or
+/// fewer: nothing up to `index` changed.
+fn same_effect(before: &[InsertModel], after: &[InsertModel], index: usize) -> bool {
+    if before.len() != after.len() {
+        return before.get(..=index) == after.get(..=index);
+    }
     let pairs = || before.iter().zip(after);
-    before.len() == after.len()
-        && pairs().all(|(a, b)| a.kind == b.kind)
-        && pairs().filter(|(a, b)| a != b).count() <= 1
+    pairs().all(|(a, b)| a.kind == b.kind) && pairs().filter(|(a, b)| a != b).count() <= 1
 }
 
 impl App {
@@ -194,7 +195,8 @@ impl App {
         let Some(editor) = self.ui.instrument.channel.editor else {
             return;
         };
-        if !same_chain(before, self.strip_inserts(editor.strip)) {
+        let after = self.strip_inserts(editor.strip);
+        if !same_effect(before, after, usize::from(editor.index)) {
             self.ui.instrument.channel.editor = None;
         }
     }
@@ -293,10 +295,8 @@ impl App {
         let coarse = size == StepSize::Coarse;
         match self.channel_row(patch) {
             ChannelRow::Level => {
-                // The fader's steps: 1 dB, fine 0.1 dB.
-                let step = if coarse { 1.0 } else { 0.1 };
-                let db = fader_step(self.strip_fader_db(strip), dir, step);
-                self.mixer_set_fader_db(strip, rounded(db, DB_SCALE), true);
+                let step = if coarse { FADER_STEP_DB } else { FADER_FINE_DB };
+                self.mixer_nudge_fader(strip, dir, step);
             }
             ChannelRow::Pan => {
                 let pan = stepped_value(&PAN_ROW, self.channel_pan(strip), size, dir);
