@@ -17,6 +17,7 @@ mod audio_supervisor;
 mod coalesce;
 mod command_line;
 mod drag;
+mod drum_roll;
 mod edits;
 mod fader;
 mod file_ops;
@@ -119,7 +120,8 @@ pub use view::{
 };
 pub use view_arr::{ArrangementView, ClipView, TrackRowView};
 pub use view_roll::{
-    CursorView, LaneView, RollNote, RollRow, RollView, RulerKind, RulerMark, SelectionView,
+    CursorView, DrumGrid, LaneView, RollNote, RollRow, RollView, RulerKind, RulerMark,
+    SelectionView,
 };
 
 /// Scientific pitch name, e.g. 69 -> "A4", 61 -> "C#4".

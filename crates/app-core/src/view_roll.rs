@@ -3,11 +3,11 @@
 
 use project::ids::NoteId;
 use project::model::{Note, Pattern};
-use project::timing::{Tick, bar_len_ticks, beat_len_ticks};
+use project::timing::{Tick, bar_len_ticks, beat_len_ticks, snap_floor};
 
 use crate::app::App;
-use crate::note_name;
-use crate::roll_math::{SelRect, Window, note_under, visible_range};
+use crate::roll_math::{SelRect, Window, visible_range};
+use crate::row_map::RowMap;
 use crate::snap::SNAPS;
 
 /// What a ruler mark stands for.
@@ -32,6 +32,16 @@ pub struct RollRow {
     pub pitch: u8,
     /// The text of the key column.
     pub label: String,
+}
+
+/// What the drum grid of a drum track adds to the roll. Its rows are the
+/// kit's pads and every note is one column wide, at its start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DrumGrid {
+    /// The edited track has no clip of the pattern, so it does not sound.
+    pub no_clip: bool,
+    /// Notes of the pattern on pitches without a pad; they are not shown.
+    pub outside: usize,
 }
 
 /// One note of the visible window, in window columns and pitch rows.
@@ -124,6 +134,8 @@ pub struct RollView {
     /// on the edited track and inside the window.
     pub playhead_col: Option<u16>,
     pub follow: bool,
+    /// Set on a drum track: the view is the step grid.
+    pub drum: Option<DrumGrid>,
 }
 
 /// How a window maps ticks to columns.
@@ -166,9 +178,28 @@ impl App {
             .shown(self.ui.roll.pitch_top, rows)
             .map(|pitch| RollRow {
                 pitch,
-                label: note_name(pitch),
+                label: self.row_label(pitch),
             })
             .collect()
+    }
+
+    /// The cursor cell. In the drum grid it covers the columns of its step,
+    /// which at a triplet step are not all the same number.
+    fn cursor_view(&self, columns: Columns, note: Option<&Note>) -> CursorView {
+        let ui = &self.ui.roll;
+        let (tick, snap) = (ui.cursor_tick, ui.snap_ticks());
+        let width = if self.edited_kit().is_some() {
+            let col = |t: Tick| (t - columns.scroll_tick).div_euclid(columns.ticks_per_col);
+            col(snap_floor(tick, snap) + snap) - col(tick)
+        } else {
+            snap / columns.ticks_per_col
+        };
+        CursorView {
+            col: columns.shown().contains(&tick).then(|| columns.col(tick)),
+            width_cols: u16::try_from(width).unwrap_or(1).clamp(1, columns.cols),
+            pitch: ui.cursor_pitch,
+            note_velocity: note.map(|n| n.velocity),
+        }
     }
 
     pub(crate) fn roll_view(&self) -> RollView {
@@ -186,11 +217,15 @@ impl App {
         let rows = self.ui.viewport.roll_rows.max(1);
         let length = pattern.map_or(0, |p| p.length);
         let selection = self.selection_rect();
-        let cursor_note = pattern.and_then(|p| note_under(p, ui.cursor_tick, ui.cursor_pitch));
+        let cursor_note = self.note_under_cursor();
         let row_list = self.row_list(rows);
         let mut notes = pattern.map_or_else(Vec::new, |p| {
             roll_notes(p, columns, &row_list, &|n| self.is_selected(n, selection))
         });
+        let drum = self.drum_grid();
+        if drum.is_some() {
+            keep_hits(&mut notes);
+        }
         notes.sort_by_key(|n| (n.col, n.pitch));
         RollView {
             pattern_name: pattern.map(|p| p.name.clone()),
@@ -207,22 +242,12 @@ impl App {
             end_col: (length > ui.scroll_tick && columns.end_col(length) < window.cols)
                 .then(|| columns.end_col(length)),
             notes,
-            cursor: CursorView {
-                col: columns
-                    .shown()
-                    .contains(&ui.cursor_tick)
-                    .then(|| columns.col(ui.cursor_tick)),
-                width_cols: u16::try_from(ui.snap_ticks() / window.ticks_per_col)
-                    .unwrap_or(1)
-                    .clamp(1, window.cols),
-                pitch: ui.cursor_pitch,
-                note_velocity: cursor_note.map(|n| n.velocity),
-            },
+            cursor: self.cursor_view(columns, cursor_note),
             selection: selection.and_then(|rect| selection_view(rect, columns)),
             lane: LaneView {
                 focused: ui.lane_focus,
                 ..lane_view(
-                    pattern,
+                    pattern.map(|p| (p, self.row_map())),
                     columns,
                     self.ui.viewport.lane_rows,
                     cursor_note.map(|n| n.start),
@@ -233,6 +258,7 @@ impl App {
                 shown.contains(&tick).then(|| columns.col(tick))
             }),
             follow: self.ui.follow,
+            drum,
         }
     }
 }
@@ -310,16 +336,27 @@ fn roll_notes(
         .collect()
 }
 
+/// Cuts the notes of a window down to the drum grid's hits: those that start
+/// in it, one column wide.
+fn keep_hits(notes: &mut Vec<RollNote>) {
+    notes.retain(|n| !n.cut_left);
+    for note in notes {
+        note.width_cols = 1;
+        note.cut_right = false;
+    }
+}
+
 /// The velocity lane of `pattern` in `rows` rows: the loudest note start of
 /// each column, and the column of the cursor's note (`cursor_note_start`).
-/// Notes starting at or after the pattern end are left out.
+/// Notes starting at or after the pattern end or without a row in the map are
+/// left out.
 fn lane_view(
-    pattern: Option<&Pattern>,
+    pattern: Option<(&Pattern, RowMap)>,
     columns: Columns,
     rows: u8,
     cursor_note_start: Option<Tick>,
 ) -> LaneView {
-    let Some(pattern) = pattern.filter(|_| rows > 0) else {
+    let Some((pattern, map)) = pattern.filter(|_| rows > 0) else {
         return LaneView {
             rows,
             ..LaneView::default()
@@ -329,7 +366,11 @@ fn lane_view(
     let in_window = |start: Tick| shown.contains(&start) && start < pattern.length;
     let full = u32::from(rows) * 8;
     let mut bars = vec![0u8; usize::from(columns.cols)];
-    for note in pattern.notes.iter().filter(|n| in_window(n.start)) {
+    let shown_notes = pattern
+        .notes
+        .iter()
+        .filter(|n| in_window(n.start) && map.holds(n));
+    for note in shown_notes {
         // Rounded to the nearest eighth, at least one for any note.
         let eighths = ((u32::from(note.velocity) * full * 2 + 127) / 254).max(1);
         let bar = &mut bars[usize::from(columns.col(note.start))];

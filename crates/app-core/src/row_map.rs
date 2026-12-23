@@ -1,6 +1,6 @@
 //! Which pitch each row of the roll stands for, and scrolling over those rows.
 
-use project::model::MAX_PADS;
+use project::model::{MAX_PADS, Note};
 
 /// The highest MIDI pitch.
 const TOP_PITCH: u8 = 127;
@@ -18,14 +18,12 @@ pub(crate) enum RowMap {
     /// One row per semitone: the piano roll.
     Chromatic,
     /// One row per listed pitch, the first `len` of `pitches`.
-    #[cfg_attr(not(test), expect(dead_code))]
     Listed { pitches: [u8; MAX_PADS], len: u8 },
 }
 
 impl RowMap {
     /// The rows of `pitches`, which must be ascending; at most [`MAX_PADS`] of
     /// them are used. Without any pitch it is the chromatic map.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn listed(pitches: impl IntoIterator<Item = u8>) -> Self {
         let mut list = [0; MAX_PADS];
         let mut len = 0;
@@ -65,6 +63,11 @@ impl RowMap {
             Self::Chromatic => u8::try_from(index).unwrap_or(TOP_PITCH),
             Self::Listed { pitches, .. } => pitches[index],
         }
+    }
+
+    /// Whether `note`'s pitch has a row.
+    pub fn holds(&self, note: &Note) -> bool {
+        self.pitch(self.index(note.pitch)) == note.pitch
     }
 
     /// The pitch `rows` rows above `pitch` (below when negative), or `None`
@@ -135,6 +138,13 @@ mod tests {
     fn a_listed_map_steps_by_row_and_stops_at_the_ends() {
         let map = pads();
         assert_eq!((map.index(36), map.index(40), map.index(1)), (0, 1, 0));
+        let holds = |pitch| {
+            map.holds(&Note {
+                pitch,
+                ..Note::default()
+            })
+        };
+        assert!(holds(42) && !holds(40) && !holds(0));
         assert_eq!((map.offset(36, 1), map.offset(49, 1)), (Some(38), None));
         assert_eq!((map.step(42, 127), map.step(42, -127)), (49, 36));
         assert_eq!(RowMap::listed([]), RowMap::Chromatic);

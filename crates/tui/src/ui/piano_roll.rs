@@ -55,10 +55,7 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
         );
         return;
     };
-    let title = format!(
-        " {name}  {} ticks  snap {}  zoom {}/col ",
-        roll.length_ticks, roll.snap_label, roll.ticks_per_col
-    );
+    let title = title(name, roll);
     frame.render_widget(Block::bordered().title(title), area);
     let geom = RollGeom::new(cell_rect(area), roll.lane.rows);
     let (roll_area, lane_area) = (rect_of(geom.roll_area()), rect_of(geom.lane_area()));
@@ -72,18 +69,41 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
     velocity_lane::draw(frame, lane_area, &roll.lane, (KEY_WIDTH, cols));
 }
 
+/// The block's title; the drum grid's also warns about what will not sound.
+fn title(name: &str, roll: &RollView) -> String {
+    let Some(drum) = roll.drum else {
+        return format!(
+            " {name}  {} ticks  snap {}  zoom {}/col ",
+            roll.length_ticks, roll.snap_label, roll.ticks_per_col
+        );
+    };
+    let mut title = format!(" {name}  drums  step {} ", roll.snap_label);
+    if drum.no_clip {
+        title.push_str(" no clip on this track ");
+    }
+    match drum.outside {
+        0 => {}
+        1 => title.push_str(" 1 note outside the kit "),
+        n => title.push_str(&format!(" {n} notes outside the kit ")),
+    }
+    title
+}
+
 const fn is_black_key(pitch: u8) -> bool {
     matches!(pitch % 12, 1 | 3 | 6 | 8 | 10)
 }
 
-/// The piano key at the left of a row.
-fn key_cell(row: &RollRow, on_cursor_row: bool) -> Span<'static> {
-    let style = match (is_black_key(row.pitch), on_cursor_row) {
+/// The piano key (or the pad's name) at the left of a row.
+fn key_cell(row: &RollRow, black: bool, on_cursor_row: bool) -> Span<'static> {
+    let style = match (black, on_cursor_row) {
         (_, true) => CURSOR_EMPTY,
         (true, false) => Style::new().fg(Color::White).bg(Color::Black),
         (false, false) => Style::new().fg(Color::Black).bg(Color::Gray),
     };
-    let text = format!("{:<width$}", row.label, width = usize::from(KEY_WIDTH));
+    // Padded by display width: a pad's name may hold wide characters.
+    let used = Span::raw(row.label.as_str()).width();
+    let pad = " ".repeat(usize::from(KEY_WIDTH).saturating_sub(used));
+    let text = format!("{}{pad}", row.label);
     Span::styled(text, style)
 }
 
@@ -135,7 +155,11 @@ impl<'a> Grid<'a> {
                 *slot = Some(note);
             }
         }
-        let mut spans = vec![key_cell(row, pitch == roll.cursor.pitch)];
+        let mut spans = vec![key_cell(
+            row,
+            self.is_black_row(pitch),
+            pitch == roll.cursor.pitch,
+        )];
         spans.extend(
             (0..self.cols).map(|col| self.cell(Pos { col, pitch }, notes[usize::from(col)])),
         );
@@ -158,6 +182,24 @@ impl<'a> Grid<'a> {
         };
         let background = if on_cursor { None } else { self.background(at) };
         Span::styled(text, background.map_or(style, |bg| style.bg(bg)))
+    }
+
+    /// Whether the row is styled as a black key; the drum grid has none.
+    fn is_black_row(&self, pitch: u8) -> bool {
+        self.roll.drum.is_none() && is_black_key(pitch)
+    }
+
+    /// Whether the empty column gets a dot: it starts on the snap lattice, or
+    /// in the drum grid a step starts inside it (so triplet steps all show).
+    fn has_step_dot(&self, col: u16) -> bool {
+        let roll = self.roll;
+        let tick = roll.scroll_tick + i64::from(col) * roll.ticks_per_col;
+        let snap = roll.snap_ticks.max(1);
+        if roll.drum.is_some() {
+            (tick + roll.ticks_per_col - 1) / snap * snap >= tick
+        } else {
+            tick % snap == 0
+        }
     }
 
     fn on_cursor(&self, at: Pos) -> bool {
@@ -188,21 +230,15 @@ impl<'a> Grid<'a> {
         }
     }
 
-    /// Bar and beat lines, else a dot on the snap lattice of white-key rows.
+    /// Bar and beat lines, else a dot on the snap lattice of white-key rows
+    /// (every row of the drum grid).
     fn empty_glyph(&self, at: Pos) -> &'static str {
         let Pos { col, pitch } = at;
         match self.lines[usize::from(col)] {
             Some(RulerKind::Bar) => "\u{2503}",
             Some(RulerKind::Beat) => "\u{2502}",
-            None => {
-                let tick = self.roll.scroll_tick + i64::from(col) * self.roll.ticks_per_col;
-                let on_lattice = tick % self.roll.snap_ticks.max(1) == 0;
-                if on_lattice && !is_black_key(pitch) {
-                    "\u{b7}"
-                } else {
-                    " "
-                }
-            }
+            None if self.has_step_dot(col) && !self.is_black_row(pitch) => "\u{b7}",
+            None => " ",
         }
     }
 }

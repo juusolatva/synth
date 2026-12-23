@@ -110,6 +110,7 @@ fn pasting_onto_a_note_of_the_same_pitch_drops_and_counts_it() {
         dpitch: 0,
         length_ticks: 240,
         velocity: 100,
+        pitch: 0,
     }];
     press(&mut app, "ctrl-p");
     assert_eq!(note_pitches(&app), [(0, 60, 90)]);

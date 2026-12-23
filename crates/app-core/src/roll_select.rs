@@ -36,7 +36,14 @@ impl App {
                 .filter(|n| ids.contains(&n.id))
                 .cloned()
                 .collect(),
-            None => notes_in(pattern, rect).cloned().collect(),
+            None => {
+                // Notes without a row (outside the drum kit) stay out.
+                let map = self.row_map();
+                notes_in(pattern, rect)
+                    .filter(|n| map.holds(n))
+                    .cloned()
+                    .collect()
+            }
         }
     }
 
@@ -45,7 +52,7 @@ impl App {
     pub(crate) fn is_selected(&self, note: &Note, rect: Option<SelRect>) -> bool {
         match &self.ui.roll.selected {
             Some(ids) => ids.contains(&note.id),
-            None => rect.is_some_and(|r| r.contains(note)),
+            None => rect.is_some_and(|r| r.contains(note) && self.row_map().holds(note)),
         }
     }
 
@@ -106,13 +113,15 @@ impl App {
                 dpitch: i16::from(n.pitch) - i16::from(rect.pitch_hi),
                 length_ticks: n.length,
                 velocity: n.velocity,
+                pitch: n.pitch,
             })
             .collect();
         self.set_status(format!("Yanked {} notes", notes.len()));
     }
 
-    /// Pastes the clipboard with its top-left corner at the cursor. Notes whose
-    /// pitch leaves 0..=127, whose start leaves the pattern or that would
+    /// Pastes the clipboard with its top-left corner at the cursor; in the drum
+    /// grid each hit stays on its pad and only the cursor's step counts. Notes
+    /// whose pitch leaves 0..=127 or has no pad, whose start leaves the pattern or that would
     /// overlap a note of the same pitch are dropped.
     pub(crate) fn paste(&mut self) {
         let (Some(pattern), Some(length)) =
@@ -146,9 +155,14 @@ impl App {
     fn pasted_note(&mut self, cn: &ClipNote, length: Tick, placed: &[Note]) -> Option<Note> {
         let roll = &self.ui.roll;
         let start: Tick = roll.cursor_tick + cn.dt_ticks;
-        let pitch = u8::try_from(i16::from(roll.cursor_pitch) + cn.dpitch)
-            .ok()
-            .filter(|p| *p <= 127)?;
+        let drums = self.edited_kit().is_some();
+        let pitch = if drums {
+            cn.pitch
+        } else {
+            u8::try_from(i16::from(roll.cursor_pitch) + cn.dpitch)
+                .ok()
+                .filter(|p| *p <= 127)?
+        };
         if !(0..length).contains(&start) {
             return None;
         }
@@ -159,6 +173,10 @@ impl App {
             pitch,
             velocity: cn.velocity,
         };
+        // A hit whose pad the kit does not have is dropped.
+        if drums && !self.row_map().holds(&note) {
+            return None;
+        }
         let existing = self.edited_pattern().map_or(&[][..], |p| &p.notes[..]);
         // Notes at or past the pattern end are silent and block nothing.
         let taken = existing

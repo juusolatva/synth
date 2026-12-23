@@ -7,7 +7,6 @@ use crate::action::Action;
 use crate::app::{App, AudioState};
 use crate::key::KeyChord;
 use crate::keymap::{Mode, Scope};
-use crate::note_name;
 use crate::snap::SNAPS;
 use crate::view::{
     AudioView, HelpEntry, HelpGroup, PickerView, Screen, TransportView, ViewSnapshot,
@@ -90,7 +89,7 @@ impl App {
             let steps = (roll.length_ticks.max(1) + roll.snap_ticks - 1) / roll.snap_ticks.max(1);
             line.push_str(&format!(
                 "  {} step {step}/{steps} vel {vel}",
-                note_name(ui.cursor_pitch)
+                self.cursor_row_name()
             ));
             if self.ui.mode == Mode::Visual {
                 line.push_str(&format!("  {} notes", self.selected_notes().len()));
@@ -241,6 +240,7 @@ impl App {
                 "Previous pad"
             }
             (_, Action::PickerOpen) if self.edited_kit().is_some() => "Choose the pad's sound",
+            (Scope::Pattern, _) if self.edited_kit().is_some() => drum_description(action),
             _ => action.description(),
         }
     }
@@ -262,5 +262,16 @@ impl App {
                 .keymap
                 .lookup(mode, &[self.help_screen_scope()], chord)
                 .is_some()
+    }
+}
+
+/// What an action of the Pattern screen does in the drum grid.
+fn drum_description(action: Action) -> &'static str {
+    match action {
+        Action::CursorOctaveUp => "Top pad",
+        Action::CursorOctaveDown => "Bottom pad",
+        Action::NoteToggle => "Toggle the hit",
+        Action::NoteShorter | Action::NoteLonger => "No length for drum hits",
+        _ => action.description(),
     }
 }

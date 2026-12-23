@@ -143,7 +143,12 @@ impl App {
         button: Button,
         double: bool,
     ) -> Option<DragKind> {
-        match (button, self.roll_target(pointer)?) {
+        let target = self.roll_target(pointer)?;
+        if self.edited_kit().is_some() {
+            self.drum_press(target, button, double);
+            return None;
+        }
+        match (button, target) {
             (Button::Left, Target::RollCell { tick, pitch }) => {
                 if let Some(drag) = self.selection_drag(pointer, (tick, pitch)) {
                     return Some(DragKind::NoteMove(drag));
@@ -176,7 +181,7 @@ impl App {
     /// Runs a press's edit with the view pinned: a press never scrolls, so
     /// the cell under the pointer stays under it (the edit's own
     /// cursor-visible scroll is skipped, as during a drag).
-    fn keep_view(&mut self, edit: impl FnOnce(&mut Self)) {
+    pub(crate) fn keep_view(&mut self, edit: impl FnOnce(&mut Self)) {
         let pinned = std::mem::replace(&mut self.ui.view_pinned, true);
         edit(self);
         self.ui.view_pinned = pinned;
@@ -403,7 +408,7 @@ impl App {
     /// A press acts on the grid, not on a selection or the velocity lane:
     /// leaves Visual and lane focus without scrolling (the cell was just seen
     /// on screen).
-    fn roll_leave_selection(&mut self) {
+    pub(crate) fn roll_leave_selection(&mut self) {
         if self.ui.mode == Mode::Visual {
             self.ui.mode = Mode::Normal;
         }

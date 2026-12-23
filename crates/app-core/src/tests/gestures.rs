@@ -5,6 +5,7 @@
 //! drag kind a press opens, the history depth a gesture leaves, and the keys
 //! of the row parse as keys.
 
+use super::drum_grid::{cell as step_cell, drum_app};
 use super::pointer_arr::{BAR, COL, LOOP_BAR_COLS, arr_app, cell, clip, loop_app, marker_cell};
 use super::pointer_arr::{down as arr_down, drag as arr_drag, up as arr_up};
 use super::pointer_instrument::{BAR_X, inst_app, list_cell};
@@ -31,6 +32,7 @@ enum Gesture {
     RollNoteMove,
     RollNoteResize,
     RollRectSelect,
+    RollStepToggle,
     InstSelectRow,
     InstParamBar,
     #[cfg(test)]
@@ -38,7 +40,7 @@ enum Gesture {
 }
 
 impl Gesture {
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 19] = [
         Self::MixerSelectStrip,
         Self::MixerFader,
         Self::MixerPan,
@@ -54,6 +56,7 @@ impl Gesture {
         Self::RollNoteMove,
         Self::RollNoteResize,
         Self::RollRectSelect,
+        Self::RollStepToggle,
         Self::InstSelectRow,
         Self::InstParamBar,
         Self::Probe,
@@ -78,10 +81,11 @@ impl Gesture {
             Self::RollNoteMove => 12,
             Self::RollNoteResize => 13,
             Self::RollRectSelect => 14,
-            Self::InstSelectRow => 15,
-            Self::InstParamBar => 16,
+            Self::RollStepToggle => 15,
+            Self::InstSelectRow => 16,
+            Self::InstParamBar => 17,
             #[cfg(test)]
-            Self::Probe => 17,
+            Self::Probe => 18,
         }
     }
 
@@ -101,7 +105,10 @@ impl Gesture {
 
     /// Whether the gesture is a click that edits (one undo step, no drag).
     fn click_edit(self) -> bool {
-        matches!(self, Self::RollAddNote | Self::RollDeleteNote)
+        matches!(
+            self,
+            Self::RollAddNote | Self::RollDeleteNote | Self::RollStepToggle
+        )
     }
 }
 
@@ -125,6 +132,7 @@ const GESTURES: &[(Gesture, &str)] = &[
     ),
     (Gesture::RollNoteResize, "< >"),
     (Gesture::RollRectSelect, "v h j k l"),
+    (Gesture::RollStepToggle, "enter"),
     (Gesture::InstSelectRow, "j / k"),
     (Gesture::InstParamBar, "h l H L"),
     (Gesture::Probe, "(test gesture)"),
@@ -222,6 +230,16 @@ fn perform_roll(gesture: Gesture) -> (Option<Gesture>, usize) {
     (opened, app.history.undo_len())
 }
 
+/// The drum grid's gesture: one click on an empty step.
+fn perform_step() -> (Option<Gesture>, usize) {
+    let mut app = drum_app(vec![]);
+    let at = step_cell(&app, 1_920, 38);
+    super::pointer_arr::down(&mut app, at);
+    let opened = app.ui.drag.as_ref().map(|d| gesture_of(&d.kind));
+    super::pointer_arr::up(&mut app, at);
+    (opened, app.history.undo_len())
+}
+
 /// The Instrument's gestures: a click on a row's name or a press and drag
 /// on a bar; returns the drag the press opened and the history depth.
 fn perform_inst(gesture: Gesture) -> (Option<Gesture>, usize) {
@@ -242,6 +260,9 @@ fn perform_inst(gesture: Gesture) -> (Option<Gesture>, usize) {
 /// Presses, drags and releases; returns the gesture the press opened (`None`
 /// for a click that opens no drag) and the history depth afterwards.
 fn perform(gesture: Gesture) -> (Option<Gesture>, usize) {
+    if gesture == Gesture::RollStepToggle {
+        return perform_step();
+    }
     if matches!(gesture, Gesture::InstSelectRow | Gesture::InstParamBar) {
         return perform_inst(gesture);
     }

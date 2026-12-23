@@ -13,7 +13,7 @@ use super::pointer_instrument::{bar_at, row_at, set_inst_body};
 use super::{press, sent, status, type_command};
 use crate::{Action, App, Scope, Viewport, default_song};
 
-fn choose(app: &mut App, label: &str) {
+pub(super) fn choose(app: &mut App, label: &str) {
     press(app, "p");
     let picker = app.view().picker.expect("picker");
     let at = picker.items.iter().position(|i| i == label).expect(label);

@@ -28,6 +28,8 @@ pub struct ClipNote {
     pub dpitch: i16,
     pub length_ticks: Tick,
     pub velocity: u8,
+    /// The pitch it was copied from: the drum grid pastes onto this pad.
+    pub pitch: u8,
 }
 
 /// What the frontend can show, in its own cells. One struct instead of one
