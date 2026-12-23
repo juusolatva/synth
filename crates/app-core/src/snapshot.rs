@@ -1,6 +1,7 @@
 //! Building the [`ViewSnapshot`].
 
 use project::timing::{Tick, frame_of, tempo_segments};
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, AudioState};
 use crate::key::KeyChord;
@@ -13,9 +14,6 @@ use crate::view::{
 use crate::view_arr::ArrangementView;
 use crate::view_roll::RollView;
 use engine::StreamErrorCode;
-
-/// Key hints at the end of the status line.
-const HINTS: &str = "?:help  q:quit";
 
 impl App {
     /// Read-only data for drawing one frame.
@@ -100,11 +98,14 @@ impl App {
             let pattern = self.edited_pattern().map_or("-", |p| p.name.as_str());
             line.push_str(&format!("  {}  pat: {pattern}", arrangement.clip_status));
         }
+        if self.ui.screen == Screen::Mixer {
+            line.push_str(&format!("  {}", self.mixer_focus_name()));
+        }
         if let Some(m) = message {
             line.push_str(&format!("  | {m}"));
         }
         line.push_str("    ");
-        line.push_str(HINTS);
+        line.push_str(&self.hint_line(line.width()));
         line
     }
 

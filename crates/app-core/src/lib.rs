@@ -25,6 +25,7 @@ mod geom_arr;
 mod geom_inst;
 mod geom_roll;
 mod grid;
+mod hints;
 mod hit;
 mod hit_arr;
 mod hit_inst;

@@ -386,6 +386,15 @@ def run_sigterm(label, sig, name):
     print(f"[{label}] {name} quit with exit 0, terminal restored")
 
 
+def run_terminal_closed(label):
+    """The terminal goes away under the app (a closed window), not just the signal:
+    the app must exit by itself instead of spinning on the dead tty."""
+    pid, fd, _ = start_ui(label, ())
+    os.close(fd)  # hangs up the pty: SIGHUP, then end of file on every read
+    wait_or_kill(pid, label)  # the exit code depends on where the hangup lands
+    print(f"[{label}] the app exits when its terminal is closed")
+
+
 def run_not_a_tty(label):
     """With stdout a pipe the app says so on stderr and exits 1 (no panic, no escape sequences)."""
     import subprocess
@@ -453,6 +462,7 @@ run_no_device("no-device")
 run_panic("panic")
 run_sigterm("sigterm", signal.SIGTERM, "SIGTERM")
 run_sigterm("sighup", signal.SIGHUP, "SIGHUP")
+run_terminal_closed("terminal-closed")
 run_not_a_tty("not-a-tty")
 run_instrument("instrument")
 run_too_small("too-small")

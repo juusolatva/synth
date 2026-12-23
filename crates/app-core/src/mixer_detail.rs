@@ -25,6 +25,16 @@ impl App {
         parts.join("  ")
     }
 
+    /// What has the keys on the Mixer, for the status line.
+    pub(crate) fn mixer_focus_name(&self) -> &'static str {
+        match self.ui.mixer.area {
+            _ if self.ui.mixer.editor.is_some() => "EDITOR",
+            Area::Level => "LEVEL",
+            Area::Inserts => "INSERTS",
+            Area::Sends => "SENDS",
+        }
+    }
+
     /// The prompt and text of a fader or send level being typed.
     fn mixer_entry_text(&self) -> Option<String> {
         let entry = self.ui.entry.as_ref()?;

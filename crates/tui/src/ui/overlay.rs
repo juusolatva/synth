@@ -112,13 +112,16 @@ pub(super) fn flow_columns(
     lines.chunks(height).map(<[_]>::to_vec).collect()
 }
 
-/// `shift-left` as `S-\u{2190}`: the long names of the shifted arrows would not fit.
+/// `shift-left` as `S-\u{2190}` and `backspace` as `bksp`: the long names would
+/// squeeze the descriptions of the whole group.
 fn short_chord(chord: &str) -> String {
     chord
         .replace("shift-left", "S-\u{2190}")
         .replace("shift-right", "S-\u{2192}")
         .replace("shift-up", "S-\u{2191}")
         .replace("shift-down", "S-\u{2193}")
+        .replace("backspace", "bksp")
+        .replace("delete", "del")
 }
 
 /// `text` cut to `width` chars; a cut one ends in an ellipsis, after the last

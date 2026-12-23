@@ -1,0 +1,236 @@
+//! The context key hints of the status line: the keys that matter for what
+//! has the focus right now, most useful first. The chords come from the
+//! keymap, so a hint never names a key that does something else.
+
+use project::dirty::StripFlag;
+use project::ids::StripId;
+use unicode_width::UnicodeWidthStr;
+
+use crate::action::Action;
+use crate::app::App;
+use crate::key::KeyChord;
+use crate::keymap::{Mode, Scope};
+use crate::mixer_ui::Area;
+use crate::view::Screen;
+
+/// The hints that end the status line while no overlay has the keys.
+const GENERAL: &[Hint] = &[(&[Action::HelpToggle], "help"), (&[Action::Quit], "quit")];
+/// Between two hints.
+const GAP: &str = "  ";
+
+/// Actions shown together (`j/k`) and what they do.
+type Hint = (&'static [Action], &'static str);
+
+const PICKER: &[Hint] = &[
+    (&[Action::PickerDown, Action::PickerUp], "pick"),
+    (&[Action::PickerConfirm], "choose"),
+    (&[Action::PickerCancel], "cancel"),
+];
+const HELP: &[Hint] = &[(&[Action::HelpToggle], "close help")];
+const ARRANGEMENT: &[Hint] = &[
+    (&[Action::ClipNew], "new clip"),
+    (&[Action::ClipOpen], "open"),
+    (&[Action::ClipDelete], "delete"),
+    (&[Action::ClipMoveLeft, Action::ClipMoveRight], "move"),
+    (&[Action::TrackMute], "mute"),
+    (&[Action::TrackSolo], "solo"),
+    (&[Action::TrackNew], "new track"),
+];
+const PATTERN: &[Hint] = &[
+    (&[Action::NoteToggle], "note"),
+    (&[Action::NoteShorter, Action::NoteLonger], "length"),
+    (
+        &[Action::StepVelocityDown, Action::StepVelocityUp],
+        "velocity",
+    ),
+    (&[Action::SelectToggle], "select"),
+    (&[Action::LaneFocusToggle], "lane"),
+    (&[Action::PickerOpen], "patch"),
+];
+const VISUAL: &[Hint] = &[
+    (&[Action::Yank], "copy"),
+    (&[Action::SelectDelete], "delete"),
+    (&[Action::NoteShorter, Action::NoteLonger], "length"),
+    (&[Action::SelectCancel], "cancel"),
+];
+const LANE: &[Hint] = &[
+    (&[Action::LanePrevNote, Action::LaneNextNote], "note"),
+    (&[Action::LaneVelDown, Action::LaneVelUp], "velocity"),
+    (&[Action::LaneExit], "back"),
+];
+const INSTRUMENT: &[Hint] = &[
+    (&[Action::ParamNext, Action::ParamPrev], "row"),
+    (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
+    (&[Action::ParamEnterValue], "type value"),
+    (&[Action::ParamDefault], "default"),
+    (&[Action::InstrumentAudition], "play note"),
+    (&[Action::PickerOpen], "patch"),
+];
+const MIXER_EDITOR: &[Hint] = &[
+    (&[Action::MixerEditorDown, Action::MixerEditorUp], "row"),
+    (
+        &[Action::MixerEditorCoarseDown, Action::MixerEditorCoarseUp],
+        "change",
+    ),
+    (&[Action::MixerEditorEnter], "type value"),
+    (&[Action::MixerBypass], "bypass"),
+    (&[Action::MixerEditorClose], "close"),
+];
+const MIXER_LEVEL: &[Hint] = &[
+    (&[Action::MixerDown, Action::MixerUp], "fader"),
+    (&[Action::MixerAreaNext], "to inserts"),
+    (&[Action::MixerAdd], "add insert"),
+    (&[Action::MixerMute], "mute"),
+    (&[Action::MixerSolo], "solo"),
+    (&[Action::MixerAddReturn], "new return"),
+];
+const MASTER_LEVEL: &[Hint] = &[
+    (&[Action::MixerDown, Action::MixerUp], "fader"),
+    (&[Action::MixerAreaNext], "to inserts"),
+    (&[Action::MixerAdd], "add insert"),
+];
+const INSERTS_NEXT_SENDS: Hint = (&[Action::MixerAreaNext], "to sends");
+const NEXT_LEVEL: Hint = (&[Action::MixerAreaNext], "to level");
+const INSERTS: &[Hint] = &[
+    (&[Action::MixerDown, Action::MixerUp], "pick"),
+    (&[Action::MixerAdd], "add"),
+    (&[Action::MixerRemove], "remove"),
+    (&[Action::MixerEdit], "edit"),
+    (&[Action::MixerBypass], "bypass"),
+];
+const NO_INSERTS: &[Hint] = &[(&[Action::MixerAdd], "add insert")];
+/// Only worth a hint when there is another send to pick.
+const PICK_SEND: Hint = (&[Action::MixerDown, Action::MixerUp], "pick");
+const SENDS: &[Hint] = &[
+    (&[Action::MixerMinus, Action::MixerPlus], "send level"),
+    (&[Action::MixerAdd], "add"),
+    (&[Action::MixerRemove], "remove"),
+    (&[Action::MixerAlt], "pre/post"),
+];
+const NO_SENDS: &[Hint] = &[(&[Action::MixerAdd], "add send")];
+/// A send needs a return to go to.
+const NO_RETURNS: &[Hint] = &[(&[Action::MixerAddReturn], "new return to send to")];
+
+impl App {
+    /// The end of the status line: the context hints that fit beside `used`
+    /// columns, then the general ones.
+    pub(crate) fn hint_line(&self, used: usize) -> String {
+        let overlay = self.ui.picker.is_some() || self.ui.help;
+        let general: Vec<String> = GENERAL
+            .iter()
+            .filter(|_| !overlay)
+            .filter_map(|hint| self.hint_text(hint))
+            .collect();
+        let general = general.join(GAP);
+        let mut room = usize::from(self.ui.viewport.body.w)
+            .saturating_sub(used)
+            .saturating_sub(general.width());
+        let mut line = String::new();
+        for hint in self.context_hints() {
+            let Some(text) = self.hint_text(&hint) else {
+                continue;
+            };
+            let width = text.width() + GAP.len();
+            if width > room {
+                break;
+            }
+            room -= width;
+            line.push_str(&text);
+            line.push_str(GAP);
+        }
+        line.push_str(&general);
+        line.trim_end().to_owned()
+    }
+
+    fn context_hints(&self) -> Vec<Hint> {
+        if self.ui.picker.is_some() {
+            return PICKER.to_vec();
+        }
+        if self.ui.help {
+            return HELP.to_vec();
+        }
+        match (self.ui.screen, self.ui.mode) {
+            // Typed entry and the command line take every key themselves.
+            (_, Mode::Text | Mode::Command) => Vec::new(),
+            (Screen::Arrangement, _) => ARRANGEMENT.to_vec(),
+            (Screen::Pattern, Mode::Visual) => VISUAL.to_vec(),
+            (Screen::Pattern, _) if self.ui.roll.lane_focus => LANE.to_vec(),
+            (Screen::Pattern, _) => PATTERN.to_vec(),
+            (Screen::Instrument, _) => INSTRUMENT.to_vec(),
+            (Screen::Mixer, _) if self.ui.mixer.editor.is_some() => MIXER_EDITOR.to_vec(),
+            (Screen::Mixer, _) => self.mixer_hints(),
+        }
+    }
+
+    fn mixer_hints(&self) -> Vec<Hint> {
+        let strip = self.ui.mixer.cursor;
+        match self.ui.mixer.area {
+            Area::Level if strip == StripId::Master => MASTER_LEVEL.to_vec(),
+            Area::Level => self.level_hints(strip),
+            Area::Inserts => self.insert_hints(strip),
+            Area::Sends => self.send_hints(strip),
+        }
+    }
+
+    /// Without solo where it is refused (returns, key-only tracks).
+    fn level_hints(&self, strip: StripId) -> Vec<Hint> {
+        let no_solo = self.flag_refusal(strip, StripFlag::Solo, true).is_some();
+        let mut hints = MIXER_LEVEL.to_vec();
+        hints.retain(|(actions, _)| !(no_solo && actions.contains(&Action::MixerSolo)));
+        hints
+    }
+
+    fn insert_hints(&self, strip: StripId) -> Vec<Hint> {
+        let empty = self.strip_inserts(strip).is_empty();
+        let mut hints = if empty { NO_INSERTS } else { INSERTS }.to_vec();
+        hints.push(if Self::strip_has_area(strip, Area::Sends) {
+            INSERTS_NEXT_SENDS
+        } else {
+            NEXT_LEVEL
+        });
+        hints
+    }
+
+    fn send_hints(&self, strip: StripId) -> Vec<Hint> {
+        let no_returns = self.project.mixer.returns.is_empty();
+        let mut hints = match self.send_count(strip) {
+            0 if no_returns => NO_RETURNS.to_vec(),
+            0 => NO_SENDS.to_vec(),
+            1 => SENDS.to_vec(),
+            _ => [&[PICK_SEND], SENDS].concat(),
+        };
+        hints.push(NEXT_LEVEL);
+        hints
+    }
+
+    /// `j/k:fader`, or `None` if one of the actions has no key here.
+    fn hint_text(&self, (actions, label): &Hint) -> Option<String> {
+        let chords: Option<Vec<String>> = actions.iter().map(|a| self.chord_of(*a)).collect();
+        chords.map(|c| format!("{}:{label}", c.join("/")))
+    }
+
+    /// The shortest chord that runs `action` now (`x`, not `backspace`).
+    fn chord_of(&self, action: Action) -> Option<String> {
+        let scopes = self.key_scopes();
+        let runs_it = |chord: &KeyChord| {
+            let found = self
+                .keymap
+                .lookup_with_fallback(self.ui.mode, &scopes, *chord);
+            found == Some(action)
+        };
+        let in_scope = |scope: &Scope| {
+            [self.ui.mode, Mode::Normal]
+                .into_iter()
+                .flat_map(|mode| self.keymap.bindings(mode, *scope))
+                .filter(|(_, a)| *a == action)
+                .map(|(chord, _)| chord)
+                .collect::<Vec<_>>()
+        };
+        scopes
+            .iter()
+            .flat_map(in_scope)
+            .filter(runs_it)
+            .map(|chord| chord.to_string())
+            .min_by_key(String::len)
+    }
+}
