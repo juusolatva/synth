@@ -211,6 +211,16 @@ fn a_drum_pad_shows_its_header_kit_label_and_hints() {
 }
 
 #[test]
+fn a_shared_drum_pad_shows_both_the_share_and_the_audition() {
+    let mut view = pad_app().view();
+    let inst = view.instrument.as_mut().expect("instrument screen");
+    inst.shared_by_tracks = 2;
+    inst.audition = Some(36);
+    let out = render_view(&view, MIN_WIDTH, MIN_HEIGHT);
+    assert_shows(&out, &["kit Basic Kit  shared by 2 tracks  AUD "]);
+}
+
+#[test]
 fn the_kit_picker_is_not_cut_off() {
     let mut app = pad_app();
     app.dispatch(Action::PickerOpen);

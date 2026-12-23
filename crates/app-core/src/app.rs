@@ -412,7 +412,7 @@ impl App {
             Action::PickerUp => self.picker_move(-1),
             Action::PickerDown => self.picker_move(1),
             Action::PickerConfirm => self.picker_confirm(),
-            Action::PickerCancel => self.ui.picker = None,
+            Action::PickerCancel => self.picker_cancel(),
             Action::HelpToggle => self.ui.help = !self.ui.help,
             Action::CommandOpen => {
                 self.leave_visual();

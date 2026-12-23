@@ -242,10 +242,12 @@ impl App {
         self.leave_visual();
         self.close_insert_editor();
         let label = self.history.redo_label().map(str::to_owned);
+        let patterns = self.project.patterns.iter().map(|p| p.id).collect();
         match self.history.redo(&mut self.project) {
             None => self.set_status("Nothing to redo"),
             Some(Ok(dirty)) => {
                 self.project_changed(&dirty);
+                self.select_restored_drum_pattern(&patterns);
                 self.set_status(format!("Redo: {}", label.unwrap_or_default()));
             }
             Some(Err(e)) => self.set_error(format!("Redo failed: {e}")),
@@ -438,10 +440,16 @@ impl App {
         }
     }
 
+    pub(crate) fn picker_cancel(&mut self) {
+        self.ui.picker = None;
+        self.clear_sound_status();
+    }
+
     pub(crate) fn picker_confirm(&mut self) {
         let Some(picker) = self.ui.picker.take() else {
             return;
         };
+        self.clear_sound_status();
         match picker.purpose {
             PickerPurpose::Patch(choices) => self.patch_picked(choices, picker.selected),
             PickerPurpose::InsertKind(strip) => self.mixer_insert_picked(strip, picker.selected),

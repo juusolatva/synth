@@ -1,6 +1,8 @@
 //! Drum kits in the UI (PLAN.md 6.4): what the `p` picker offers and does,
 //! switching a track between synth and drum kit, and the current pad.
 
+use std::collections::BTreeSet;
+
 use project::edit::Edit;
 use project::ids::{ClipId, KitId, PatchId, PatternId, TrackId};
 use project::model::{Clip, InstrumentRef, KitSpec, PadSource, PadSpec, Pattern, Track};
@@ -19,6 +21,8 @@ use crate::view::PadHeader;
 const DRUM_KIT_ITEM: &str = "Drum Kit";
 /// The picker entry that makes a drum track a synth track.
 const SYNTH_ITEM: &str = "Synth track";
+/// How the picker's status on a drum track starts.
+const SOUND_STATUS: &str = "Sound for ";
 
 /// The `Init` patch, not yet in the project.
 fn init_patch() -> PatchSpec {
@@ -170,7 +174,16 @@ impl App {
         });
         if on_kit {
             // The picker's title is too narrow for the pad's name.
-            self.set_status(format!("Sound for {}", current.name));
+            self.set_status(format!("{SOUND_STATUS}{}", current.name));
+        }
+    }
+
+    /// Removes the picker's status once the picker is closed. Another message
+    /// that has replaced it stays.
+    pub(crate) fn clear_sound_status(&mut self) {
+        let status = self.ui.status.as_ref();
+        if status.is_some_and(|(message, _)| message.starts_with(SOUND_STATUS)) {
+            self.ui.status = None;
         }
     }
 
@@ -231,8 +244,26 @@ impl App {
         }
     }
 
+    /// After a redo that brought back a drum track's new pattern, edits it
+    /// again, so that hits do not go into another track's pattern. `before`
+    /// holds the patterns that existed before the redo.
+    pub(crate) fn select_restored_drum_pattern(&mut self, before: &BTreeSet<PatternId>) {
+        let restored = self
+            .project
+            .tracks
+            .iter()
+            .filter(|t| t.instrument.is_kit())
+            .find_map(|t| {
+                let clip = t.clips.iter().find(|c| !before.contains(&c.pattern))?;
+                Some((clip.pattern, t.id))
+            });
+        if let Some((pattern, track)) = restored {
+            self.select_new_pattern(pattern, track);
+        }
+    }
+
     /// Appends the edits that add a factory kit and returns its id.
-    fn add_basic_kit(&mut self, edits: &mut Vec<Edit>) -> KitId {
+    pub(crate) fn add_basic_kit(&mut self, edits: &mut Vec<Edit>) -> KitId {
         let mut pads = Vec::new();
         for (pad, preset) in presets::basic_kit() {
             let id = PatchId(self.project.alloc_id());

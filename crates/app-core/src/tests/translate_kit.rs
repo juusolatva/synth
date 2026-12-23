@@ -19,25 +19,8 @@ use crate::{App, default_song};
 /// `AddKit`, and the kit's id.
 pub(super) fn add_basic_kit(app: &mut App) -> (Vec<Edit>, KitId) {
     let mut edits = Vec::new();
-    let mut pads = Vec::new();
-    for (pad, preset) in presets::basic_kit() {
-        let id = PatchId(app.project.alloc_id());
-        edits.push(Edit::AddPatch {
-            patch: PatchSpec { id, ..preset },
-        });
-        pads.push(PadSpec {
-            source: PadSource::Patch(id),
-            ..pad
-        });
-    }
-    let id = KitId(app.project.alloc_id());
-    let kit = KitSpec {
-        id,
-        name: presets::BASIC_KIT_NAME.to_owned(),
-        pads,
-    };
-    edits.push(Edit::AddKit { kit });
-    (edits, id)
+    let kit = app.add_basic_kit(&mut edits);
+    (edits, kit)
 }
 
 /// `SetTrackProps` giving the track at `index` another instrument.
@@ -325,5 +308,20 @@ fn voices_on_the_first_pad_keeps_the_kit_auditioning() {
     };
     let cmds = commands_of(&mut app, |a| apply(a, voices));
     assert_eq!(params(cmds), [ParamId::synth(Slot(0), synth::VOICES)]);
+    assert_eq!(app.auditions.len(), 1);
+}
+
+#[test]
+fn a_new_patch_on_a_pad_keeps_the_kit_auditioning() {
+    let (mut app, kit) = drum_app(App::recording);
+    let patch = pad_patch(&app, kit, 0);
+    press(&mut app, "3");
+    press(&mut app, "a");
+    assert_eq!(app.auditions.len(), 1);
+    let whole = Edit::SetPatch {
+        patch: kick_as(patch),
+    };
+    let cmds = commands_of(&mut app, |a| apply(a, whole));
+    assert_eq!(names(cmds), ["SetPadPatch"]);
     assert_eq!(app.auditions.len(), 1);
 }

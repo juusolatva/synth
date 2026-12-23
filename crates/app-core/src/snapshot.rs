@@ -240,6 +240,7 @@ impl App {
             (Scope::Instrument, Action::CursorOctaveDown) if self.edited_kit().is_some() => {
                 "Previous pad"
             }
+            (_, Action::PickerOpen) if self.edited_kit().is_some() => "Choose the pad's sound",
             _ => action.description(),
         }
     }

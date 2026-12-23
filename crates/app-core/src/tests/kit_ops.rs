@@ -2,15 +2,16 @@
 //! the current pad and the Instrument screen on a pad.
 
 use engine::Command;
-use project::model::InstrumentRef;
-use project::patch::{PatchSpec, presets};
+use project::edit::Edit;
+use project::model::{InstrumentRef, LoopRegion};
+use project::patch::{OscSpec, PatchSpec, Wave, presets};
 use project::timing::bar_ticks;
 
 use super::hit::{SIZES, body_of};
 use super::pointer_arr::{down, up};
 use super::pointer_instrument::{bar_at, row_at, set_inst_body};
 use super::{press, sent, status, type_command};
-use crate::{Action, App, Scope, default_song};
+use crate::{Action, App, Scope, Viewport, default_song};
 
 fn choose(app: &mut App, label: &str) {
     press(app, "p");
@@ -73,9 +74,15 @@ fn drum_kit_on_a_track_with_clips_is_one_undo_step_and_adds_no_pattern() {
 
 #[test]
 fn drum_kit_on_a_track_without_clips_adds_a_drum_pattern_over_the_loop() {
-    let mut app = App::recording(default_song());
+    let mut song = default_song();
+    // Not the four bars from the start that a song without a loop gets.
+    let loop_region = LoopRegion {
+        start: bar_ticks(4, 4),
+        end: 3 * bar_ticks(4, 4),
+    };
+    song.loop_region = Some(loop_region);
+    let mut app = App::recording(song);
     type_command(&mut app, "track");
-    let loop_region = app.project.loop_region.expect("the default song loops");
     let before = app.project.clone();
     choose(&mut app, "Drum Kit");
     let track = &app.project.tracks[1];
@@ -96,11 +103,116 @@ fn drum_kit_on_a_track_without_clips_adds_a_drum_pattern_over_the_loop() {
             loop_region.end - loop_region.start
         )
     );
-    assert_eq!(app.edited_track().map(|t| t.id), Some(track.id));
+    let id = track.id;
+    assert_eq!(app.edited_track().map(|t| t.id), Some(id));
     press(&mut app, "u");
     assert_eq!(app.project.tracks, before.tracks);
     assert_eq!(app.project.patterns, before.patterns);
     assert!(app.project.drum_kits.is_empty());
+    // Redo goes back to the drum pattern, not the synth track's.
+    press(&mut app, "ctrl-r");
+    assert_eq!(app.edited_pattern().map(|p| p.id), Some(pattern.id));
+    assert_eq!(app.edited_track().map(|t| t.id), Some(id));
+}
+
+#[test]
+fn a_second_drum_track_gets_the_next_drum_pattern_name() {
+    let mut app = App::recording(default_song());
+    for _ in 0..2 {
+        type_command(&mut app, "track");
+        choose(&mut app, "Drum Kit");
+    }
+    let name = app.edited_pattern().map(|p| p.name.as_str());
+    assert_eq!(name, Some("Drums 2"));
+}
+
+#[test]
+fn the_picker_status_leaves_with_the_picker() {
+    let mut app = kit_app();
+    press(&mut app, "p");
+    press(&mut app, "esc");
+    assert_eq!(status(&app), "");
+    choose(&mut app, "Snare");
+    assert_eq!(status(&app), "");
+    choose(&mut app, "Synth track");
+    assert_eq!(status(&app), "");
+}
+
+#[test]
+fn a_kit_song_starts_with_the_cursor_on_a_pad() {
+    let mut song = kit_app().project.clone();
+    for pattern in &mut song.patterns {
+        pattern.notes.clear();
+    }
+    let app = App::recording(song);
+    assert_eq!(app.ui.roll.cursor_pitch, 36);
+}
+
+#[test]
+fn choosing_drum_kit_from_the_last_synth_row_selects_the_last_pad_row() {
+    let mut app = App::recording(default_song());
+    press(&mut app, "3");
+    bottom_row(&mut app);
+    choose(&mut app, "Drum Kit");
+    assert_eq!(app.ui.instrument.row, app.edited_rows().count() - 1);
+}
+
+/// Gives the current pad's patch oscillators of these waves.
+fn set_pad_waves(app: &mut App, waves: &[Wave]) {
+    let mut patch = app.edited_patch_spec().expect("patch").clone();
+    let osc = patch.oscs[0].clone();
+    patch.oscs = waves
+        .iter()
+        .map(|&wave| OscSpec {
+            wave,
+            ..osc.clone()
+        })
+        .collect();
+    assert!(app.edit("waves", Edit::SetPatch { patch }, None));
+}
+
+fn bottom_row(app: &mut App) {
+    for _ in 0..200 {
+        press(app, "j");
+    }
+}
+
+#[test]
+fn a_shorter_pad_list_keeps_a_row_selected_and_the_list_full() {
+    let mut app = on_pads();
+    app.set_viewport(Viewport {
+        inst_rows: 10,
+        ..Viewport::default()
+    });
+    set_pad_waves(&mut app, &[Wave::Sine]);
+    press(&mut app, "K");
+    set_pad_waves(&mut app, &[Wave::Sine, Wave::Square]);
+    bottom_row(&mut app);
+    for _ in 0..200 {
+        app.dispatch(Action::ViewScrollDown);
+    }
+    let inst = app.view().instrument.expect("instrument");
+    assert_eq!(inst.first, inst.rows.len() - 10);
+    press(&mut app, "J");
+    let inst = app.view().instrument.expect("instrument");
+    assert_eq!(app.ui.instrument.row, app.edited_rows().count() - 1);
+    assert_eq!(inst.first, inst.rows.len() - 10);
+}
+
+#[test]
+fn the_wave_plot_of_a_pad_follows_the_selected_row() {
+    let mut app = on_pads();
+    set_pad_waves(&mut app, &[Wave::Sine, Wave::Square]);
+    let first = app.view().instrument.expect("instrument").wave;
+    for _ in 0..200 {
+        let inst = app.view().instrument.expect("instrument");
+        if inst.rows[inst.selected].label.starts_with("Osc 2") {
+            assert_ne!(inst.wave.points, first.points);
+            return;
+        }
+        press(&mut app, "j");
+    }
+    panic!("no Osc 2 row");
 }
 
 #[test]
@@ -214,9 +326,7 @@ fn pad_rows_have_no_voice_settings_and_selection_stays_inside_them() {
         .map(|i| i.rows.iter().filter(|r| !r.header).count())
         .expect("rows");
     assert_eq!(app.edited_rows().count(), params);
-    for _ in 0..200 {
-        press(&mut app, "j");
-    }
+    bottom_row(&mut app);
     assert_eq!(app.ui.instrument.row, params - 1);
     // The same list on a synth has all three.
     choose(&mut app, "Synth track");
@@ -264,9 +374,9 @@ fn k_still_moves_an_octave_on_a_synth_track() {
 #[test]
 fn hints_and_help_name_the_pads_on_a_drum_track() {
     let mut app = on_pads();
-    app.set_viewport(crate::Viewport {
+    app.set_viewport(Viewport {
         body: crate::CellRect::new(0, 0, 100, 25),
-        ..crate::Viewport::default()
+        ..Viewport::default()
     });
     let line = app.view().status;
     assert!(line.contains("K/J:pad"), "{line}");
@@ -279,6 +389,7 @@ fn hints_and_help_name_the_pads_on_a_drum_track() {
     for (action, text) in [
         (Action::CursorOctaveUp, "Next pad"),
         (Action::CursorOctaveDown, "Previous pad"),
+        (Action::PickerOpen, "Choose the pad's sound"),
     ] {
         let entry = instrument.entries.iter().find(|e| e.action == action);
         assert_eq!(entry.map(|e| e.description), Some(text));
