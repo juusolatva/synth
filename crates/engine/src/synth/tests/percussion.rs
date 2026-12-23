@@ -510,6 +510,22 @@ fn a_live_hold_change_reaches_sounding_and_idle_voices() {
 }
 
 #[test]
+fn a_live_hold_change_applies_to_a_running_hold() {
+    let want = held(held_hiss(LONG_HOLD));
+    let head = blocks(0.03);
+    // Both lengthened and shortened by the change to 0.2 s.
+    for before in [Hold(0.05), Hold(0.4)] {
+        for change in HOLD_CHANGES {
+            let mut s = synth(held_hiss(before));
+            let mut out = run(&mut s, &[on(93, 127)], head).0;
+            change(&mut s);
+            out.extend(run(&mut s, &[], blocks(0.5) - head).0);
+            assert_eq!(out, want, "from {} s", before.0);
+        }
+    }
+}
+
+#[test]
 fn a_hold_set_during_the_decay_waits_for_the_next_hit() {
     let mut s = synth(held_hiss(NO_HOLD));
     let mut plain = synth(held_hiss(NO_HOLD));
