@@ -220,6 +220,7 @@ pub enum NoteEvent { On { pitch: u8, vel: u8 }, Off { pitch: u8 }, AllOff, Param
 ```
 Blocks are always 64 frames, so `render` has no length argument (changed in M2). Live parameter changes travel in the event list as `NoteEvent::Param`, so a parameter change and the notes around it are applied in the order they were sent (for example "voices = 1, then note-on"). **As built (M8):** every track has its own strip and instrument. Notes, live events and synth parameters are addressed by track slot; a slot without an instrument ignores them, and `SetInstrument` installs (or replaces) the instrument of a slot.
 `SynthInstrument` is the main implementation. `DrumKit` (a note-to-patch map with choke groups) is a different instrument type, installed with `Command::SetInstrument` at M13. The instrument renders into its strip's `input` buffer, which the mixer owns, so the mixer has no synth dependency.
+**As built (M13).** `synth::runtime::PatchRuntime` holds one patch as it plays (smoothed gains, block parameters, velocity gain, and applying a new patch to a set of voices, envelopes included), apart from voice allocation and held keys, so instruments can share it.
 
 ### 3.2 Voices
 - A fixed pool of 16 voices per instrument, allocated once as a `Box<[Voice]>`. Each voice has 3 oscillators (per-oscillator semitone and cents detune, no unison in v1), a white-noise source, an SVF, two ADSRs (amp, filter), 1 LFO and a pan.

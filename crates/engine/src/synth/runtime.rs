@@ -1,0 +1,198 @@
+//! A patch as it plays: the smoothed gains, the block parameters and the way a
+//! new patch reaches a set of voices. Each sound of an instrument has one.
+
+use dsp::BLOCK;
+use dsp::smoothed::Smoothed;
+
+use super::VOICE_GAIN;
+use super::patch::{OSCS, SynthPatch};
+use super::voice::{BlockParams, Ramp, SOURCES, Voice, VoiceConfig};
+
+/// Time constant of level, pan and trim changes (applied per block).
+const GAIN_SMOOTH_S: f32 = 0.010;
+
+/// Values that change smoothly: oscillator levels, noise, left and right
+/// output (pan, trim and [`VOICE_GAIN`] folded in), pulse widths, then the base
+/// cutoff (in octaves) and resonance. Stepped once per block and ramped
+/// linearly within it.
+const GAINS: usize = OSCS + 3 + OSCS + 2;
+const PW_INDEX: usize = OSCS + 3;
+const CUTOFF_INDEX: usize = PW_INDEX + OSCS;
+
+#[derive(Debug)]
+pub struct PatchRuntime {
+    sample_rate: f32,
+    pub(crate) patch: SynthPatch,
+    gains: [Smoothed; GAINS],
+    pub(crate) bp: BlockParams,
+}
+
+impl PatchRuntime {
+    pub(crate) fn new(sample_rate: f32, patch: SynthPatch) -> Self {
+        let block_rate = sample_rate / BLOCK as f32;
+        let mut runtime = Self {
+            sample_rate,
+            patch: patch.sanitized(),
+            gains: [Smoothed::new(0.0, GAIN_SMOOTH_S, block_rate); GAINS],
+            bp: BlockParams::default(),
+        };
+        let targets = runtime.gain_targets();
+        for (g, target) in runtime.gains.iter_mut().zip(targets) {
+            g.snap(target);
+        }
+        runtime.refresh_discrete();
+        runtime
+    }
+
+    /// A new idle voice for this patch; `index` seeds its noise.
+    pub(crate) fn voice(&self, index: u32) -> Voice {
+        let patch = &self.patch;
+        Voice::new(
+            index,
+            &VoiceConfig {
+                envs: [patch.amp_env, patch.filter_env],
+                level_decays: level_decays(patch),
+                glide_s: patch.glide_s,
+                sample_rate: self.sample_rate,
+            },
+        )
+    }
+
+    /// Velocity as 0..1.
+    pub(crate) fn vel_norm(vel: u8) -> f32 {
+        f32::from(vel.min(127)) / 127.0
+    }
+
+    /// The amplitude of a note of velocity `vel`.
+    pub(crate) fn vel_gain(&self, vel: u8) -> f32 {
+        1.0 + (Self::vel_norm(vel) - 1.0) * self.patch.vel_sens
+    }
+
+    fn gain_targets(&self) -> [f32; GAINS] {
+        let p = &self.patch;
+        let out = VOICE_GAIN * dsp::db::db_to_gain(p.trim_db);
+        // Balance law: centre is unity on both sides, panning turns one down.
+        let (l, r) = ((1.0 - p.pan).min(1.0), (1.0 + p.pan).min(1.0));
+        let mut t = [0.0; GAINS];
+        for (k, o) in p.oscs.iter().enumerate() {
+            t[k] = o.level;
+        }
+        t[OSCS] = p.noise_level;
+        t[OSCS + 1] = out * l;
+        t[OSCS + 2] = out * r;
+        for (k, o) in p.oscs.iter().enumerate() {
+            t[PW_INDEX + k] = o.pulse_width;
+        }
+        t[CUTOFF_INDEX] = p.filter.cutoff_hz.log2();
+        t[CUTOFF_INDEX + 1] = p.filter.resonance;
+        t
+    }
+
+    /// Copies the settings that switch immediately into the block parameters.
+    fn refresh_discrete(&mut self) {
+        for (k, o) in self.patch.oscs.iter().enumerate() {
+            self.bp.waves[k] = o.wave;
+            self.bp.detune[k] = o.semis + o.cents / 100.0;
+            self.bp.fixed_hz[k] = o.fixed_freq_hz;
+        }
+        self.bp.env_on = level_decays(&self.patch).map(|d| d > 0.0);
+        self.bp.pitch_env_semis = self.patch.pitch_env_semis;
+        self.bp.pitch_env_decay_s = self.patch.pitch_env_decay_s;
+        self.bp.filter_mode = self.patch.filter.mode;
+        self.bp.keytrack = self.patch.filter.keytrack;
+        self.bp.drive = self.patch.filter.drive;
+        self.bp.lfo = self.patch.lfo;
+        self.bp.routing = self.patch.routing;
+    }
+
+    /// Steps the gain smoothers once and sets this block's ramps.
+    pub(crate) fn start_ramps(&mut self) {
+        let targets = self.gain_targets();
+        let mut ramps = [Ramp::default(); GAINS];
+        for ((g, t), r) in self.gains.iter_mut().zip(targets).zip(&mut ramps) {
+            g.set_target(t);
+            let start = g.value();
+            *r = Ramp::new(start, g.next_value());
+        }
+        self.bp.levels.copy_from_slice(&ramps[..=OSCS]);
+        self.bp.out_l = ramps[OSCS + 1];
+        self.bp.out_r = ramps[OSCS + 2];
+        self.bp
+            .pulse_widths
+            .copy_from_slice(&ramps[PW_INDEX..CUTOFF_INDEX]);
+        self.bp.cutoff_oct = ramps[CUTOFF_INDEX];
+        self.bp.resonance = ramps[CUTOFF_INDEX + 1];
+    }
+
+    /// Switches to `new` (already sanitized) on the voices that play this
+    /// patch. Sounding notes keep playing with the new settings. What a voice
+    /// count change does to held notes is the instrument's business.
+    pub(crate) fn apply(&mut self, new: SynthPatch, voices: &mut [Voice]) {
+        let old = std::mem::replace(&mut self.patch, new);
+        self.push_envelopes(&old, voices);
+        self.push_glide(&old, voices);
+        self.push_block_params(&old, voices);
+    }
+
+    fn push_glide(&self, old: &SynthPatch, voices: &mut [Voice]) {
+        if self.patch.glide_s == old.glide_s {
+            return;
+        }
+        for v in voices.iter_mut() {
+            v.set_glide(self.patch.glide_s, self.sample_rate);
+        }
+    }
+
+    /// Refreshes the block parameters and retunes the sounding voices, if a
+    /// setting that goes into them changed.
+    fn push_block_params(&mut self, old: &SynthPatch, voices: &mut [Voice]) {
+        if !block_params_changed(&self.patch, old) {
+            return;
+        }
+        self.refresh_discrete();
+        for v in voices.iter_mut().filter(|v| !v.is_idle()) {
+            v.update_freqs(&self.bp);
+        }
+    }
+
+    /// Gives every voice the envelopes that differ from `old`'s. Idle voices
+    /// too: they play with these at their next note.
+    fn push_envelopes(&self, old: &SynthPatch, voices: &mut [Voice]) {
+        let patch = &self.patch;
+        let decays = level_decays(patch);
+        let decays_changed = decays != level_decays(old);
+        for v in voices.iter_mut() {
+            if patch.amp_env != old.amp_env {
+                v.set_env(patch.amp_env);
+            }
+            if patch.filter_env != old.filter_env {
+                v.set_filter_env(patch.filter_env);
+            }
+            if decays_changed {
+                v.set_level_envs(decays);
+            }
+        }
+    }
+}
+
+/// The level decay of each source: the oscillators, then the noise.
+fn level_decays(patch: &SynthPatch) -> [f32; SOURCES] {
+    std::array::from_fn(|k| {
+        patch
+            .oscs
+            .get(k)
+            .map_or(patch.noise_env_decay_s, |o| o.env_decay_s)
+    })
+}
+
+/// Whether a setting that [`PatchRuntime::refresh_discrete`] copies, or one
+/// that sets frequencies, differs.
+fn block_params_changed(new: &SynthPatch, old: &SynthPatch) -> bool {
+    new.oscs != old.oscs
+        || new.filter != old.filter
+        || new.lfo != old.lfo
+        || new.routing != old.routing
+        || new.noise_env_decay_s != old.noise_env_decay_s
+        || new.pitch_env_semis != old.pitch_env_semis
+        || new.pitch_env_decay_s != old.pitch_env_decay_s
+}
