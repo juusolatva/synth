@@ -203,7 +203,11 @@ impl App {
     /// The move of the whole selection for a press on the empty cell `at` of
     /// its rectangle; `None` outside it or when no note is selected.
     fn selection_drag(&mut self, pointer: Pointer, at: (Tick, u8)) -> Option<NoteDrag> {
-        let inside = self.selection_rect()?.contains_cell(at);
+        let map = self.roll_map();
+        let column = map.tick_at(pointer.col);
+        let inside = self
+            .selection_rect()?
+            .overlaps(column..column + map.ticks_per_col, at.1);
         if self.ui.mode != Mode::Visual || !inside {
             return None;
         }

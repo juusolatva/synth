@@ -185,7 +185,8 @@ fn draw_inserts(canvas: &mut Canvas, strip: &StripView, layout: &MixerLayout) {
         };
         let last_with_more = i + 1 == rows && strip.insert_more > 0;
         // The `+n` mark and a space before it.
-        let room = usize::from(layout.strip_width) - if last_with_more { 3 } else { 0 };
+        let room =
+            usize::from(layout.strip_width).saturating_sub(if last_with_more { 3 } else { 0 });
         let mut style = if slot.bypassed { DIM } else { PLAIN };
         if slot.selected {
             style = style.add_modifier(Modifier::REVERSED);

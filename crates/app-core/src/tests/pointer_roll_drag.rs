@@ -519,18 +519,32 @@ fn roll_click_in_the_selection_is_a_plain_click() {
     // The second click of a double click adds a note, as anywhere else.
     down(&mut app, at);
     up(&mut app, at);
-    assert_eq!(notes_of(&app).len(), 4);
+    let notes = notes_of(&app);
+    assert_eq!(notes.len(), 4);
+    assert!(notes.contains(&(720, SNAP, 62)), "{notes:?}");
 }
 
 #[test]
 fn roll_esc_restores_a_selection_dragged_by_an_empty_cell() {
     let mut app = selection_app();
+    // An undone move: something to redo that the cancel must keep.
+    press(&mut app, "shift-up");
+    let moved = notes_of(&app);
+    press(&mut app, "u");
+    on_note(&mut app, 0, 60);
+    press(&mut app, "v");
+    on_note(&mut app, 960, 64);
     let before = outcome(&app);
+    let selected = app.selected_notes();
+    assert_eq!(selected.len(), 2);
     let from = cell(&app, 720, 62);
     down(&mut app, from);
     drag(&mut app, (from.0 + 4, from.1));
     press(&mut app, "esc");
     assert_eq!(outcome(&app), before);
+    assert_eq!(app.selected_notes(), selected);
+    press(&mut app, "ctrl-r");
+    assert_eq!(notes_of(&app), moved, "the redo step is still there");
 }
 
 #[test]
@@ -544,4 +558,44 @@ fn roll_empty_cell_starts_a_rectangle_outside_or_without_notes() {
     gesture_to(&mut app, from, 2, -1);
     assert_eq!(app.ui.roll.anchor, Some((1_680, 67)), "nothing to move");
     assert_eq!(app.history.undo_len(), 0);
+}
+
+/// Out and back between two frames: only the last position is applied, but
+/// it was a drag, so the selection stays.
+#[test]
+fn roll_quick_drag_out_and_back_keeps_the_selection() {
+    let mut app = selection_app();
+    let from = cell(&app, 720, 62);
+    down(&mut app, from);
+    for col in [from.0 + 3, from.0] {
+        app.dispatch_pointer(crate::Pointer {
+            kind: crate::PointerKind::Drag(crate::Button::Left),
+            col,
+            row: from.1,
+            mods: crate::Modifiers::default(),
+        });
+    }
+    up(&mut app, from);
+    assert_eq!(app.ui.mode, Mode::Visual);
+    assert_eq!(app.selected_notes().len(), 2);
+    assert_eq!(app.history.undo_len(), 0);
+}
+
+/// Zoomed out, a selection can start inside a column: every cell drawn as
+/// selected grabs it, also the one whose own tick is before the rectangle.
+#[test]
+fn roll_partly_selected_column_grabs_the_selection() {
+    let mut app = roll_app(vec![note(1, 240, 240, 60), note(2, 480, 240, 64)]);
+    while app.ui.roll.ticks_per_col() < 960 {
+        press(&mut app, "Z");
+    }
+    on_note(&mut app, 240, 60);
+    press(&mut app, "v");
+    on_note(&mut app, 480, 64);
+    let from = cell(&app, 0, 62);
+    assert!(app.view().roll.selection.is_some());
+    gesture_to(&mut app, from, 1, 0);
+    let starts: Vec<Tick> = notes_of(&app).iter().map(|n| n.0).collect();
+    assert_eq!(starts, [1_200, 1_440]);
+    assert_eq!(app.ui.mode, Mode::Visual);
 }

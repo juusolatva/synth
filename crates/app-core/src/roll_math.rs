@@ -114,13 +114,15 @@ impl SelRect {
     /// Whether `note` starts inside the rectangle.
     #[must_use]
     pub fn contains(&self, note: &Note) -> bool {
-        self.contains_cell((note.start, note.pitch))
+        self.overlaps(note.start..note.start + 1, note.pitch)
     }
 
-    /// Whether the cell at `(tick, pitch)` is inside the rectangle.
+    /// Whether any of `ticks` at `pitch` is inside the rectangle: for the
+    /// ticks of a column, whether its cell is drawn as selected.
     #[must_use]
-    pub fn contains_cell(&self, (tick, pitch): (Tick, u8)) -> bool {
-        (self.tick_lo..self.tick_hi).contains(&tick)
+    pub fn overlaps(&self, ticks: Range<Tick>, pitch: u8) -> bool {
+        ticks.start < self.tick_hi
+            && ticks.end > self.tick_lo
             && (self.pitch_lo..=self.pitch_hi).contains(&pitch)
     }
 }

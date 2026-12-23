@@ -214,10 +214,10 @@ impl App {
     }
 
     /// `j/k:fader`, or `None` if one of the actions has no key here.
-    fn hint_text(&self, (actions, label): &Hint) -> Option<String> {
+    fn hint_text(&self, &(actions, label): &Hint) -> Option<String> {
         let chords: Option<Vec<String>> = actions.iter().map(|a| self.chord_of(*a)).collect();
         let chords = chords?.join("/").replace(SHIFT_ARROWS, "S-arrows");
-        let drag = if *actions == MOVE && self.mouse_enabled() {
+        let drag = if actions == MOVE && self.mouse_enabled() {
             "drag/"
         } else {
             ""
