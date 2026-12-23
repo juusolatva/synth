@@ -587,7 +587,30 @@ impl Voice {
 
 #[cfg(test)]
 mod tests {
+    use super::super::patch::SynthPatch;
+    use super::super::runtime::PatchRuntime;
     use super::*;
+
+    #[test]
+    fn a_note_from_idle_starts_with_clean_pitch_noise() {
+        let patch = SynthPatch {
+            noise_fm_depth: 0.2,
+            ..SynthPatch::sine()
+        };
+        let mut runtime = PatchRuntime::new(48_000.0, patch);
+        runtime.start_ramps();
+        let mut voice = runtime.voice(0);
+        let mut out = StereoBuf::default();
+        voice.start(60, 1.0, 1.0, 0, false, &runtime.bp);
+        voice.render(&runtime.bp, &mut out, 0..BLOCK);
+        assert_ne!(voice.fm_state, FmState::default());
+        voice.kill();
+        while !voice.is_idle() {
+            voice.render(&runtime.bp, &mut out, 0..BLOCK);
+        }
+        voice.start(60, 1.0, 1.0, 1, false, &runtime.bp);
+        assert_eq!(voice.fm_state, FmState::default());
+    }
 
     #[test]
     fn ramp_ends_exactly_on_the_next_block_start() {

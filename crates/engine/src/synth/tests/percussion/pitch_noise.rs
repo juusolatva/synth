@@ -48,21 +48,40 @@ fn a_faster_rate_sounds_different() {
 
 #[test]
 fn a_live_change_reaches_sounding_and_idle_voices() {
-    let want = held(noisy(0.2, 800.0));
-    let changes: [Change; 2] = [
-        |s| {
-            s.set_param(ParamId::synth(0, p::NOISE_FM_DEPTH), 0.2);
-            s.set_param(ParamId::synth(0, p::NOISE_FM_RATE_HZ), 800.0);
-        },
-        |s| s.set_patch(&noisy(0.2, 800.0)),
+    // Depth and rate together, then each alone: either must reach the voices.
+    let changes: [(SynthPatch, Change, SynthPatch); 4] = [
+        (
+            SynthPatch::sine(),
+            |s| {
+                s.set_param(ParamId::synth(0, p::NOISE_FM_DEPTH), 0.2);
+                s.set_param(ParamId::synth(0, p::NOISE_FM_RATE_HZ), 800.0);
+            },
+            noisy(0.2, 800.0),
+        ),
+        (
+            SynthPatch::sine(),
+            |s| s.set_patch(&noisy(0.2, 800.0)),
+            noisy(0.2, 800.0),
+        ),
+        (
+            SynthPatch::sine(),
+            |s| s.set_param(ParamId::synth(0, p::NOISE_FM_DEPTH), 0.2),
+            noisy(0.2, 300.0),
+        ),
+        (
+            noisy(0.2, 300.0),
+            |s| s.set_param(ParamId::synth(0, p::NOISE_FM_RATE_HZ), 800.0),
+            noisy(0.2, 800.0),
+        ),
     ];
-    for change in changes {
+    for (from, change, to) in changes {
+        let want = held(to);
         // Idle voices, then a note.
-        let mut s = synth(SynthPatch::sine());
+        let mut s = synth(from);
         change(&mut s);
         assert_eq!(run(&mut s, &[on(93, 127)], blocks(0.5)).0, want);
         // A voice that sounds and has not rendered yet.
-        let mut s = synth(SynthPatch::sine());
+        let mut s = synth(from);
         s.handle(NoteEvent::On {
             pitch: 93,
             vel: 127,
@@ -70,6 +89,23 @@ fn a_live_change_reaches_sounding_and_idle_voices() {
         change(&mut s);
         assert_eq!(run(&mut s, &[], blocks(0.5)).0, want);
     }
+}
+
+#[test]
+fn a_fixed_second_oscillator_is_bent_too() {
+    let patch = |depth| {
+        let mut patch = noisy(depth, 300.0);
+        patch.oscs[0].level = 0.0;
+        patch.oscs[1] = OscSettings {
+            level: 1.0,
+            fixed_freq_hz: 1000.0,
+            ..OscSettings::default()
+        };
+        patch
+    };
+    let straight = held(patch(0.0));
+    assert!(peak(&straight) > 0.1);
+    assert_ne!(held(patch(0.1)), straight);
 }
 
 #[test]
