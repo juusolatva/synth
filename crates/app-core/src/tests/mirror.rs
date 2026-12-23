@@ -149,6 +149,7 @@ pub(super) fn check(app: &mut App) {
     let state = engine.mixer_state();
     assert_eq!(state.tracks, want_mixer.tracks, "track strips");
     assert_eq!(state.returns, want_mixer.returns, "return strips");
+    assert_eq!(state.subs, want_mixer.subs, "channel strips");
     assert_eq!(state.master, want_mixer.master, "master");
     assert_eq!(state.pan_law, want_mixer.pan_law, "pan law");
     assert_eq!(state.routing, want_mixer.routing, "routing");

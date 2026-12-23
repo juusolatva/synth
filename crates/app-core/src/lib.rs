@@ -67,6 +67,7 @@ mod snapshot;
 mod song;
 mod track_ops;
 mod translate;
+mod translate_channel;
 mod ui_model;
 mod view;
 mod view_arr;

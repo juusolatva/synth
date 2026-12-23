@@ -1,7 +1,8 @@
 //! Edit to command translation (PLAN.md 4.4), driven by what the edit
 //! dirtied, so undo and redo use the same path. The commands of one edit go
 //! out as one batch. Mixer edits arrive as ordered [`MixerOp`]s that carry
-//! what they need, so a group translates the same as its parts.
+//! what they need, so a group translates the same as its parts. An instrument
+//! channel is several engine strips (see `translate_channel`).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -12,14 +13,13 @@ use engine::mixer::StripRef;
 use engine::synth::compile_patch;
 use engine::{Command, PadPatchSwap, PatchSwap};
 use project::dirty::{Dirty, InstrumentSnapshot, MixerOp, StripFlag, StripParam, StripSnapshot};
-use project::ids::{
-    MAX_INSERTS, ParamId, ParamKind, PatchId, Slot, StripId, TrackId, insert, strip, synth,
-};
+use project::ids::{MAX_INSERTS, ParamId, ParamKind, PatchId, Slot, StripId, insert, strip, synth};
 use project::model::{EffectKind, LimiterModel, Project, SendModel};
 use project::patch::PatchSpec;
 use project::patch_param::{PatchParamId, desc};
 
 use crate::app::App;
+use crate::translate_channel::{channel_targets, instrument_channels, neutral_strips};
 
 /// Commands of one batch, and whether the routing table must be resent.
 #[derive(Debug, Default)]
@@ -31,7 +31,8 @@ pub(crate) struct Translation {
 }
 
 /// The engine address of a strip, from the end-state project. `None` when
-/// the strip no longer exists (a later op of the same group removed it).
+/// the strip no longer exists (a later op of the same group removed it), and
+/// for a channel, which can have several (see [`strip_targets`]).
 fn strip_target(project: &Project, id: StripId) -> Option<StripRef> {
     match id {
         StripId::Master => Some(StripRef::Master),
@@ -43,13 +44,18 @@ fn strip_target(project: &Project, id: StripId) -> Option<StripRef> {
             let ret = project.mixer.returns.iter().find(|x| x.id == r)?;
             strip_ref(id, ret.slot)
         }
-        // M13b S3: a channel is one strip per (track, sub) that plays it.
         StripId::Channel(_) => None,
     }
 }
 
-fn track_slot(project: &Project, id: TrackId) -> Option<u8> {
-    project.tracks.iter().find(|t| t.id == id).map(|t| t.slot.0)
+/// Every engine strip an edit of `id` reaches.
+fn strip_targets(project: &Project, id: StripId) -> Vec<StripRef> {
+    match id {
+        StripId::Channel(patch) => channel_targets(project, patch),
+        StripId::Track(_) | StripId::Return(_) | StripId::Master => {
+            strip_target(project, id).into_iter().collect()
+        }
+    }
 }
 
 fn strip_param_id(target: StripRef, param: u16) -> ParamId {
@@ -96,9 +102,9 @@ fn limiter_commands(l: &LimiterModel) -> [Command; 2] {
     ]
 }
 
-fn send_commands(slot: u8, to_slot: u8, send: Option<&SendModel>) -> [Command; 2] {
-    let level = ParamId::track_strip(slot, strip::SEND_LEVEL_DB_BASE + u16::from(to_slot));
-    let pre = ParamId::track_strip(slot, strip::SEND_PRE_BASE + u16::from(to_slot));
+fn send_commands(from: StripRef, to_slot: u8, send: Option<&SendModel>) -> [Command; 2] {
+    let level = strip_param_id(from, strip::SEND_LEVEL_DB_BASE + u16::from(to_slot));
+    let pre = strip_param_id(from, strip::SEND_PRE_BASE + u16::from(to_slot));
     match send {
         Some(s) => [set(level, s.level_db), set(pre, bit(s.pre_fader))],
         None => [set(level, -120.0), set(pre, 0.0)],
@@ -200,28 +206,33 @@ impl Translator<'_> {
         self.out.cmds.push(cmd);
     }
 
-    fn target(&self, id: StripId) -> Option<StripRef> {
-        strip_target(self.project, id)
+    fn targets(&self, id: StripId) -> Vec<StripRef> {
+        strip_targets(self.project, id)
+    }
+
+    /// An insert was added, removed, moved or keyed. Channels have no keys
+    /// and are not in the routing table.
+    fn rewired(&mut self, target: StripId) {
+        self.out.routing |= !matches!(target, StripId::Channel(_));
     }
 
     fn param(&mut self, target: StripId, param: StripParam, value: f32) {
-        if let Some(t) = self.target(target) {
+        for t in self.targets(target) {
             self.push(set(strip_param_id(t, param_index_of(param)), value));
         }
     }
 
     fn flag(&mut self, target: StripId, flag: StripFlag, on: bool) {
-        let Some(strip) = self.target(target) else {
-            return;
-        };
-        self.push(match flag {
-            StripFlag::Mute => Command::SetMute { strip, on },
-            StripFlag::Solo => Command::SetSolo { strip, on },
-        });
+        for strip in self.targets(target) {
+            self.push(match flag {
+                StripFlag::Mute => Command::SetMute { strip, on },
+                StripFlag::Solo => Command::SetSolo { strip, on },
+            });
+        }
     }
 
     fn solo_safe(&mut self, target: StripId, on: bool) {
-        if let Some(strip) = self.target(target) {
+        for strip in self.targets(target) {
             self.push(Command::SetSoloSafe { strip, on });
         }
     }
@@ -239,31 +250,31 @@ impl Translator<'_> {
                 index,
                 insert,
             } => {
-                if let Some(t) = self.target(*target) {
+                for t in self.targets(*target) {
                     self.push(Command::InsertEffect(build::insert_swap(
                         self.sr, t, *index, insert,
                     )));
                 }
-                self.out.routing = true;
+                self.rewired(*target);
             }
             MixerOp::InsertRemoved { target, index } => {
-                if let Some(strip) = self.target(*target) {
+                for strip in self.targets(*target) {
                     self.push(Command::RemoveInsert {
                         strip,
                         slot: *index,
                     });
                 }
-                self.out.routing = true;
+                self.rewired(*target);
             }
             MixerOp::InsertMoved { target, from, to } => {
-                if let Some(strip) = self.target(*target) {
+                for strip in self.targets(*target) {
                     self.push(Command::MoveInsert {
                         strip,
                         from: *from,
                         to: *to,
                     });
                 }
-                self.out.routing = true;
+                self.rewired(*target);
             }
             _ => self.insert_value_op(op),
         }
@@ -283,12 +294,12 @@ impl Translator<'_> {
                 index,
                 value,
             } => {
-                let id = self
-                    .target(*target)
-                    .and_then(|t| insert_param_id(t, *index, insert::BYPASS));
-                self.out.cmds.extend(id.map(|id| set(id, bit(*value))));
+                for t in self.targets(*target) {
+                    let id = insert_param_id(t, *index, insert::BYPASS);
+                    self.out.cmds.extend(id.map(|id| set(id, bit(*value))));
+                }
             }
-            MixerOp::InsertSidechain { .. } => self.out.routing = true,
+            MixerOp::InsertSidechain { target, .. } => self.rewired(*target),
             _ => {}
         }
     }
@@ -302,12 +313,12 @@ impl Translator<'_> {
         let Some(param) = param_index(kind, key) else {
             return;
         };
-        let id = self
-            .target(target)
-            .and_then(|t| insert_param_id(t, index, param));
-        let value = insert_param_value(kind, param, value);
-        if let (Some(id), Some(value)) = (id, value) {
-            self.push(set(id, value));
+        let Some(value) = insert_param_value(kind, param, value) else {
+            return;
+        };
+        for t in self.targets(target) {
+            let id = insert_param_id(t, index, param);
+            self.out.cmds.extend(id.map(|id| set(id, value)));
         }
     }
 
@@ -347,15 +358,8 @@ impl Translator<'_> {
     }
 
     fn send_op(&mut self, target: StripId, to_slot: u8, send: Option<&SendModel>) {
-        let slot = match target {
-            StripId::Track(t) => track_slot(self.project, t),
-            // M13b S3 fans a channel send out to its subs.
-            StripId::Channel(_) => None,
-            // Never has sends.
-            StripId::Return(_) | StripId::Master => None,
-        };
-        if let Some(slot) = slot {
-            self.out.cmds.extend(send_commands(slot, to_slot, send));
+        for from in self.targets(target) {
+            self.out.cmds.extend(send_commands(from, to_slot, send));
         }
     }
 
@@ -378,10 +382,14 @@ impl Translator<'_> {
                 instrument,
                 rebuild,
                 track: _,
-                // M13b S3 sends the channels with the instrument.
-                channels: _,
-                return_slots: _,
-            } => self.instrument(*slot, instrument, *rebuild),
+                channels,
+                return_slots,
+            } => {
+                self.instrument(*slot, instrument, *rebuild);
+                let at = (*slot, *rebuild);
+                let cmds = instrument_channels(at, channels, return_slots, self.sr);
+                self.out.cmds.extend(cmds);
+            }
             MixerOp::ResyncMixer(snap) => {
                 self.out.cmds.extend(build::resync_commands(snap, self.sr));
                 self.out.routing = true;
@@ -408,8 +416,10 @@ impl Translator<'_> {
             MixerOp::SendSet {
                 target, slot, send, ..
             } => self.send_op(*target, slot.0, send.as_ref()),
-            // M13b S3 adds the neutral sub strips.
-            MixerOp::ChannelCreated { .. } => {}
+            MixerOp::ChannelCreated { patch } => {
+                let cmds = neutral_strips(self.project, self.sr, *patch);
+                self.out.cmds.extend(cmds);
+            }
             MixerOp::PanLaw(law) => self.push(Command::SetPanLaw(*law)),
             MixerOp::Limiter(l) => self.out.cmds.extend(limiter_commands(l)),
             MixerOp::PatchParam { patch, id, value } => self.patch_param(*patch, *id, *value),
