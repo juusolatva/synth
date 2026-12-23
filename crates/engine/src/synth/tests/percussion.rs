@@ -281,6 +281,59 @@ fn a_live_decay_change_reaches_sounding_and_idle_voices() {
     }
 }
 
+/// The first block after `change`, on a synth that has played a note for 0.1 s.
+fn block_after(patch: SynthPatch, change: impl Fn(&mut SynthInstrument)) -> Vec<f32> {
+    let mut s = synth(patch);
+    run(&mut s, &[on(93, 127)], blocks(0.1));
+    change(&mut s);
+    run(&mut s, &[], 1).0
+}
+
+#[test]
+fn a_decay_turned_on_under_a_held_note_starts_from_the_sounding_level() {
+    // Over one block a 0.5 s decay barely moves from full level, so the
+    // output stays that of the untouched note.
+    let assert_continuous = |patch: SynthPatch, change: Change| {
+        let untouched = block_after(patch, |_| {});
+        let changed = block_after(patch, change);
+        for (i, (a, b)) in changed.iter().zip(&untouched).enumerate() {
+            assert!(
+                (a - b).abs() < 0.03 * peak(&untouched),
+                "{a} not {b} at {i}"
+            );
+        }
+    };
+    for change in CHANGES {
+        assert_continuous(tone(HELD), change);
+    }
+    assert_continuous(hiss(HELD), |s| {
+        s.set_param(ParamId::synth(0, p::NOISE_ENV_DECAY_S), 0.5);
+    });
+    // From there it decays in its time.
+    let mut s = synth(tone(HELD));
+    run(&mut s, &[on(93, 127)], blocks(0.1));
+    CHANGES[0](&mut s);
+    assert_half_second_decay(&run(&mut s, &[], blocks(0.5)).0, &held(tone(HELD)));
+}
+
+#[test]
+fn a_decay_turned_on_with_the_note_keeps_its_attack() {
+    let mut patch = hiss(HELD);
+    patch.noise_env_attack_s = 0.1;
+    let mut with = patch;
+    with.noise_env_decay_s = 0.5;
+    let mut s = synth(patch);
+    s.handle(NoteEvent::On {
+        pitch: 93,
+        vel: 127,
+    });
+    s.set_patch(&with);
+    assert_eq!(
+        run(&mut s, &[], blocks(0.2)).0,
+        held(with)[..blocks(0.2) * BLOCK]
+    );
+}
+
 #[test]
 fn a_live_noise_decay_change_reaches_the_voices() {
     let mut s = synth(hiss(Decay(0.05)));

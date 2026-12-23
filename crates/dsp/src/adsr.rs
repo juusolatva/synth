@@ -154,6 +154,12 @@ impl Adsr {
         self.stage = Stage::Attack;
     }
 
+    /// Starts the decay from full level, for a sound that is already there.
+    pub fn start_decay(&mut self) {
+        self.stage = Stage::Decay;
+        self.level = 1.0;
+    }
+
     /// Releases from the current level with the patch release time.
     pub fn note_off(&mut self) {
         if self.stage != Stage::Idle {
