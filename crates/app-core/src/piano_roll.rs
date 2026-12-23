@@ -132,6 +132,7 @@ impl App {
             .edited_pattern()
             .and_then(highest_pitch)
             .unwrap_or(DEFAULT_PITCH);
+        self.ui.roll.synth_pitch = None;
         let map = self.row_map();
         self.ui.center_pitch(&map);
         self.snap_cursor_to_pad();

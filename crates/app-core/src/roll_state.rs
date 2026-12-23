@@ -119,6 +119,9 @@ pub struct RollUi {
     /// velocity lane jumped onto a note that starts off the grid.
     pub cursor_tick: Tick,
     pub cursor_pitch: u8,
+    /// The piano roll's cursor pitch, kept while a drum track has the cursor on
+    /// a pad.
+    pub synth_pitch: Option<u8>,
     /// Index into [`SNAPS`].
     pub snap_index: usize,
     /// Index into [`ROLL_ZOOMS_TICKS_PER_COL`].
@@ -143,6 +146,7 @@ impl Default for RollUi {
         Self {
             cursor_tick: 0,
             cursor_pitch: DEFAULT_PITCH,
+            synth_pitch: None,
             snap_index: DEFAULT_SNAP_INDEX,
             zoom_index: DEFAULT_ROLL_ZOOM_INDEX,
             scroll_tick: 0,

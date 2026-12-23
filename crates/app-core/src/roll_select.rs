@@ -8,6 +8,7 @@ use project::timing::Tick;
 
 use crate::app::App;
 use crate::coalesce::note_move_key;
+use crate::drum_roll::{fit_hits, hit_in_the_way};
 use crate::keymap::Mode;
 use crate::roll_math::{SelRect, moved, notes_in, placement_blocked, same_pitch_overlap};
 use crate::roll_state::ClipNote;
@@ -134,24 +135,61 @@ impl App {
             return;
         }
         let clip = self.ui.roll.clipboard.clone();
-        let mut edits = Vec::new();
         let mut placed: Vec<Note> = Vec::new();
         for cn in &clip {
             let Some(note) = self.pasted_note(cn, length, &placed) else {
                 continue;
             };
-            placed.push(note.clone());
-            edits.push(Edit::AddNote { pattern, note });
+            placed.push(note);
         }
-        let (pasted, dropped) = (edits.len(), clip.len() - edits.len());
+        let (pasted, dropped) = (placed.len(), clip.len() - placed.len());
+        let cut = self.fit_placed(&mut placed);
+        let edits = cut
+            .into_iter()
+            .map(|note| Edit::SetNote { pattern, note })
+            .chain(
+                placed
+                    .into_iter()
+                    .map(|note| Edit::AddNote { pattern, note }),
+            )
+            .collect();
         if pasted == 0 || self.edit("Paste", Edit::Group(edits), None) {
             self.set_status(format!("Pasted {pasted}, dropped {dropped}"));
         }
     }
 
+    /// In the drum grid, fits the `placed` hits among the pattern's notes and
+    /// returns the notes cut back for them.
+    fn fit_placed(&self, placed: &mut [Note]) -> Vec<Note> {
+        let pattern = self.edited_kit().and_then(|_| self.edited_pattern());
+        pattern.map_or_else(Vec::new, |p| fit_hits(p, placed))
+    }
+
+    /// The notes to write to move notes to where `placed` has them, `None`
+    /// when a note is in the way. In the drum grid that is only a hit in the
+    /// same step, and longer notes are cut to make room.
+    fn placement(&self, mut placed: Vec<Note>) -> Option<Vec<Note>> {
+        let pattern = self.edited_pattern()?;
+        if self.edited_kit().is_none() {
+            return (!placement_blocked(pattern, &placed)).then_some(placed);
+        }
+        let snap = self.ui.roll.snap_ticks();
+        let blocked = pattern
+            .notes
+            .iter()
+            .filter(|n| n.start < pattern.length && !placed.iter().any(|p| p.id == n.id))
+            .any(|n| placed.iter().any(|p| hit_in_the_way(n, p, snap)));
+        if blocked {
+            return None;
+        }
+        let mut notes = self.fit_placed(&mut placed);
+        notes.append(&mut placed);
+        Some(notes)
+    }
+
     /// The note `cn` makes when pasted at the cursor, unless it leaves the
-    /// pitch range or the pattern (`length`) or overlaps a note of its pitch
-    /// in the pattern or in `placed`.
+    /// pitch range or the pattern (`length`), overlaps a note of its pitch in
+    /// `placed`, or has one of the pattern in its way (see `placement`).
     fn pasted_note(&mut self, cn: &ClipNote, length: Tick, placed: &[Note]) -> Option<Note> {
         let roll = &self.ui.roll;
         let start: Tick = roll.cursor_tick + cn.dt_ticks;
@@ -178,12 +216,17 @@ impl App {
             return None;
         }
         let existing = self.edited_pattern().map_or(&[][..], |p| &p.notes[..]);
+        let snap = self.ui.roll.snap_ticks();
+        let in_the_way = |n: &Note| {
+            if drums {
+                hit_in_the_way(n, &note, snap)
+            } else {
+                same_pitch_overlap(n, &note)
+            }
+        };
         // Notes at or past the pattern end are silent and block nothing.
-        let taken = existing
-            .iter()
-            .filter(|n| n.start < length)
-            .chain(placed)
-            .any(|n| same_pitch_overlap(n, &note));
+        let taken = existing.iter().filter(|n| n.start < length).any(in_the_way)
+            || placed.iter().any(|n| same_pitch_overlap(n, &note));
         (!taken).then_some(note)
     }
 
@@ -207,15 +250,13 @@ impl App {
                 moved(n, dt, i32::from(pitch) - i32::from(n.pitch), length)
             })
             .collect();
-        let blocked = |notes: &[Note]| {
-            self.edited_pattern()
-                .is_some_and(|p| placement_blocked(p, notes))
-        };
-        let Some(notes) = moved_notes.filter(|notes| !blocked(notes)) else {
+        // The key is that of the moved notes, not of notes cut to make room.
+        let key = moved_notes.iter().flatten().map(|n| n.id).min();
+        let key = key.map(note_move_key);
+        let Some(notes) = moved_notes.and_then(|notes| self.placement(notes)) else {
             self.set_error("Note blocked");
             return;
         };
-        let key = notes.iter().map(|n| n.id).min().map(note_move_key);
         if self.apply_note_edits("Move note", notes, key) {
             self.shift_cursor_with_notes(dt, dpitch);
         }

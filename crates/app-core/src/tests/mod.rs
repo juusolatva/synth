@@ -8,6 +8,7 @@ mod audition;
 mod command_line;
 mod compose_song;
 mod drum_grid;
+mod drum_grid_edges;
 mod editing;
 mod fake_backend;
 mod file_ops;

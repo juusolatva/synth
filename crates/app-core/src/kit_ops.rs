@@ -82,16 +82,25 @@ impl App {
             .or_else(|| pads.first())
     }
 
-    /// Puts the cursor's pitch on the current pad's note on a drum track.
+    /// Puts the cursor's pitch on the current pad's note on a drum track, and
+    /// back where the piano roll had it on a synth track.
     pub(crate) fn snap_cursor_to_pad(&mut self) {
         let Some(note) = self.current_pad().map(|p| p.note) else {
+            if let Some(pitch) = self.ui.roll.synth_pitch.take() {
+                self.set_cursor_pad(pitch);
+            }
             return;
         };
+        self.ui
+            .roll
+            .synth_pitch
+            .get_or_insert(self.ui.roll.cursor_pitch);
         if note != self.ui.roll.cursor_pitch {
             self.set_cursor_pad(note);
         }
     }
 
+    /// Puts the cursor on the row of `note` and scrolls to it.
     fn set_cursor_pad(&mut self, note: u8) {
         self.ui.roll.cursor_pitch = note;
         if !self.scroll_frozen() {

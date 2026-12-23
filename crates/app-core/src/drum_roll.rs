@@ -14,6 +14,7 @@ use crate::grid::NEW_NOTE_VELOCITY;
 use crate::hit::Target;
 use crate::note_name;
 use crate::pointer::Button;
+use crate::roll_math::same_pitch_overlap;
 use crate::row_map::RowMap;
 use crate::view_roll::DrumGrid;
 
@@ -28,6 +29,47 @@ pub(crate) fn hit_in_step(pattern: &Pattern, pitch: u8, tick: Tick, snap: Tick) 
         .filter(|n| n.pitch == pitch && n.start < pattern.length)
         .filter(|n| (from..from + snap).contains(&n.start))
         .max_by_key(|n| n.start)
+}
+
+/// Whether `other` is in the way of `hit` placed in the grid: it sounds with it
+/// on the same pad and starts in the same step of `snap` ticks. A longer
+/// overlap is not seen there, so [`fit_hits`] cuts it instead.
+pub(crate) fn hit_in_the_way(other: &Note, hit: &Note, snap: Tick) -> bool {
+    same_pitch_overlap(other, hit) && snap_floor(other.start, snap) == snap_floor(hit.start, snap)
+}
+
+/// Fits hits that are placed in the grid, and have nothing in their way, among
+/// the notes of `pattern` that stay: each hit ends where the next note of its
+/// pad starts, and a note that reaches into a hit from before it is cut back.
+/// Returns the notes cut back.
+pub(crate) fn fit_hits(pattern: &Pattern, hits: &mut [Note]) -> Vec<Note> {
+    let stays: Vec<&Note> = pattern
+        .notes
+        .iter()
+        .filter(|n| n.start < pattern.length && !hits.iter().any(|h| h.id == n.id))
+        .collect();
+    for hit in hits.iter_mut() {
+        let next = stays
+            .iter()
+            .filter(|n| n.pitch == hit.pitch && n.start > hit.start)
+            .map(|n| n.start)
+            .min();
+        if let Some(next) = next {
+            hit.length = hit.length.min(next - hit.start);
+        }
+    }
+    let cut_back = |note: &Note| {
+        let end = hits
+            .iter()
+            .filter(|h| h.pitch == note.pitch && h.start > note.start)
+            .map(|h| h.start)
+            .min()?;
+        (note.start + note.length > end).then(|| Note {
+            length: end - note.start,
+            ..note.clone()
+        })
+    };
+    stays.into_iter().filter_map(cut_back).collect()
 }
 
 /// `text` cut to at most `width` terminal columns.
@@ -137,25 +179,21 @@ impl App {
             self.set_error("Note blocked");
             return;
         }
-        let mut edits: Vec<Edit> = edited
-            .notes
-            .iter()
-            .filter(|n| n.pitch == pitch && n.start < start && n.start + n.length > start)
-            .map(|n| Edit::SetNote {
-                pattern,
-                note: Note {
-                    length: start - n.start,
-                    ..n.clone()
-                },
-            })
-            .collect();
-        let note = Note {
+        let mut hit = [Note {
             id: NoteId(self.project.alloc_session_id()),
             start,
             length,
             pitch,
             velocity: NEW_NOTE_VELOCITY,
-        };
+        }];
+        let cut = self
+            .edited_pattern()
+            .map_or_else(Vec::new, |p| fit_hits(p, &mut hit));
+        let mut edits: Vec<Edit> = cut
+            .into_iter()
+            .map(|note| Edit::SetNote { pattern, note })
+            .collect();
+        let [note] = hit;
         edits.push(Edit::AddNote { pattern, note });
         let edit = if edits.len() == 1 {
             edits.remove(0)
