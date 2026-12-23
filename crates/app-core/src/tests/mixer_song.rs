@@ -28,7 +28,7 @@ use super::{cleanup, press, render, running, temp_path, type_command};
 use crate::{App, Area, KeyChord, MixerViewport, Viewport, default_song};
 
 /// Low, so the debug-build offline renders stay fast.
-const SR: u32 = 22_050;
+pub(super) const SR: u32 = 22_050;
 /// Frames per tick (10 ms at the engine's 48 kHz).
 const TICK_FRAMES: usize = 480;
 const TICK_MS: u64 = 10;
@@ -36,22 +36,22 @@ const TICK_MS: u64 = 10;
 const STEP_GAP_MS: u64 = COALESCE_WINDOW_MS + 200;
 
 /// An app on a real engine and the clock that drives both.
-struct Rig {
-    app: App,
-    engine: Engine,
+pub(super) struct Rig {
+    pub(super) app: App,
+    pub(super) engine: Engine,
     clock: u64,
     /// Undo steps the script has made so far, by what each step expected.
     steps: usize,
 }
 
 impl Rig {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let (app, engine) = running(default_song());
         Self::around(app, engine)
     }
 
     /// A fresh app on its own engine that has loaded the song at `path`.
-    fn load(path: &Path) -> Self {
+    pub(super) fn load(path: &Path) -> Self {
         let mut r = Self::new();
         type_command(&mut r.app, &format!("e {}", path.display()));
         assert!(
@@ -80,14 +80,14 @@ impl Rig {
     }
 
     /// One tick: the app polls and flushes, the engine renders a block.
-    fn tick(&mut self) {
+    pub(super) fn tick(&mut self) {
         self.clock += TICK_MS;
         self.app.tick(self.clock);
         render(&mut self.engine, TICK_FRAMES);
     }
 
     /// The engine has everything the project says (a from-scratch build).
-    fn check_mirror(&mut self) {
+    pub(super) fn check_mirror(&mut self) {
         for _ in 0..3 {
             self.tick();
         }
@@ -97,14 +97,14 @@ impl Rig {
     }
 
     /// Presses `keys` as one logical step that makes `edits` undo steps.
-    fn step(&mut self, keys: &str, edits: usize) {
+    pub(super) fn step(&mut self, keys: &str, edits: usize) {
         let before = self.app.history.undo_len();
         press_keys(&mut self.app, keys);
         self.finish(keys, before, edits);
     }
 
     /// Runs the command line `text` as one logical step of `edits` undo steps.
-    fn command(&mut self, text: &str, edits: usize) {
+    pub(super) fn command(&mut self, text: &str, edits: usize) {
         let before = self.app.history.undo_len();
         press(&mut self.app, "esc");
         type_command(&mut self.app, text);
@@ -122,7 +122,7 @@ impl Rig {
         self.finish(text, before, 1);
     }
 
-    fn finish(&mut self, what: &str, before: usize, edits: usize) {
+    pub(super) fn finish(&mut self, what: &str, before: usize, edits: usize) {
         assert!(
             !self.app.status_is_error(),
             "{what}: {:?}",
@@ -140,7 +140,7 @@ impl Rig {
     }
 
     /// Moves the Mixer cursor to `id`: all the way left, then right.
-    fn cursor_to(&mut self, id: StripId) {
+    pub(super) fn cursor_to(&mut self, id: StripId) {
         for _ in 0..12 {
             press(&mut self.app, "h");
         }
@@ -153,13 +153,13 @@ impl Rig {
         assert_eq!(self.app.ui.mixer.cursor, id);
     }
 
-    fn track(&self, name: &str) -> TrackId {
+    pub(super) fn track(&self, name: &str) -> TrackId {
         let tracks = &self.app.project.tracks;
         tracks.iter().find(|t| t.name == name).expect(name).id
     }
 
     /// The strip view named `name` (`Master` for the master).
-    fn strip(&self, name: &str) -> crate::StripView {
+    pub(super) fn strip(&self, name: &str) -> crate::StripView {
         let mixer = self.app.view().mixer.expect("the Mixer is open");
         if name == "Master" {
             return mixer.master;
@@ -190,7 +190,7 @@ impl Rig {
 }
 
 /// Everything the engine mirrors, field by field for a readable failure.
-fn assert_mixers_equal(got: &MixerState, want: &MixerState) {
+pub(super) fn assert_mixers_equal(got: &MixerState, want: &MixerState) {
     assert_eq!(got.tracks, want.tracks, "track strips");
     assert_eq!(got.returns, want.returns, "return strips");
     assert_eq!(got.master, want.master, "master");
@@ -199,7 +199,7 @@ fn assert_mixers_equal(got: &MixerState, want: &MixerState) {
     assert_eq!(got.instruments, want.instruments, "instruments");
 }
 
-fn render_song(p: &Project) -> Vec<f32> {
+pub(super) fn render_song(p: &Project) -> Vec<f32> {
     let options = RenderOptions {
         sample_rate: SR,
         range: RenderRange::Song,
@@ -222,7 +222,7 @@ fn after_kicks(samples: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-fn rms_db(samples: &[f32]) -> f32 {
+pub(super) fn rms_db(samples: &[f32]) -> f32 {
     let sum: f64 = samples.iter().map(|s| f64::from(*s).powi(2)).sum();
     (10.0 * (sum / samples.len().max(1) as f64).max(1e-12).log10()) as f32
 }

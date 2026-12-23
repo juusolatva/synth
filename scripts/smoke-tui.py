@@ -30,7 +30,7 @@ import smoke_common  # noqa: E402
 import smoke_mouse  # noqa: E402
 from smoke_common import (  # noqa: E402
     ENTER_ALT, LEAVE_ALT, READY, Capture, check, expect_on_screen,
-    finish, quit_cleanly, raw, shown, spawn, start_ui, wait_or_kill,
+    finish, quit_cleanly, raw, sgr, shown, spawn, start_ui, wait_or_kill,
 )
 
 ARGS = sys.argv[1:]
@@ -44,6 +44,7 @@ PANIC_MSG = b"intentional panic"
 SHOW_CURSOR = b"\x1b[?25h"
 CURSOR_NOT_SHOWN_BEFORE_PANIC = "cursor not shown before the panic message"
 NOTE_BLOCK = "\u2588"  # a note start in the piano roll
+CURSOR_ON_NOTE = "\u2592"  # a hit under the cursor
 TRACK1_ROW = "1 Track 1"  # the first track row of the Arrangement
 # The debug null device succeeds again on its 5th open (crates/tui/src/null_audio.rs).
 REBUILT_LABEL = "null device (open #5)"
@@ -225,6 +226,51 @@ def run_mixer(label):
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
     print(f"[{label}] mixer screen, return, picker, help and meters shown, quit with exit 0, terminal restored")
+
+
+DRUM_GRID_X = 6  # the border and the five-cell key column
+
+
+def screen_cell(cap, col, row):
+    """The character at (col, row) of the rendered screen, or a space."""
+    lines = cap.screen.text().split("\n")
+    return lines[row][col : col + 1] or " " if row < len(lines) else " "
+
+
+def run_drums(label):
+    """Picks "Drum Kit" in the picker: the Pattern screen becomes a step grid
+    with a row per pad. `Enter` puts a kick on step 1, a click puts one on step 5,
+    and two `u` take both away."""
+    pid, fd, cap = start_ui(label, ())
+    app = (pid, fd, label)
+    os.write(fd, b"p")
+    expect_on_screen(app, cap, "Drum Kit")
+    os.write(fd, b"j" * 9 + b"\r")  # the list's last entry
+    for text in ("Kick", "Snare", "C Hat", "drums"):
+        expect_on_screen(app, cap, text)
+    kick = smoke_mouse.pitch_row(cap, "Kick")
+    check(kick is not None, label, f"no Kick row; got {cap.describe()}", pid)
+    first, fifth = (DRUM_GRID_X, kick), (DRUM_GRID_X + 8, kick)
+
+    def hit(cell):
+        return screen_cell(cap, *cell) in (NOTE_BLOCK, CURSOR_ON_NOTE)
+
+    def expect_hits(at_first, at_fifth, after):
+        cap.pump(fd, lambda c: (hit(first), hit(fifth)) == (at_first, at_fifth), 5)
+        check((hit(first), hit(fifth)) == (at_first, at_fifth), label, f"wrong hits after {after}; got {cap.describe()}", pid)
+
+    expect_hits(False, False, "the switch")
+    os.write(fd, b"\r")
+    expect_hits(True, False, "Enter")
+    os.write(fd, sgr(0, fifth) + sgr(0, fifth, press=False))
+    expect_hits(True, True, "a click")
+    os.write(fd, b"u")
+    expect_hits(True, False, "one u")
+    os.write(fd, b"u")
+    expect_hits(False, False, "two u")
+    os.write(fd, b"\x03")
+    quit_cleanly(app, cap)
+    print(f"[{label}] drum kit picked, a hit by Enter and one by a click, both undone, terminal restored")
 
 
 def run_save_reload(label, first, reopen, summary):
@@ -476,6 +522,7 @@ run_mixer("mixer")
 run_mixer_panic("mixer-panic")
 run_mixer_save_reload("mixer-save-reload")
 run_arrangement_mute_solo("arrangement-mute-solo")
+run_drums("drums")
 smoke_mouse.run_mouse_capture("mouse-capture")
 smoke_mouse.run_no_mouse("no-mouse")
 smoke_mouse.run_mouse_mixer("mouse-mixer")

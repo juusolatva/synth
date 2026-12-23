@@ -15,7 +15,10 @@
 //! for the latter, gated by `SYNTH_FX_CPU_BUDGET` (default 0.35) and by the
 //! added load (plus effects minus reference, default 0.12, scaled by the
 //! same budget ratio). `SYNTH_CPU_P99` set disables the local p99 check
-//! (CI). Only `Engine::process` is timed: the UI's CPU figure is a
+//! (CI). The drum kit gate (`reference_plus_kit_within_budget`, M13) is the
+//! same comparison for the reference plus one kit track: the total under
+//! `SYNTH_FX_CPU_BUDGET` and the added load under 0.05, scaled like the
+//! effects'. Only `Engine::process` is timed: the UI's CPU figure is a
 //! per-callback peak that also includes `write_frames` and the clock reads.
 //!
 //! The timing tests share one process and one thread pool, so they would
@@ -47,6 +50,9 @@ const DEFAULT_FX_BUDGET: f64 = 0.35;
 /// `SYNTH_FX_CPU_BUDGET / DEFAULT_FX_BUDGET` for the same slowdown as the
 /// absolute budget.
 const DEFAULT_FX_DELTA: f64 = 0.12;
+/// The most one drum kit track may add to the reference load (PLAN.md section
+/// 10), scaled like [`DEFAULT_FX_DELTA`].
+const DEFAULT_KIT_DELTA: f64 = 0.05;
 const P99_LIMIT: f64 = 0.60;
 const SOUNDING_PEAK: f32 = 0.01;
 
@@ -130,6 +136,15 @@ fn reference_plus_fx_project_sounds_and_differs_from_the_reference() {
         .zip(&fx)
         .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
     assert!(diff > 0.01, "the effects change the output: {diff}");
+}
+
+#[test]
+fn reference_plus_kit_project_plays_the_kit_track() {
+    let project = load::reference_plus_kit_project(REFERENCE);
+    let (mut engine, mut handle) = load::rig(&project, SR);
+    assert!(render_all_finite(&mut engine, &mut handle, 200));
+    let m = handle.shared.meters.track(REFERENCE.tracks).take();
+    assert!(m.peak_l.max(m.peak_r) > SOUNDING_PEAK, "{m:?}");
 }
 
 /// Per-window, per-call load figures.
@@ -318,28 +333,45 @@ fn best_median(run: &Run) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
-#[test]
-#[ignore = "timing test: run with --release"]
-fn reference_plus_fx_within_budget() {
+/// Measures the reference and then `project`, back to back in one process,
+/// and checks that `project` stays under the effects budget and adds less than
+/// `default_delta` (scaled like that budget) to the reference.
+fn assert_adds_little(name: &str, project: &project::Project, default_delta: f64) {
     let (reference, run) = {
         let _guard = exclusive();
         (
             measure_unguarded(&load::reference_project(REFERENCE), BLOCK),
-            measure_unguarded(&load::reference_plus_fx_project(REFERENCE, 1), BLOCK),
+            measure_unguarded(project, BLOCK),
         )
     };
     report("reference/64", &reference);
-    report("reference+fx/64", &run);
+    report(name, &run);
     assert_still_sounding(&run);
     let (base, best) = (best_median(&reference), best_median(&run));
+    println!("{name}: {best:.4}, adds {:.4} to {base:.4}", best - base);
     let budget = fx_budget();
     assert!(best < budget, "min window median {best:.4} >= {budget}");
-    let delta = DEFAULT_FX_DELTA * budget / DEFAULT_FX_BUDGET;
+    let delta = default_delta * budget / DEFAULT_FX_BUDGET;
     assert!(
         best - base < delta,
-        "the effects add {:.4} (reference {base:.4}, with effects {best:.4}) >= {delta:.4}",
+        "{name} adds {:.4} (reference {base:.4}, with it {best:.4}) >= {delta:.4}",
         best - base
     );
+}
+
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_plus_fx_within_budget() {
+    let project = load::reference_plus_fx_project(REFERENCE, 1);
+    assert_adds_little("reference+fx/64", &project, DEFAULT_FX_DELTA);
+}
+
+/// The M13 gate: every pad of the factory kit on every 1/16.
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_plus_kit_within_budget() {
+    let project = load::reference_plus_kit_project(REFERENCE);
+    assert_adds_little("reference+kit/64", &project, DEFAULT_KIT_DELTA);
 }
 
 #[test]

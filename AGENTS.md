@@ -30,7 +30,7 @@ Guidance for coding agents working in this repository.
 
 ## Testing
 
-- Before committing, run the same checks as CI: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `scripts/check-deps.sh` (crate boundaries), `python3 -m unittest discover -s scripts -p 'test_*.py'` (smoke helpers), `cargo build -p tui && scripts/smoke-tui.py` (TUI starts, quits and restores the terminal, including on panic; mouse capture, clicks, drags and wheel through `scripts/smoke_mouse.py`), `scripts/smoke-tui.py --unplug` (debug null device is lost and rebuilt), `cargo test -p engine --release --test cpu_budget -- --ignored` (CPU budget gate; `SYNTH_CPU_BUDGET` overrides the 0.25 default; the effects gate measures the reference and the reference plus effects, requires the latter under 0.35 (`SYNTH_FX_CPU_BUDGET`) and the added load under 0.12, see PLAN.md section 10), and `cargo build -p audio-io --example keyboard && scripts/smoke-keyboard.py` (the same for the keyboard example, in kitty and fallback modes).
+- Before committing, run the same checks as CI: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo test -p engine --test golden_render -- --include-ignored` (bit-exact render on the libm it was pinned on; see "Working on another machine"), `scripts/check-deps.sh` (crate boundaries), `python3 -m unittest discover -s scripts -p 'test_*.py'` (smoke helpers), `cargo build -p tui && scripts/smoke-tui.py` (TUI starts, quits and restores the terminal, including on panic; mouse capture, clicks, drags and wheel through `scripts/smoke_mouse.py`), `scripts/smoke-tui.py --unplug` (debug null device is lost and rebuilt), `cargo test -p engine --release --test cpu_budget -- --ignored` (CPU budget gate; `SYNTH_CPU_BUDGET` overrides the 0.25 default; the effects gate measures the reference and the reference plus effects, requires the latter under 0.35 (`SYNTH_FX_CPU_BUDGET`) and the added load under 0.12, see PLAN.md section 10), and `cargo build -p audio-io --example keyboard && scripts/smoke-keyboard.py` (the same for the keyboard example, in kitty and fallback modes).
 - When adding a crate dependency that a boundary rule covers, keep `scripts/check-deps.sh` in sync with the rules above.
 - Every DSP component gets unit tests (see PLAN.md section 10).
 - The allocation-guard test and the callback-size invariance test (sizes 1, 17, 64, 512, 1021) must stay green.
@@ -48,6 +48,26 @@ Guidance for coding agents working in this repository.
 - Units go in field names (`attack_s`, `cutoff_hz`, `gain_db`).
 - All serialized structs use `#[serde(default)]`, and never `deny_unknown_fields`.
 - Release and dev profiles use `panic = "abort"`.
+
+## Working on another machine
+
+Development may move to Ubuntu under WSL2, reached over SSH. Keep the repository on the Linux file system (not under `/mnt/c`), where builds are much slower.
+
+To build and run every check:
+
+- System packages, as CI installs them: `sudo apt-get install libasound2-dev libpipewire-0.3-dev libclang-dev`. The CI runner image already has the rest; a fresh Ubuntu also needs `build-essential`, `pkg-config`, `git`, `curl` and `python3` (the smoke scripts use only its standard library).
+- Current stable Rust through `rustup`, not the distribution's packages: CI uses the newest stable, so run `rustup update stable` before the checks. `rust-toolchain.toml` adds rustfmt and clippy.
+- `gh`, signed in, and the CodeScene MCP server, signed in with its OAuth login (not a token). `tmux` to keep sessions alive across SSH drops.
+
+WSL2 cannot verify everything. Listening and real audio devices need a real Linux machine, and a CPU gate that passes on a fast desktop does not show that a slow laptop copes.
+
+## How work is done here
+
+- A milestone starts from a written spec, is built in stages, and each stage gets an independent review.
+- One branch and pull request per half milestone. Wait for CI and the review bots. Answer every Gemini and Greptile comment, and the Sourcery comments that are declined; CodeScene's need no replies. The maintainer merges.
+- Batch fixes into few pushes.
+- Sounds are judged by the maintainer's ear, from rendered WAV variants. Never call a sound good from measurements.
+- The golden render (`cargo test -p engine --test golden_render -- --include-ignored`) pins older sounds. Its expected values change only for an intended change of sound (`SYNTH_BLESS_GOLDEN=1`, see the test's header). The bit hashes depend on the libm, so on another system they can differ with no change in the code: compare against an unchanged checkout first.
 
 ## CodeScene
 

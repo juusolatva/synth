@@ -3,6 +3,7 @@
 A small music-making app written in Rust:
 
 - **Synthesizer**: sine, square, saw, triangle and noise oscillators, a state-variable filter, envelopes and an LFO, used to build instrument patches (bass, lead, pad, drums).
+- **Drum kits**: synthesized kick, snare, closed and open hi-hat and crash (the hats choke each other), a step grid to program them, and every pad's sound editable like any patch.
 - **Sequencer**: a horizontal arrangement timeline of clips on tracks, with a piano-roll / step pattern editor, looping, undo and WAV export.
 - **Mixer**: one channel strip per track (gain, pan, mute/solo, insert effects, sends), return buses, and a master chain ending in a limiter, with metering.
 
@@ -10,7 +11,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 to M12b are done. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. By milestone:
+M0 to M12b are done, and M13 is built with its manual checks still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -26,6 +27,7 @@ M0 to M12b are done. M12b (mouse support on every screen, `:mouse`, `--no-mouse`
 - M11: the Arrangement and Pattern screens; the piano roll replaces the M7 step grid.
 - M12: the Mixer screen and the built-in effects (EQ, filter, compressor, delay, reverb, drive).
 - M12b: mouse support: clicks, drags (one undo step each) and the wheel on the Pattern, Arrangement, Instrument and Mixer screens.
+- M13 (manual checks open): percussion synthesis (pitch envelope, per-oscillator level envelopes and fixed frequencies), five drum presets, drum tracks with a factory kit and a step grid.
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
@@ -76,7 +78,8 @@ The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar patter
 | Instrument | `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `a` audition, `p` patch picker, `{ }` pattern, `K J` audition octave |
 | `Space` | play / stop (stop returns to the play start); `P` plays from the cursor; `Home` to the start (bar 1) |
 | `Ctrl-l` | loop on / off |
-| `p` | patch picker (Init and the factory presets); `{` `}` switch pattern |
+| `p` | patch picker (Init, the factory presets and `Drum Kit`; on a drum track the pad's sound and `Synth track`); `{` `}` switch pattern |
+| Drum track | on the Pattern screen `h l` step, `H L` bar, `j k` pad, `K J` top / bottom pad, `Enter` toggle a hit, `x` delete, `[ ]` velocity, `Shift`+arrows move, `v` select, `Ctrl-p` paste; on the Instrument screen `K J` next / previous pad and `a` plays it |
 | `u` / `Ctrl-r` | undo / redo |
 | `1`-`4`, `Tab` | switch screen (Arrangement, Pattern, Instrument and Mixer) |
 | `Ctrl-s` | save (like `:w`; needs a file name) |
@@ -99,7 +102,22 @@ Every mouse action has a keyboard equivalent and the same undo step: a drag is o
 | Instrument | click a row: select it; press or drag on a value bar: set the value (the bar is 8 cells, so use `h l` or `Enter` for exact values); wheel: scroll the list |
 | Mixer | click a strip name: select it; drag a fader or the pan slider: set it (pressing the current position changes nothing); wheel: scroll the strips |
 
+In the drum step grid a click adds or removes a hit (a double click counts once), a right click deletes it, and there is no dragging.
+
 The wheel's scrolling also has keys: `Ctrl-y` and `Ctrl-e` scroll up and down, `Alt-h` and `Alt-l` left and right, none of them moving the cursor. Not built: clicks on the transport bar and the screen tabs.
+
+### Make a drum loop
+
+In a new song (`cargo run --release -p tui`):
+
+1. `:track` then Enter: a new, empty track.
+2. `p`, press `j` down to the last entry, `Drum Kit`, then Enter. The Pattern screen is now a step grid, in a new one-bar pattern `Drums 1` that repeats over the loop. The cursor is on the Kick, step 1.
+3. Kick on beats 1 and 3: `Enter`, then `l` eight times and `Enter`.
+4. Snare on beats 2 and 4: `k` (up to the Snare), `H` (back to step 1), `l` four times, `Enter`, `l` eight times, `Enter`.
+5. Closed hi-hat on every eighth: `k`, `H`, then `Enter` `l` `l` eight times.
+6. `Space` plays it.
+
+`3` opens the pad's sound (`K` `J` choose the pad, `a` plays it), and `4` the mixer, where the whole kit is one strip.
 
 Without the TUI, `cargo run -p audio-io --example beep -- --gain-db -12 --seconds 2` plays a short arpeggio and prints stream statistics.
 
