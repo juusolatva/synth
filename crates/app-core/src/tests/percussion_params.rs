@@ -1,6 +1,7 @@
 //! The percussion rows of the Instrument screen (PLAN.md 6.4): stepping a row
 //! that can be off, its text, typed entry and value bar.
 
+use project::file::project_to_ron;
 use project::ids::synth;
 use project::patch_param::{PatchParamId, desc};
 
@@ -112,4 +113,35 @@ fn a_bar_drag_reaches_off_and_back_on() {
     up_bar(&mut app, "Osc 1 Fixed freq", u16::from(LAST_BAR_CELL));
     assert_eq!(stored(&app, FIXED), 20_000.0);
     assert_eq!(app.history.undo_len(), 1);
+}
+
+#[test]
+fn stepping_away_and_back_lands_on_the_default_and_keeps_version_1() {
+    for (label, id, keys) in [
+        ("Pitch amount", synth::PITCH_ENV_SEMIS, "L L L H H H"),
+        ("Pitch amount", synth::PITCH_ENV_SEMIS, "H H H L L L"),
+        ("Pitch decay", synth::PITCH_ENV_DECAY_S, "L H"),
+        ("Pitch decay", synth::PITCH_ENV_DECAY_S, "l l L h h H"),
+    ] {
+        let mut app = on_instrument();
+        select_row(&mut app, label);
+        for key in keys.split(' ') {
+            press(&mut app, key);
+        }
+        assert_eq!(stored(&app, id), row(id).default, "{label}: {keys}");
+        let saved = project_to_ron(&app.project);
+        assert!(saved.contains("version: 1,"), "{label}: {keys}");
+        assert!(!saved.contains("pitch_env"), "{label}: {keys}");
+    }
+}
+
+#[test]
+fn a_step_that_ends_off_the_default_is_left_alone() {
+    let row = row(synth::PITCH_ENV_SEMIS);
+    let one = stepped_value(&row, 0.0, StepSize::Fine, 1.0);
+    assert_eq!(one, row.fine);
+    assert_eq!(
+        stepped_value(&row, one, StepSize::Fine, 1.0),
+        row.fine * 2.0
+    );
 }

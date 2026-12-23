@@ -308,3 +308,97 @@ fn percussion_settings_are_sanitized() {
         (0.0, 0.001)
     );
 }
+
+/// A live change of one pitch envelope knob: the patch before and after, and
+/// the parameter that makes the difference.
+struct Knob {
+    before: SynthPatch,
+    after: SynthPatch,
+    param: (u16, f32),
+}
+
+fn pitch_knobs() -> [Knob; 2] {
+    let sweep = |decay| {
+        swept(&Sweep {
+            semis: 12.0,
+            decay: Decay(decay),
+        })
+    };
+    let off = SynthPatch::sine();
+    [
+        Knob {
+            before: off,
+            after: SynthPatch {
+                pitch_env_semis: 12.0,
+                ..off
+            },
+            param: (p::PITCH_ENV_SEMIS, 12.0),
+        },
+        Knob {
+            before: sweep(0.1),
+            after: sweep(4.0),
+            param: (p::PITCH_ENV_DECAY_S, 4.0),
+        },
+    ]
+}
+
+#[test]
+fn a_live_pitch_envelope_change_reaches_the_next_note() {
+    let note = [on(57, 127)];
+    let freq = |s: &mut SynthInstrument| {
+        run(s, &note, blocks(0.05));
+        s.voices[0].osc_freq(0)
+    };
+    for knob in pitch_knobs() {
+        let want = freq(&mut synth(knob.after));
+        assert_ne!(want, freq(&mut synth(knob.before)));
+        let mut by_param = synth(knob.before);
+        let (id, value) = knob.param;
+        run(&mut by_param, &[param(id, value)], 1);
+        assert_eq!(freq(&mut by_param), want, "param {id:#x}");
+        let mut by_patch = synth(knob.before);
+        by_patch.set_patch(&knob.after);
+        assert_eq!(freq(&mut by_patch), want, "patch {id:#x}");
+    }
+}
+
+#[test]
+fn a_re_hit_restarts_the_level_envelope_of_a_sounding_voice() {
+    let mut patch = tone(Decay(0.2));
+    // A short attack, so the first hit peaks before its level falls.
+    patch.amp_env.attack_s = 0.001;
+    let mut s = synth(patch);
+    let first = peak(&run(&mut s, &[on(93, 127)], 10).0);
+    run(&mut s, &[], blocks(0.3));
+    assert!(peak(&run(&mut s, &[], 10).0) < 0.01 * first, "decayed");
+    assert_eq!(s.active_voices(), 1);
+    let again = peak(&run(&mut s, &[on(93, 127)], 10).0);
+    assert!((again / first - 1.0).abs() < 0.05, "{again} after {first}");
+}
+
+#[test]
+fn a_reused_idle_voice_starts_its_level_envelope_from_zero() {
+    // The amp envelope ends long before the level envelope does.
+    let mut patch = tone(Decay(30.0));
+    patch.amp_env.release_s = 0.001;
+    let want = run(&mut synth(patch), &[on(93, 127)], 10).0;
+    let mut s = synth(patch);
+    run(&mut s, &[on(93, 127)], 10);
+    run(&mut s, &[off(93)], blocks(0.1));
+    assert_eq!(s.active_voices(), 0);
+    assert_eq!(run(&mut s, &[on(93, 127)], 10).0, want);
+}
+
+#[test]
+fn a_level_envelope_keeps_time_while_its_source_is_turned_down() {
+    let level = p::osc(0, p::OSC_LEVEL);
+    let turned_up = |decay| {
+        let mut patch = tone(decay);
+        patch.oscs[0].level = 0.0;
+        let mut s = synth(patch);
+        run(&mut s, &[on(93, 127)], blocks(0.3));
+        peak(&run(&mut s, &[param(level, 1.0)], blocks(0.1)).0)
+    };
+    assert!(turned_up(HELD) > 0.1);
+    assert!(turned_up(Decay(0.05)) < 0.001);
+}

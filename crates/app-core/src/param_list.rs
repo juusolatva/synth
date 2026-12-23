@@ -191,7 +191,24 @@ pub(crate) fn stepped_value(row: &ParamRow, current: f32, size: StepSize, dir: f
         }
         .stepped(Stored(current), Octaves(dir * step), on),
     };
-    row.clamp(next)
+    snapped_to_default(row, Stored(row.clamp(next)))
+}
+
+/// `value`, or the row's default exactly when `value` misses it only by the
+/// rounding of steps away and back (within 1% of a fine step). Files leave out
+/// a field only at its exact default.
+fn snapped_to_default(row: &ParamRow, Stored(value): Stored) -> f32 {
+    let off = match row.scale {
+        ScaleKind::Linear => value - row.default,
+        // Log steps are octaves, so the miss is a ratio.
+        ScaleKind::Log => value / row.default - 1.0,
+        ScaleKind::Stepped | ScaleKind::LogOrOff { .. } => return value,
+    };
+    if off.abs() <= row.fine * 0.01 {
+        row.default
+    } else {
+        value
+    }
 }
 
 impl UnitKind {
