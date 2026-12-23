@@ -8,6 +8,7 @@ use super::drum_grid::{cell, drum_app};
 use super::kit_ops::choose;
 use super::pointer_roll::{PLAIN, click, notes_of};
 use super::{note, press, status, type_command};
+use crate::snap::ROLL_ZOOMS_TICKS_PER_COL;
 use crate::{Action, App, Button, Pointer, PointerKind, Wheel};
 
 const KICK: u8 = 36;
@@ -286,6 +287,25 @@ fn the_cursor_is_one_column_where_the_hit_is_drawn() {
             press(&mut app, "u");
         }
     }
+}
+
+#[test]
+fn the_cursor_stays_as_narrow_as_a_hit_at_every_zoom() {
+    let mut app = drum_app(vec![note(1, 1440, 240, KICK)]);
+    let mut zooms = Vec::new();
+    for zoom in 0..ROLL_ZOOMS_TICKS_PER_COL.len() {
+        app.ui.roll.zoom_index = zoom;
+        // On the hit, and on the empty step before it.
+        put_cursor(&mut app, 1440, KICK);
+        let (cursor, hit) = cursor_and_hit(&app);
+        assert_eq!(cursor, Some(hit), "zoom {zoom}");
+        put_cursor(&mut app, 1200, KICK);
+        let (cursor, _) = cursor_and_hit(&app);
+        let ticks_per_col = app.ui.roll.ticks_per_col();
+        assert_eq!(cursor.map(i64::from), Some(1200 / ticks_per_col));
+        zooms.push(ticks_per_col);
+    }
+    assert!(zooms.contains(&30), "eight columns per 1/16: {zooms:?}");
 }
 
 #[test]
