@@ -43,6 +43,11 @@ pub(crate) struct LevelSettings {
 }
 
 impl LevelSettings {
+    /// Whether source `k` gets an envelope that it did not have in `old`.
+    fn turns_on(&self, k: usize, old: &Self) -> bool {
+        old.decays_s[k] == 0.0 && self.decays_s[k] > 0.0
+    }
+
     /// The one-shot envelope of each source: an attack and a decay to silence.
     fn envelopes(&self) -> [AdsrParams; SOURCES] {
         std::array::from_fn(|k| AdsrParams {
@@ -318,9 +323,17 @@ impl Voice {
         self.filter_env.set_params(params);
     }
 
-    pub(crate) fn set_level_envs(&mut self, levels: LevelSettings) {
-        for (env, params) in self.level_envs.iter_mut().zip(levels.envelopes()) {
+    /// Switches the level envelopes from the settings `old` to `levels`. A
+    /// source without an envelope sounds at full level, so one turned on while
+    /// it sounds decays from there: starting at zero would click.
+    pub(crate) fn set_level_envs(&mut self, old: LevelSettings, levels: LevelSettings) {
+        let sounding = !self.is_idle() && self.fade_elapsed_s > 0.0;
+        for (k, params) in levels.envelopes().into_iter().enumerate() {
+            let env = &mut self.level_envs[k];
             env.set_params(params);
+            if sounding && levels.turns_on(k, &old) {
+                env.start_decay();
+            }
         }
         self.noise_hold.set(levels.noise_hold_s, self.sample_rate);
     }

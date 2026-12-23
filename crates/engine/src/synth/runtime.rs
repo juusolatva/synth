@@ -202,7 +202,7 @@ impl PatchRuntime {
     fn push_envelopes(&self, old: &SynthPatch, voices: &mut [Voice]) {
         let patch = &self.patch;
         let levels = level_settings(patch);
-        let levels_changed = levels != level_settings(old);
+        let old_levels = level_settings(old);
         for v in voices.iter_mut() {
             if patch.amp_env != old.amp_env {
                 v.set_env(patch.amp_env);
@@ -210,8 +210,8 @@ impl PatchRuntime {
             if patch.filter_env != old.filter_env {
                 v.set_filter_env(patch.filter_env);
             }
-            if levels_changed {
-                v.set_level_envs(levels);
+            if levels != old_levels {
+                v.set_level_envs(old_levels, levels);
             }
         }
     }
