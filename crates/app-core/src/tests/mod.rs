@@ -7,6 +7,7 @@ mod audio;
 mod audition;
 mod chain;
 mod channel_audio;
+mod channel_page;
 mod command_line;
 mod compose_song;
 mod drum_grid;

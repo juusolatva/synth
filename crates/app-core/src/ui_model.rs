@@ -4,6 +4,7 @@ use project::ids::{PatternId, StripId, TrackId};
 use project::patch::PatchSpec;
 
 use crate::arr_state::ArrUi;
+use crate::channel_page::ChannelUi;
 use crate::drag::DragState;
 use crate::keymap::Mode;
 use crate::mixer_ui::MixerUi;
@@ -48,6 +49,7 @@ impl PickerPurpose {
             // On a drum track the entry picks the current pad's sound.
             Self::Patch(choices) if choices.contains(&PickChoice::Synth) => "Sound",
             Self::Patch(_) => "Patch",
+            Self::InsertKind(StripId::Channel(_)) => "Effect",
             Self::InsertKind(_) => "Insert",
             Self::SendTarget(_) => "Send to",
             Self::Sidechain { .. } => "Key",
@@ -81,6 +83,8 @@ pub(crate) struct InstrumentUi {
     /// The first list row shown (headers counted). The keys that move the
     /// selection centre it; the wheel and a click leave it where it is.
     pub first: usize,
+    /// The Channel page.
+    pub channel: ChannelUi,
 }
 
 #[derive(Debug)]

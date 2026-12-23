@@ -88,7 +88,10 @@ impl App {
         let strip = self.chain_cursor().strip;
         let cap = insert_cap(strip);
         if self.insert_count(strip) >= cap {
-            return self.set_status(format!("strip has {cap} inserts"));
+            return self.set_status(match strip {
+                StripId::Channel(_) => format!("{cap} effects is the limit"),
+                _ => format!("strip has {cap} inserts"),
+            });
         }
         let items = INSERT_KINDS
             .iter()

@@ -12,7 +12,6 @@ use crate::dirty::{
     Dirty, InstrumentSnapshot, MixerOp, MixerSnapshot, StripFlag, StripParam, StripSnapshot,
 };
 use crate::edit::{Applied, Edit, EditError, problems_to_result};
-use crate::edit_channel::channel_of;
 use crate::ids::{MAX_CHANNEL_INSERTS, MAX_INSERTS, MAX_RETURNS, ReturnId, Slot, StripId, TrackId};
 use crate::model::{
     InsertModel, InstrumentRef, LimiterModel, Output, PadSpec, PanLaw, Project, ReturnModel,
@@ -48,7 +47,7 @@ fn out_of_range(what: &str, index: usize, len: usize) -> EditError {
 impl Project {
     /// Applies one of the mixer edits (called by `apply`).
     pub(crate) fn apply_mixer(&mut self, edit: Edit) -> Applied {
-        match channel_of(&edit) {
+        match edit.channel() {
             Some(patch) => self.apply_channel(patch, edit),
             None => self.apply_strip_edit(edit),
         }

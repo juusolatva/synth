@@ -1,7 +1,7 @@
 //! The insert editor: a bordered panel right of the master, listing the
 //! parameters of the insert being edited in the Instrument screen's style.
 
-use app_core::{InsertEditorView, MixerView, scroll_offset};
+use app_core::{InsertEditorView, LABEL_CHARS, MixerView, VALUE_CHARS, scroll_offset};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -28,7 +28,17 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, mixer: &MixerView) {
     let (Some(editor), Some(rect)) = (&mixer.editor, panel_rect(area, mixer)) else {
         return;
     };
-    let flag = if editor.bypassed { "  [bypassed]" } else { "" };
+    panel(frame, rect, editor);
+}
+
+/// The panel over `rect`; also the Channel page's effect editor.
+pub(super) fn panel(frame: &mut Frame, rect: Rect, editor: &InsertEditorView) {
+    // The Channel page says `bypassed` on a line of its own.
+    let flag = if editor.bypassed && editor.state.is_none() {
+        "  [bypassed]"
+    } else {
+        ""
+    };
     let block = Block::bordered().title(format!(" {}{flag} ", editor.title));
     let inner = block.inner(rect);
     frame.render_widget(Clear, rect);
@@ -41,6 +51,14 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, mixer: &MixerView) {
 /// last line while one is being entered.
 fn editor_lines(editor: &InsertEditorView, height: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
+    if let Some(state) = editor.state {
+        lines.push(Line::default());
+        lines.push(Line::from(format!(
+            "{:<LABEL_CHARS$} {state:>VALUE_CHARS$}",
+            "state"
+        )));
+        lines.push(Line::default());
+    }
     if let Some(key) = &editor.key {
         lines.push(Line::styled(
             format!("key: {key}"),

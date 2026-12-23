@@ -123,6 +123,7 @@ impl App {
             self.set_cursor_pad(note);
             self.clamp_instrument_row();
             self.instrument_fit_list();
+            self.revalidate_channel();
         }
     }
 

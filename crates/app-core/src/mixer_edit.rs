@@ -131,7 +131,7 @@ impl App {
 
     /// The insert editor's actions (its keymap scope is active while it is
     /// open); the bypass and key keys of the Inserts area act on its insert.
-    fn dispatch_editor(&mut self, action: Action) -> bool {
+    pub(crate) fn dispatch_editor(&mut self, action: Action) -> bool {
         match action {
             Action::MixerEditorDown => self.mixer_editor_row(1),
             Action::MixerEditorUp => self.mixer_editor_row(-1),
@@ -223,10 +223,10 @@ impl App {
         if db == self.strip_fader_db(strip) {
             return;
         }
-        let label = if strip == StripId::Master {
-            "Master fader"
-        } else {
-            "Fader"
+        let label = match strip {
+            StripId::Master => "Master fader",
+            StripId::Channel(_) => "Level",
+            StripId::Track(_) | StripId::Return(_) => "Fader",
         };
         let edit = Edit::SetStripParam {
             target: strip,

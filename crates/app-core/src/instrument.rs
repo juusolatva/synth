@@ -28,6 +28,9 @@ pub(crate) struct Selected {
 impl App {
     /// Carries out the actions of the Instrument screen.
     pub(crate) fn dispatch_instrument(&mut self, action: Action) {
+        if self.dispatch_channel(action) {
+            return;
+        }
         match action {
             Action::ParamNext => self.param_move(1),
             Action::ParamPrev => self.param_move(-1),
@@ -105,6 +108,11 @@ impl App {
     /// Wheel and `view.scroll_up/down`: the list moves `delta` rows, the
     /// selection stays.
     pub(crate) fn instrument_scroll(&mut self, delta: isize) {
+        // The Channel page has no scrolling of its own; the hidden sound
+        // list stays put.
+        if self.channel_patch().is_some() {
+            return;
+        }
         let (total, _) = self.instrument_list_shape();
         let last = total.saturating_sub(usize::from(self.ui.viewport.inst_rows));
         let first = self.ui.instrument.first.saturating_add_signed(delta);

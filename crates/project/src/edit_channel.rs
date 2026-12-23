@@ -8,26 +8,29 @@ use crate::edit::{Applied, Edit, EditError};
 use crate::ids::{PatchId, ReturnId, SYNTH_SUB, StripId};
 use crate::model::{InstrumentRef, Project, StripModel};
 
-/// The channel `edit` writes to, if it addresses one.
-pub(crate) fn channel_of(edit: &Edit) -> Option<PatchId> {
-    let (Edit::SetStripParam { target, .. }
-    | Edit::SetStripFlag { target, .. }
-    | Edit::SetSoloSafe { target, .. }
-    | Edit::AddInsert { target, .. }
-    | Edit::RemoveInsert { target, .. }
-    | Edit::MoveInsert { target, .. }
-    | Edit::SetInsertParam { target, .. }
-    | Edit::SetInsertBypass { target, .. }
-    | Edit::SetInsertSidechain { target, .. }
-    | Edit::AddSend { target, .. }
-    | Edit::RemoveSend { target, .. }
-    | Edit::SetSend { target, .. }) = edit
-    else {
-        return None;
-    };
-    match *target {
-        StripId::Channel(patch) => Some(patch),
-        StripId::Track(_) | StripId::Return(_) | StripId::Master => None,
+impl Edit {
+    /// The channel `edit` writes to, if it addresses one.
+    #[must_use]
+    pub fn channel(&self) -> Option<PatchId> {
+        let (Edit::SetStripParam { target, .. }
+        | Edit::SetStripFlag { target, .. }
+        | Edit::SetSoloSafe { target, .. }
+        | Edit::AddInsert { target, .. }
+        | Edit::RemoveInsert { target, .. }
+        | Edit::MoveInsert { target, .. }
+        | Edit::SetInsertParam { target, .. }
+        | Edit::SetInsertBypass { target, .. }
+        | Edit::SetInsertSidechain { target, .. }
+        | Edit::AddSend { target, .. }
+        | Edit::RemoveSend { target, .. }
+        | Edit::SetSend { target, .. }) = self
+        else {
+            return None;
+        };
+        match *target {
+            StripId::Channel(patch) => Some(patch),
+            StripId::Track(_) | StripId::Return(_) | StripId::Master => None,
+        }
     }
 }
 

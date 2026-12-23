@@ -2,6 +2,7 @@
 //! insert being edited, with the Instrument screen's row type.
 
 use engine::effects::param_descs;
+use project::ids::StripId;
 use project::model::Tap;
 
 use crate::ParamSection;
@@ -18,6 +19,8 @@ pub struct InsertEditorView {
     /// `Compressor 2/3 on Bass`.
     pub title: String,
     pub bypassed: bool,
+    /// `on` or `bypassed` as a line of its own, on the Channel page.
+    pub state: Option<&'static str>,
     /// The sidechain key, `Kick post`; compressors only.
     pub key: Option<String>,
     pub rows: Vec<ParamRowView>,
@@ -60,14 +63,25 @@ impl App {
             };
             format!("{} {tap}", name.map_or("?", |t| t.name.as_str()))
         });
-        Some(InsertEditorView {
-            title: format!(
-                "{} {}/{} on {}",
-                kind_name(insert.kind),
-                usize::from(at.index) + 1,
-                self.insert_count(at.strip),
-                self.strip_name(at.strip)
+        let number = usize::from(at.index) + 1;
+        let kind = kind_name(insert.kind);
+        let (title, state) = match at.strip {
+            StripId::Channel(_) => (
+                format!("{} \u{b7} {number} {kind}", self.strip_name(at.strip)),
+                Some(if insert.bypass { "bypassed" } else { "on" }),
             ),
+            _ => (
+                format!(
+                    "{kind} {number}/{} on {}",
+                    self.insert_count(at.strip),
+                    self.strip_name(at.strip)
+                ),
+                None,
+            ),
+        };
+        Some(InsertEditorView {
+            title,
+            state,
             bypassed: insert.bypass,
             key,
             rows,

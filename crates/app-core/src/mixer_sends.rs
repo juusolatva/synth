@@ -245,6 +245,7 @@ impl App {
             ..InsertModel::default()
         };
         let id = ReturnId(self.project.alloc_id());
+        let added = format!("New return {name}");
         let ret = ReturnModel {
             id,
             name,
@@ -257,6 +258,10 @@ impl App {
         let index = self.project.mixer.returns.len();
         if self.edit("New return", Edit::AddReturn { index, ret }, None) {
             self.mixer_set_cursor(StripId::Return(id));
+            // The Mixer shows its new strip; the Channel page has to say so.
+            if self.channel_patch().is_some() {
+                self.set_status(added);
+            }
         }
     }
 

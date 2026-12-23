@@ -2,8 +2,8 @@
 //! plots (envelopes, filter response, waveform) on the right.
 
 use app_core::{
-    BAR_CELLS, Curve, InstGeom, InstrumentView, LABEL_CHARS, ParamRowView, VALUE_CHARS,
-    ViewSnapshot, note_name,
+    BAR_CELLS, ChannelRowView, ChannelView, Curve, InstGeom, InstrumentView, LABEL_CHARS,
+    ParamRowView, VALUE_CHARS, ViewSnapshot, note_name,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -12,7 +12,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
 use super::braille::Plot;
-use super::{cell_rect, rect_of};
+use super::{cell_rect, mixer_editor, rect_of};
 
 #[cfg(test)]
 pub(super) use app_core::LIST_WIDTH;
@@ -28,21 +28,25 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
     );
     draw_list(frame, rect_of(geom.list()), inst);
     draw_plots(frame, rect_of(geom.plots()), inst);
+    if let Some(editor) = &inst.editor {
+        mixer_editor::panel(frame, rect_of(geom.plots()), editor);
+    }
 }
 
-/// The sound (a patch and its track, or a drum pad and its kit), the audition
-/// pitch and the shared note.
+/// The sound (a patch and its track, or a drum pad and its kit) with its
+/// channel's marks, the audition pitch and the shared note.
 fn header_line(inst: &InstrumentView, cursor_pitch: u8) -> Line<'static> {
+    let marks: String = inst.marks.iter().map(|m| format!("  {m}")).collect();
     let mut text = inst.pad.as_ref().map_or_else(
         || {
             format!(
-                " {}  track {} (from Pattern)",
+                " {}{marks}  track {} (from Pattern)",
                 inst.patch_name, inst.track_name
             )
         },
         |pad| {
             format!(
-                " pad {}  (note {}, {} of {})  kit {}",
+                " pad {}{marks}  (note {}, {} of {})  kit {}",
                 inst.patch_name, pad.note, pad.number, pad.pads, pad.kit_name
             )
         },
@@ -73,19 +77,77 @@ fn header_line(inst: &InstrumentView, cursor_pitch: u8) -> Line<'static> {
 }
 
 fn draw_list(frame: &mut Frame, area: Rect, inst: &InstrumentView) {
-    let block = Block::bordered().title(" Parameters ");
+    let block = Block::bordered().title(page_title(inst));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let height = usize::from(inner.height);
-    let lines: Vec<Line> = inst
-        .rows
-        .iter()
-        .enumerate()
-        .skip(inst.first)
-        .take(height)
-        .map(|(i, row)| row_line(row, i == inst.selected))
-        .collect();
+    let lines: Vec<Line> = match &inst.channel {
+        Some(channel) => channel_lines(channel, inst.editor.is_some(), height),
+        None => inst
+            .rows
+            .iter()
+            .enumerate()
+            .skip(inst.first)
+            .take(height)
+            .map(|(i, row)| row_line(row, i == inst.selected))
+            .collect(),
+    };
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// ` [Sound]  Channel `: the two pages, the shown one in brackets, `Channel*`
+/// when the channel is not at its default.
+fn page_title(inst: &InstrumentView) -> String {
+    let star = if inst.channel_changed { "*" } else { "" };
+    if inst.channel.is_some() {
+        format!("  Sound  [Channel{star}] ")
+    } else {
+        format!(" [Sound]  Channel{star} ")
+    }
+}
+
+/// The visible lines of the Channel page. While the editor has the keys the
+/// selected effect is marked `>` instead of reversed.
+fn channel_lines(channel: &ChannelView, editing: bool, height: usize) -> Vec<Line<'static>> {
+    let rows = channel.rows.iter().enumerate();
+    rows.skip(channel.first)
+        .take(height)
+        .map(|(i, row)| channel_line(row, (i == channel.selected).then_some(editing)))
+        .collect()
+}
+
+/// One line of the Channel page; `selected` is `Some(editing)` on the
+/// selected row.
+fn channel_line(row: &ChannelRowView, selected: Option<bool>) -> Line<'static> {
+    if row.header {
+        return header(&row.label);
+    }
+    let marker = if selected == Some(true) { ">" } else { "" };
+    let label = format!("{marker}{}", row.label);
+    // A row with no value, such as a note, keeps its whole text.
+    let text = if row.value_text.is_empty() {
+        label
+    } else {
+        let bar = row.fill.map_or_else(String::new, bar);
+        let remove = if row.removable { " x" } else { "" };
+        format!(
+            "{label:<LABEL_CHARS$.LABEL_CHARS$} {:>VALUE_CHARS$.VALUE_CHARS$} {bar:<BAR_CELLS$}{remove}",
+            row.value_text
+        )
+    };
+    let style = match selected {
+        Some(false) => Style::new().add_modifier(Modifier::REVERSED),
+        Some(true) => Style::new().add_modifier(Modifier::BOLD),
+        None => Style::new(),
+    };
+    Line::from(Span::styled(text, style))
+}
+
+fn header(label: &str) -> Line<'static> {
+    Line::styled(
+        format!("\u{2500}\u{2500} {label} "),
+        Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+    )
 }
 
 /// `████░░░░` for a value at `fill` (0..=1) of its range.
@@ -100,10 +162,7 @@ pub(super) fn bar(fill: f32) -> String {
 
 pub(super) fn row_line(row: &ParamRowView, selected: bool) -> Line<'static> {
     if row.header {
-        return Line::styled(
-            format!("\u{2500}\u{2500} {} ", row.label),
-            Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-        );
+        return header(&row.label);
     }
     let text = format!(
         "{:<LABEL_CHARS$.LABEL_CHARS$} {:>VALUE_CHARS$.VALUE_CHARS$} {}",

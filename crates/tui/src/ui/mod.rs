@@ -19,6 +19,8 @@ mod tests;
 #[cfg(test)]
 mod tests_arrangement;
 #[cfg(test)]
+mod tests_channel;
+#[cfg(test)]
 mod tests_drums;
 #[cfg(test)]
 mod tests_help;

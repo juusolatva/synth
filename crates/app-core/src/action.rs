@@ -70,6 +70,12 @@ pub enum Action {
     ParamEnterValue,
     /// Sounds the edited track at the cursor pitch for the fixed gate.
     InstrumentAudition,
+    /// Instrument screen: between the Sound and Channel pages.
+    InstrumentPage,
+    /// Channel page: the picker of a new effect.
+    ChannelAddEffect,
+    /// Channel page: the picker of a new send.
+    ChannelAddSend,
     /// Does nothing; binds a key to nothing so it does not fall through (Visual).
     Noop,
     /// Leaves Visual mode; nothing else in Normal mode.
@@ -210,7 +216,7 @@ pub(crate) enum ActionKind {
 
 /// `(action, TOML name, description for the help overlay)`, in declaration
 /// order. The Mixer actions are in `action_mixer::MIXER_TABLE`, which follows.
-const TABLE: [(Action, &str, &str); 104] = [
+const TABLE: [(Action, &str, &str); 107] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -340,6 +346,21 @@ const TABLE: [(Action, &str, &str); 104] = [
         Action::InstrumentAudition,
         "instrument.audition",
         "Audition the instrument",
+    ),
+    (
+        Action::InstrumentPage,
+        "instrument.page",
+        "Sound / Channel page",
+    ),
+    (
+        Action::ChannelAddEffect,
+        "channel.add_effect",
+        "Add an effect",
+    ),
+    (
+        Action::ChannelAddSend,
+        "channel.add_send",
+        "Add a send (pads)",
     ),
     (Action::Noop, "noop", "Do nothing"),
     (Action::NormalMode, "normal.mode", "Back to normal mode"),
@@ -488,6 +509,7 @@ impl Action {
                 | Self::ParamDefault
                 | Self::ParamEnterValue
                 | Self::InstrumentAudition
+                | Self::InstrumentPage
         )
     }
 
@@ -543,6 +565,8 @@ impl Action {
             return ActionKind::Mixer;
         }
         match self {
+            // The Channel page's own keys; the Sound page has no use for them.
+            Self::ChannelAddEffect | Self::ChannelAddSend => ActionKind::Instrument,
             Self::CursorLeft
             | Self::CursorRight
             | Self::CursorUp
@@ -681,6 +705,7 @@ mod tests {
             Action::ParamDefault,
             Action::ParamEnterValue,
             Action::InstrumentAudition,
+            Action::InstrumentPage,
         ];
         for a in Action::ALL {
             assert_eq!(a.is_instrument(), expected.contains(&a), "{a}");

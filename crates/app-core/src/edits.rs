@@ -7,7 +7,7 @@ use engine::Command;
 use project::dirty::Dirty;
 use project::edit::Edit;
 use project::ids::{PatternId, Slot, TrackId};
-use project::model::{InstrumentRef, LoopRegion, Pattern, TempoPoint, Track};
+use project::model::{InsertModel, InstrumentRef, LoopRegion, Pattern, TempoPoint, Track};
 use project::patch::PatchSpec;
 use project::timing::{Tick, bar_len_ticks, bar_ticks};
 use project::validate::{clamp_bpm, find_pattern};
@@ -154,6 +154,7 @@ impl App {
         self.ui.arr.row_top = self.ui.arr.row_top.min(top_limit);
         self.revalidate_mixer();
         self.sync_track_to_row();
+        self.revalidate_channel();
         let last = self.cursor_clamp_max();
         self.ui.roll.cursor_tick = self.ui.roll.cursor_tick.clamp(0, last);
         if let Some((tick, _)) = &mut self.ui.roll.anchor {
@@ -209,6 +210,7 @@ impl App {
     /// edit leaves the project unchanged and shows the error in the status
     /// line. Returns whether it was applied.
     pub fn edit(&mut self, label: &str, edit: Edit, coalesce: Option<u64>) -> bool {
+        let label = &self.edit_label(label, &edit);
         match self
             .project
             .edit(&mut self.history, label, edit, coalesce, self.now_ms)
@@ -224,9 +226,18 @@ impl App {
         }
     }
 
+    /// `label`, led by the pad's or sound's name for a channel edit, so that
+    /// undoing it from another pad still says what it changes.
+    fn edit_label(&self, label: &str, edit: &Edit) -> String {
+        match edit.channel().and_then(|p| self.project.patch(p)) {
+            Some(patch) => format!("{}: {label}", patch.name),
+            None => label.to_owned(),
+        }
+    }
+
     pub(crate) fn undo(&mut self) {
         self.leave_visual();
-        self.close_insert_editor();
+        let under_editor = self.close_insert_editor();
         let label = self.history.undo_label().map(str::to_owned);
         match self.history.undo(&mut self.project) {
             None => self.set_status("Nothing to undo"),
@@ -236,11 +247,12 @@ impl App {
             }
             Some(Err(e)) => self.set_error(format!("Undo failed: {e}")),
         }
+        self.keep_insert_editor(under_editor);
     }
 
     pub(crate) fn redo(&mut self) {
         self.leave_visual();
-        self.close_insert_editor();
+        let under_editor = self.close_insert_editor();
         let label = self.history.redo_label().map(str::to_owned);
         let patterns = self.project.patterns.iter().map(|p| p.id).collect();
         match self.history.redo(&mut self.project) {
@@ -252,13 +264,25 @@ impl App {
             }
             Some(Err(e)) => self.set_error(format!("Redo failed: {e}")),
         }
+        self.keep_insert_editor(under_editor);
     }
 
-    /// The insert editor addresses an insert by index, which undo or
-    /// redo may have moved or removed: it closes rather than point at
-    /// another effect.
-    fn close_insert_editor(&mut self) {
+    /// The insert editor addresses an insert by index, which undo or redo
+    /// may move or remove. The Mixer's closes at once; the Channel page's
+    /// stays for [`App::keep_insert_editor`] to judge, with the inserts it
+    /// is on.
+    fn close_insert_editor(&mut self) -> Option<Vec<InsertModel>> {
+        if self.channel_patch().is_some() {
+            return self.channel_editor_chain();
+        }
         self.chain_close_editor();
+        None
+    }
+
+    fn keep_insert_editor(&mut self, before: Option<Vec<InsertModel>>) {
+        if let Some(before) = before {
+            self.keep_channel_editor(&before);
+        }
     }
 
     fn project_changed(&mut self, dirty: &Dirty) {
