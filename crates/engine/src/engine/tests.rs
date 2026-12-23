@@ -1,7 +1,9 @@
 //! Unit tests of the engine core (moved from `engine.rs` unchanged).
 
 use super::*;
-use crate::PatchSwap;
+use crate::mixer::{InstrumentBox, InstrumentSwap};
+use crate::synth::{DrumKit, PadConfig};
+use crate::{PadPatchSwap, PatchSwap};
 use project::ids::{ParamId, strip};
 
 const SR: u32 = 48_000;
@@ -476,6 +478,58 @@ fn notes_queued_before_a_patch_swap_apply_before_it() {
         out.iter().all(|&x| x == 0.0),
         "note 60 was released by the swap, so nothing sounds after 64 ends"
     );
+}
+
+/// Peak of a velocity 40 hit on a one-pad kit, with `then` sent right after
+/// the note, before any audio.
+fn pad_hit_peak(then: Option<Command>) -> f32 {
+    let (mut e, mut h) = engine();
+    let pad = PadConfig {
+        note: 60,
+        tune: 60,
+        choke: 0,
+        patch: SynthPatch {
+            vel_sens: 0.0,
+            ..SynthPatch::sine()
+        },
+    };
+    h.send(Command::SetInstrument(Box::new(InstrumentSwap {
+        track: 0,
+        patch: None,
+        instrument: Some(InstrumentBox(Box::new(DrumKit::new(SR as f32, &[pad])))),
+    })))
+    .unwrap();
+    let mut out = vec![0.0; 2 * 4800];
+    e.process(&mut out);
+    h.send(Command::NoteOn {
+        track: 0,
+        pitch: 60,
+        vel: 40,
+    })
+    .unwrap();
+    if let Some(command) = then {
+        h.send(command).unwrap();
+    }
+    e.process(&mut out);
+    out.iter().fold(0.0f32, |m, x| m.max(x.abs()))
+}
+
+#[test]
+fn notes_queued_before_a_pad_patch_apply_before_it() {
+    // The hit takes its gain from the patch of the time: applied first, the
+    // new velocity sensitivity would make it far quieter.
+    let patch = SynthPatch {
+        vel_sens: 1.0,
+        ..SynthPatch::sine()
+    };
+    let swap = Command::SetPadPatch(Box::new(PadPatchSwap {
+        track: 0,
+        pad: 0,
+        patch,
+    }));
+    let alone = pad_hit_peak(None);
+    assert!(alone > 0.1, "{alone}");
+    assert_eq!(pad_hit_peak(Some(swap)), alone);
 }
 
 #[test]

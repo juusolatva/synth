@@ -46,6 +46,56 @@ pub enum NoiseKind {
     White,
 }
 
+/// Whether `value` is its type's default, so it is not written to a file.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+/// The patch-level pitch envelope: a one-shot drop of all oscillators.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PitchEnvSpec {
+    /// Semitones added at note-on, -48..=48 (0 = off).
+    pub amount_semis: f32,
+    /// Time to -60 dB of the amount, 0.001..=4 s.
+    pub decay_s: f32,
+}
+
+impl Default for PitchEnvSpec {
+    fn default() -> Self {
+        Self {
+            amount_semis: 0.0,
+            decay_s: 0.05,
+        }
+    }
+}
+
+/// A one-shot decay of one source's level. It ignores note-off.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LevelEnvSpec {
+    /// 0 = off, else 0.001..=30 s.
+    pub decay_s: f32,
+}
+
+/// The noise's level envelope: a [`LevelEnvSpec`] that can stay at full
+/// level before it decays.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NoiseEnvSpec {
+    /// 0 = off, else 0.001..=30 s.
+    pub decay_s: f32,
+    /// Time at full level between the attack and the decay: 0 = none, else
+    /// 0.001..=4 s. No effect while the decay is off.
+    #[serde(skip_serializing_if = "is_default")]
+    pub hold_s: f32,
+    /// Time the noise takes to reach full level: 0 = the shortest attack
+    /// (1 ms), else 0.001..=1 s. The hold follows it. No effect while the
+    /// decay is off.
+    #[serde(skip_serializing_if = "is_default")]
+    pub attack_s: f32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OscSpec {
@@ -55,6 +105,11 @@ pub struct OscSpec {
     pub semis: f32,
     pub cents: f32,
     pub pulse_width: f32,
+    /// 0 = off, else 10..=20000 Hz whatever the note.
+    #[serde(skip_serializing_if = "is_default")]
+    pub fixed_freq_hz: f32,
+    #[serde(skip_serializing_if = "is_default")]
+    pub level_env: LevelEnvSpec,
 }
 
 impl Default for OscSpec {
@@ -65,16 +120,47 @@ impl Default for OscSpec {
             semis: 0.0,
             cents: 0.0,
             pulse_width: 0.5,
+            fixed_freq_hz: 0.0,
+            level_env: LevelEnvSpec::default(),
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+/// The rate of [`NoiseSpec::fm_depth`] unless set.
+pub const DEFAULT_NOISE_FM_RATE_HZ: f32 = 300.0;
+
+// `serde` passes the field by reference.
+fn is_default_fm_rate(rate_hz: &f32) -> bool {
+    *rate_hz == DEFAULT_NOISE_FM_RATE_HZ
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NoiseSpec {
     pub kind: NoiseKind,
     /// Linear 0..1.
     pub level: f32,
+    #[serde(skip_serializing_if = "is_default")]
+    pub level_env: NoiseEnvSpec,
+    /// Noise modulating the pitch of the oscillators: the RMS deviation as a
+    /// fraction of each frequency, 0..=0.5 (0 = off). Works at any `level`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub fm_depth: f32,
+    /// Corner of the low-pass on that noise, 10..=5000 Hz.
+    #[serde(skip_serializing_if = "is_default_fm_rate")]
+    pub fm_rate_hz: f32,
+}
+
+impl Default for NoiseSpec {
+    fn default() -> Self {
+        Self {
+            kind: NoiseKind::default(),
+            level: 0.0,
+            level_env: NoiseEnvSpec::default(),
+            fm_depth: 0.0,
+            fm_rate_hz: DEFAULT_NOISE_FM_RATE_HZ,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -187,6 +273,24 @@ pub struct PatchSpec {
     pub pan: f32,
     pub vel_sens: f32,
     pub trim_db: f32,
+    #[serde(skip_serializing_if = "is_default")]
+    pub pitch_env: PitchEnvSpec,
+}
+
+impl PatchSpec {
+    /// Whether any percussion field is off its default, which needs project
+    /// file version 2 (PLAN.md 7.1).
+    #[must_use]
+    pub fn uses_percussion(&self) -> bool {
+        !is_default(&self.pitch_env)
+            || !is_default(&self.noise.level_env)
+            || !is_default(&self.noise.fm_depth)
+            || !is_default_fm_rate(&self.noise.fm_rate_hz)
+            || self
+                .oscs
+                .iter()
+                .any(|o| !is_default(&o.fixed_freq_hz) || !is_default(&o.level_env))
+    }
 }
 
 impl Default for PatchSpec {
@@ -231,6 +335,7 @@ impl Default for PatchSpec {
             pan: 0.0,
             vel_sens: 0.6,
             trim_db: -3.0,
+            pitch_env: PitchEnvSpec::default(),
         }
     }
 }
@@ -348,13 +453,24 @@ pub mod presets {
     use super::{PatchSpec, preset_from_ron};
 
     /// `(file stem, RON text)` of each factory preset, in menu order.
-    pub const FACTORY: [(&str, &str); 3] = [
+    pub const FACTORY: [(&str, &str); 8] = [
         (
             "sub-pluck-bass",
             include_str!("../../../presets/sub-pluck-bass.ron"),
         ),
         ("saw-lead", include_str!("../../../presets/saw-lead.ron")),
         ("warm-pad", include_str!("../../../presets/warm-pad.ron")),
+        ("kick", include_str!("../../../presets/kick.ron")),
+        ("snare", include_str!("../../../presets/snare.ron")),
+        (
+            "closed-hi-hat",
+            include_str!("../../../presets/closed-hi-hat.ron"),
+        ),
+        (
+            "open-hi-hat",
+            include_str!("../../../presets/open-hi-hat.ron"),
+        ),
+        ("crash", include_str!("../../../presets/crash.ron")),
     ];
 
     /// The factory presets, parsed. Panics only if an embedded file is
@@ -375,6 +491,20 @@ pub mod presets {
 mod tests {
     use super::*;
 
+    fn busy_noise() -> NoiseSpec {
+        NoiseSpec {
+            kind: NoiseKind::White,
+            level: 0.1,
+            level_env: NoiseEnvSpec {
+                decay_s: 0.2,
+                hold_s: 0.03,
+                attack_s: 0.04,
+            },
+            fm_depth: 0.2,
+            fm_rate_hz: 450.0,
+        }
+    }
+
     fn busy() -> PatchSpec {
         let osc = |wave, k: f32| OscSpec {
             wave,
@@ -382,6 +512,7 @@ mod tests {
             semis: 7.0 + k,
             cents: -3.3 - k,
             pulse_width: 0.15 + k / 10.0,
+            ..OscSpec::default()
         };
         PatchSpec {
             id: PatchId(0),
@@ -395,10 +526,7 @@ mod tests {
                 osc(Wave::Square, 0.2),
                 osc(Wave::Saw, 0.3),
             ],
-            noise: NoiseSpec {
-                kind: NoiseKind::White,
-                level: 0.1,
-            },
+            noise: busy_noise(),
             filter: FilterSpec {
                 mode: FilterMode::Notch,
                 cutoff_hz: 1234.5,
@@ -435,6 +563,10 @@ mod tests {
             pan: -0.3,
             vel_sens: 0.1,
             trim_db: -7.7,
+            pitch_env: PitchEnvSpec {
+                amount_semis: 12.0,
+                decay_s: 0.08,
+            },
         }
     }
 
@@ -558,7 +690,16 @@ mod tests {
 
     #[test]
     fn factory_presets_are_canonical() {
-        let names = ["Sub Pluck Bass", "Saw Lead", "Warm Pad"];
+        let names = [
+            "Sub Pluck Bass",
+            "Saw Lead",
+            "Warm Pad",
+            "Kick",
+            "Snare",
+            "Closed Hi-hat",
+            "Open Hi-hat",
+            "Crash",
+        ];
         let loaded = presets::factory();
         assert_eq!(loaded.len(), names.len());
         for (((stem, text), patch), name) in presets::FACTORY.iter().zip(&loaded).zip(names) {

@@ -336,6 +336,82 @@ fn identical_output_for_any_callback_size_with_a_score_playing() {
     assert_size_invariant(0.1, render_song);
 }
 
+/// Noise hits held for 30 ms before their decay, with a re-hit during the hold
+/// and one during the decay, and a live hold change.
+fn render_noise_hold(sizes: &[usize]) -> Vec<f32> {
+    let upfront = [
+        (synth::NOISE_LEVEL, 1.0),
+        (synth::NOISE_ENV_DECAY_S, 0.05),
+        (synth::NOISE_ENV_HOLD_S, 0.03),
+    ]
+    .map(|(id, v)| synth_param(id, v));
+    render_script(
+        sizes,
+        upfront.into(),
+        vec![
+            (3, note_on(60, 127)),
+            (10, note_on(60, 100)),
+            (60, note_on(60, 127)),
+            (70, synth_param(synth::NOISE_ENV_HOLD_S, 0.2)),
+            (300, note_on(64, 127)),
+        ],
+    )
+}
+
+#[test]
+fn identical_output_for_any_callback_size_with_a_noise_hold() {
+    assert_size_invariant(0.0, render_noise_hold);
+}
+
+/// Noise hits with a 30 ms attack, with re-hits during an attack and during a
+/// decay, and a live attack change while one runs.
+fn render_noise_attack(sizes: &[usize]) -> Vec<f32> {
+    let upfront = [
+        (synth::NOISE_LEVEL, 1.0),
+        (synth::NOISE_ENV_DECAY_S, 0.05),
+        (synth::NOISE_ENV_ATTACK_S, 0.03),
+    ]
+    .map(|(id, v)| synth_param(id, v));
+    render_script(
+        sizes,
+        upfront.into(),
+        vec![
+            (3, note_on(60, 127)),
+            (10, note_on(60, 100)),
+            (60, note_on(60, 127)),
+            (65, synth_param(synth::NOISE_ENV_ATTACK_S, 0.2)),
+            (300, note_on(64, 127)),
+        ],
+    )
+}
+
+#[test]
+fn identical_output_for_any_callback_size_with_a_noise_attack() {
+    assert_size_invariant(0.0, render_noise_attack);
+}
+
+/// A tone with pitch noise and no noise source, with a re-hit and live depth
+/// and rate changes, off and on again.
+fn render_pitch_noise(sizes: &[usize]) -> Vec<f32> {
+    let upfront = [(synth::NOISE_FM_DEPTH, 0.2)].map(|(id, v)| synth_param(id, v));
+    render_script(
+        sizes,
+        upfront.into(),
+        vec![
+            (3, note_on(60, 127)),
+            (40, synth_param(synth::NOISE_FM_RATE_HZ, 2000.0)),
+            (80, synth_param(synth::NOISE_FM_DEPTH, 0.0)),
+            (120, synth_param(synth::NOISE_FM_DEPTH, 0.5)),
+            (200, note_on(64, 127)),
+        ],
+    )
+}
+
+#[test]
+fn identical_output_for_any_callback_size_with_pitch_noise() {
+    assert_size_invariant(0.0, render_pitch_noise);
+}
+
 /// Four synth tracks (distinct presets), a return with an EQ and both send
 /// kinds, a master EQ, a key-only track 3 that keys a `KeyedAdd` on track 0.
 fn mixer_upfront() -> Vec<Command> {
@@ -599,6 +675,48 @@ fn callback_size_invariance_with_all_effects() {
     let render = |sizes: &[usize]| {
         let pair = Engine::bare(EngineConfig { sample_rate: SR });
         render_on(pair, sizes, effects_upfront(), effects_script())
+    };
+    assert_size_invariant(0.05, render);
+}
+
+/// A kit on slot 0 under the song, with live hits, chokes, pad changes and a
+/// swap to a synth and back.
+fn drum_script() -> Vec<(usize, Command)> {
+    use common::rig::*;
+    let synth_cmd = |patch| {
+        let synth = engine::synth::SynthInstrument::new(SR as f32, patch);
+        instrument_cmd(0, synth)
+    };
+    let factory = presets::factory();
+    vec![
+        (100, note_on(65, 110)), // open hi-hat,
+        (130, note_on(64, 90)),  // choked by the closed one
+        (131, note_on(64, 90)),
+        (150, note_on(65, 100)), // both in one block
+        (150, note_on(64, 100)),
+        (200, pad_param_cmd(Pad(0), (synth::AMP_DECAY_S, 0.2))),
+        (201, note_on(60, 127)),
+        (220, pad_param_cmd(Pad(3), (synth::AMP_SUSTAIN, 0.5))),
+        (260, pad_patch_cmd(Pad(1), compile_patch(&factory[0]))),
+        (261, note_on(62, 100)),
+        (400, synth_cmd(compile_patch(&factory[1]))),
+        (401, note_on(48, 100)),
+        (500, kit_cmd()),
+        (501, note_on(60, 100)),
+        (600, note_on(65, 100)),
+        (700, Command::Panic),
+    ]
+}
+
+#[test]
+fn a_drum_kit_is_callback_size_invariant() {
+    let render = |sizes: &[usize]| {
+        let upfront = vec![
+            common::rig::kit_cmd(),
+            Command::SetScore(common::song_a()),
+            Command::Transport(engine::TransportCmd::Play),
+        ];
+        render_script(sizes, upfront, drum_script())
     };
     assert_size_invariant(0.05, render);
 }

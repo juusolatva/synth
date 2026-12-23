@@ -34,6 +34,7 @@ mod mixer_view;
 mod navigation;
 mod overlays;
 mod param_list;
+mod percussion_params;
 mod piano_roll;
 mod pointer;
 mod pointer_arr;

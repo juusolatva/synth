@@ -154,6 +154,18 @@ impl Osc {
         self.phase = 0.0;
     }
 
+    /// [`Self::next_sample`] with the frequency multiplied by `bend` for this
+    /// sample only (clamped like [`Self::set_freq`]; negative and NaN count
+    /// as 0).
+    #[inline]
+    pub fn next_bent(&mut self, bend: f32) -> f32 {
+        let inc = self.inc;
+        self.inc = (inc * f64::from(bend.max(0.0))).min(MAX_FREQ_RATIO);
+        let out = self.next_sample();
+        self.inc = inc;
+        out
+    }
+
     #[inline]
     pub fn next_sample(&mut self) -> f32 {
         let t = self.phase;
@@ -257,6 +269,20 @@ mod tests {
             prev = s;
         }
         count
+    }
+
+    #[test]
+    fn a_bent_sample_scales_that_step_only_and_stays_in_range() {
+        let mut osc = Osc::new(48_000.0);
+        osc.set_freq(1000.0);
+        for bend in [1.0, 2.0, -3.0, f32::NAN, 1e9] {
+            let before = osc.phase;
+            osc.next_bent(bend);
+            let step = (osc.phase - before).rem_euclid(1.0);
+            let want = (1000.0 / 48_000.0 * f64::from(bend.max(0.0))).min(MAX_FREQ_RATIO);
+            assert!((step - want).abs() < 1e-12, "{bend}: {step}");
+            assert!((osc.freq() - 1000.0).abs() < 1e-3);
+        }
     }
 
     #[test]

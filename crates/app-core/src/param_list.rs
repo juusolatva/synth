@@ -8,12 +8,13 @@
 
 use engine::effects::{ParamDesc, ParamScale as FxScale, ParamUnit as FxUnit};
 use project::ids::{ReturnId, StripId};
-use project::patch_param::{ParamScale, ParamUnit, PatchParamDesc};
+use project::patch_param::{ParamScale, ParamUnit, PatchParamDesc, log_or_off};
 
 use crate::app::App;
 use crate::key::{Key, KeyChord};
 use crate::keymap::Mode;
 use crate::mixer_inserts::{InsertAt, ParamTarget};
+use crate::param_off::{BarFill, Octaves, OffScale, Stored, fine_octaves};
 
 /// Longest typed entry, in characters.
 const ENTRY_MAX_CHARS: usize = 24;
@@ -50,13 +51,19 @@ pub(crate) enum UnitKind {
 }
 
 /// How steps and typed values map onto the range.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum ScaleKind {
     Linear,
     /// Steps are factors `2^x` (`coarse` and `fine` are in octaves).
     Log,
     /// Whole numbers.
     Stepped,
+    /// 0 is off; other values are a log axis from `floor` to the maximum
+    /// (steps are octaves). Stepping up from off goes to `on`.
+    LogOrOff {
+        floor: f32,
+        on: f32,
+    },
 }
 
 /// One parameter row, whatever table it comes from. Values are in stored
@@ -96,6 +103,7 @@ impl ParamRow {
             ParamScale::Linear => ScaleKind::Linear,
             ParamScale::Log => ScaleKind::Log,
             ParamScale::Stepped => ScaleKind::Stepped,
+            ParamScale::LogOrOff { floor, on } => ScaleKind::LogOrOff { floor, on },
         };
         Self {
             name: d.name,
@@ -151,6 +159,9 @@ impl ParamRow {
     /// `value` clamped to the range, rounded for a stepped row; NaN takes the
     /// default.
     pub(crate) fn clamp(&self, value: f32) -> f32 {
+        if let ScaleKind::LogOrOff { floor, .. } = self.scale {
+            return log_or_off(value, floor..=self.max);
+        }
         if value.is_nan() {
             return self.default;
         }
@@ -174,8 +185,30 @@ pub(crate) fn stepped_value(row: &ParamRow, current: f32, size: StepSize, dir: f
         ScaleKind::Linear => current + dir * step,
         ScaleKind::Log => current.max(row.min) * (dir * step).exp2(),
         ScaleKind::Stepped => current + dir,
+        ScaleKind::LogOrOff { floor, on } => OffScale {
+            floor,
+            max: row.max,
+        }
+        .stepped(Stored(current), Octaves(dir * step), on),
     };
-    row.clamp(next)
+    snapped_to_default(row, Stored(row.clamp(next)))
+}
+
+/// `value`, or the row's default exactly when `value` misses it only by the
+/// rounding of steps away and back (within 1% of a fine step). Files leave out
+/// a field only at its exact default.
+fn snapped_to_default(row: &ParamRow, Stored(value): Stored) -> f32 {
+    let off = match row.scale {
+        ScaleKind::Linear => value - row.default,
+        // Log steps are octaves, so the miss is a ratio.
+        ScaleKind::Log => value / row.default - 1.0,
+        ScaleKind::Stepped | ScaleKind::LogOrOff { .. } => return value,
+    };
+    if off.abs() <= row.fine * 0.01 {
+        row.default
+    } else {
+        value
+    }
 }
 
 impl UnitKind {
@@ -242,6 +275,9 @@ impl ParamRow {
 /// `Saw`, `On`, `35.0 %`.
 pub(crate) fn format_value(row: &ParamRow, stored: f32) -> String {
     let shown = row.unit.to_display(stored);
+    if matches!(row.scale, ScaleKind::LogOrOff { .. }) && stored <= 0.0 {
+        return "off".to_owned();
+    }
     match row.unit {
         UnitKind::Choice => row.choice_name(stored).to_owned(),
         UnitKind::Toggle => if stored >= 0.5 { "On" } else { "Off" }.to_owned(),
@@ -275,6 +311,13 @@ pub(crate) fn prompt(label: &str, row: &ParamRow) -> String {
 
 /// Where `stored` lies in the range of `row`, 0..=1 (log rows on a log axis).
 pub(crate) fn fill(row: &ParamRow, stored: f32) -> f32 {
+    if let ScaleKind::LogOrOff { floor, .. } = row.scale {
+        return OffScale {
+            floor,
+            max: row.max,
+        }
+        .fill(Stored(stored));
+    }
     let span = row.max - row.min;
     let f = if row.scale == ScaleKind::Log && row.min > 0.0 {
         (stored / row.min).ln() / (row.max / row.min).ln()
@@ -305,12 +348,15 @@ pub(crate) fn value_at_fill(row: &ParamRow, fill: f32) -> f32 {
     let value = match row.scale {
         ScaleKind::Log if row.min > 0.0 => {
             let octaves = (row.max / row.min).log2() * fill;
-            let octaves = if row.fine > 0.0 {
-                (octaves / row.fine).round() * row.fine
-            } else {
-                octaves
-            };
-            row.min * octaves.exp2()
+            row.min * fine_octaves(row, Octaves(octaves)).exp2()
+        }
+        ScaleKind::LogOrOff { floor, .. } => {
+            let octaves = OffScale {
+                floor,
+                max: row.max,
+            }
+            .octaves_at(BarFill(fill));
+            floor * fine_octaves(row, octaves).exp2()
         }
         ScaleKind::Linear if row.fine > 0.0 => {
             row.min + ((row.max - row.min) * fill / row.fine).round() * row.fine
@@ -365,6 +411,11 @@ pub(crate) fn parse_entry(row: &ParamRow, text: &str) -> Result<f32, String> {
     match row.unit {
         UnitKind::Choice => parse_choice(row.choices, text),
         UnitKind::Toggle => parse_choice(&["off", "on"], text),
+        _ if matches!(row.scale, ScaleKind::LogOrOff { .. })
+            && text.trim().eq_ignore_ascii_case("off") =>
+        {
+            Ok(0.0)
+        }
         unit => parse_number(text).map(|v| unit.to_stored(v)),
     }
 }
@@ -377,6 +428,8 @@ pub(crate) fn entry_accepts(row: &ParamRow, c: char) -> bool {
             c.is_ascii_alphanumeric() || row.choices.iter().any(|name| name.contains(c))
         }
         UnitKind::Toggle => c.is_ascii_alphanumeric(),
+        // The letters of `off`.
+        _ if matches!(row.scale, ScaleKind::LogOrOff { .. }) && "oOfF".contains(c) => true,
         _ => c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'),
     }
 }

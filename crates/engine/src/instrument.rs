@@ -20,12 +20,19 @@ pub trait Instrument: Send + std::fmt::Debug {
     fn handle(&mut self, event: NoteEvent);
     /// Replaces the whole patch live (already compiled). Sounding notes keep
     /// playing with the new settings. Default: ignored, for instruments that
-    /// have no patch (drum kits).
+    /// have no single patch (drum kits).
     fn set_patch(&mut self, _patch: &SynthPatch) {}
     /// The patch the instrument is playing now, `SetParam` edits included.
     /// For tests and diagnostics (not real time safe to rely on); `None` for
     /// instruments that have no patch.
     fn live_patch(&self) -> Option<SynthPatch> {
+        None
+    }
+    /// Replaces the patch of one drum pad live (already compiled). Default:
+    /// ignored, for instruments without pads.
+    fn set_pad_patch(&mut self, _pad: u8, _patch: &SynthPatch) {}
+    /// Like [`live_patch`](Self::live_patch), for one drum pad.
+    fn live_pad_patch(&self, _pad: u8) -> Option<SynthPatch> {
         None
     }
     /// Releases every note quickly (no click) and forgets held keys.

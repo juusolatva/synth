@@ -49,6 +49,7 @@ mod mixer_view;
 mod names;
 mod outbox;
 mod param_list;
+mod param_off;
 mod piano_roll;
 mod pointer;
 mod pointer_arr;

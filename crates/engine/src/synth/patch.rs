@@ -1,11 +1,17 @@
 //! The synth's runtime patch. M4 adds the serde `PatchSpec` in `project` and
 //! `compile_patch`, which produces this (PLAN.md 3.7).
 
-use dsp::adsr::AdsrParams;
+use std::ops::RangeInclusive;
+
+use dsp::adsr::{AdsrParams, MAX_STAGE_S, MIN_ATTACK_S, MIN_DECAY_S};
 use dsp::lfo::{LfoWave, MAX_LFO_HZ, MIN_LFO_HZ};
 use dsp::osc::{PW_MAX, PW_MIN, Waveform};
 use dsp::svf::{FilterMode, MAX_RESONANCE};
 use project::ids::synth as p;
+use project::patch::DEFAULT_NOISE_FM_RATE_HZ;
+use project::patch_param::log_or_off;
+
+use super::noise_fm::{MAX_FM_DEPTH, MAX_FM_HZ, MIN_FM_HZ};
 
 /// Voices per instrument (PLAN.md 2.2). Allocated once.
 pub const MAX_VOICES: usize = 16;
@@ -26,6 +32,19 @@ pub const MAX_LFO_FADE_S: f32 = 10.0;
 pub const MAX_CUTOFF_OCT: f32 = 5.0;
 pub const MAX_PITCH_SEMIS: f32 = 12.0;
 pub const MAX_PW_MOD: f32 = 0.4;
+/// Pitch envelope amount (either sign) and its decay range.
+pub const MAX_PITCH_ENV_SEMIS: f32 = 48.0;
+pub const MIN_PITCH_ENV_DECAY_S: f32 = 0.001;
+pub const MAX_PITCH_ENV_DECAY_S: f32 = 4.0;
+/// Fixed oscillator frequency range (0 is off).
+pub const MIN_FIXED_HZ: f32 = 10.0;
+pub const MAX_FIXED_HZ: f32 = 20_000.0;
+/// Level decay range (0 is off).
+const DECAY_RANGE_S: RangeInclusive<f32> = MIN_DECAY_S..=MAX_STAGE_S;
+/// Noise hold range (0 is off).
+const HOLD_RANGE_S: RangeInclusive<f32> = 0.001..=4.0;
+/// Noise attack range (0 is the shortest attack).
+const NOISE_ATTACK_RANGE_S: RangeInclusive<f32> = MIN_ATTACK_S..=1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OscSettings {
@@ -35,6 +54,10 @@ pub struct OscSettings {
     pub semis: f32,
     pub cents: f32,
     pub pulse_width: f32,
+    /// 0 = follow the note, else a fixed frequency in Hz.
+    pub fixed_freq_hz: f32,
+    /// One-shot level decay (0 = off).
+    pub env_decay_s: f32,
 }
 
 impl Default for OscSettings {
@@ -45,6 +68,8 @@ impl Default for OscSettings {
             semis: 0.0,
             cents: 0.0,
             pulse_width: 0.5,
+            fixed_freq_hz: 0.0,
+            env_decay_s: 0.0,
         }
     }
 }
@@ -138,6 +163,19 @@ pub struct SynthPatch {
     pub glide_s: f32,
     pub oscs: [OscSettings; OSCS],
     pub noise_level: f32,
+    /// One-shot noise level decay (0 = off).
+    pub noise_env_decay_s: f32,
+    /// Time the noise stays at full level before that decay (0 = none).
+    pub noise_env_hold_s: f32,
+    /// Attack time of the noise level envelope (0 = the shortest).
+    pub noise_env_attack_s: f32,
+    /// Noise modulating the oscillator pitches: relative RMS deviation (0 =
+    /// off) and the low-pass corner of that noise.
+    pub noise_fm_depth: f32,
+    pub noise_fm_rate_hz: f32,
+    /// Semitones added at note-on, decaying to 0 (0 = off).
+    pub pitch_env_semis: f32,
+    pub pitch_env_decay_s: f32,
     pub filter: FilterSettings,
     pub amp_env: AdsrParams,
     pub filter_env: AdsrParams,
@@ -178,6 +216,13 @@ impl Default for SynthPatch {
                 },
             ],
             noise_level: 0.0,
+            noise_env_decay_s: 0.0,
+            noise_env_hold_s: 0.0,
+            noise_env_attack_s: 0.0,
+            noise_fm_depth: 0.0,
+            noise_fm_rate_hz: DEFAULT_NOISE_FM_RATE_HZ,
+            pitch_env_semis: 0.0,
+            pitch_env_decay_s: 0.05,
             amp_env: AdsrParams {
                 attack_s: 0.005,
                 decay_s: 0.3,
@@ -202,6 +247,22 @@ impl Default for SynthPatch {
 
 fn clamp_or(v: f32, lo: f32, hi: f32, default: f32) -> f32 {
     if v.is_nan() { default } else { v.clamp(lo, hi) }
+}
+
+/// A value as `SetParam` carries it, before any range applies.
+#[derive(Clone, Copy)]
+struct Raw(f32);
+
+impl Raw {
+    /// Discrete values round to the nearest whole number; NaN changes nothing.
+    fn whole(self) -> Option<f32> {
+        (!self.0.is_nan()).then(|| self.0.round())
+    }
+
+    /// The variant index a discrete value names.
+    fn index(self) -> Option<usize> {
+        self.whole().filter(|w| *w >= 0.0).map(|w| w as usize)
+    }
 }
 
 impl SynthPatch {
@@ -255,6 +316,7 @@ impl SynthPatch {
             o.pulse_width = clamp_or(o.pulse_width, PW_MIN, PW_MAX, 0.5);
         }
         self.noise_level = clamp_or(self.noise_level, 0.0, 1.0, 0.0);
+        self.sanitize_percussion();
         self.amp_env = self.amp_env.sanitized();
         self.filter_env = self.filter_env.sanitized();
         let f = &mut self.filter;
@@ -295,20 +357,64 @@ impl SynthPatch {
         self
     }
 
+    fn sanitize_percussion(&mut self) {
+        let d = Self::default();
+        for o in &mut self.oscs {
+            o.fixed_freq_hz = log_or_off(o.fixed_freq_hz, MIN_FIXED_HZ..=MAX_FIXED_HZ);
+            o.env_decay_s = log_or_off(o.env_decay_s, DECAY_RANGE_S);
+        }
+        self.noise_env_decay_s = log_or_off(self.noise_env_decay_s, DECAY_RANGE_S);
+        self.noise_env_hold_s = log_or_off(self.noise_env_hold_s, HOLD_RANGE_S);
+        self.noise_env_attack_s = log_or_off(self.noise_env_attack_s, NOISE_ATTACK_RANGE_S);
+        self.noise_fm_depth = clamp_or(self.noise_fm_depth, 0.0, MAX_FM_DEPTH, 0.0);
+        self.noise_fm_rate_hz = clamp_or(
+            self.noise_fm_rate_hz,
+            MIN_FM_HZ,
+            MAX_FM_HZ,
+            d.noise_fm_rate_hz,
+        );
+        self.pitch_env_semis = clamp_or(
+            self.pitch_env_semis,
+            -MAX_PITCH_ENV_SEMIS,
+            MAX_PITCH_ENV_SEMIS,
+            0.0,
+        );
+        self.pitch_env_decay_s = clamp_or(
+            self.pitch_env_decay_s,
+            MIN_PITCH_ENV_DECAY_S,
+            MAX_PITCH_ENV_DECAY_S,
+            d.pitch_env_decay_s,
+        );
+    }
+
+    /// Applies one percussion parameter other than the per-oscillator ones.
+    fn set_percussion(&mut self, param: u16, raw: Raw) -> bool {
+        let v = raw.0;
+        match param {
+            p::NOISE_ENV_DECAY_S => self.noise_env_decay_s = v,
+            p::NOISE_ENV_HOLD_S => self.noise_env_hold_s = v,
+            p::NOISE_ENV_ATTACK_S => self.noise_env_attack_s = v,
+            p::NOISE_FM_DEPTH => self.noise_fm_depth = v,
+            p::NOISE_FM_RATE_HZ => self.noise_fm_rate_hz = v,
+            p::PITCH_ENV_SEMIS => self.pitch_env_semis = v,
+            p::PITCH_ENV_DECAY_S => self.pitch_env_decay_s = v,
+            _ => return false,
+        }
+        true
+    }
+
     /// Applies one `project::ids::synth` parameter. Returns false for an
     /// unknown index (ignored). The caller re-sanitizes.
     pub fn set(&mut self, param: u16, v: f32) -> bool {
-        // Discrete values round to the nearest whole number; NaN changes nothing.
-        let whole = |v: f32| (!v.is_nan()).then(|| v.round());
-        let index_of = |v: f32| whole(v).filter(|w| *w >= 0.0).map(|w| w as usize);
+        let raw = Raw(v);
         match param {
             p::VOICES => {
-                if let Some(n) = whole(v) {
+                if let Some(n) = raw.whole() {
                     self.voices = n.clamp(1.0, MAX_VOICES as f32) as u8;
                 }
             }
             p::LEGATO => {
-                if let Some(b) = whole(v) {
+                if let Some(b) = raw.whole() {
                     self.legato = b != 0.0;
                 }
             }
@@ -322,7 +428,7 @@ impl SynthPatch {
             p::AMP_SUSTAIN => self.amp_env.sustain = v,
             p::AMP_RELEASE_S => self.amp_env.release_s = v,
             p::FILTER_MODE => {
-                if let Some(m) = index_of(v).and_then(FilterMode::from_index) {
+                if let Some(m) = raw.index().and_then(FilterMode::from_index) {
                     self.filter.mode = m;
                 }
             }
@@ -335,13 +441,13 @@ impl SynthPatch {
             p::FILTER_SUSTAIN => self.filter_env.sustain = v,
             p::FILTER_RELEASE_S => self.filter_env.release_s = v,
             p::LFO_WAVE => {
-                if let Some(w) = index_of(v).and_then(LfoWave::from_index) {
+                if let Some(w) = raw.index().and_then(LfoWave::from_index) {
                     self.lfo.wave = w;
                 }
             }
             p::LFO_RATE_HZ => self.lfo.rate_hz = v,
             p::LFO_RETRIGGER => {
-                if let Some(b) = whole(v) {
+                if let Some(b) = raw.whole() {
                     self.lfo.retrigger = b != 0.0;
                 }
             }
@@ -352,24 +458,31 @@ impl SynthPatch {
             p::LFO_TO_AMP => self.routing.lfo_to_amp = v,
             p::LFO_TO_PW => self.routing.lfo_to_pw = v,
             p::VEL_TO_CUTOFF_OCT => self.routing.vel_to_cutoff_oct = v,
-            _ => {
-                let Some((i, field)) = p::split_osc(param) else {
-                    return false;
-                };
-                let o = &mut self.oscs[usize::from(i)];
-                match field {
-                    p::OSC_WAVE => {
-                        if let Some(w) = index_of(v).and_then(Waveform::from_index) {
-                            o.wave = w;
-                        }
-                    }
-                    p::OSC_LEVEL => o.level = v,
-                    p::OSC_SEMIS => o.semis = v,
-                    p::OSC_CENTS => o.cents = v,
-                    p::OSC_PULSE_WIDTH => o.pulse_width = v,
-                    _ => return false,
+            _ => return self.set_osc(param, Raw(v)) || self.set_percussion(param, Raw(v)),
+        }
+        true
+    }
+
+    /// Applies one per-oscillator parameter. False for any other index.
+    fn set_osc(&mut self, param: u16, raw: Raw) -> bool {
+        let v = raw.0;
+        let Some((i, field)) = p::split_osc(param) else {
+            return false;
+        };
+        let o = &mut self.oscs[usize::from(i)];
+        match field {
+            p::OSC_WAVE => {
+                if let Some(w) = raw.index().and_then(Waveform::from_index) {
+                    o.wave = w;
                 }
             }
+            p::OSC_LEVEL => o.level = v,
+            p::OSC_SEMIS => o.semis = v,
+            p::OSC_CENTS => o.cents = v,
+            p::OSC_PULSE_WIDTH => o.pulse_width = v,
+            p::OSC_FIXED_HZ => o.fixed_freq_hz = v,
+            p::OSC_ENV_DECAY_S => o.env_decay_s = v,
+            _ => return false,
         }
         true
     }
@@ -469,7 +582,8 @@ mod tests {
                 level: 0.9,
                 semis: 7.0,
                 cents: -3.0,
-                pulse_width: 0.25
+                pulse_width: 0.25,
+                ..OscSettings::default()
             }
         );
         assert!(s.set(p::osc(0, p::OSC_WAVE), 7.0), "known param, bad value");

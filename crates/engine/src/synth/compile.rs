@@ -43,6 +43,8 @@ fn osc(o: &spec::OscSpec) -> OscSettings {
         semis: o.semis,
         cents: o.cents,
         pulse_width: o.pulse_width,
+        fixed_freq_hz: o.fixed_freq_hz,
+        env_decay_s: o.level_env.decay_s,
     }
 }
 
@@ -77,6 +79,13 @@ pub fn compile_patch(spec: &spec::PatchSpec) -> SynthPatch {
         glide_s: spec.glide_ms / 1000.0,
         oscs,
         noise_level: spec.noise.level,
+        noise_env_decay_s: spec.noise.level_env.decay_s,
+        noise_env_hold_s: spec.noise.level_env.hold_s,
+        noise_env_attack_s: spec.noise.level_env.attack_s,
+        noise_fm_depth: spec.noise.fm_depth,
+        noise_fm_rate_hz: spec.noise.fm_rate_hz,
+        pitch_env_semis: spec.pitch_env.amount_semis,
+        pitch_env_decay_s: spec.pitch_env.decay_s,
         filter: FilterSettings {
             mode: filter_mode(f.mode),
             cutoff_hz: f.cutoff_hz,
@@ -212,28 +221,68 @@ mod tests {
         assert_eq!(c.glide_s, super::super::patch::MAX_GLIDE_S);
     }
 
-    #[test]
-    fn every_field_maps_to_its_counterpart() {
-        let o = |wave, k: f32| spec::OscSpec {
+    /// A project oscillator with every field set, offset by `k`.
+    fn spec_osc(wave: spec::Wave, k: f32) -> spec::OscSpec {
+        spec::OscSpec {
             wave,
             level: 0.1 + k,
             semis: 7.0 + k,
             cents: -3.3 - k,
             pulse_width: 0.15 + k / 10.0,
-        };
-        let p = PatchSpec {
+            fixed_freq_hz: 100.0 + k,
+            level_env: spec::LevelEnvSpec { decay_s: 0.4 + k },
+        }
+    }
+
+    /// What `from`, whose wave is `wave`, compiles to.
+    fn compiled(wave: Waveform, from: spec::OscSpec) -> OscSettings {
+        OscSettings {
+            wave,
+            level: from.level,
+            semis: from.semis,
+            cents: from.cents,
+            pulse_width: from.pulse_width,
+            fixed_freq_hz: from.fixed_freq_hz,
+            env_decay_s: from.level_env.decay_s,
+        }
+    }
+
+    /// A project noise source with every field set.
+    fn spec_noise() -> spec::NoiseSpec {
+        spec::NoiseSpec {
+            level: 0.13,
+            level_env: spec::NoiseEnvSpec {
+                decay_s: 0.6,
+                hold_s: 0.04,
+                attack_s: 0.05,
+            },
+            fm_depth: 0.21,
+            fm_rate_hz: 640.0,
+            ..spec::NoiseSpec::default()
+        }
+    }
+
+    fn params(attack_s: f32, decay_s: f32, sustain: f32, release_s: f32) -> AdsrParams {
+        AdsrParams {
+            attack_s,
+            decay_s,
+            sustain,
+            release_s,
+        }
+    }
+
+    /// A project patch with every field set.
+    fn full_spec() -> PatchSpec {
+        PatchSpec {
             voices: 5,
             legato: true,
             glide_ms: 123.0,
             oscs: vec![
-                o(spec::Wave::Sine, 0.0),
-                o(spec::Wave::Triangle, 0.1),
-                o(spec::Wave::Square, 0.2),
+                spec_osc(spec::Wave::Sine, 0.0),
+                spec_osc(spec::Wave::Triangle, 0.1),
+                spec_osc(spec::Wave::Square, 0.2),
             ],
-            noise: spec::NoiseSpec {
-                level: 0.13,
-                ..spec::NoiseSpec::default()
-            },
+            noise: spec_noise(),
             filter: spec::FilterSpec {
                 mode: spec::FilterMode::Notch,
                 cutoff_hz: 1234.5,
@@ -270,31 +319,33 @@ mod tests {
             pan: -0.3,
             vel_sens: 0.15,
             trim_db: -7.7,
+            pitch_env: spec::PitchEnvSpec {
+                amount_semis: -9.0,
+                decay_s: 0.3,
+            },
             ..PatchSpec::default()
-        };
-        let osc = |wave, k: f32| OscSettings {
-            wave,
-            level: 0.1 + k,
-            semis: 7.0 + k,
-            cents: -3.3 - k,
-            pulse_width: 0.15 + k / 10.0,
-        };
-        let adsr = |attack_s, decay_s, sustain, release_s| AdsrParams {
-            attack_s,
-            decay_s,
-            sustain,
-            release_s,
-        };
-        let expect = SynthPatch {
+        }
+    }
+
+    /// What [`full_spec`] compiles to.
+    fn full_patch() -> SynthPatch {
+        SynthPatch {
             voices: 5,
             legato: true,
             glide_s: 0.123,
             oscs: [
-                osc(Waveform::Sine, 0.0),
-                osc(Waveform::Triangle, 0.1),
-                osc(Waveform::Square, 0.2),
+                compiled(Waveform::Sine, spec_osc(spec::Wave::Sine, 0.0)),
+                compiled(Waveform::Triangle, spec_osc(spec::Wave::Triangle, 0.1)),
+                compiled(Waveform::Square, spec_osc(spec::Wave::Square, 0.2)),
             ],
             noise_level: 0.13,
+            noise_env_decay_s: 0.6,
+            noise_env_hold_s: 0.04,
+            noise_env_attack_s: 0.05,
+            noise_fm_depth: 0.21,
+            noise_fm_rate_hz: 640.0,
+            pitch_env_semis: -9.0,
+            pitch_env_decay_s: 0.3,
             filter: FilterSettings {
                 mode: FilterMode::Notch,
                 cutoff_hz: 1234.5,
@@ -302,8 +353,8 @@ mod tests {
                 keytrack: 0.91,
                 drive: 0.33,
             },
-            amp_env: adsr(0.11, 0.72, 0.23, 1.3),
-            filter_env: adsr(0.31, 0.92, 0.14, 2.1),
+            amp_env: params(0.11, 0.72, 0.23, 1.3),
+            filter_env: params(0.31, 0.92, 0.14, 2.1),
             lfo: LfoSettings {
                 wave: LfoWave::Saw,
                 rate_hz: 7.7,
@@ -321,8 +372,13 @@ mod tests {
             vel_sens: 0.15,
             pan: -0.3,
             trim_db: -7.7,
-        };
-        let got = compile_patch(&p);
+        }
+    }
+
+    #[test]
+    fn every_field_maps_to_its_counterpart() {
+        let expect = full_patch();
+        let got = compile_patch(&full_spec());
         // glide_ms / 1000 is not exact in f32.
         assert!((got.glide_s - expect.glide_s).abs() < 1e-6);
         assert_eq!(

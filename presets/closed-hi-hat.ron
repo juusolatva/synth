@@ -1,0 +1,56 @@
+(
+    format: "synth-patch",
+    version: 1,
+    patch: (
+        id: 0,
+        name: "Closed Hi-hat",
+        voices: 1,
+        legato: false,
+        glide_ms: 0.0,
+        oscs: [
+            (wave: Square, level: 0.3, semis: 0.0, cents: 0.0, pulse_width: 0.5, fixed_freq_hz: 325.0),
+            (wave: Square, level: 0.3, semis: 0.0, cents: 0.0, pulse_width: 0.5, fixed_freq_hz: 540.0),
+            (wave: Square, level: 0.3, semis: 0.0, cents: 0.0, pulse_width: 0.5, fixed_freq_hz: 800.0),
+        ],
+        noise: (
+            kind: White,
+            level: 1.0,
+        ),
+        filter: (
+            mode: BandPass,
+            cutoff_hz: 10500.0,
+            resonance: 0.2,
+            keytrack: 0.0,
+            drive: 0.0,
+        ),
+        amp_env: (
+            attack_s: 0.001,
+            decay_s: 0.13,
+            sustain: 0.0,
+            release_s: 0.163,
+        ),
+        filter_env: (
+            attack_s: 0.001,
+            decay_s: 0.03,
+            sustain: 0.0,
+            release_s: 0.3,
+        ),
+        lfo: (
+            wave: Sine,
+            rate_hz: 5.0,
+            retrigger: false,
+            fade_s: 0.0,
+        ),
+        routing: (
+            filter_env_oct: -0.8,
+            lfo_to_pitch_semis: 0.0,
+            lfo_to_cutoff_oct: 0.0,
+            lfo_to_amp: 0.0,
+            lfo_to_pw: 0.0,
+            vel_to_cutoff_oct: 0.4,
+        ),
+        pan: 0.0,
+        vel_sens: 0.6,
+        trim_db: -10.8,
+    ),
+)

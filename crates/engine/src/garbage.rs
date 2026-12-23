@@ -13,7 +13,7 @@ use project::compile::Score;
 use project::routing::RoutingTable;
 use rtrb::Producer;
 
-use crate::command::PatchSwap;
+use crate::command::{PadPatchSwap, PatchSwap};
 use crate::mixer::{EffectBox, InsertSwap, InstrumentBox, InstrumentSwap, Strip, StripSwap};
 use crate::shared::EngineShared;
 
@@ -29,6 +29,8 @@ pub enum Garbage {
     /// Never read: the value only has to live until the UI thread frees it.
     #[allow(dead_code)]
     Patch(Retire<Box<PatchSwap>>),
+    #[allow(dead_code)]
+    PadPatch(Retire<Box<PadPatchSwap>>),
     /// A replaced or rejected score. The last owner of its tracks frees them.
     #[allow(dead_code)]
     Score(Retire<Arc<Score>>),
@@ -172,7 +174,7 @@ mod tests {
         assert_eq!(sink.len, 0, "everything parked came back");
     }
 
-    const VARIANTS: usize = 9;
+    const VARIANTS: usize = 10;
 
     fn make(i: usize) -> Garbage {
         use crate::mixer::{EffectBox, InstrumentBox, Strip, StripKind};
@@ -211,6 +213,11 @@ mod tests {
             7 => Garbage::Instrument(Retire::new(InstrumentBox(Box::new(
                 crate::synth::SynthInstrument::new(48_000.0, SynthPatch::sine()),
             )))),
+            8 => Garbage::PadPatch(Retire::new(Box::new(PadPatchSwap {
+                track: 0,
+                pad: 0,
+                patch: SynthPatch::sine(),
+            }))),
             _ => item(i as u8),
         }
     }
@@ -225,7 +232,8 @@ mod tests {
             Garbage::Effect(_) => 5,
             Garbage::InstrumentSwap(_) => 6,
             Garbage::Instrument(_) => 7,
-            Garbage::Patch(_) => 8,
+            Garbage::PadPatch(_) => 8,
+            Garbage::Patch(_) => 9,
         }
     }
 

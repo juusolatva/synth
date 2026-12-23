@@ -9,12 +9,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::model::Project;
+use crate::patch::PatchSpec;
 use crate::validate::validate_and_normalize;
 
 /// The `format` value of a project file.
 pub const PROJECT_FORMAT: &str = "synth-project";
-/// The file version this build writes and the newest it reads.
-pub const PROJECT_VERSION: u32 = 1;
+/// The newest file version this build reads. It writes this one only for a
+/// project that needs it, else version 1 (see [`project_to_ron`]).
+pub const PROJECT_VERSION: u32 = 2;
 
 /// The first thing read from a file. serde skips every other field, so this
 /// works even when `project` has a shape this build does not know. It is named
@@ -89,12 +91,13 @@ impl std::error::Error for ProjectError {
 /// are copied here as `vN` (for example `legacy::v1`) and never deleted. The
 /// loader reads such a file with the `vN` types and maps them to the current
 /// model in [`migrate`], one step at a time (`v1 -> v2 -> ...`). Version 1 is
-/// the current model, so there is nothing here yet. Adding optional fields is
-/// not a version change: every struct has `#[serde(default)]`.
+/// a subset of version 2 (every struct has `#[serde(default)]`), so there is
+/// nothing here yet. Version 2 exists so that an older build reports a
+/// percussion project as too new instead of dropping the new fields.
 pub mod legacy {}
 
 /// Turns the text of a file of `version` (1..=[`PROJECT_VERSION`]) into the
-/// current model. Version 1 is current, so it is read directly.
+/// current model. Versions 1 and 2 are both read directly.
 fn migrate(version: u32, text: &str) -> Result<Project, ProjectError> {
     debug_assert!((1..=PROJECT_VERSION).contains(&version));
     let file: ProjectFile = ron::from_str(text).map_err(|e| ProjectError::Parse(e.to_string()))?;
@@ -127,13 +130,23 @@ pub fn project_from_ron(text: &str) -> Result<Project, ProjectError> {
     Ok(project)
 }
 
+/// The version `project` is saved as: 2 if a patch uses a percussion field,
+/// else 1, so that older builds still open it.
+fn file_version(project: &Project) -> u32 {
+    if project.patches.iter().any(PatchSpec::uses_percussion) {
+        PROJECT_VERSION
+    } else {
+        1
+    }
+}
+
 /// Writes `project` as a project file (ends with a newline). `depth_limit(5)`
 /// puts each note, clip and oscillator on one line (PLAN.md 7.2).
 #[must_use]
 pub fn project_to_ron(project: &Project) -> String {
     let file = ProjectFile {
         format: PROJECT_FORMAT.to_string(),
-        version: PROJECT_VERSION,
+        version: file_version(project),
         project: project.clone(),
     };
     let config = ron::ser::PrettyConfig::new().depth_limit(5);

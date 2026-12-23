@@ -73,17 +73,17 @@ fn bar_at(app: &mut App, label: &str, cell: u16) -> (u16, u16) {
     row_at(app, label, BAR_X + cell)
 }
 
-fn down_bar(app: &mut App, label: &str, cell: u16) {
+pub(super) fn down_bar(app: &mut App, label: &str, cell: u16) {
     let at = bar_at(app, label, cell);
     down(app, at);
 }
 
-fn drag_bar(app: &mut App, label: &str, cell: u16) {
+pub(super) fn drag_bar(app: &mut App, label: &str, cell: u16) {
     let at = bar_at(app, label, cell);
     drag(app, at);
 }
 
-fn up_bar(app: &mut App, label: &str, cell: u16) {
+pub(super) fn up_bar(app: &mut App, label: &str, cell: u16) {
     let at = bar_at(app, label, cell);
     up(app, at);
 }
@@ -146,7 +146,7 @@ fn inst_click_does_not_scroll_list_and_keys_still_centre() {
     let at = list_cell(&app, 4, 3);
     click(&mut app, at);
     assert_eq!(app.ui.instrument.first, first, "a click leaves the list");
-    click_bar(&mut app, "Cutoff", 3);
+    click_bar(&mut app, "Osc 3 Level", 3);
     assert_eq!(app.ui.instrument.first, first);
     press(&mut app, "j");
     let v = app.view().instrument.unwrap();

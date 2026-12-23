@@ -422,6 +422,17 @@ impl Engine {
             .live_patch()
     }
 
+    /// Like [`Engine::live_patch`], for one pad of the drum kit on `slot`.
+    #[must_use]
+    pub fn live_pad_patch(&self, slot: usize, pad: u8) -> Option<SynthPatch> {
+        self.instruments
+            .get(slot)?
+            .as_ref()?
+            .instrument
+            .0
+            .live_pad_patch(pad)
+    }
+
     /// The installed score. Not real time safe: for tests and diagnostics.
     #[must_use]
     pub fn score(&self) -> Option<&Arc<Score>> {

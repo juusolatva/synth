@@ -134,6 +134,11 @@ fn picker_overlay_lists_the_presets() {
             "> Sub Pluck Bass",
             "Saw Lead",
             "Warm Pad",
+            "Kick",
+            "Snare",
+            "Closed Hi-hat",
+            "Open Hi-hat",
+            "Crash",
         ],
     );
 }

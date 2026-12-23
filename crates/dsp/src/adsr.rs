@@ -96,6 +96,9 @@ pub struct Adsr {
     sustain_coeff: f64,
     /// The coefficient of the release in progress (normal or fast).
     active_release_coeff: f64,
+    /// Set by a fast release, which new settings must not replace. A flag, as
+    /// a fast and a patch release time can give the same coefficient.
+    fast: bool,
 }
 
 /// Per-sample coefficient of a one-pole approach that covers a distance ratio
@@ -118,6 +121,7 @@ impl Adsr {
             release_coeff: 1.0,
             sustain_coeff: 1.0,
             active_release_coeff: 1.0,
+            fast: false,
         };
         env.set_params(params);
         env
@@ -128,7 +132,6 @@ impl Adsr {
     pub fn set_params(&mut self, params: AdsrParams) {
         let p = params.sanitized();
         let sr = self.sample_rate;
-        let releasing_normally = self.active_release_coeff == self.release_coeff;
         self.params = p;
         self.attack_coeff = approach_coeff(p.attack_s, ATTACK_TARGET / (ATTACK_TARGET - 1.0), sr);
         let decay_start = 1.0 - (f64::from(p.sustain) - DECAY_UNDERSHOOT);
@@ -136,7 +139,7 @@ impl Adsr {
         self.decay_coeff = approach_coeff(p.decay_s, (decay_start / decay_end).max(1.0 + 1e-6), sr);
         self.release_coeff = approach_coeff(p.release_s, RELEASE_RATIO, sr);
         self.sustain_coeff = approach_coeff(SUSTAIN_GLIDE_S, std::f64::consts::E, sr);
-        if releasing_normally {
+        if !self.fast {
             self.active_release_coeff = self.release_coeff;
         }
     }
@@ -151,11 +154,18 @@ impl Adsr {
         self.stage = Stage::Attack;
     }
 
+    /// Starts the decay from full level, for a sound that is already there.
+    pub fn start_decay(&mut self) {
+        self.stage = Stage::Decay;
+        self.level = 1.0;
+    }
+
     /// Releases from the current level with the patch release time.
     pub fn note_off(&mut self) {
         if self.stage != Stage::Idle {
             self.stage = Stage::Release;
             self.active_release_coeff = self.release_coeff;
+            self.fast = false;
         }
     }
 
@@ -174,6 +184,7 @@ impl Adsr {
                 self.active_release_coeff = coeff;
             }
             self.stage = Stage::Release;
+            self.fast = true;
         }
     }
 
@@ -455,6 +466,23 @@ mod tests {
             max_step <= attack_start * 1.0001,
             "max step {max_step} vs {attack_start}"
         );
+    }
+
+    #[test]
+    fn a_fast_release_as_long_as_the_patch_release_outlasts_new_settings() {
+        for release_s in [0.002, 0.005] {
+            let mut env = Adsr::new(params(0.001, 1.0, 0.5, release_s), SR);
+            env.note_on();
+            time_in(&mut env, Stage::Attack);
+            env.fast_release(0.005);
+            env.set_params(params(0.001, 1.0, 0.5, 2.0));
+            assert!(close(time_in(&mut env, Stage::Release), 0.005));
+            // The next note releases with the new time.
+            env.note_on();
+            time_in(&mut env, Stage::Attack);
+            env.note_off();
+            assert!(time_in(&mut env, Stage::Release) > SR as usize);
+        }
     }
 
     #[test]
