@@ -134,21 +134,31 @@ pub(crate) fn instrument_track(cmd: &Command) -> Option<(u8, Option<u8>)> {
     }
 }
 
+/// The slot whose voice count `cmd` changes. Not a kit's: it ignores Voices,
+/// although its first pad's Voices has the same id as a synth's.
+fn voice_count_slot(project: &Project, cmd: &Command) -> Option<u8> {
+    let Command::SetParam { id, .. } = cmd else {
+        return None;
+    };
+    if id.kind() != Some(ParamKind::Synth) || id.param() != synth::VOICES {
+        return None;
+    }
+    let kit = project
+        .tracks
+        .iter()
+        .any(|t| t.slot.0 == id.slot() && t.instrument.is_kit());
+    (!kit).then(|| id.slot())
+}
+
 /// The tracks whose held notes the engine drops or releases when it applies
 /// `cmds`: a new instrument or patch, or a changed voice count (which
 /// releases every held key). A pad's patch keeps its notes.
-fn reset_tracks(cmds: &[Command]) -> BTreeSet<u8> {
+fn reset_tracks(project: &Project, cmds: &[Command]) -> BTreeSet<u8> {
     cmds.iter()
-        .filter_map(|cmd| match cmd {
-            Command::SetParam { id, .. }
-                if id.kind() == Some(ParamKind::Synth) && id.param() == synth::VOICES =>
-            {
-                Some(id.slot())
-            }
-            _ => match instrument_track(cmd) {
-                Some((track, None)) => Some(track),
-                _ => None,
-            },
+        .filter_map(|cmd| match instrument_track(cmd) {
+            Some((track, None)) => Some(track),
+            Some(_) => None,
+            None => voice_count_slot(project, cmd),
         })
         .collect()
 }
@@ -430,7 +440,7 @@ impl App {
             let score = self.compiler.compile(&self.project, dirty, sample_rate);
             t.cmds.push(Command::SetScore(Arc::new(score)));
         }
-        let reset = reset_tracks(&t.cmds);
+        let reset = reset_tracks(&self.project, &t.cmds);
         self.outbox.push_batch(t.cmds);
         // After the batch, so the note-off follows the command that reset the
         // voices; the next audition then starts a fresh note.

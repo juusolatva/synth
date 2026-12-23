@@ -763,9 +763,35 @@ fn check_kit_invariants(p: &Project) {
     }
 }
 
+/// The scaffold plus a one-pad kit and a track that plays it, so that random
+/// edits reach kit tracks and instrument kind changes often.
+fn kit_scaffold() -> Project {
+    let mut p = scaffold();
+    let id = KitId(p.alloc_id());
+    let pad = PadSpec {
+        source: PadSource::Patch(p.patches[0].id),
+        ..PadSpec::default()
+    };
+    let kit = KitSpec {
+        id,
+        name: "Kit".into(),
+        pads: vec![pad],
+    };
+    p.apply(Edit::AddKit { kit }).unwrap();
+    let track = Track {
+        id: TrackId(p.alloc_id()),
+        name: "Drums".into(),
+        instrument: InstrumentRef::DrumKit(id),
+        slot: p.free_slot().unwrap(),
+        ..Track::default()
+    };
+    p.apply(Edit::AddTrack { index: 1, track }).unwrap();
+    p
+}
+
 /// Builds a random project by applying a random edit sequence to the scaffold.
 fn build(seeds: &[Op]) -> Project {
-    let mut p = scaffold();
+    let mut p = kit_scaffold();
     for op in seeds {
         let e = make_edit(&mut p, op.kind, op);
         let _ = p.apply(e);
@@ -784,7 +810,7 @@ proptest! {
     /// edit changes nothing; replaying the edit gives the same state again.
     #[test]
     fn apply_inverse_round_trip(seeds in ops(40)) {
-        let mut p = scaffold();
+        let mut p = kit_scaffold();
         for op in &seeds {
             let edit = make_edit(&mut p, op.kind, op);
             let before = p.clone();
@@ -824,7 +850,7 @@ proptest! {
     /// gives the same score as compiling from scratch.
     #[test]
     fn incremental_compile_matches_full(seeds in ops(40)) {
-        let mut p = scaffold();
+        let mut p = kit_scaffold();
         let mut compiler = Compiler::new();
         let _ = compiler.compile(&p, &Dirty::default(), SR);
         for op in &seeds {
@@ -842,7 +868,7 @@ proptest! {
     /// everything returns to the original and redoing everything to the end.
     #[test]
     fn history_matches_snapshots(seeds in ops(40), moves in prop::collection::vec(0u8..4, 40)) {
-        let mut p = scaffold();
+        let mut p = kit_scaffold();
         let mut h = History::new();
         // States to return to on undo (oldest first) and on redo (newest last).
         let mut undo_snaps: Vec<Project> = Vec::new();
@@ -906,7 +932,7 @@ proptest! {
     /// Property 5b: pushes with one key inside the window are one undo step.
     #[test]
     fn coalesced_pushes_undo_as_one_step(seeds in ops(30)) {
-        let mut p = scaffold();
+        let mut p = kit_scaffold();
         let original = p.clone();
         let mut h = History::new();
         let mut applied = 0u64;
@@ -942,10 +968,10 @@ fn every_edit_kind_is_exercised_both_ways() {
     };
     let mut ok = [0u32; KINDS as usize];
     let mut err = [0u32; KINDS as usize];
-    let mut p = scaffold();
+    let mut p = kit_scaffold();
     for i in 0..6000 {
         if i % 600 == 0 {
-            p = scaffold();
+            p = kit_scaffold();
         }
         let op = Op {
             kind: (next() % u32::from(KINDS)) as u8,
@@ -1294,7 +1320,7 @@ proptest! {
     /// the edited project: the ops are complete.
     #[test]
     fn ops_replay_to_the_same_mixer(seeds in ops(60)) {
-        let mut p = scaffold();
+        let mut p = kit_scaffold();
         for op in &seeds {
             let edit = make_edit(&mut p, op.kind, op);
             let before = p.clone();

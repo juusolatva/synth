@@ -310,3 +310,20 @@ fn the_current_pad_is_the_one_on_the_cursor_note_else_the_lowest() {
     let view = app.view().instrument.expect("the Instrument screen");
     assert_eq!(view.shared_by_tracks, 1);
 }
+
+#[test]
+fn voices_on_the_first_pad_keeps_the_kit_auditioning() {
+    let (mut app, kit) = drum_app(App::recording);
+    let patch = pad_patch(&app, kit, 0);
+    press(&mut app, "3");
+    press(&mut app, "a");
+    assert_eq!(app.auditions.len(), 1);
+    let voices = Edit::SetPatchParam {
+        patch,
+        id: PatchParamId(synth::VOICES),
+        value: 2.0,
+    };
+    let cmds = commands_of(&mut app, |a| apply(a, voices));
+    assert_eq!(params(cmds), [ParamId::synth(Slot(0), synth::VOICES)]);
+    assert_eq!(app.auditions.len(), 1);
+}
