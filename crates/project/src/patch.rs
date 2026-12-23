@@ -126,7 +126,15 @@ impl Default for OscSpec {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+/// The rate of [`NoiseSpec::fm_depth`] unless set.
+pub const DEFAULT_NOISE_FM_RATE_HZ: f32 = 300.0;
+
+// `serde` passes the field by reference.
+fn is_default_fm_rate(rate_hz: &f32) -> bool {
+    *rate_hz == DEFAULT_NOISE_FM_RATE_HZ
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NoiseSpec {
     pub kind: NoiseKind,
@@ -134,6 +142,25 @@ pub struct NoiseSpec {
     pub level: f32,
     #[serde(skip_serializing_if = "is_default")]
     pub level_env: NoiseEnvSpec,
+    /// Noise modulating the pitch of the oscillators: the RMS deviation as a
+    /// fraction of each frequency, 0..=0.5 (0 = off). Works at any `level`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub fm_depth: f32,
+    /// Corner of the low-pass on that noise, 10..=5000 Hz.
+    #[serde(skip_serializing_if = "is_default_fm_rate")]
+    pub fm_rate_hz: f32,
+}
+
+impl Default for NoiseSpec {
+    fn default() -> Self {
+        Self {
+            kind: NoiseKind::default(),
+            level: 0.0,
+            level_env: NoiseEnvSpec::default(),
+            fm_depth: 0.0,
+            fm_rate_hz: DEFAULT_NOISE_FM_RATE_HZ,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -257,6 +284,8 @@ impl PatchSpec {
     pub fn uses_percussion(&self) -> bool {
         !is_default(&self.pitch_env)
             || !is_default(&self.noise.level_env)
+            || !is_default(&self.noise.fm_depth)
+            || !is_default_fm_rate(&self.noise.fm_rate_hz)
             || self
                 .oscs
                 .iter()
@@ -467,6 +496,8 @@ mod tests {
                 hold_s: 0.03,
                 attack_s: 0.04,
             },
+            fm_depth: 0.2,
+            fm_rate_hz: 450.0,
         }
     }
 

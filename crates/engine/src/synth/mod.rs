@@ -3,6 +3,7 @@
 
 mod compile;
 mod drum;
+mod noise_fm;
 mod note_stack;
 mod patch;
 mod runtime;

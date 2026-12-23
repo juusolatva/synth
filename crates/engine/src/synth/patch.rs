@@ -8,7 +8,10 @@ use dsp::lfo::{LfoWave, MAX_LFO_HZ, MIN_LFO_HZ};
 use dsp::osc::{PW_MAX, PW_MIN, Waveform};
 use dsp::svf::{FilterMode, MAX_RESONANCE};
 use project::ids::synth as p;
+use project::patch::DEFAULT_NOISE_FM_RATE_HZ;
 use project::patch_param::log_or_off;
+
+use super::noise_fm::{MAX_FM_DEPTH, MAX_FM_HZ, MIN_FM_HZ};
 
 /// Voices per instrument (PLAN.md 2.2). Allocated once.
 pub const MAX_VOICES: usize = 16;
@@ -166,6 +169,10 @@ pub struct SynthPatch {
     pub noise_env_hold_s: f32,
     /// Attack time of the noise level envelope (0 = the shortest).
     pub noise_env_attack_s: f32,
+    /// Noise modulating the oscillator pitches: relative RMS deviation (0 =
+    /// off) and the low-pass corner of that noise.
+    pub noise_fm_depth: f32,
+    pub noise_fm_rate_hz: f32,
     /// Semitones added at note-on, decaying to 0 (0 = off).
     pub pitch_env_semis: f32,
     pub pitch_env_decay_s: f32,
@@ -212,6 +219,8 @@ impl Default for SynthPatch {
             noise_env_decay_s: 0.0,
             noise_env_hold_s: 0.0,
             noise_env_attack_s: 0.0,
+            noise_fm_depth: 0.0,
+            noise_fm_rate_hz: DEFAULT_NOISE_FM_RATE_HZ,
             pitch_env_semis: 0.0,
             pitch_env_decay_s: 0.05,
             amp_env: AdsrParams {
@@ -357,6 +366,13 @@ impl SynthPatch {
         self.noise_env_decay_s = log_or_off(self.noise_env_decay_s, DECAY_RANGE_S);
         self.noise_env_hold_s = log_or_off(self.noise_env_hold_s, HOLD_RANGE_S);
         self.noise_env_attack_s = log_or_off(self.noise_env_attack_s, NOISE_ATTACK_RANGE_S);
+        self.noise_fm_depth = clamp_or(self.noise_fm_depth, 0.0, MAX_FM_DEPTH, 0.0);
+        self.noise_fm_rate_hz = clamp_or(
+            self.noise_fm_rate_hz,
+            MIN_FM_HZ,
+            MAX_FM_HZ,
+            d.noise_fm_rate_hz,
+        );
         self.pitch_env_semis = clamp_or(
             self.pitch_env_semis,
             -MAX_PITCH_ENV_SEMIS,
@@ -378,6 +394,8 @@ impl SynthPatch {
             p::NOISE_ENV_DECAY_S => self.noise_env_decay_s = v,
             p::NOISE_ENV_HOLD_S => self.noise_env_hold_s = v,
             p::NOISE_ENV_ATTACK_S => self.noise_env_attack_s = v,
+            p::NOISE_FM_DEPTH => self.noise_fm_depth = v,
+            p::NOISE_FM_RATE_HZ => self.noise_fm_rate_hz = v,
             p::PITCH_ENV_SEMIS => self.pitch_env_semis = v,
             p::PITCH_ENV_DECAY_S => self.pitch_env_decay_s = v,
             _ => return false,

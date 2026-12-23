@@ -12,6 +12,7 @@ use dsp::smoothed::Smoothed;
 use dsp::svf::{FilterMode, Svf};
 use dsp::{BLOCK, StereoBuf};
 
+use super::noise_fm::{FmState, NoiseFm};
 use super::patch::{FixedRouting, LfoSettings, OSCS};
 
 /// Oscillator frequencies, the glide, the LFO, the filter coefficients and the
@@ -140,6 +141,7 @@ pub(crate) struct BlockParams {
     pub(crate) fixed_hz: [f32; OSCS],
     /// Whether each source (oscillators, then noise) has a level envelope.
     pub(crate) env_on: [bool; SOURCES],
+    pub(crate) noise_fm: NoiseFm,
     pub(crate) pitch_env_semis: f32,
     pub(crate) pitch_env_decay_s: f32,
     /// Oscillator levels, then the noise level.
@@ -166,6 +168,7 @@ fn shaped(sample: f32, env_on: bool, env: f32) -> f32 {
 pub(crate) struct Voice {
     oscs: [Osc; OSCS],
     noise: WhiteNoise,
+    fm_state: FmState,
     env: Adsr,
     filter: Svf,
     filter_env: Adsr,
@@ -213,6 +216,7 @@ impl Voice {
         Self {
             oscs: std::array::from_fn(|_| Osc::new(sample_rate)),
             noise: WhiteNoise::new(index),
+            fm_state: FmState::default(),
             env: Adsr::new(envs[0], sample_rate),
             filter: Svf::new(sample_rate),
             filter_env: Adsr::new(envs[1], sample_rate),
@@ -344,6 +348,7 @@ impl Voice {
             }
             // Everything that carries state from the last note starts clean.
             self.filter.reset();
+            self.fm_state = FmState::default();
             self.filter_env.reset();
             self.level_envs.iter_mut().for_each(Adsr::reset);
             self.lfo_value = 0.0;
@@ -493,12 +498,12 @@ impl Voice {
         self.trem_step = (self.trem_target - self.trem) / span as f32;
     }
 
-    /// The oscillators and noise at frame `i`, under their level envelopes.
+    /// The next value of each source's level envelope (1 without one). An
+    /// envelope keeps time while its source is turned down.
     #[inline]
-    fn mix_sources(&mut self, bp: &BlockParams, active: &[bool; SOURCES], i: usize) -> f32 {
-        // A level envelope keeps time while its source is turned down.
+    fn next_level_envs(&mut self, env_on: [bool; SOURCES]) -> [f32; SOURCES] {
         let mut envs = [1.0; SOURCES];
-        let sources = envs.iter_mut().zip(&mut self.level_envs).zip(bp.env_on);
+        let sources = envs.iter_mut().zip(&mut self.level_envs).zip(env_on);
         for (k, ((g, env), on)) in sources.enumerate() {
             if on {
                 *g = if k == OSCS {
@@ -508,14 +513,33 @@ impl Voice {
                 };
             }
         }
+        envs
+    }
+
+    /// The oscillators and noise at frame `i`, under their level envelopes.
+    #[inline]
+    fn mix_sources(&mut self, bp: &BlockParams, active: &[bool; SOURCES], i: usize) -> f32 {
+        let envs = self.next_level_envs(bp.env_on);
+        // One noise sample per frame, for the source and the pitch noise.
+        let fm_on = bp.noise_fm.is_on();
+        let white = if active[OSCS] || fm_on {
+            self.noise.next_sample()
+        } else {
+            0.0
+        };
+        let bend = fm_on.then(|| self.fm_state.bend(bp.noise_fm, white));
         let mut s = 0.0;
         for (k, o) in self.oscs.iter_mut().enumerate() {
             if active[k] {
-                s += shaped(o.next_sample() * bp.levels[k].at(i), bp.env_on[k], envs[k]);
+                let x = match bend {
+                    Some(bend) => o.next_bent(bend),
+                    None => o.next_sample(),
+                };
+                s += shaped(x * bp.levels[k].at(i), bp.env_on[k], envs[k]);
             }
         }
         if active[OSCS] {
-            let noise = self.noise.next_sample() * bp.levels[OSCS].at(i);
+            let noise = white * bp.levels[OSCS].at(i);
             s += shaped(noise, bp.env_on[OSCS], envs[OSCS]);
         }
         s

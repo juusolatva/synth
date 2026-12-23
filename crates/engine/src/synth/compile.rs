@@ -82,6 +82,8 @@ pub fn compile_patch(spec: &spec::PatchSpec) -> SynthPatch {
         noise_env_decay_s: spec.noise.level_env.decay_s,
         noise_env_hold_s: spec.noise.level_env.hold_s,
         noise_env_attack_s: spec.noise.level_env.attack_s,
+        noise_fm_depth: spec.noise.fm_depth,
+        noise_fm_rate_hz: spec.noise.fm_rate_hz,
         pitch_env_semis: spec.pitch_env.amount_semis,
         pitch_env_decay_s: spec.pitch_env.decay_s,
         filter: FilterSettings {
@@ -254,6 +256,8 @@ mod tests {
                 hold_s: 0.04,
                 attack_s: 0.05,
             },
+            fm_depth: 0.21,
+            fm_rate_hz: 640.0,
             ..spec::NoiseSpec::default()
         }
     }
@@ -338,6 +342,8 @@ mod tests {
             noise_env_decay_s: 0.6,
             noise_env_hold_s: 0.04,
             noise_env_attack_s: 0.05,
+            noise_fm_depth: 0.21,
+            noise_fm_rate_hz: 640.0,
             pitch_env_semis: -9.0,
             pitch_env_decay_s: 0.3,
             filter: FilterSettings {

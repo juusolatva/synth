@@ -6,6 +6,7 @@ use dsp::smoothed::Smoothed;
 use dsp::{BLOCK, StereoBuf};
 
 use super::VOICE_GAIN;
+use super::noise_fm::NoiseFm;
 use super::patch::{OSCS, SynthPatch};
 use super::voice::{BlockParams, LevelSettings, Ramp, Voice, VoiceConfig};
 use crate::instrument::{Instrument, TimedEvent};
@@ -131,6 +132,11 @@ impl PatchRuntime {
             self.bp.detune[k] = o.semis + o.cents / 100.0;
             self.bp.fixed_hz[k] = o.fixed_freq_hz;
         }
+        self.bp.noise_fm = NoiseFm::new(
+            self.patch.noise_fm_depth,
+            self.patch.noise_fm_rate_hz,
+            self.sample_rate,
+        );
         self.bp.env_on = level_settings(&self.patch).decays_s.map(|d| d > 0.0);
         self.bp.pitch_env_semis = self.patch.pitch_env_semis;
         self.bp.pitch_env_decay_s = self.patch.pitch_env_decay_s;
@@ -225,6 +231,17 @@ fn level_settings(patch: &SynthPatch) -> LevelSettings {
     }
 }
 
+/// The single values that go into the block parameters.
+fn block_numbers(patch: &SynthPatch) -> [f32; 5] {
+    [
+        patch.noise_env_decay_s,
+        patch.noise_fm_depth,
+        patch.noise_fm_rate_hz,
+        patch.pitch_env_semis,
+        patch.pitch_env_decay_s,
+    ]
+}
+
 /// Whether a setting that [`PatchRuntime::refresh_discrete`] copies, or one
 /// that sets frequencies, differs.
 fn block_params_changed(new: &SynthPatch, old: &SynthPatch) -> bool {
@@ -232,7 +249,5 @@ fn block_params_changed(new: &SynthPatch, old: &SynthPatch) -> bool {
         || new.filter != old.filter
         || new.lfo != old.lfo
         || new.routing != old.routing
-        || new.noise_env_decay_s != old.noise_env_decay_s
-        || new.pitch_env_semis != old.pitch_env_semis
-        || new.pitch_env_decay_s != old.pitch_env_decay_s
+        || block_numbers(new) != block_numbers(old)
 }

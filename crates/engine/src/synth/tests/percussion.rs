@@ -4,6 +4,7 @@
 use dsp::pitch::midi_to_hz;
 
 mod noise_attack;
+mod pitch_noise;
 
 use super::*;
 

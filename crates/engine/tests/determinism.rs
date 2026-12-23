@@ -390,6 +390,28 @@ fn identical_output_for_any_callback_size_with_a_noise_attack() {
     assert_size_invariant(0.0, render_noise_attack);
 }
 
+/// A tone with pitch noise and no noise source, with a re-hit and live depth
+/// and rate changes, off and on again.
+fn render_pitch_noise(sizes: &[usize]) -> Vec<f32> {
+    let upfront = [(synth::NOISE_FM_DEPTH, 0.2)].map(|(id, v)| synth_param(id, v));
+    render_script(
+        sizes,
+        upfront.into(),
+        vec![
+            (3, note_on(60, 127)),
+            (40, synth_param(synth::NOISE_FM_RATE_HZ, 2000.0)),
+            (80, synth_param(synth::NOISE_FM_DEPTH, 0.0)),
+            (120, synth_param(synth::NOISE_FM_DEPTH, 0.5)),
+            (200, note_on(64, 127)),
+        ],
+    )
+}
+
+#[test]
+fn identical_output_for_any_callback_size_with_pitch_noise() {
+    assert_size_invariant(0.0, render_pitch_noise);
+}
+
 /// Four synth tracks (distinct presets), a return with an EQ and both send
 /// kinds, a master EQ, a key-only track 3 that keys a `KeyedAdd` on track 0.
 fn mixer_upfront() -> Vec<Command> {

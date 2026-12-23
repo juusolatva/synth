@@ -124,6 +124,8 @@ fn stepping_away_and_back_lands_on_the_default_and_keeps_version_1() {
         ("Pitch amount", synth::PITCH_ENV_SEMIS, "H H H L L L"),
         ("Pitch decay", synth::PITCH_ENV_DECAY_S, "L H"),
         ("Pitch decay", synth::PITCH_ENV_DECAY_S, "l l L h h H"),
+        ("Pitch noise", synth::NOISE_FM_DEPTH, "L l l H h h"),
+        ("Pitch noise rate", synth::NOISE_FM_RATE_HZ, "l l L h h H"),
     ] {
         let mut app = on_instrument();
         select_row(&mut app, label);
@@ -134,6 +136,7 @@ fn stepping_away_and_back_lands_on_the_default_and_keeps_version_1() {
         let saved = project_to_ron(&app.project);
         assert!(saved.contains("version: 1,"), "{label}: {keys}");
         assert!(!saved.contains("pitch_env"), "{label}: {keys}");
+        assert!(!saved.contains("fm_"), "{label}: {keys}");
     }
 }
 

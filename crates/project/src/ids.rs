@@ -179,6 +179,11 @@ pub mod synth {
     /// Attack time of the noise level envelope in seconds, 0..=1 (0 = the
     /// shortest).
     pub const NOISE_ENV_ATTACK_S: u16 = 0x0009;
+    /// Noise modulating the oscillator pitches: relative RMS deviation 0..=0.5
+    /// (0 = off).
+    pub const NOISE_FM_DEPTH: u16 = 0x000A;
+    /// Low-pass corner of that noise in Hz, 10..=5000.
+    pub const NOISE_FM_RATE_HZ: u16 = 0x000B;
 
     pub const AMP_ATTACK_S: u16 = 0x0010;
     pub const AMP_DECAY_S: u16 = 0x0011;
@@ -462,7 +467,7 @@ mod tests {
     /// Saved projects and automation refer to these numbers.
     #[test]
     fn synth_param_ids_are_pinned_and_unique() {
-        let table: [(u16, u16); 34] = [
+        let table: [(u16, u16); 36] = [
             (synth::VOICES, 0x0000),
             (synth::LEGATO, 0x0001),
             (synth::GLIDE_S, 0x0002),
@@ -495,6 +500,8 @@ mod tests {
             (synth::NOISE_ENV_DECAY_S, 0x0007),
             (synth::NOISE_ENV_HOLD_S, 0x0008),
             (synth::NOISE_ENV_ATTACK_S, 0x0009),
+            (synth::NOISE_FM_DEPTH, 0x000A),
+            (synth::NOISE_FM_RATE_HZ, 0x000B),
             (synth::PITCH_ENV_SEMIS, 0x0050),
             (synth::PITCH_ENV_DECAY_S, 0x0051),
         ];

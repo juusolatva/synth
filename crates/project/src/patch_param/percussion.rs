@@ -3,6 +3,7 @@
 
 use super::{ParamScale, ParamUnit, PatchParamDesc, PatchParamId, Range, Section, Steps, time};
 use crate::ids::synth as p;
+use crate::patch::DEFAULT_NOISE_FM_RATE_HZ;
 
 /// A row that is 0 (off) or on a log axis from `floor` to `max`.
 const fn log_or_off(
@@ -70,6 +71,36 @@ pub(super) const NOISE_ATTACK_ROW: PatchParamDesc = log_or_off(
     ParamUnit::Ms,
     (0.001, 0.005, 1.0),
 );
+
+pub(super) const PITCH_NOISE_ROWS: [PatchParamDesc; 2] = [
+    PatchParamDesc::new(
+        PatchParamId(p::NOISE_FM_DEPTH),
+        Section::Osc,
+        "Pitch noise",
+        ParamUnit::None,
+    )
+    .range(Range {
+        min: 0.0,
+        max: 0.5,
+        default: 0.0,
+    })
+    .steps(Steps {
+        coarse: 0.05,
+        fine: 0.01,
+    }),
+    PatchParamDesc::new(
+        PatchParamId(p::NOISE_FM_RATE_HZ),
+        Section::Osc,
+        "Pitch noise rate",
+        ParamUnit::Hz,
+    )
+    .log()
+    .range(Range {
+        min: 10.0,
+        max: 5000.0,
+        default: DEFAULT_NOISE_FM_RATE_HZ,
+    }),
+];
 
 pub(super) const PITCH_ROWS: [PatchParamDesc; 2] = [
     PatchParamDesc::new(
