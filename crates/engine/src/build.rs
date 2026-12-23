@@ -6,7 +6,7 @@
 //! [`routing_command`], which needs the whole project.
 
 use project::dirty::{InstrumentSnapshot, MixerSnapshot, StripSnapshot};
-use project::ids::{MAX_RETURNS, MAX_TRACKS, ParamId, Slot, StripId, strip};
+use project::ids::{MAX_RETURNS, MAX_TRACKS, ParamId, ReturnId, Slot, StripId, strip};
 use project::model::{InsertModel, PadSpec, Project, StripModel};
 use project::patch::PatchSpec;
 use project::routing::{RoutingError, build_routing};
@@ -36,26 +36,23 @@ impl From<u32> for SampleRate {
     }
 }
 
-/// The engine address of a strip.
-#[must_use]
-pub fn strip_ref(id: StripId, slot: Slot) -> StripRef {
+/// The engine address and kind of a strip. `None` for a channel, which has a
+/// [`StripRef::Sub`] per track and sub that plays its patch (see
+/// [`channel_commands`]).
+fn address(id: StripId, slot: Slot) -> Option<(StripRef, StripKind)> {
     match id {
-        StripId::Track(_) => StripRef::Track(slot.0),
-        StripId::Return(_) => StripRef::Return(slot.0),
-        StripId::Master => StripRef::Master,
-        // M13b S2 adds `StripRef::Sub`; until then nothing asks for one.
-        StripId::Channel(_) => unreachable!("a channel has no engine strip yet"),
+        StripId::Track(_) => Some((StripRef::Track(slot.0), StripKind::Track)),
+        StripId::Return(_) => Some((StripRef::Return(slot.0), StripKind::Return)),
+        StripId::Master => Some((StripRef::Master, StripKind::Master)),
+        StripId::Channel(_) => None,
     }
 }
 
-fn strip_kind(id: StripId) -> StripKind {
-    match id {
-        StripId::Track(_) => StripKind::Track,
-        StripId::Return(_) => StripKind::Return,
-        StripId::Master => StripKind::Master,
-        // M13b S2 adds `StripKind::Channel`.
-        StripId::Channel(_) => unreachable!("a channel has no engine strip yet"),
-    }
+/// The engine address of a track, return or the master; `None` for a channel
+/// (see [`channel_commands`]).
+#[must_use]
+pub fn strip_ref(id: StripId, slot: Slot) -> Option<StripRef> {
+    address(id, slot).map(|(target, _)| target)
 }
 
 fn insert_slot(
@@ -76,23 +73,21 @@ fn insert_slot(
     (slot, insert.kind)
 }
 
-fn init_of(snap: &StripSnapshot) -> StripInit {
-    let is_return = matches!(snap.id, StripId::Return(_));
+fn init_of(strip: &StripModel, return_slots: &[(ReturnId, Slot)], kind: StripKind) -> StripInit {
     let slot_of = |to| {
-        snap.return_slots
+        return_slots
             .iter()
             .find(|(id, _)| *id == to)
             .map(|(_, slot)| slot.0)
     };
     StripInit {
-        trim_db: snap.strip.trim_db,
-        fader_db: snap.strip.fader_db,
-        pan: snap.strip.pan,
-        mute: snap.strip.mute,
-        solo: snap.strip.solo,
-        solo_safe: snap.strip.effective_solo_safe(is_return),
-        sends: snap
-            .strip
+        trim_db: strip.trim_db,
+        fader_db: strip.fader_db,
+        pan: strip.pan,
+        mute: strip.mute,
+        solo: strip.solo,
+        solo_safe: strip.effective_solo_safe(kind == StripKind::Return),
+        sends: strip
             .sends
             .iter()
             .filter_map(|s| Some((slot_of(s.to)?, s.level_db, s.pre_fader)))
@@ -100,23 +95,54 @@ fn init_of(snap: &StripSnapshot) -> StripInit {
     }
 }
 
-/// A strip with its inserts and sends, ready to install. The pan ramps are
+/// The `AddStrip` of a strip with its inserts and sends. The pan ramps are
 /// built for law `Zero`; the engine snaps them to its own law on install.
-#[must_use]
-pub fn strip_swap(snap: &StripSnapshot, sample_rate: impl Into<SampleRate>) -> Box<StripSwap> {
-    let sample_rate: SampleRate = sample_rate.into();
+fn add_strip(
+    (target, kind): (StripRef, StripKind),
+    model: &StripModel,
+    return_slots: &[(ReturnId, Slot)],
+    sample_rate: SampleRate,
+) -> Command {
+    let init = init_of(model, return_slots, kind);
     let law = dsp::pan::PanLaw::Zero;
-    let mut strip = Strip::with_init(strip_kind(snap.id), sample_rate.hz(), &init_of(snap), law);
-    for insert in &snap.strip.inserts {
+    let mut strip = Strip::with_init(kind, sample_rate.hz(), &init, law);
+    for insert in &model.inserts {
         let (slot, _) = insert_slot(insert, sample_rate);
         if !strip.push_insert(slot) {
             break;
         }
     }
-    Box::new(StripSwap {
-        target: strip_ref(snap.id, snap.slot),
+    Command::AddStrip(Box::new(StripSwap {
+        target,
         strip: Some(strip),
-    })
+    }))
+}
+
+/// `AddStrip` for each `(sub, channel)` of the track in `slot`. Sends to a
+/// return that `return_slots` lacks are dropped.
+#[must_use]
+pub fn channel_commands(
+    slot: Slot,
+    channels: &[(u8, StripModel)],
+    return_slots: &[(ReturnId, Slot)],
+    sample_rate: impl Into<SampleRate>,
+) -> Vec<Command> {
+    let sample_rate: SampleRate = sample_rate.into();
+    channels
+        .iter()
+        .map(|(sub, model)| {
+            let target = StripRef::Sub {
+                track: slot.0,
+                sub: *sub,
+            };
+            add_strip(
+                (target, StripKind::Channel),
+                model,
+                return_slots,
+                sample_rate,
+            )
+        })
+        .collect()
 }
 
 /// One insert effect for position `index` of `strip`.
@@ -194,12 +220,23 @@ pub fn instrument_box(
     })
 }
 
-/// `AddStrip` and, for a track with an instrument, `SetInstrument`.
+/// `AddStrip` and, for a track with an instrument, `SetInstrument`, then
+/// `AddStrip` for the instrument's channels (the order matters:
+/// `SetInstrument` drops the track's channel strips).
 #[must_use]
 pub fn track_commands(snap: &StripSnapshot, sample_rate: impl Into<SampleRate>) -> Vec<Command> {
     let sample_rate: SampleRate = sample_rate.into();
-    let mut cmds = vec![Command::AddStrip(strip_swap(snap, sample_rate))];
+    let mut cmds: Vec<Command> = address(snap.id, snap.slot)
+        .map(|at| add_strip(at, &snap.strip, &snap.return_slots, sample_rate))
+        .into_iter()
+        .collect();
     cmds.extend(instrument_swap(snap, sample_rate).map(Command::SetInstrument));
+    cmds.extend(channel_commands(
+        snap.slot,
+        &snap.channels,
+        &snap.return_slots,
+        sample_rate,
+    ));
     cmds
 }
 
@@ -212,27 +249,18 @@ pub fn routing_command(project: &Project) -> Result<Command, RoutingError> {
     build_routing(project).map(Command::SetRouting)
 }
 
-fn master_snapshot(snap: &MixerSnapshot) -> StripSnapshot {
-    StripSnapshot {
-        id: StripId::Master,
-        slot: Slot(0),
-        strip: StripModel {
-            inserts: snap.master.inserts.clone(),
-            ..StripModel::default()
-        },
-        instrument: None,
-        channels: Vec::new(),
-        return_slots: Vec::new(),
-    }
-}
-
 fn master_commands(snap: &MixerSnapshot, sample_rate: SampleRate) -> [Command; 4] {
     let set = |param, value| Command::SetParam {
         id: ParamId::master(param),
         value,
     };
+    let inserts = StripModel {
+        inserts: snap.master.inserts.clone(),
+        ..StripModel::default()
+    };
+    let at = (StripRef::Master, StripKind::Master);
     [
-        Command::AddStrip(strip_swap(&master_snapshot(snap), sample_rate)),
+        add_strip(at, &inserts, &[], sample_rate),
         set(strip::FADER_DB, snap.master.fader_db),
         set(strip::LIMITER_CEILING_DB, snap.master.limiter.ceiling_db),
         set(strip::LIMITER_RELEASE_MS, snap.master.limiter.release_ms),
@@ -269,7 +297,7 @@ fn strips_from(snap: &MixerSnapshot, sample_rate: SampleRate, remove_all: bool) 
     let mut cmds = removals(snap, remove_all);
     cmds.push(Command::SetPanLaw(snap.pan_law));
     for ret in &snap.returns {
-        cmds.push(Command::AddStrip(strip_swap(ret, sample_rate)));
+        cmds.extend(track_commands(ret, sample_rate));
     }
     cmds.extend(master_commands(snap, sample_rate));
     for track in &snap.tracks {
@@ -315,7 +343,7 @@ pub fn mixer_commands(project: &Project, sample_rate: impl Into<SampleRate>) -> 
 mod tests {
     use std::collections::BTreeMap;
 
-    use project::ids::{PatchId, ReturnId, TrackId};
+    use project::ids::{PatchId, TrackId};
     use project::model::{EffectKind, SendModel, StripModel};
 
     use super::*;
@@ -408,7 +436,7 @@ mod tests {
         let s = engine_with(cmds).mixer_state();
         let ret = s.returns[3].as_ref().expect("return strip");
         assert!(ret.solo_safe, "explicit");
-        assert_eq!(strip_ref(snap.id, snap.slot), StripRef::Return(3));
+        assert_eq!(strip_ref(snap.id, snap.slot), Some(StripRef::Return(3)));
     }
 
     #[test]

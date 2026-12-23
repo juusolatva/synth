@@ -150,6 +150,13 @@ impl Engine {
             }
             Some(ParamKind::Master) if id.insert() == NO_INSERT => self.set_master_param(id, value),
             Some(ParamKind::Master) => self.set_strip_param(StripRef::Master, id, value),
+            Some(ParamKind::SubStrip) => {
+                let target = StripRef::Sub {
+                    track: id.slot(),
+                    sub: id.sub(),
+                };
+                self.set_strip_param(target, id.without_sub(), value);
+            }
             _ => {}
         }
     }

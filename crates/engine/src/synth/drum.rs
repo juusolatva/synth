@@ -120,6 +120,10 @@ pub struct DrumKit {
     /// The pad each MIDI note triggers, or [`NO_PAD`].
     pad_of_note: [u8; 128],
     next_age: u64,
+    /// Bit `p`: pad `p` renders into `outputs[p]`, for its channel strip.
+    split: u16,
+    /// One buffer per pad, preallocated.
+    outputs: Box<[StereoBuf]>,
 }
 
 impl DrumKit {
@@ -141,6 +145,8 @@ impl DrumKit {
                 .collect(),
             pad_of_note,
             next_age: 0,
+            split: 0,
+            outputs: vec![StereoBuf::SILENT; pads.len()].into_boxed_slice(),
         }
     }
 
@@ -149,6 +155,10 @@ impl DrumKit {
     pub fn active_voices(&self) -> usize {
         let voices = self.pads.iter().flat_map(|p| &p.voices);
         voices.filter(|v| !v.is_idle()).count()
+    }
+
+    fn is_split(&self, pad: usize) -> bool {
+        self.split >> pad & 1 == 1
     }
 
     fn pad_index(&self, pitch: u8) -> Option<usize> {
@@ -192,9 +202,11 @@ impl BlockRender for DrumKit {
         if from >= to {
             return;
         }
-        for pad in &mut self.pads {
+        let split = self.split;
+        for (i, (pad, own)) in self.pads.iter_mut().zip(&mut self.outputs).enumerate() {
+            let target = if split >> i & 1 == 1 { own } else { &mut *out };
             for v in &mut pad.voices {
-                v.render(&pad.runtime.bp, out, from..to);
+                v.render(&pad.runtime.bp, target, from..to);
             }
         }
     }
@@ -235,7 +247,21 @@ impl Instrument for DrumKit {
     }
 
     fn render(&mut self, events: &[TimedEvent], out: &mut StereoBuf) {
+        for pad in 0..self.outputs.len() {
+            if self.is_split(pad) {
+                self.outputs[pad].clear();
+            }
+        }
         render_block(self, events, out);
+    }
+
+    fn set_split(&mut self, mask: u16) {
+        self.split = mask;
+    }
+
+    fn pad_output(&self, pad: u8) -> Option<&StereoBuf> {
+        let pad = usize::from(pad);
+        self.outputs.get(pad).filter(|_| self.is_split(pad))
     }
 
     fn all_notes_off(&mut self) {

@@ -35,6 +35,16 @@ pub trait Instrument: Send + std::fmt::Debug {
     fn live_pad_patch(&self, _pad: u8) -> Option<SynthPatch> {
         None
     }
+    /// Sets which drum pads (bit `pad`) render into their own buffers,
+    /// read back with [`pad_output`](Self::pad_output), instead of adding
+    /// into `out`. The engine calls it before every [`render`](Self::render).
+    /// Default: ignored, for instruments without pads.
+    fn set_split(&mut self, _mask: u16) {}
+    /// What a split pad played in the last [`render`](Self::render); `None`
+    /// for a pad that is not split.
+    fn pad_output(&self, _pad: u8) -> Option<&StereoBuf> {
+        None
+    }
     /// Releases every note quickly (no click) and forgets held keys.
     fn all_notes_off(&mut self);
 }

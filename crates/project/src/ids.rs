@@ -8,6 +8,9 @@ pub enum ParamKind {
     TrackStrip = 1,
     ReturnStrip = 2,
     Master = 3,
+    /// The channel strip of one drum pad or synth on a track: `slot` is the
+    /// track's, and `param` carries the sub ([`ParamId::for_sub`]).
+    SubStrip = 4,
 }
 
 impl ParamKind {
@@ -17,6 +20,7 @@ impl ParamKind {
             1 => Self::TrackStrip,
             2 => Self::ReturnStrip,
             3 => Self::Master,
+            4 => Self::SubStrip,
             _ => return None,
         })
     }
@@ -24,6 +28,11 @@ impl ParamKind {
 
 /// `insert` value meaning "a parameter of the strip or synth itself".
 pub const NO_INSERT: u8 = 0xF;
+
+/// Where a [`ParamKind::SubStrip`] address keeps its sub inside `param`, above
+/// every strip and effect index and below [`insert::BYPASS`].
+const SUB_SHIFT: u32 = 10;
+const SUB_MASK: u32 = 0x1F << SUB_SHIFT;
 
 /// A parameter address packed into 32 bits: `kind:4 | slot:8 | insert:4 | param:16`.
 /// No strings or hashing reach the audio thread.
@@ -95,6 +104,34 @@ impl ParamId {
     #[must_use]
     pub fn master_insert(insert: impl Into<InsertIdx>, param: impl Into<ParamIndex>) -> Self {
         Self::new(ParamKind::Master, Slot(0), insert, param)
+    }
+
+    /// The same parameter on the channel strip `sub` of the track: `self` is
+    /// a `TrackStrip` address of the strip or one of its inserts, with an
+    /// index below 1024 or [`insert::BYPASS`].
+    #[must_use]
+    pub fn for_sub(self, sub: u8) -> Self {
+        assert!(sub <= SYNTH_SUB, "sub out of range");
+        assert!(
+            u32::from(self.param()) & SUB_MASK == 0,
+            "parameter index too large for a sub"
+        );
+        let address = self.0 & 0x0FFF_FFFF;
+        let kind = (ParamKind::SubStrip as u32) << 28;
+        Self(kind | address | (u32::from(sub) << SUB_SHIFT))
+    }
+
+    /// The sub of a `SubStrip` address.
+    #[must_use]
+    pub const fn sub(self) -> u8 {
+        ((self.0 & SUB_MASK) >> SUB_SHIFT) as u8
+    }
+
+    /// This address with the sub bits cleared, so `param` is the plain strip
+    /// or effect index again.
+    #[must_use]
+    pub const fn without_sub(self) -> Self {
+        Self(self.0 & !SUB_MASK)
     }
 
     #[must_use]

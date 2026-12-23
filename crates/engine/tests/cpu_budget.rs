@@ -18,8 +18,13 @@
 //! (CI). The drum kit gate (`reference_plus_kit_within_budget`, M13) is the
 //! same comparison for the reference plus one kit track: the total under
 //! `SYNTH_FX_CPU_BUDGET` and the added load under 0.05, scaled like the
-//! effects'. Only `Engine::process` is timed: the UI's CPU figure is a
-//! per-callback peak that also includes `write_frames` and the clock reads.
+//! effects'. The channel gate (`reference_plus_channels_within_budget`, M13b)
+//! adds a Compressor and an Eq on the channel of every pad and one reverb
+//! return: the total under `SYNTH_FX_CPU_BUDGET`, and under 0.06 (scaled
+//! alike) over the reference plus the plain kit. The same with a reverb on
+//! every pad's channel is printed and only held to the total. Only
+//! `Engine::process` is timed: the UI's CPU figure is a per-callback peak that
+//! also includes `write_frames` and the clock reads.
 //!
 //! The timing tests share one process and one thread pool, so they would
 //! inflate each other's wall-clock figures. Every measurement therefore holds
@@ -33,7 +38,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use engine::{Engine, EngineHandle, Event};
-use load::{Load, REFERENCE};
+use load::{Load, PadReverb, REFERENCE};
 
 const SR: u32 = 48_000;
 const BLOCK: usize = 64;
@@ -53,6 +58,9 @@ const DEFAULT_FX_DELTA: f64 = 0.12;
 /// The most one drum kit track may add to the reference load (PLAN.md section
 /// 10), scaled like [`DEFAULT_FX_DELTA`].
 const DEFAULT_KIT_DELTA: f64 = 0.05;
+/// The most the pads' channels may add to the reference plus the kit (PLAN.md
+/// section 10), scaled like [`DEFAULT_FX_DELTA`].
+const DEFAULT_CHANNEL_DELTA: f64 = 0.06;
 const P99_LIMIT: f64 = 0.60;
 const SOUNDING_PEAK: f32 = 0.01;
 
@@ -145,6 +153,25 @@ fn reference_plus_kit_project_plays_the_kit_track() {
     assert!(render_all_finite(&mut engine, &mut handle, 200));
     let m = handle.shared.meters.track(REFERENCE.tracks).take();
     assert!(m.peak_l.max(m.peak_r) > SOUNDING_PEAK, "{m:?}");
+}
+
+#[test]
+fn reference_plus_channels_projects_differ_from_the_plain_kit() {
+    let small = Load {
+        tracks: 1,
+        ..REFERENCE
+    };
+    let plain = render_stereo(&load::reference_plus_kit_project(small), 300);
+    for reverb in [PadReverb::Shared, PadReverb::Own] {
+        let project = load::reference_plus_channels_project(small, reverb);
+        let out = render_stereo(&project, 300);
+        assert!(out.iter().all(|x| x.is_finite()), "{reverb:?}");
+        let diff = plain
+            .iter()
+            .zip(&out)
+            .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(diff > 0.01, "{reverb:?}: {diff}");
+    }
 }
 
 /// Per-window, per-call load figures.
@@ -333,21 +360,26 @@ fn best_median(run: &Run) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
-/// Measures the reference and then `project`, back to back in one process,
-/// and checks that `project` stays under the effects budget and adds less than
-/// `default_delta` (scaled like that budget) to the reference.
-fn assert_adds_little(name: &str, project: &project::Project, default_delta: f64) {
-    let (reference, run) = {
+/// Measures `base` and then `project`, back to back in one process, and checks
+/// that `project` stays under the effects budget and adds less than
+/// `default_delta` (scaled like that budget) to `base`.
+fn assert_adds_little(
+    name: &str,
+    base: &project::Project,
+    project: &project::Project,
+    default_delta: f64,
+) {
+    let (base, run) = {
         let _guard = exclusive();
         (
-            measure_unguarded(&load::reference_project(REFERENCE), BLOCK),
+            measure_unguarded(base, BLOCK),
             measure_unguarded(project, BLOCK),
         )
     };
-    report("reference/64", &reference);
+    report("base/64", &base);
     report(name, &run);
     assert_still_sounding(&run);
-    let (base, best) = (best_median(&reference), best_median(&run));
+    let (base, best) = (best_median(&base), best_median(&run));
     println!("{name}: {best:.4}, adds {:.4} to {base:.4}", best - base);
     let budget = fx_budget();
     assert!(best < budget, "min window median {best:.4} >= {budget}");
@@ -363,7 +395,8 @@ fn assert_adds_little(name: &str, project: &project::Project, default_delta: f64
 #[ignore = "timing test: run with --release"]
 fn reference_plus_fx_within_budget() {
     let project = load::reference_plus_fx_project(REFERENCE, 1);
-    assert_adds_little("reference+fx/64", &project, DEFAULT_FX_DELTA);
+    let reference = load::reference_project(REFERENCE);
+    assert_adds_little("reference+fx/64", &reference, &project, DEFAULT_FX_DELTA);
 }
 
 /// The M13 gate: every pad of the factory kit on every 1/16.
@@ -371,7 +404,25 @@ fn reference_plus_fx_within_budget() {
 #[ignore = "timing test: run with --release"]
 fn reference_plus_kit_within_budget() {
     let project = load::reference_plus_kit_project(REFERENCE);
-    assert_adds_little("reference+kit/64", &project, DEFAULT_KIT_DELTA);
+    let reference = load::reference_project(REFERENCE);
+    assert_adds_little("reference+kit/64", &reference, &project, DEFAULT_KIT_DELTA);
+}
+
+/// The M13b gate: every pad of that kit through its own channel.
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_plus_channels_within_budget() {
+    // Printed first, so that a failing gate below still reports it.
+    let own = load::reference_plus_channels_project(REFERENCE, PadReverb::Own);
+    let run = measure_project(&own, BLOCK);
+    report("reference+kit+channels with their own reverbs/64", &run);
+    assert_still_sounding(&run);
+    let (best, budget) = (best_median(&run), fx_budget());
+    assert!(best < budget, "min window median {best:.4} >= {budget}");
+    let kit = load::reference_plus_kit_project(REFERENCE);
+    let project = load::reference_plus_channels_project(REFERENCE, PadReverb::Shared);
+    let name = "reference+kit+channels/64";
+    assert_adds_little(name, &kit, &project, DEFAULT_CHANNEL_DELTA);
 }
 
 #[test]

@@ -1,5 +1,6 @@
-//! The mixer (PLAN.md 5.1, 5.2): track strips, return strips and the master
-//! strip, plus solo and mute logic and the routing outputs.
+//! The mixer (PLAN.md 5.1, 5.2): track strips, return strips, the master
+//! strip and the instruments' channel strips, plus solo and mute logic and
+//! the routing outputs.
 //!
 //! Strips are installed and replaced by commands; the audio thread only moves
 //! boxes in and out of the slot arrays and hands the old ones back for
@@ -16,13 +17,15 @@ use crate::meter::{MeterBank, MeterSlot};
 
 pub mod level;
 mod strip;
+mod subs;
 mod swap;
 mod taps;
 
 pub use strip::{InsertConfig, InsertSlot, Strip, StripInit, StripKind};
 pub use swap::{EffectBox, InsertSwap, InstrumentBox, InstrumentSwap, StripRef, StripSwap};
 
-pub(crate) use strip::{ReturnBank, sanitize};
+pub(crate) use strip::{ReturnBank, Sends, sanitize};
+use subs::Subs;
 use taps::{Bus, Taps};
 
 /// Whether a strip passes audio given the solo state (PLAN.md 5.2). Returns
@@ -58,12 +61,13 @@ fn strip_at<'a>(
     }
 }
 
-/// The routing-table index of a strip.
-fn routing_index(target: StripRef) -> usize {
+/// The routing-table index of a strip; channel strips are not in the table.
+fn routing_index(target: StripRef) -> Option<usize> {
     match target {
-        StripRef::Track(s) => usize::from(s),
-        StripRef::Return(s) => RETURN_BASE + usize::from(s),
-        StripRef::Master => MASTER_INDEX,
+        StripRef::Track(s) => Some(usize::from(s)),
+        StripRef::Return(s) => Some(RETURN_BASE + usize::from(s)),
+        StripRef::Master => Some(MASTER_INDEX),
+        StripRef::Sub { .. } => None,
     }
 }
 
@@ -73,6 +77,8 @@ pub struct Mixer {
     returns: ReturnBank,
     /// Holds inserts only; its fader and limiter are the master chain.
     master: Box<Strip>,
+    /// The channel strips, summed into their tracks.
+    subs: Subs,
     routing: Box<RoutingTable>,
     pan_law: PanLaw,
     any_solo: bool,
@@ -94,6 +100,7 @@ impl Mixer {
             tracks: std::array::from_fn(|_| None),
             returns: std::array::from_fn(|_| None),
             master: Strip::new(StripKind::Master, sample_rate),
+            subs: Subs::new(),
             routing: Box::default(),
             pan_law: PanLaw::Zero,
             any_solo: false,
@@ -161,13 +168,17 @@ impl Mixer {
     /// Gives a freshly installed strip the table's keys without a reset (a
     /// new effect has nothing to clear).
     pub(crate) fn adopt_keys(&mut self, target: StripRef) {
-        self.apply_strip_keys(routing_index(target), true);
+        if let Some(index) = routing_index(target) {
+            self.apply_strip_keys(index, true);
+        }
     }
 
     /// The same for one new insert; the strip's other inserts keep the keys
     /// they carry, so a table that follows still resets what really changed.
     pub(crate) fn adopt_insert_key(&mut self, target: StripRef, pos: usize) {
-        let index = routing_index(target);
+        let Some(index) = routing_index(target) else {
+            return;
+        };
         let key = self.routing.key(index, pos);
         if let Some(slot) = self.strip_mut(target).and_then(|s| s.insert_mut(pos)) {
             slot.apply_key(key, true);
@@ -200,6 +211,7 @@ impl Mixer {
             StripRef::Track(s) => self.tracks.get_mut(usize::from(s)),
             StripRef::Return(s) => self.returns.get_mut(usize::from(s)),
             StripRef::Master => return Some(&mut self.master),
+            StripRef::Sub { track, sub } => return self.subs.get_mut(track, sub),
         }
         .and_then(Option::as_deref_mut)
     }
@@ -211,6 +223,9 @@ impl Mixer {
         target: StripRef,
         mut strip: Box<Strip>,
     ) -> Result<Option<Box<Strip>>, Box<Strip>> {
+        if let StripRef::Sub { track, sub } = target {
+            return self.subs.install((track, sub), strip);
+        }
         strip.snap_pan(self::dsp_law(self.pan_law));
         let replaced = match target {
             StripRef::Track(s) => match self.tracks.get_mut(usize::from(s)) {
@@ -222,6 +237,7 @@ impl Mixer {
                 None => return Err(strip),
             },
             StripRef::Master => Some(std::mem::replace(&mut self.master, strip)),
+            StripRef::Sub { .. } => unreachable!("installed above"),
         };
         self.adopt_keys(target);
         // The new strip's own solo flag counts, so refresh after placing it,
@@ -238,9 +254,12 @@ impl Mixer {
         Ok(replaced)
     }
 
-    /// Removes a track or return strip (the master cannot be removed) and
-    /// marks its meter for one silent publish.
+    /// Removes a track, return or channel strip (the master cannot be
+    /// removed) and marks a track's or return's meter for one silent publish.
     pub(crate) fn remove(&mut self, target: StripRef) -> Option<Box<Strip>> {
+        if let StripRef::Sub { track, sub } = target {
+            return self.subs.remove(track, sub);
+        }
         self.solo_dirty = true;
         match target {
             StripRef::Track(s) if usize::from(s) < MAX_TRACKS => {
@@ -268,6 +287,7 @@ impl Mixer {
             s.snap_pan(law);
             s.snap_mute(audible(any_solo, s.mute, s.solo, s.solo_safe));
         }
+        self.subs.settle();
     }
 
     /// Publishes the meter totals a strip collected since the last callback
@@ -277,7 +297,7 @@ impl Mixer {
         match target {
             StripRef::Track(s) => bank.track(usize::from(s)).publish(&mut strip.meter),
             StripRef::Return(s) => bank.return_(usize::from(s)).publish(&mut strip.meter),
-            StripRef::Master => {}
+            StripRef::Master | StripRef::Sub { .. } => {}
         }
     }
 
@@ -289,7 +309,7 @@ impl Mixer {
         match target {
             StripRef::Track(s) => bank.track(usize::from(s)).clear_levels(),
             StripRef::Return(s) => bank.return_(usize::from(s)).clear_levels(),
-            StripRef::Master => {}
+            StripRef::Master | StripRef::Sub { .. } => {}
         }
     }
 
@@ -321,6 +341,7 @@ impl Mixer {
             let on = audible(any_solo, s.mute, s.solo, s.solo_safe);
             s.begin_block(law, on);
         }
+        self.subs.begin_block();
         for s in self.returns.iter_mut().flatten() {
             s.input.clear();
         }
@@ -350,7 +371,11 @@ impl Mixer {
             routing: &self.routing,
             index: slot,
         };
-        let bad = strip.process(ctx, &mut bus, Some(&mut self.returns));
+        let sends = Sends {
+            returns: &mut self.returns,
+            follow: None,
+        };
+        let bad = strip.process(ctx, &mut bus, Some(sends));
         if self.routing.outputs[slot] == Output::Master {
             strip.add_into(&mut self.master.input);
         }
@@ -399,15 +424,6 @@ impl Mixer {
             .find(|&s| s < MAX_TRACKS && done >> s & 1 == 0 && self.tracks[s].is_some());
         ordered
             .or_else(|| (0..MAX_TRACKS).find(|&s| done >> s & 1 == 0 && self.tracks[s].is_some()))
-    }
-
-    /// Mutable access to a live track strip's input (the instrument renders
-    /// into it).
-    pub(crate) fn track_input(&mut self, slot: usize) -> Option<&mut StereoBuf> {
-        self.tracks
-            .get_mut(slot)
-            .and_then(Option::as_deref_mut)
-            .map(|s| &mut s.input)
     }
 
     /// Publishes every strip's meter (once per callback).

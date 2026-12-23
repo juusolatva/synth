@@ -704,15 +704,120 @@ fn drum_script() -> Vec<(usize, Command)> {
     ]
 }
 
-#[test]
-fn a_drum_kit_is_callback_size_invariant() {
+/// The song playing over what `setup` installs, with `injected` commands on
+/// top: the same for any callback size.
+fn assert_kit_invariant(setup: impl Fn() -> Vec<Command>, injected: fn() -> Vec<(usize, Command)>) {
     let render = |sizes: &[usize]| {
-        let upfront = vec![
-            common::rig::kit_cmd(),
+        let mut upfront = setup();
+        upfront.extend([
             Command::SetScore(common::song_a()),
             Command::Transport(engine::TransportCmd::Play),
-        ];
-        render_script(sizes, upfront, drum_script())
+        ]);
+        render_script(sizes, upfront, injected())
     };
     assert_size_invariant(0.05, render);
+}
+
+#[test]
+fn a_drum_kit_is_callback_size_invariant() {
+    assert_kit_invariant(|| vec![common::rig::kit_cmd()], drum_script);
+}
+
+/// The kit with a channel on every pad: a compressor, a delay, and sends to a
+/// reverb return.
+fn channel_project() -> project::model::Project {
+    use project::ids::{ReturnId, Slot};
+    use project::model::{EffectKind, InsertModel, ReturnModel, SendModel, StripModel};
+    let effect = |kind| InsertModel {
+        kind,
+        ..InsertModel::default()
+    };
+    let mut p = common::rig::drum_project(common::rig::kit_drums());
+    p.mixer.returns.push(ReturnModel {
+        id: ReturnId(7),
+        slot: Slot(0),
+        strip: StripModel {
+            inserts: vec![effect(EffectKind::Reverb)],
+            ..StripModel::default()
+        },
+        ..ReturnModel::default()
+    });
+    let patches: Vec<_> = p.drum_kits[0].pads.iter().map(|pad| pad.patch()).collect();
+    for (i, patch) in patches.into_iter().enumerate() {
+        let channel = StripModel {
+            pan: i as f32 * 0.4 - 0.8,
+            inserts: vec![effect(EffectKind::Compressor), effect(EffectKind::Delay)],
+            sends: vec![SendModel {
+                to: ReturnId(7),
+                level_db: -9.0,
+                pre_fader: i % 2 == 0,
+            }],
+            ..StripModel::default()
+        };
+        p.channels.insert(patch, channel);
+    }
+    p
+}
+
+/// Pad channel edits on top of [`drum_script`]'s hits, swaps and panic.
+fn channel_script() -> Vec<(usize, Command)> {
+    use engine::mixer::StripRef;
+    use project::ids::{Slot, strip};
+    let pad = |sub| StripRef::Sub { track: 0, sub };
+    let value = |sub: u8, param, value| Command::SetParam {
+        id: ParamId::track_strip(0, param).for_sub(sub),
+        value,
+    };
+    let channels = |p: &project::model::Project| {
+        let snap = &p.mixer_snapshot().tracks[0];
+        engine::build::channel_commands(Slot(0), &snap.channels, &snap.return_slots, SR)
+    };
+    let mut v = drum_script();
+    v.extend([
+        (140, value(1, strip::FADER_DB, -12.0)),
+        (150, value(0, strip::PAN, 1.0)),
+        (205, value(2, strip::SEND_LEVEL_DB_BASE, 0.0)),
+        (210, value(3, strip::SEND_PRE_BASE, 1.0)),
+        (
+            230,
+            Command::SetMute {
+                strip: pad(1),
+                on: true,
+            },
+        ),
+        (
+            265,
+            Command::SetMute {
+                strip: pad(1),
+                on: false,
+            },
+        ),
+        (
+            270,
+            Command::MoveInsert {
+                strip: pad(1),
+                from: 0,
+                to: 1,
+            },
+        ),
+        (
+            300,
+            Command::RemoveInsert {
+                strip: pad(3),
+                slot: 0,
+            },
+        ),
+        (320, Command::RemoveStrip(pad(4))),
+    ]);
+    // The swaps dropped the channels.
+    let again = channels(&channel_project());
+    v.extend(again.into_iter().map(|c| (500, c)));
+    v.sort_by_key(|(block, _)| *block);
+    v
+}
+
+#[test]
+fn a_drum_kit_with_channels_is_callback_size_invariant() {
+    let setup = || engine::build::mixer_commands(&channel_project(), SR);
+    assert_kit_invariant(setup, channel_script);
 }

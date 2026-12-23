@@ -37,11 +37,11 @@ fn strip_target(project: &Project, id: StripId) -> Option<StripRef> {
         StripId::Master => Some(StripRef::Master),
         StripId::Track(t) => {
             let track = project.tracks.iter().find(|x| x.id == t)?;
-            Some(strip_ref(id, track.slot))
+            strip_ref(id, track.slot)
         }
         StripId::Return(r) => {
             let ret = project.mixer.returns.iter().find(|x| x.id == r)?;
-            Some(strip_ref(id, ret.slot))
+            strip_ref(id, ret.slot)
         }
         // M13b S3: a channel is one strip per (track, sub) that plays it.
         StripId::Channel(_) => None,
@@ -57,6 +57,7 @@ fn strip_param_id(target: StripRef, param: u16) -> ParamId {
         StripRef::Track(s) => ParamId::track_strip(s, param),
         StripRef::Return(s) => ParamId::return_strip(s, param),
         StripRef::Master => ParamId::master(param),
+        StripRef::Sub { track, sub } => ParamId::track_strip(track, param).for_sub(sub),
     }
 }
 
@@ -68,6 +69,7 @@ fn insert_param_id(target: StripRef, index: u8, param: u16) -> Option<ParamId> {
         StripRef::Track(s) => ParamId::track_insert(s, index, param),
         StripRef::Return(s) => ParamId::return_insert(s, index, param),
         StripRef::Master => ParamId::master_insert(index, param),
+        StripRef::Sub { track, sub } => ParamId::track_insert(track, index, param).for_sub(sub),
     })
 }
 

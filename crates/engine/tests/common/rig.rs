@@ -160,6 +160,7 @@ pub fn kind_of(target: StripRef) -> StripKind {
         StripRef::Track(_) => StripKind::Track,
         StripRef::Return(_) => StripKind::Return,
         StripRef::Master => StripKind::Master,
+        StripRef::Sub { .. } => StripKind::Channel,
     }
 }
 
