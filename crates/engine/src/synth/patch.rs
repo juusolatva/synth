@@ -38,6 +38,8 @@ pub const MIN_FIXED_HZ: f32 = 10.0;
 pub const MAX_FIXED_HZ: f32 = 20_000.0;
 /// Level decay range (0 is off).
 const DECAY_RANGE_S: RangeInclusive<f32> = MIN_DECAY_S..=MAX_STAGE_S;
+/// Noise hold range (0 is off).
+const HOLD_RANGE_S: RangeInclusive<f32> = 0.001..=4.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OscSettings {
@@ -158,6 +160,8 @@ pub struct SynthPatch {
     pub noise_level: f32,
     /// One-shot noise level decay (0 = off).
     pub noise_env_decay_s: f32,
+    /// Time the noise stays at full level before that decay (0 = none).
+    pub noise_env_hold_s: f32,
     /// Semitones added at note-on, decaying to 0 (0 = off).
     pub pitch_env_semis: f32,
     pub pitch_env_decay_s: f32,
@@ -202,6 +206,7 @@ impl Default for SynthPatch {
             ],
             noise_level: 0.0,
             noise_env_decay_s: 0.0,
+            noise_env_hold_s: 0.0,
             pitch_env_semis: 0.0,
             pitch_env_decay_s: 0.05,
             amp_env: AdsrParams {
@@ -345,6 +350,7 @@ impl SynthPatch {
             o.env_decay_s = log_or_off(o.env_decay_s, DECAY_RANGE_S);
         }
         self.noise_env_decay_s = log_or_off(self.noise_env_decay_s, DECAY_RANGE_S);
+        self.noise_env_hold_s = log_or_off(self.noise_env_hold_s, HOLD_RANGE_S);
         self.pitch_env_semis = clamp_or(
             self.pitch_env_semis,
             -MAX_PITCH_ENV_SEMIS,
@@ -364,6 +370,7 @@ impl SynthPatch {
         let v = raw.0;
         match param {
             p::NOISE_ENV_DECAY_S => self.noise_env_decay_s = v,
+            p::NOISE_ENV_HOLD_S => self.noise_env_hold_s = v,
             p::PITCH_ENV_SEMIS => self.pitch_env_semis = v,
             p::PITCH_ENV_DECAY_S => self.pitch_env_decay_s = v,
             _ => return false,

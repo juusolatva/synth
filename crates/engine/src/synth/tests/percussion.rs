@@ -292,13 +292,14 @@ fn percussion_settings_are_sanitized() {
     patch.pitch_env_semis = -99.0;
     patch.pitch_env_decay_s = f32::NAN;
     patch.noise_env_decay_s = -1.0;
+    patch.noise_env_hold_s = 99.0;
     patch.oscs[0].fixed_freq_hz = 1.0;
     patch.oscs[0].env_decay_s = 99.0;
     patch.oscs[1].fixed_freq_hz = f32::NAN;
     patch.oscs[1].env_decay_s = 0.000_1;
     let s = patch.sanitized();
     assert_eq!((s.pitch_env_semis, s.pitch_env_decay_s), (-48.0, 0.05));
-    assert_eq!(s.noise_env_decay_s, 0.0);
+    assert_eq!((s.noise_env_decay_s, s.noise_env_hold_s), (0.0, 4.0));
     assert_eq!(
         (s.oscs[0].fixed_freq_hz, s.oscs[0].env_decay_s),
         (10.0, 30.0)
@@ -401,4 +402,157 @@ fn a_level_envelope_keeps_time_while_its_source_is_turned_down() {
     };
     assert!(turned_up(HELD) > 0.1);
     assert!(turned_up(Decay(0.05)) < 0.001);
+}
+
+/// A noise hold time in seconds (0 = none).
+#[derive(Clone, Copy)]
+struct Hold(f32);
+
+const NO_HOLD: Hold = Hold(0.0);
+const LONG_HOLD: Hold = Hold(0.2);
+
+/// [`hiss`] with a 0.5 s decay after `hold`.
+fn held_hiss(hold: Hold) -> SynthPatch {
+    SynthPatch {
+        noise_env_hold_s: hold.0,
+        ..hiss(HALF_S)
+    }
+}
+
+/// By now the attack is over and the filter has forgotten it.
+const SETTLED_S: f32 = 0.01;
+
+/// A stretch of a render: up to `end`, at a sample rate.
+struct Span {
+    end: Hold,
+    rate: f32,
+}
+
+impl Pair<'_> {
+    /// Whether the two renders agree from [`SETTLED_S`] to the end of `span`.
+    fn flat_over(&self, span: &Span) -> bool {
+        let range = (SETTLED_S * span.rate) as usize..(span.end.0 * span.rate) as usize;
+        self.out[range.clone()]
+            .iter()
+            .zip(&self.dry[range])
+            .all(|(x, y)| (x - y).abs() < 1e-6)
+    }
+}
+
+#[test]
+fn the_noise_is_flat_during_its_hold_and_then_decays() {
+    let dry = held(hiss(HELD));
+    let out = run(
+        &mut synth(held_hiss(LONG_HOLD)),
+        &[on(93, 127)],
+        blocks(0.8),
+    )
+    .0;
+    let long_dry = run(&mut synth(hiss(HELD)), &[on(93, 127)], blocks(0.8)).0;
+    let span = |end| Span {
+        end: Hold(end),
+        rate: SR,
+    };
+    let held_part = Pair {
+        out: &out,
+        dry: &dry,
+    };
+    assert!(held_part.flat_over(&span(0.2)), "full level while held");
+    let whole = Pair {
+        out: &out,
+        dry: &long_dry,
+    };
+    assert!(!whole.flat_over(&span(0.21)), "then it falls");
+    let from = (LONG_HOLD.0 * SR) as usize;
+    assert_half_second_decay(&out[from..], &long_dry[from..]);
+}
+
+#[test]
+fn a_hold_of_zero_or_without_a_decay_changes_nothing() {
+    assert_eq!(held(held_hiss(NO_HOLD)), held(hiss(HALF_S)));
+    let no_decay = SynthPatch {
+        noise_env_hold_s: 0.2,
+        ..hiss(HELD)
+    };
+    assert_eq!(held(no_decay), held(hiss(HELD)));
+}
+
+#[test]
+fn the_hold_leaves_the_oscillators_alone() {
+    let mut patch = tone(HALF_S);
+    patch.noise_env_hold_s = 0.2;
+    assert_eq!(held(patch), held(tone(HALF_S)));
+}
+
+/// A way to give a running synth a 0.2 s noise hold.
+const HOLD_CHANGES: [Change; 2] = [
+    |s| s.set_param(ParamId::synth(0, p::NOISE_ENV_HOLD_S), 0.2),
+    |s| s.set_patch(&held_hiss(LONG_HOLD)),
+];
+
+#[test]
+fn a_live_hold_change_reaches_sounding_and_idle_voices() {
+    let want = held(held_hiss(LONG_HOLD));
+    for change in HOLD_CHANGES {
+        // Idle voices, then a note.
+        let mut s = synth(held_hiss(NO_HOLD));
+        change(&mut s);
+        assert_eq!(run(&mut s, &[on(93, 127)], blocks(0.5)).0, want);
+        // A voice that sounds and has not started to decay.
+        let mut s = synth(held_hiss(Hold(0.01)));
+        s.handle(NoteEvent::On {
+            pitch: 93,
+            vel: 127,
+        });
+        change(&mut s);
+        assert_eq!(run(&mut s, &[], blocks(0.5)).0, want);
+    }
+}
+
+#[test]
+fn a_hold_set_during_the_decay_waits_for_the_next_hit() {
+    let mut s = synth(held_hiss(NO_HOLD));
+    let mut plain = synth(held_hiss(NO_HOLD));
+    run(&mut s, &[on(93, 127)], blocks(0.1));
+    run(&mut plain, &[on(93, 127)], blocks(0.1));
+    let longer = [param(p::NOISE_ENV_HOLD_S, 0.2)];
+    assert_eq!(
+        run(&mut s, &longer, blocks(0.1)),
+        run(&mut plain, &[], blocks(0.1))
+    );
+}
+
+#[test]
+fn a_re_hit_holds_the_noise_again() {
+    let mut patch = held_hiss(Hold(0.1));
+    patch.amp_env.attack_s = 0.001;
+    let mut s = synth(patch);
+    let first = peak(&run(&mut s, &[on(93, 127)], blocks(0.05)).0);
+    run(&mut s, &[], blocks(0.6));
+    assert!(peak(&run(&mut s, &[], 10).0) < 0.01 * first, "decayed");
+    run(&mut s, &[on(93, 127)], blocks(0.05));
+    // Still in the second hit's hold: the decay alone would be at -10 dB.
+    let late = peak(&run(&mut s, &[], blocks(0.04)).0);
+    assert!(late > 0.8 * first, "{late} after {first}");
+}
+
+#[test]
+fn the_hold_lasts_as_long_at_any_sample_rate() {
+    const RATE: f32 = 96_000.0;
+    let render = |patch| {
+        let mut s = SynthInstrument::new(RATE, patch);
+        run(&mut s, &[on(93, 127)], blocks(1.6)).0
+    };
+    let out = render(held_hiss(LONG_HOLD));
+    let dry = render(hiss(HELD));
+    let pair = Pair {
+        out: &out,
+        dry: &dry,
+    };
+    let span = |end| Span {
+        end: Hold(end),
+        rate: RATE,
+    };
+    assert!(pair.flat_over(&span(0.2)));
+    assert!(!pair.flat_over(&span(0.21)));
 }

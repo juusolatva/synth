@@ -2,12 +2,12 @@
 //! trips, absent when off, the version 2 rule and the clamp rules.
 
 use project::ids::synth as p;
-use project::patch::{LevelEnvSpec, PatchSpec, PitchEnvSpec, preset_from_ron, preset_to_ron};
+use project::patch::{NoiseEnvSpec, PatchSpec, PitchEnvSpec, preset_from_ron, preset_to_ron};
 use project::patch_param::{PatchParamId, desc, log_or_off};
 use project::{PROJECT_VERSION, Project, ProjectError, project_from_ron, project_to_ron};
 
 /// The names the new fields are written under.
-const NAMES: [&str; 3] = ["pitch_env", "level_env", "fixed_freq_hz"];
+const NAMES: [&str; 4] = ["pitch_env", "level_env", "fixed_freq_hz", "hold_s"];
 
 fn project_with(patch: PatchSpec) -> Project {
     let mut project = Project::default();
@@ -18,12 +18,13 @@ fn project_with(patch: PatchSpec) -> Project {
 
 /// One patch per percussion field, each with only that field off default.
 fn one_field_each() -> Vec<PatchSpec> {
-    let changes: [fn(&mut PatchSpec); 5] = [
+    let changes: [fn(&mut PatchSpec); 6] = [
         |s| s.pitch_env.amount_semis = 24.0,
         |s| s.pitch_env.decay_s = 0.2,
         |s| s.oscs[1].fixed_freq_hz = 185.0,
         |s| s.oscs[2].level_env.decay_s = 0.12,
         |s| s.noise.level_env.decay_s = 0.22,
+        |s| s.noise.level_env.hold_s = 0.04,
     ];
     changes
         .iter()
@@ -49,7 +50,13 @@ fn defaults_are_off() {
             decay_s: 0.05
         }
     );
-    assert_eq!(spec.noise.level_env, LevelEnvSpec { decay_s: 0.0 });
+    assert_eq!(
+        spec.noise.level_env,
+        NoiseEnvSpec {
+            decay_s: 0.0,
+            hold_s: 0.0
+        }
+    );
     for o in &spec.oscs {
         assert_eq!((o.fixed_freq_hz, o.level_env.decay_s), (0.0, 0.0));
     }
@@ -113,11 +120,12 @@ fn log_or_off_stores_off_or_a_value_from_the_floor() {
 
 #[test]
 fn set_param_applies_the_range_of_each_new_row() {
-    let rows: [(u16, f32, f32); 5] = [
+    let rows: [(u16, f32, f32); 6] = [
         // id, floor, max
         (p::osc(0, p::OSC_FIXED_HZ), 10.0, 20_000.0),
         (p::osc(0, p::OSC_ENV_DECAY_S), 0.001, 30.0),
         (p::NOISE_ENV_DECAY_S, 0.001, 30.0),
+        (p::NOISE_ENV_HOLD_S, 0.001, 4.0),
         (p::PITCH_ENV_DECAY_S, 0.001, 4.0),
         (p::PITCH_ENV_SEMIS, -48.0, 48.0),
     ];
@@ -147,6 +155,7 @@ fn loading_clamps_the_new_fields() {
     spec.oscs[1].fixed_freq_hz = -5.0;
     spec.oscs[0].level_env.decay_s = 99.0;
     spec.noise.level_env.decay_s = 0.000_1;
+    spec.noise.level_env.hold_s = 99.0;
     let loaded = loaded_patch(&project_to_ron(&project_with(spec)));
     assert_eq!(loaded.pitch_env.amount_semis, 48.0);
     assert_eq!(loaded.pitch_env.decay_s, 0.001);
@@ -154,4 +163,14 @@ fn loading_clamps_the_new_fields() {
     assert_eq!(loaded.oscs[1].fixed_freq_hz, 0.0);
     assert_eq!(loaded.oscs[0].level_env.decay_s, 30.0);
     assert_eq!(loaded.noise.level_env.decay_s, 0.001);
+    assert_eq!(loaded.noise.level_env.hold_s, 4.0);
+}
+
+#[test]
+fn a_noise_decay_without_a_hold_does_not_write_one() {
+    let mut spec = PatchSpec::default();
+    spec.noise.level_env.decay_s = 0.22;
+    let text = project_to_ron(&project_with(spec));
+    assert!(text.contains("decay_s: 0.22"), "{text}");
+    assert!(!text.contains("hold_s"), "{text}");
 }

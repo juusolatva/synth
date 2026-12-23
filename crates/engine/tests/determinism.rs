@@ -336,6 +336,33 @@ fn identical_output_for_any_callback_size_with_a_score_playing() {
     assert_size_invariant(0.1, render_song);
 }
 
+/// Noise hits held for 30 ms before their decay, with a re-hit during the hold
+/// and one during the decay, and a live hold change.
+fn render_noise_hold(sizes: &[usize]) -> Vec<f32> {
+    let upfront = [
+        (synth::NOISE_LEVEL, 1.0),
+        (synth::NOISE_ENV_DECAY_S, 0.05),
+        (synth::NOISE_ENV_HOLD_S, 0.03),
+    ]
+    .map(|(id, v)| synth_param(id, v));
+    render_script(
+        sizes,
+        upfront.into(),
+        vec![
+            (3, note_on(60, 127)),
+            (10, note_on(60, 100)),
+            (60, note_on(60, 127)),
+            (70, synth_param(synth::NOISE_ENV_HOLD_S, 0.2)),
+            (300, note_on(64, 127)),
+        ],
+    )
+}
+
+#[test]
+fn identical_output_for_any_callback_size_with_a_noise_hold() {
+    assert_size_invariant(0.0, render_noise_hold);
+}
+
 /// Four synth tracks (distinct presets), a return with an EQ and both send
 /// kinds, a master EQ, a key-only track 3 that keys a `KeyedAdd` on track 0.
 fn mixer_upfront() -> Vec<Command> {

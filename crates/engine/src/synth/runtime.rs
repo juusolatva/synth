@@ -7,7 +7,7 @@ use dsp::{BLOCK, StereoBuf};
 
 use super::VOICE_GAIN;
 use super::patch::{OSCS, SynthPatch};
-use super::voice::{BlockParams, Ramp, SOURCES, Voice, VoiceConfig};
+use super::voice::{BlockParams, LevelSettings, Ramp, Voice, VoiceConfig};
 use crate::instrument::{Instrument, TimedEvent};
 
 /// Time constant of level, pan and trim changes (applied per block).
@@ -87,7 +87,7 @@ impl PatchRuntime {
             index,
             &VoiceConfig {
                 envs: [patch.amp_env, patch.filter_env],
-                level_decays: level_decays(patch),
+                levels: level_settings(patch),
                 glide_s: patch.glide_s,
                 sample_rate: self.sample_rate,
             },
@@ -131,7 +131,7 @@ impl PatchRuntime {
             self.bp.detune[k] = o.semis + o.cents / 100.0;
             self.bp.fixed_hz[k] = o.fixed_freq_hz;
         }
-        self.bp.env_on = level_decays(&self.patch).map(|d| d > 0.0);
+        self.bp.env_on = level_settings(&self.patch).decays_s.map(|d| d > 0.0);
         self.bp.pitch_env_semis = self.patch.pitch_env_semis;
         self.bp.pitch_env_decay_s = self.patch.pitch_env_decay_s;
         self.bp.filter_mode = self.patch.filter.mode;
@@ -195,8 +195,8 @@ impl PatchRuntime {
     /// too: they play with these at their next note.
     fn push_envelopes(&self, old: &SynthPatch, voices: &mut [Voice]) {
         let patch = &self.patch;
-        let decays = level_decays(patch);
-        let decays_changed = decays != level_decays(old);
+        let levels = level_settings(patch);
+        let levels_changed = levels != level_settings(old);
         for v in voices.iter_mut() {
             if patch.amp_env != old.amp_env {
                 v.set_env(patch.amp_env);
@@ -204,21 +204,24 @@ impl PatchRuntime {
             if patch.filter_env != old.filter_env {
                 v.set_filter_env(patch.filter_env);
             }
-            if decays_changed {
-                v.set_level_envs(decays);
+            if levels_changed {
+                v.set_level_envs(levels);
             }
         }
     }
 }
 
-/// The level decay of each source: the oscillators, then the noise.
-fn level_decays(patch: &SynthPatch) -> [f32; SOURCES] {
-    std::array::from_fn(|k| {
-        patch
-            .oscs
-            .get(k)
-            .map_or(patch.noise_env_decay_s, |o| o.env_decay_s)
-    })
+/// The level envelopes of the sources: the oscillators, then the noise.
+fn level_settings(patch: &SynthPatch) -> LevelSettings {
+    LevelSettings {
+        decays_s: std::array::from_fn(|k| {
+            patch
+                .oscs
+                .get(k)
+                .map_or(patch.noise_env_decay_s, |o| o.env_decay_s)
+        }),
+        noise_hold_s: patch.noise_env_hold_s,
+    }
 }
 
 /// Whether a setting that [`PatchRuntime::refresh_discrete`] copies, or one

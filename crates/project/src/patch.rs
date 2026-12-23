@@ -78,6 +78,19 @@ pub struct LevelEnvSpec {
     pub decay_s: f32,
 }
 
+/// The noise's level envelope: a [`LevelEnvSpec`] that can stay at full
+/// level before it decays.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NoiseEnvSpec {
+    /// 0 = off, else 0.001..=30 s.
+    pub decay_s: f32,
+    /// Time at full level between the attack and the decay: 0 = none, else
+    /// 0.001..=4 s. No effect while the decay is off.
+    #[serde(skip_serializing_if = "is_default")]
+    pub hold_s: f32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OscSpec {
@@ -115,7 +128,7 @@ pub struct NoiseSpec {
     /// Linear 0..1.
     pub level: f32,
     #[serde(skip_serializing_if = "is_default")]
-    pub level_env: LevelEnvSpec,
+    pub level_env: NoiseEnvSpec,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -440,6 +453,17 @@ pub mod presets {
 mod tests {
     use super::*;
 
+    fn busy_noise() -> NoiseSpec {
+        NoiseSpec {
+            kind: NoiseKind::White,
+            level: 0.1,
+            level_env: NoiseEnvSpec {
+                decay_s: 0.2,
+                hold_s: 0.03,
+            },
+        }
+    }
+
     fn busy() -> PatchSpec {
         let osc = |wave, k: f32| OscSpec {
             wave,
@@ -461,11 +485,7 @@ mod tests {
                 osc(Wave::Square, 0.2),
                 osc(Wave::Saw, 0.3),
             ],
-            noise: NoiseSpec {
-                kind: NoiseKind::White,
-                level: 0.1,
-                level_env: LevelEnvSpec { decay_s: 0.2 },
-            },
+            noise: busy_noise(),
             filter: FilterSpec {
                 mode: FilterMode::Notch,
                 cutoff_hz: 1234.5,

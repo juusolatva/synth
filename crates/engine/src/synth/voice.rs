@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use dsp::adsr::{Adsr, AdsrParams, MIN_ATTACK_S, MIN_RELEASE_S};
+use dsp::adsr::{Adsr, AdsrParams, MIN_ATTACK_S, MIN_RELEASE_S, Stage};
 use dsp::lfo::Lfo;
 use dsp::noise::WhiteNoise;
 use dsp::osc::{Osc, Waveform};
@@ -40,13 +40,54 @@ fn level_env_params(decay_s: f32) -> AdsrParams {
     }
 }
 
+/// The level envelope settings of the sources.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LevelSettings {
+    /// Level decay per source (0 = off).
+    pub(crate) decays_s: [f32; SOURCES],
+    /// Time the noise stays full before its decay (0 = none).
+    pub(crate) noise_hold_s: f32,
+}
+
+/// Holds the noise level envelope at its peak between attack and decay.
+#[derive(Debug, Default)]
+struct Hold {
+    /// The length of the hold.
+    frames: u32,
+    /// Frames held since the last attack; the maximum once the decay runs, so
+    /// a longer hold set later does not stop it.
+    held: u32,
+}
+
+impl Hold {
+    fn set(&mut self, hold_s: f32, sample_rate: f32) {
+        self.frames = (hold_s * sample_rate).round() as u32;
+    }
+
+    fn restart(&mut self) {
+        self.held = 0;
+    }
+
+    /// The next frame of `env`, which stays at its peak while held.
+    #[inline]
+    fn next(&mut self, env: &mut Adsr) -> f32 {
+        if env.stage() == Stage::Decay {
+            if self.held < self.frames {
+                self.held += 1;
+                return env.level();
+            }
+            self.held = u32::MAX;
+        }
+        env.next_value()
+    }
+}
+
 /// What every voice of an instrument is built with.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct VoiceConfig {
     /// Amp and filter envelope.
     pub(crate) envs: [AdsrParams; 2],
-    /// Level decay per source (0 = off).
-    pub(crate) level_decays: [f32; SOURCES],
+    pub(crate) levels: LevelSettings,
     pub(crate) glide_s: f32,
     pub(crate) sample_rate: f32,
 }
@@ -122,6 +163,7 @@ pub(crate) struct Voice {
     filter_env: Adsr,
     /// One-shot level envelopes of the sources.
     level_envs: [Adsr; SOURCES],
+    noise_hold: Hold,
     /// The pitch envelope at the last control tick, in semitones.
     pitch_env_now: f32,
     lfo: Lfo,
@@ -154,17 +196,22 @@ impl Voice {
     pub(crate) fn new(index: u32, config: &VoiceConfig) -> Self {
         let VoiceConfig {
             envs,
-            level_decays,
+            levels,
             glide_s,
             sample_rate,
         } = *config;
+        let mut noise_hold = Hold::default();
+        noise_hold.set(levels.noise_hold_s, sample_rate);
         Self {
             oscs: std::array::from_fn(|_| Osc::new(sample_rate)),
             noise: WhiteNoise::new(index),
             env: Adsr::new(envs[0], sample_rate),
             filter: Svf::new(sample_rate),
             filter_env: Adsr::new(envs[1], sample_rate),
-            level_envs: level_decays.map(|d| Adsr::new(level_env_params(d), sample_rate)),
+            level_envs: levels
+                .decays_s
+                .map(|d| Adsr::new(level_env_params(d), sample_rate)),
+            noise_hold,
             pitch_env_now: 0.0,
             lfo: Lfo::new(index.wrapping_add(LFO_SEED_OFFSET)),
             lfo_value: 0.0,
@@ -261,11 +308,11 @@ impl Voice {
         self.filter_env.set_params(params);
     }
 
-    /// The level decay of each source.
-    pub(crate) fn set_level_envs(&mut self, decays_s: [f32; SOURCES]) {
-        for (env, decay_s) in self.level_envs.iter_mut().zip(decays_s) {
+    pub(crate) fn set_level_envs(&mut self, levels: LevelSettings) {
+        for (env, decay_s) in self.level_envs.iter_mut().zip(levels.decays_s) {
             env.set_params(level_env_params(decay_s));
         }
+        self.noise_hold.set(levels.noise_hold_s, self.sample_rate);
     }
 
     pub(crate) fn set_glide(&mut self, glide_s: f32, sample_rate: f32) {
@@ -317,6 +364,7 @@ impl Voice {
         self.env.note_on();
         self.filter_env.note_on();
         self.level_envs.iter_mut().for_each(Adsr::note_on);
+        self.noise_hold.restart();
         self.pitch_env_now = bp.pitch_env_semis;
         self.fade_elapsed_s = 0.0;
         if bp.lfo.retrigger {
@@ -444,9 +492,14 @@ impl Voice {
     fn mix_sources(&mut self, bp: &BlockParams, active: &[bool; SOURCES], i: usize) -> f32 {
         // A level envelope keeps time while its source is turned down.
         let mut envs = [1.0; SOURCES];
-        for ((g, env), on) in envs.iter_mut().zip(&mut self.level_envs).zip(bp.env_on) {
+        let sources = envs.iter_mut().zip(&mut self.level_envs).zip(bp.env_on);
+        for (k, ((g, env), on)) in sources.enumerate() {
             if on {
-                *g = env.next_value();
+                *g = if k == OSCS {
+                    self.noise_hold.next(env)
+                } else {
+                    env.next_value()
+                };
             }
         }
         let mut s = 0.0;

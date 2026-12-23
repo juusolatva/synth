@@ -80,6 +80,7 @@ pub fn compile_patch(spec: &spec::PatchSpec) -> SynthPatch {
         oscs,
         noise_level: spec.noise.level,
         noise_env_decay_s: spec.noise.level_env.decay_s,
+        noise_env_hold_s: spec.noise.level_env.hold_s,
         pitch_env_semis: spec.pitch_env.amount_semis,
         pitch_env_decay_s: spec.pitch_env.decay_s,
         filter: FilterSettings {
@@ -243,6 +244,18 @@ mod tests {
         }
     }
 
+    /// A project noise source with every field set.
+    fn spec_noise() -> spec::NoiseSpec {
+        spec::NoiseSpec {
+            level: 0.13,
+            level_env: spec::NoiseEnvSpec {
+                decay_s: 0.6,
+                hold_s: 0.04,
+            },
+            ..spec::NoiseSpec::default()
+        }
+    }
+
     fn params(attack_s: f32, decay_s: f32, sustain: f32, release_s: f32) -> AdsrParams {
         AdsrParams {
             attack_s,
@@ -263,11 +276,7 @@ mod tests {
                 spec_osc(spec::Wave::Triangle, 0.1),
                 spec_osc(spec::Wave::Square, 0.2),
             ],
-            noise: spec::NoiseSpec {
-                level: 0.13,
-                level_env: spec::LevelEnvSpec { decay_s: 0.6 },
-                ..spec::NoiseSpec::default()
-            },
+            noise: spec_noise(),
             filter: spec::FilterSpec {
                 mode: spec::FilterMode::Notch,
                 cutoff_hz: 1234.5,
@@ -321,6 +330,7 @@ mod tests {
             ],
             noise_level: 0.13,
             noise_env_decay_s: 0.6,
+            noise_env_hold_s: 0.04,
             pitch_env_semis: -9.0,
             pitch_env_decay_s: 0.3,
             filter: FilterSettings {

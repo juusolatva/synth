@@ -51,6 +51,16 @@ pub(super) const fn level_decay(osc: u8) -> PatchParamDesc {
 
 pub(super) const NOISE_DECAY_ROW: PatchParamDesc = decay(p::NOISE_ENV_DECAY_S, "Noise decay");
 
+pub(super) const NOISE_HOLD_ROW: PatchParamDesc = log_or_off(
+    (
+        PatchParamId(p::NOISE_ENV_HOLD_S),
+        Section::Osc,
+        "Noise hold",
+    ),
+    ParamUnit::Ms,
+    (0.001, 0.02, 4.0),
+);
+
 pub(super) const PITCH_ROWS: [PatchParamDesc; 2] = [
     PatchParamDesc::new(
         PatchParamId(p::PITCH_ENV_SEMIS),

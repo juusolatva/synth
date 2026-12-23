@@ -26,10 +26,11 @@ fn stored(app: &App, id: u16) -> f32 {
 }
 
 /// `(id, floor, on, max)` of the rows that can be off.
-const ROWS: [(u16, f32, f32, f32); 3] = [
+const ROWS: [(u16, f32, f32, f32); 4] = [
     (FIXED, 10.0, 100.0, 20_000.0),
     (synth::osc(0, synth::OSC_ENV_DECAY_S), 0.001, 0.1, 30.0),
     (synth::NOISE_ENV_DECAY_S, 0.001, 0.1, 30.0),
+    (synth::NOISE_ENV_HOLD_S, 0.001, 0.02, 4.0),
 ];
 
 #[test]
