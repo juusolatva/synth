@@ -13,7 +13,7 @@ use engine::{
 use project::compile::{Score, compile_all};
 use project::ids::ParamId;
 use project::model::Note;
-use project::timing::{Tick, frame_of, tempo_segments};
+use project::timing::{TempoSeg, Tick, frame_of, tempo_segments};
 
 use super::rig::{instrument_cmd, neutral, strip_cmd};
 use super::{BAR, clip, pattern, project, track};
@@ -52,13 +52,18 @@ pub const PLAIN: Timebase = Timebase {
 };
 
 impl Timebase {
-    /// The frame of `tick` at this one tempo.
-    pub fn frame(self, tick: Tick) -> i64 {
+    /// The tempo map: this one tempo.
+    pub fn tempo(self) -> Vec<TempoSeg> {
         let point = project::model::TempoPoint {
             tick: 0,
             bpm: self.bpm,
         };
-        frame_of(tick, &tempo_segments(&[point], self.sample_rate))
+        tempo_segments(&[point], self.sample_rate)
+    }
+
+    /// The frame of `tick` at this one tempo.
+    pub fn frame(self, tick: Tick) -> i64 {
+        frame_of(tick, &self.tempo())
     }
 
     /// The frames of a count-in of `ticks`: whole blocks.

@@ -3,12 +3,15 @@
 
 mod common;
 
-use common::clock::{PLAIN, Rig};
+use std::sync::Arc;
+
+use common::clock::{PLAIN, Rig, Timebase};
 use common::*;
 use dsp::db::db_to_gain;
 use engine::{Command, TransportCmd};
+use project::compile::Score;
 use project::ids::{ParamId, strip};
-use project::timing::Tick;
+use project::timing::{Tick, frame_of};
 
 const BLOCK: i64 = 64;
 
@@ -131,13 +134,20 @@ fn clicks_follow_a_loop_wrap() {
 
 #[test]
 fn the_count_in_clicks_up_to_the_start() {
-    // From the start, and from the middle of a beat in the second bar.
-    for start in [0, BAR + BEAT + 480] {
-        let mut rig = clicking(FOUR_FOUR, None);
+    // From the start, and from the middle of a beat in the second bar, with a
+    // bar of whole blocks and with one that has to be rounded up.
+    let odd = Timebase { bpm: 97.0, ..PLAIN };
+    let starts = [0, BAR + BEAT + 480];
+    for (base, start) in [PLAIN, odd]
+        .into_iter()
+        .flat_map(|b| starts.map(|s| (b, s)))
+    {
+        let mut rig = Rig::with_score(base.song(vec![], None));
+        rig.send(metronome(true, FOUR_FOUR));
         rig.transport(TransportCmd::Seek(start));
         rig.transport(TransportCmd::PlayAfter(BAR));
-        let lead = PLAIN.count_in_frames(BAR);
-        let out = rig.run(lead + PLAIN.frame(BEAT));
+        let lead = base.count_in_frames(BAR);
+        let out = rig.run(lead + base.frame(BEAT));
         // Every beat from a bar before the start to a beat after it.
         let want: Vec<_> = (-4..=8)
             .map(|beat| beat * BEAT)
@@ -148,12 +158,58 @@ fn the_count_in_clicks_up_to_the_start() {
                 } else {
                     Plain
                 };
-                (lead + PLAIN.frame(tick - start), heard)
+                (lead + base.frame(tick) - base.frame(start), heard)
             })
             .collect();
         assert!(want.len() >= 5, "{want:?}");
-        assert_eq!(clicks(&rig, &out), want, "from {start}");
+        assert_eq!(clicks(&rig, &out), want, "{} from {start}", base.bpm);
     }
+}
+
+/// A song that slows from 120 to 97 bpm after two beats.
+fn slowing() -> Arc<Score> {
+    let tempo = [(0, 120.0), (2 * BEAT, 97.0)];
+    compile(&project(&tempo, vec![], vec![], None))
+}
+
+#[test]
+fn clicks_follow_a_tempo_change() {
+    let score = slowing();
+    let mut rig = Rig::with_score(Arc::clone(&score));
+    rig.send(metronome(true, FOUR_FOUR));
+    rig.transport(TransportCmd::Play);
+    let out = rig.run(frame_of(5 * BEAT, &score.tempo));
+    let want: Vec<_> = (0..5)
+        .map(|beat| {
+            let heard = if beat % 4 == 0 { Accent } else { Plain };
+            (frame_of(beat * BEAT, &score.tempo), heard)
+        })
+        .collect();
+    assert_eq!(clicks(&rig, &out), want);
+}
+
+#[test]
+fn the_count_in_takes_the_tempo_of_the_position() {
+    let score = slowing();
+    let mut rig = Rig::with_score(Arc::clone(&score));
+    rig.send(metronome(true, FOUR_FOUR));
+    rig.transport(TransportCmd::Seek(4 * BEAT));
+    rig.transport(TransportCmd::PlayAfter(BAR));
+    // A bar at 97 bpm, although the song starts at 120.
+    let slow = Timebase { bpm: 97.0, ..PLAIN };
+    let lead = slow.count_in_frames(BAR);
+    let out = rig.run(lead + BLOCK * 20);
+    // Its beats, the ones before the tempo change included, are spaced as in
+    // the stretch the position is in.
+    let here = &score.tempo[1..];
+    let position = frame_of(4 * BEAT, here);
+    let want: Vec<_> = (0..=4)
+        .map(|beat| {
+            let heard = if beat % 4 == 0 { Accent } else { Plain };
+            (lead + frame_of(beat * BEAT, here) - position, heard)
+        })
+        .collect();
+    assert_eq!(clicks(&rig, &out), want);
 }
 
 #[test]

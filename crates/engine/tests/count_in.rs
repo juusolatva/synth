@@ -5,7 +5,7 @@ mod common;
 use common::clock::{PLAIN, Rig, Timebase};
 use common::*;
 use engine::{Command, TransportCmd};
-use project::timing::Tick;
+use project::timing::{Tick, tick_of};
 
 const BLOCK: i64 = 64;
 const PITCH: u8 = 60;
@@ -51,15 +51,22 @@ fn the_song_starts_on_the_frame_the_count_in_ends() {
 
 #[test]
 fn the_playhead_waits_while_the_ticks_left_count_down() {
+    // A bar of whole blocks, then one that has to be rounded up.
+    for bpm in [120.0, 97.0] {
+        count_down(Timebase { bpm, ..PLAIN });
+    }
+}
+
+fn count_down(base: Timebase) {
     let start = BAR + BEAT;
-    let mut rig = Rig::with_score(PLAIN.song(vec![], None));
+    let mut rig = Rig::with_score(base.song(vec![], None));
     rig.transport(TransportCmd::Seek(start));
     rig.run(BLOCK);
     let shared = std::sync::Arc::clone(&rig.handle.shared);
     assert_eq!(shared.count_in_ticks(), 0);
     rig.transport(count_in(BAR));
     let mut left = BAR;
-    let lead = PLAIN.count_in_frames(BAR);
+    let lead = base.count_in_frames(BAR);
     for block in 1..lead / BLOCK {
         rig.run(BLOCK);
         let now = shared.count_in_ticks();
@@ -73,7 +80,8 @@ fn the_playhead_waits_while_the_ticks_left_count_down() {
     assert_eq!(shared.count_in_ticks(), 0);
     assert_eq!(shared.playhead_ticks(), start);
     rig.run(BLOCK * 25);
-    assert_eq!(shared.playhead_ticks(), start + 64);
+    let played = base.frame(start) + BLOCK * 25;
+    assert_eq!(shared.playhead_ticks(), tick_of(played, &base.tempo()));
 }
 
 #[test]
