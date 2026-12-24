@@ -122,6 +122,8 @@ Go on from H3, scrolled to the end.
 
 Use plain kitty windows. Under tmux, closing the window does not end the program.
 
+`ls` is typed in the shell, not in the program: it lists the files in the test folder. The autosave of a song with a name lies next to the song; that of a song without one lies in `~/synth-test/state/synth` (in normal use, without the start script, in `~/.local/state/synth`).
+
 ### A1 A saved song, window closed (M15 A1)
 
 1. [ ] Window 1: `./synth`, `:w closed.song.ron`, `:bpm 90`, `Enter` (adds a note) → `90.0 BPM` in the second line, and a note at the cursor.
@@ -132,10 +134,10 @@ Use plain kitty windows. Under tmux, closing the window does not end the program
 
 ### A2 A song that was never saved (M15 A2)
 
-1. [ ] Open a new window 1: `./synth` with no name, `Enter` (adds a note), wait 12 seconds. Window 2: `ls state/synth` → one `untitled.song.ron.autosave-...`.
+1. [ ] Open a new window 1: `./synth` with no name, `Enter` (adds a note), wait 12 seconds. Window 2, in the shell: `ls ~/synth-test/state/synth` (lists the folder where songs without a name are autosaved) → one `untitled.song.ron.autosave-...`.
 2. [ ] Close window 1. In window 2: `./synth` → the question, about an `untitled song`.
 3. [ ] `Enter` → the note is back, with `Recovered: :w PATH to save`.
-4. [ ] `:w never.song.ron`, `q`, `ls . state/synth` → `never.song.ron` is there and `state/synth` is empty.
+4. [ ] `:w never.song.ron`, `q`. In the shell: `ls` → `never.song.ron` is there. `ls ~/synth-test/state/synth` → prints nothing: the autosave is gone.
 
 ### A3 Two windows on one song (M15 A3)
 
