@@ -5,13 +5,14 @@ A small music-making app written in Rust:
 - **Synthesizer**: sine, square, saw, triangle and noise oscillators, a state-variable filter, envelopes and an LFO, used to build instrument patches (bass, lead, pad, drums).
 - **Drum kits**: synthesized kick, snare, closed and open hi-hat and crash (the hats choke each other), a step grid to program them, and every pad's sound editable like any patch.
 - **Sequencer**: a horizontal arrangement timeline of clips on tracks, with a piano-roll / step pattern editor, looping, undo and WAV export.
+- **Instrument effects**: every drum pad and synth sound can have up to 4 effects of its own, and a pad also its own level, pan, mute and sends to the returns.
 - **Mixer**: one channel strip per track (gain, pan, mute/solo, insert effects, sends), return buses, and a master chain ending in a limiter, with metering.
 
 The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a UI-agnostic library, so an egui GUI can be added later without changing it.
 
 ## Status
 
-M0 to M13 are done. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. By milestone:
+M0 to M13 are done, and M13b (instrument effects) passes its automated proofs with its manual checklist still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -28,6 +29,7 @@ M0 to M13 are done. M12b (mouse support on every screen, `:mouse`, `--no-mouse`,
 - M12: the Mixer screen and the built-in effects (EQ, filter, compressor, delay, reverb, drive).
 - M12b: mouse support: clicks, drags (one undo step each) and the wheel on the Pattern, Arrangement, Instrument and Mixer screens.
 - M13: percussion synthesis (pitch envelope, per-oscillator level envelopes and fixed frequencies), five drum presets, drum tracks with a factory kit and a step grid.
+- M13b: effects on a drum pad or synth sound, and a pad's level, pan, mute and sends, on the Instrument screen's Channel page.
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
@@ -75,7 +77,8 @@ The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar patter
 | Keys | Action |
 |---|---|
 | Pattern | `h j k l` cursor, `H L` one bar, `K J` octave, `Enter` toggle a note, `x` delete, `[ ]` velocity, `< >` shorter / longer, `, .` snap, `z Z` zoom, `Shift`+arrows move the note, `v` select (then `y` yank, `x` delete), `Ctrl-p` paste, `t` velocity lane |
-| Instrument | `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `a` audition, `p` patch picker, `{ }` pattern, `K J` audition octave |
+| Instrument | `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `a` audition, `p` patch picker, `{ }` pattern, `K J` audition octave, `f` Sound / Channel page |
+| Channel page | the effects of the pad or synth sound, and a pad's level, pan, mute and sends: `j k` row, `h l` `H L` level, pan or send level, `0` 0 dB or centre, `Enter` type a value, open an effect, add one or toggle mute, `i` add effect, `e` edit effect, `x` remove, `b` bypass, `<` `>` move, `m` mute, `S` add send, `p` pre/post, `R` new return with a reverb, `a` audition, `K J` pad, `f` back. In the effect editor `j k` row, `h l` `H L` step, `0` default, `Enter` type a value, `b` bypass, `a` audition, `e` or `Esc` close |
 | `Space` | play / stop (stop returns to the play start); `P` plays from the cursor; `Home` to the start (bar 1) |
 | `Ctrl-l` | loop on / off |
 | `p` | patch picker (Init, the factory presets and `Drum Kit`; on a drum track the pad's sound and `Synth track`); `{` `}` switch pattern |
@@ -99,7 +102,8 @@ Every mouse action has a keyboard equivalent and the same undo step: a drag is o
 |---|---|
 | Pattern | click: cursor (and leaves Visual); double click on an empty cell: add a note (like `Enter`); click on a note: cursor on it; right click on a note: delete (like `x`); drag a note: move it in time and pitch (the whole selection in Visual); drag from its last cell: resize (like `<` `>`); drag from an empty cell: rectangle select (Visual), or, inside the rectangle, move the selected notes; wheel: scroll pitch, Alt-wheel: scroll time, Ctrl-wheel: zoom at the pointer |
 | Arrangement | click a lane: cursor and track; click a track header: select it; click the ruler: seek (like `g`); drag a clip: move it (also to another track); drag a clip's last cell: resize; drag a loop marker: set the loop edge (like `[` `]`); wheel: scroll tracks, Alt-wheel: scroll time, Ctrl-wheel: zoom |
-| Instrument | click a row: select it; press or drag on a value bar: set the value (the bar is 8 cells, so use `h l` or `Enter` for exact values); wheel: scroll the list |
+| Instrument | click a row: select it; press or drag on a value bar: set the value (the bar is 8 cells, so use `h l` or `Enter` for exact values); wheel: scroll the list; click `Sound` or `Channel` in the list's border: that page; on a drum track click `<` `>` in the header: previous / next pad |
+| Channel page | click a row: select it; click a `+ add` row: pick one; click the selected effect: open its editor, the selected mute row: mute; click `x`: remove, `on` / `bypassed`: bypass, `pre` / `post`: change the tap; press or drag on a bar: set the value; in the editor click a row to select it, `state` to bypass, `[x]` to close |
 | Mixer | click a strip name: select it; drag a fader or the pan slider: set it (pressing the current position changes nothing); wheel: scroll the strips |
 
 In the drum step grid a click adds or removes a hit (a double click counts once), a right click deletes it, and there is no dragging.
@@ -117,7 +121,17 @@ In a new song (`cargo run --release -p tui`):
 5. Closed hi-hat on every eighth: `k`, `H`, then `Enter` `l` `l` eight times.
 6. `Space` plays it.
 
-`3` opens the pad's sound (`K` `J` choose the pad, `a` plays it), and `4` the mixer, where the whole kit is one strip.
+`3` opens the pad's sound (`K` `J` choose the pad, `a` plays it), and `4` the mixer, where the whole kit is one strip; a single pad's effects, level, pan and sends are on the Instrument screen's Channel page (`f`).
+
+### Give the snare its own reverb
+
+After the drum loop above:
+
+1. `3` opens the Instrument screen on a pad; press `J` to move down to the Snare (`K` `J` choose the pad).
+2. `f` shows its Channel page.
+3. `i` opens the effect list; press `j` down to `Reverb` (four times), then Enter. Only the snare goes through it.
+
+`Enter` on the new row opens the reverb's settings, and `u` takes it away again. A reverb on every pad costs CPU, so to put several drums in the same room use one shared reverb return: `R` on the Channel page makes one, then on each pad `S` and Enter send to it (`h` `l` set how much).
 
 Without the TUI, `cargo run -p audio-io --example beep -- --gain-db -12 --seconds 2` plays a short arpeggio and prints stream statistics.
 
@@ -149,7 +163,7 @@ python3 -m unittest discover -s scripts -p 'test_*.py'   # the smoke scripts' sc
 cargo build -p tui && scripts/smoke-tui.py   # starts the TUI in a pseudo-terminal, quits, checks the terminal is restored
 scripts/smoke-tui.py --unplug                # the debug null device is lost and rebuilt
 scripts/smoke-tui.py --with-audio            # same, but opening the real audio device (not in CI)
-cargo test -p engine --release --test cpu_budget -- --ignored   # CPU budget gate (SYNTH_CPU_BUDGET, SYNTH_FX_CPU_BUDGET; see PLAN.md section 10)
+cargo test -p engine --release --test cpu_budget -- --ignored   # CPU budget gates (SYNTH_CPU_BUDGET, SYNTH_FX_CPU_BUDGET; see PLAN.md section 10)
 cargo build -p audio-io --example keyboard && scripts/smoke-keyboard.py   # keyboard example: kitty and fallback modes, terminal restored
 osv-scanner scan --no-resolve -r ./   # known vulnerabilities in Cargo.lock (separate workflow; ignores with reasons in osv-scanner.toml)
 # Coverage, as the CI SonarQube job runs it: the tests plus both smoke scripts against instrumented

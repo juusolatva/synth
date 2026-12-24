@@ -273,6 +273,42 @@ def run_drums(label):
     print(f"[{label}] drum kit picked, a hit by Enter and one by a click, both undone, terminal restored")
 
 
+def expect_gone(app, cap, text):
+    """Reads until `text` is off the rendered screen; fails (and kills the app) otherwise."""
+    pid, fd, label = app
+    cap.pump(fd, lambda c: text not in c.screen.text(), 5)
+    check(text not in cap.screen.text(), label, f"{text!r} still on screen; got {cap.describe()}", pid)
+
+
+def run_channel(label):
+    """On a drum track: `f` shows the Channel page, `i` adds a compressor to the
+    pad, `Enter` and `e` open and close its editor, and a click on the selected
+    effect opens it again."""
+    pid, fd, cap = start_ui(label, ())
+    app = (pid, fd, label)
+    os.write(fd, b"p")
+    expect_on_screen(app, cap, "Drum Kit")
+    os.write(fd, b"j" * 9 + b"\r")  # the list's last entry
+    expect_on_screen(app, cap, "drums")
+    os.write(fd, b"3f")
+    expect_on_screen(app, cap, "[Channel]")
+    os.write(fd, b"i")
+    expect_on_screen(app, cap, "Compressor")
+    os.write(fd, b"jj\r")
+    expect_on_screen(app, cap, "1 Compressor")
+    os.write(fd, b"\r")
+    expect_on_screen(app, cap, "Threshold")
+    os.write(fd, b"e")
+    expect_gone(app, cap, "Threshold")
+    effect = smoke_mouse.find_glyph(cap, "1 Compressor")
+    check(effect is not None, label, f"no effect row; got {cap.describe()}", pid)
+    os.write(fd, sgr(0, effect) + sgr(0, effect, press=False))
+    expect_on_screen(app, cap, "Threshold")
+    os.write(fd, b"\x03")
+    quit_cleanly(app, cap)
+    print(f"[{label}] a compressor added to a pad, its editor opened by Enter and by a click, terminal restored")
+
+
 def run_save_reload(label, first, reopen, summary):
     """Runs `first(app, cap, song)` in a UI, saves with `:w`, quits, then starts
     again with the file as an argument and runs `reopen(app, cap)`."""
@@ -523,6 +559,7 @@ run_mixer_panic("mixer-panic")
 run_mixer_save_reload("mixer-save-reload")
 run_arrangement_mute_solo("arrangement-mute-solo")
 run_drums("drums")
+run_channel("channel")
 smoke_mouse.run_mouse_capture("mouse-capture")
 smoke_mouse.run_no_mouse("no-mouse")
 smoke_mouse.run_mouse_mixer("mouse-mixer")
