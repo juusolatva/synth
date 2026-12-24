@@ -4,7 +4,7 @@ Everything that is built but still has to be tried by a person: effects on pads 
 
 | Part | What | Needs |
 |---|---|---|
-| [Setup](#setup) | build, test folder | |
+| [Setup](#setup) | build, terminal | |
 | [H](#h-help) | Help (M15) | kitty, mouse |
 | [A](#a-autosave-and-recovery) | Autosave and recovery (M15) | kitty |
 | [E](#e-effects-on-pads-and-synth-sounds) | Effects on pads and synth sounds (M13b) | kitty, mouse, speakers |
@@ -31,23 +31,14 @@ Everything that is built but still has to be tried by a person: effects on pads 
 Use a computer with speakers or headphones. The slower the computer, the more E13 tells.
 
 1. [ ] In the repository: `git switch main && git pull && cargo build --release -p tui` → it builds.
-2. [ ] Still in the repository, make a test folder with a start script in it:
-
-   ```sh
-   mkdir ~/synth-test
-   printf '#!/bin/sh\nexport XDG_STATE_HOME="$HOME/synth-test/state"\nexec "%s/target/release/synth" "$@"\n' "$PWD" > ~/synth-test/synth
-   chmod +x ~/synth-test/synth
-   ```
-
-   The script keeps recovery files of these tests in the test folder, away from your own. If `mkdir` says that the folder exists, it is left from an earlier try: see [Cleaning up](#cleaning-up) first.
-3. [ ] Open **kitty** (without tmux) at 100x30: `stty size` prints `30 100`. Larger also works, but the row numbers in part H are for exactly 100x30.
-4. [ ] In **every** new terminal window: `cd ~/synth-test`. The program is then `./synth`.
+2. [ ] Open **kitty** (without tmux) at 100x30: `stty size` prints `30 100`. Larger also works, but the row numbers in part H are for exactly 100x30.
+3. [ ] In **every** new terminal window, go to the repository first. The program is then `./target/release/synth`, and the test songs are saved in the repository folder ([Cleaning up](#cleaning-up) removes them).
 
 ## H Help
 
 Passed on 2026-12-24, except H7, which is new: the pages now use the width of the window.
 
-Start: `./synth`, a new song on the Pattern screen.
+Start: `./target/release/synth`, a new song on the Pattern screen.
 
 ### H1 All pages (M15 B1)
 
@@ -122,45 +113,45 @@ Go on from H3, scrolled to the end.
 
 Use plain kitty windows. Under tmux, closing the window does not end the program.
 
-`ls` is typed in the shell, not in the program: it lists the files in the test folder. The autosave of a song with a name lies next to the song; that of a song without one lies in `~/synth-test/state/synth` (in normal use, without the start script, in `~/.local/state/synth`).
+`ls` is typed in the shell, not in the program: it lists files. The autosave of a song with a name lies next to the song, here in the repository folder; that of a song without one lies in `~/.local/state/synth`.
 
 ### A1 A saved song, window closed (M15 A1)
 
-1. [ ] Window 1: `./synth`, `:w closed.song.ron`, `:bpm 90`, `Enter` (adds a note) → `90.0 BPM` in the second line, and a note at the cursor.
-2. [ ] Wait 12 seconds. Window 2: `ls` → `closed.song.ron` and one `closed.song.ron.autosave-...`.
-3. [ ] Close window 1 with its close button, and confirm if kitty asks. In window 2: `./synth closed.song.ron` → a box `Unsaved changes found` that names `closed.song.ron` and `1 note`. The song behind it has `120.0 BPM`.
+1. [ ] Window 1: `./target/release/synth`, `:w closed.song.ron`, `:bpm 90`, `Enter` (adds a note) → `90.0 BPM` in the second line, and a note at the cursor.
+2. [ ] Wait 12 seconds. Window 2: `ls closed*` → `closed.song.ron` and one `closed.song.ron.autosave-...`.
+3. [ ] Close window 1 with its close button, and confirm if kitty asks. In window 2: `./target/release/synth closed.song.ron` → a box `Unsaved changes found` that names `closed.song.ron` and `1 note`. The song behind it has `120.0 BPM`.
 4. [ ] `Enter` → `90.0 BPM` and the note are back, with `Recovered: :w to save, :e! to go back to the saved song`.
-5. [ ] `:w`, `q`, `ls` → it quits, and the `.autosave-` file is gone.
+5. [ ] `:w`, `q`, `ls closed*` → it quits, and the `.autosave-` file is gone.
 
 ### A2 A song that was never saved (M15 A2)
 
-1. [ ] Open a new window 1: `./synth` with no name, `Enter` (adds a note), wait 12 seconds. Window 2, in the shell: `ls ~/synth-test/state/synth` (lists the folder where songs without a name are autosaved) → one `untitled.song.ron.autosave-...`.
-2. [ ] Close window 1. In window 2: `./synth` → the question, about an `untitled song`.
+1. [ ] Open a new window 1: `./target/release/synth` with no name, `Enter` (adds a note), wait 12 seconds. Window 2: `ls ~/.local/state/synth` → one `untitled.song.ron.autosave-...`.
+2. [ ] Close window 1. In window 2: `./target/release/synth` → the question, about an `untitled song`.
 3. [ ] `Enter` → the note is back, with `Recovered: :w PATH to save`.
-4. [ ] `:w never.song.ron`, `q`. In the shell: `ls` → `never.song.ron` is there. `ls ~/synth-test/state/synth` → prints nothing: the autosave is gone.
+4. [ ] `:w never.song.ron`, `q`. `ls never*` → `never.song.ron`. `ls ~/.local/state/synth` → the autosave from step 1 is gone.
 
 ### A3 Two windows on one song (M15 A3)
 
-1. [ ] Window 1: `./synth`, `:w two.song.ron`, `:bpm 100`, wait 12 seconds.
-2. [ ] Window 2: `./synth two.song.ron` → **no** question, and `120.0 BPM`, the saved song.
-3. [ ] Window 2: `:bpm 140`, wait 12 seconds. Window 3: `ls` → two `two.song.ron.autosave-...` files.
-4. [ ] Close windows 1 and 2. Window 3: `./synth two.song.ron` → the question.
+1. [ ] Window 1: `./target/release/synth`, `:w two.song.ron`, `:bpm 100`, wait 12 seconds.
+2. [ ] Window 2: `./target/release/synth two.song.ron` → **no** question, and `120.0 BPM`, the saved song.
+3. [ ] Window 2: `:bpm 140`, wait 12 seconds. Window 3: `ls two*` → two `two.song.ron.autosave-...` files.
+4. [ ] Close windows 1 and 2. Window 3: `./target/release/synth two.song.ron` → the question.
 5. [ ] `Enter` → `140.0 BPM`, the newer one. `:w`, `q`.
-6. [ ] `./synth two.song.ron` → it asks again, now about the other file.
-7. [ ] `Enter` → `100.0 BPM`. `:w`, `q`, `ls` → no `.autosave-` file is left.
+6. [ ] `./target/release/synth two.song.ron` → it asks again, now about the other file.
+7. [ ] `Enter` → `100.0 BPM`. `:w`, `q`, `ls two*` → no `.autosave-` file is left.
 
 ### A4 `Ctrl-c` keeps changes, `:q!` throws them away (M15 A4)
 
-1. [ ] `./synth two.song.ron`, `:bpm 75`, then `Ctrl-c` at once → it quits, and the shell works normally.
-2. [ ] `./synth two.song.ron` → the question. `Enter` → `75.0 BPM`.
+1. [ ] `./target/release/synth two.song.ron`, `:bpm 75`, then `Ctrl-c` at once → it quits, and the shell works normally.
+2. [ ] `./target/release/synth two.song.ron` → the question. `Enter` → `75.0 BPM`.
 3. [ ] `q` → it does not quit: `Unsaved changes: :w to save, :q! to quit without saving`.
-4. [ ] `:q!`, then `./synth two.song.ron` → no question, and `100.0 BPM`. `q`.
+4. [ ] `:q!`, then `./target/release/synth two.song.ron` → no question, and `100.0 BPM`. `q`.
 
 ## E Effects on pads and synth sounds
 
 **Make the drum loop** (once):
 
-1. [ ] `./synth`, `:track`, `2`, `p`, `j` ×9, `Enter` → an empty drum grid, cursor on `Kick`, step 1.
+1. [ ] `./target/release/synth`, `:track`, `2`, `p`, `j` ×9, `Enter` → an empty drum grid, cursor on `Kick`, step 1.
 2. [ ] Kick: `Enter`, `l` ×8, `Enter`.
 3. [ ] Snare: `k`, `H`, `l` ×4, `Enter`, `l` ×8, `Enter`.
 4. [ ] Closed hi-hat: `k`, `H`, then eight times: `Enter` `l` `l`.
@@ -280,21 +271,21 @@ Go on from E10. After each drag, `u` must bring the old value back **in one step
 3. [ ] `u` ×7 → each press takes back one change and names it. At the end the page is empty again.
 4. [ ] `Ctrl-r` ×7 → everything is back.
 5. [ ] `m` (sound on), `Space`, listen well, `Space`.
-6. [ ] `:w effects.song.ron`, `q`, `./synth effects.song.ron`, `2` `}` `3` `K` `f` → no question, and the same effects, send and `-3.0 dB`.
+6. [ ] `:w effects.song.ron`, `q`, `./target/release/synth effects.song.ron`, `2` `}` `3` `K` `f` → no question, and the same effects, send and `-3.0 dB`.
 7. [ ] `Space` → it sounds the same as before. `Space` stops. `:q!`.
 
 ### E13 CPU load with a reverb on every pad (M13b 9)
 
 Do this on the slowest computer you have, with no other heavy programs running. If that is another computer, first do the Setup and **Make the drum loop** there.
 
-1. [ ] `./synth loop.song.ron`, `2` `}`, `Space`. Watch `CPU  N%  xruns N` in the third line for 30 seconds → **write down** the highest CPU and the xruns.
+1. [ ] `./target/release/synth loop.song.ron`, `2` `}`, `Space`. Watch `CPU  N%  xruns N` in the third line for 30 seconds → **write down** the highest CPU and the xruns.
 2. [ ] `3`, `f`, then five times: `i`, `j` ×4, `Enter`, `K` → every pad has a reverb.
 3. [ ] Watch for 60 seconds → **write down** the highest CPU, the xruns at the start and the end, and any crackling. Worrying: over 35%, or xruns that keep growing.
 4. [ ] `Space`, `:q!`.
 
 ## P Playing live
 
-In plain kitty. Start: `./synth`.
+In plain kitty. Start: `./target/release/synth`.
 
 ### P1 Keys sound while they are held (M14 A1)
 
@@ -352,7 +343,7 @@ In plain kitty. Start: `./synth`.
 
 ## R Recording
 
-In plain kitty. Headphones are best for R2. Start: `./synth`, then `:w take.song.ron`. The checks build on each other, so do them in order.
+In plain kitty. Headphones are best for R2. Start: `./target/release/synth`, then `:w take.song.ron`. The checks build on each other, so do them in order.
 
 ### R1 Record and play back (M14 B1, with piano mode)
 
@@ -441,7 +432,7 @@ This makes the song very long. If you let it finish, the file takes about 1.5 GB
 
 ### T1 GNOME Terminal: notes (M14 A4)
 
-Open GNOME Terminal at 100x30: `cd ~/synth-test`, `./synth`.
+Open GNOME Terminal at 100x30, in the repository: `./target/release/synth`.
 
 1. [ ] `Ctrl-k` → `PIANO C4` and `Held notes need a kitty-capable terminal: notes use :gate`.
 2. [ ] Tap `a` → a note of about 0.7 seconds that ends by itself.
@@ -452,11 +443,11 @@ Open GNOME Terminal at 100x30: `cd ~/synth-test`, `./synth`.
 
 ### T2 GNOME Terminal: the mouse on the Channel page (M13b 7)
 
-1. [ ] `./synth loop.song.ron`, then do E9, E10 and E11 again → the same results as in kitty, and no text gets selected. `:q!`.
+1. [ ] `./target/release/synth loop.song.ron`, then do E9, E10 and E11 again → the same results as in kitty, and no text gets selected. `:q!`.
 
 ### T3 tmux inside kitty: notes (M14 A4)
 
-1. [ ] Make the kitty window at least 31 rows high, since tmux uses one. Then `tmux new -s synthtest`, `cd ~/synth-test`, `./synth`, `Ctrl-k` → the same message as in T1.
+1. [ ] Make the kitty window at least 31 rows high, since tmux uses one. Then `tmux new -s synthtest`, `./target/release/synth`, `Ctrl-k` → the same message as in T1.
 2. [ ] Tap `a`, then hold `a` for 3 seconds → a short note, then one unbroken note.
 3. [ ] `Esc`, `:q!`, then `exit` → back in kitty, and typing works normally.
 
@@ -468,7 +459,7 @@ These wait until the keyboard is at hand. They need a computer with ALSA MIDI, s
 
 ### K1 Connect and play (M14 A7)
 
-1. [ ] `./synth`, then plug the keyboard in → `MIDI: (its name) connected`, and `MIDI` in the third line.
+1. [ ] `./target/release/synth`, then plug the keyboard in → `MIDI: (its name) connected`, and `MIDI` in the third line.
 2. [ ] `:midi` → its name.
 3. [ ] Play softly, hard, and a chord → louder when you play harder, and notes last as long as you hold them.
 4. [ ] `:track`, `p`, `j` ×2, `Enter`, and play → the new track's sound, `Saw Lead`.
@@ -490,11 +481,11 @@ Go on from K2, with the keyboard plugged in.
 
 1. [ ] Hold a key and type `:midi off` → the note ends, with `MIDI is off (:midi on)`. The keyboard is now silent.
 2. [ ] `:midi on`, and play → it sounds again.
-3. [ ] `:q!`, `./synth --no-midi`, and play → silence. `:midi on`, wait 2 seconds, and play → it sounds. `:q!`.
+3. [ ] `:q!`, `./target/release/synth --no-midi`, and play → silence. `:midi on`, wait 2 seconds, and play → it sounds. `:q!`.
 
 ### K4 Record from the keyboard (M14 B1, B2)
 
-1. [ ] `./synth`, `r`, play two or three bars after the count-in, some notes softer and some harder, `r`, `Space`, `Space` → the notes come back as you played them, soft and hard. `Space` stops.
+1. [ ] `./target/release/synth`, `r`, play two or three bars after the count-in, some notes softer and some harder, `r`, `Space`, `Space` → the notes come back as you played them, soft and hard. `Space` stops.
 2. [ ] `u`, `Ctrl-t` (the metronome on), `r`, one key on every click for two bars, `r`, `Space`, `Space` → the notes sound on the click. If not, change `:latency` as in R2, and **write down** the number. `Space`, `:q!`.
 
 ## Results
@@ -519,9 +510,11 @@ When all checks of a milestone pass, it is marked done in `PLAN.md` and `README.
 
 ### Cleaning up
 
-Everything these tests write is in `~/synth-test`. Look at what is in it first, and delete it only if there is nothing you want to keep:
+The tests save their songs and WAV files in the repository folder. Look at what is there first, then delete the files of these tests:
 
 ```sh
-ls -la ~/synth-test
-rm -r ~/synth-test
+ls *.song.ron* *.wav
+rm -f {closed,never,two,effects,loop,take}.song.ron* take.wav one-bar.wav
 ```
+
+`~/.local/state/synth` holds only autosaves of songs that never got a name. If one is left, the program offers it at the next start without a file name, and `D` deletes it.
