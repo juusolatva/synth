@@ -48,6 +48,8 @@ struct RecordState {
     gated: u128,
     /// Notes put into the project.
     written: u32,
+    /// The engine's count of lost events when the take started.
+    lost_before: u32,
 }
 
 impl RecordState {
@@ -192,6 +194,7 @@ impl App {
             step: None,
             gated: 0,
             written: 0,
+            lost_before: self.lost_events(),
         }));
         self.roll_for_take();
         self.set_status(message);
@@ -305,7 +308,11 @@ impl App {
         if state.placer.outside_kit > 0 {
             message.push_str(&format!(", {} outside the kit", state.placer.outside_kit));
         }
-        self.set_status(message);
+        if self.lost_events() == state.lost_before {
+            self.set_status(message);
+        } else {
+            self.set_error(message + "; some keys may be missing");
+        }
     }
 
     /// Puts `notes` into the project, each pass of the take as one undo step.
@@ -501,6 +508,14 @@ impl App {
     /// position minus what is left.
     fn take_tick(&self) -> Tick {
         self.playhead_tick() - self.count_in_ticks()
+    }
+
+    /// Events the engine could not report because its queue was full.
+    fn lost_events(&self) -> u32 {
+        match &self.audio {
+            AudioState::Running(a) => a.handle.shared.dropped_events(),
+            _ => 0,
+        }
     }
 
     pub(crate) fn count_in_ticks(&self) -> Tick {

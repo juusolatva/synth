@@ -278,6 +278,29 @@ fn a_file_that_appears_while_exporting_is_kept_without_a_bang() {
 }
 
 #[test]
+fn a_song_is_not_saved_where_a_running_export_will_go() {
+    let mut desk = Desk::new("export-save-clash", long_song(400));
+    let out = desk.file("take.wav");
+    desk.command(&format!("export! 16 {}", out.display()));
+    type_command(&mut desk.app, "bpm 100");
+    for path in [out.clone(), relative(&out)] {
+        for command in ["w", "w!"] {
+            desk.command(&format!("{command} {}", path.display()));
+            let said = status(&desk.app);
+            assert!(said.starts_with("That file is being exported"), "{said}");
+        }
+    }
+    assert!(desk.app.is_dirty() && !out.exists());
+    let other = desk.file("other.song.ron");
+    desk.command(&format!("w {}", other.display()));
+    assert!(other.exists() && !desk.app.is_dirty());
+    desk.command("export-cancel");
+    finish(&mut desk.app);
+    desk.command(&format!("w {}", out.display()));
+    assert!(out.exists(), "{}", status(&desk.app));
+}
+
+#[test]
 fn q_waits_for_an_export_and_a_forced_quit_cancels_it() {
     for quit in ["q!", "signal"] {
         let mut desk = Desk::busy(&format!("export-{quit}"));

@@ -129,6 +129,8 @@ pub(crate) struct ExportJob {
     cancel: Arc<AtomicBool>,
     progress: Arc<AtomicU32>,
     named: PathBuf,
+    /// The file it replaces when it is done.
+    target: PathBuf,
     options: RenderOptions,
     /// Something was soloed when it started.
     soloed: bool,
@@ -217,7 +219,7 @@ impl App {
         let work = Work {
             project: self.project.clone(),
             options: request.options,
-            target: destination.target,
+            target: destination.target.clone(),
             force: request.force,
             cancel: Arc::clone(&cancel),
             progress: Arc::clone(&progress),
@@ -231,6 +233,7 @@ impl App {
             cancel,
             progress,
             named: destination.named,
+            target: destination.target,
             options: request.options,
             soloed: self.anything_soloed(),
         })
@@ -298,6 +301,14 @@ impl App {
     /// Whether an export has not been reported yet.
     pub(crate) fn export_running(&self) -> bool {
         self.export.is_some()
+    }
+
+    /// Whether a running export is about to replace `target` (with symlinks
+    /// resolved): what is saved there now would be lost.
+    pub(crate) fn export_will_replace(&self, target: &Path) -> bool {
+        self.export
+            .as_ref()
+            .is_some_and(|job| !job.is_finished() && same_file(&job.target, target))
     }
 
     /// What the status line says while an export runs.
@@ -389,6 +400,7 @@ mod tests {
             cancel: Arc::default(),
             progress: Arc::new(AtomicU32::new(done)),
             named: PathBuf::from("song.wav"),
+            target: PathBuf::from("song.wav"),
             options: default_options(),
             soloed: false,
         }

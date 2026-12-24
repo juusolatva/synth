@@ -835,3 +835,29 @@ fn a_lost_end_of_a_finished_take_does_not_deafen_the_next() {
     s.run(10);
     assert_eq!(pitches(s.app()), [60, 64]);
 }
+
+#[test]
+fn a_take_that_lost_keys_says_so_and_the_next_one_does_not() {
+    let mut s = Studio::new(empty_loop());
+    s.press("r");
+    // More keys than the event queue holds, with no frame of the app.
+    for _ in 0..engine::EVENT_QUEUE_CAPACITY / 64 + 1 {
+        for _ in 0..32 {
+            s.midi.router.feed(&[0x90, 60, 100]);
+            s.midi.router.feed(&[0x80, 60, 0]);
+        }
+        engine_block(&mut s);
+    }
+    assert!(s.rig.shared().dropped_events() > 0);
+    s.press("r");
+    s.run(10);
+    let said = status(&s.rig.app);
+    assert!(said.starts_with("Recorded "), "{said}");
+    assert!(said.contains("some keys may be missing"), "{said}");
+    assert!(s.rig.app.status_is_error());
+    s.press("r");
+    s.hit(64, 960, 1200);
+    s.press("r");
+    s.run(10);
+    assert_eq!(status(&s.rig.app), "Recorded 1 note");
+}

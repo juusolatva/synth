@@ -69,6 +69,10 @@ impl App {
             self.set_error("File exists (use :w! PATH to overwrite)");
             return false;
         }
+        if self.export_will_replace(&resolved) {
+            self.set_error("That file is being exported (:export-cancel, or another path)");
+            return false;
+        }
         self.save_to(&resolved, target)
     }
 
@@ -144,11 +148,22 @@ fn show(path: &Path) -> String {
 }
 
 /// Whether two paths name the same file, whatever their spelling (`./a`,
-/// symlinks). Falls back to comparing the paths when either cannot be
-/// resolved (for example a file that does not exist yet).
+/// symlinks), also when it does not exist yet. Falls back to comparing the
+/// paths when either cannot be resolved.
 pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
+    match (full_path(a), full_path(b)) {
+        (Some(a), Some(b)) => a == b,
         _ => a == b,
     }
+}
+
+/// `path` from the root without symlinks; of a missing file, its directory's
+/// with the name added.
+fn full_path(path: &Path) -> Option<PathBuf> {
+    if let Ok(full) = path.canonicalize() {
+        return Some(full);
+    }
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+    let dir = dir.unwrap_or(Path::new(".")).canonicalize().ok()?;
+    Some(dir.join(path.file_name()?))
 }
