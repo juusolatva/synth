@@ -278,6 +278,15 @@ fn every_gesture_is_on_the_mouse_page_of_the_help() {
             .any(|group| group.entries.iter().any(|e| e.chords == chords));
         assert!(listed, "{gesture:?}: no {chords:?} under {scope:?}");
     }
+    // The wheel's gestures are no `Gesture`: they are no click or drag.
+    for chords in ["wheel", "alt-wheel", "ctrl-wheel"] {
+        let listed = view
+            .groups
+            .iter()
+            .filter(|group| group.scope == Scope::Mouse)
+            .any(|group| group.entries.iter().any(|e| e.chords == chords));
+        assert!(listed, "no {chords:?} under the mouse");
+    }
 }
 
 /// The gesture a drag kind is. No wildcard: see the module docs.

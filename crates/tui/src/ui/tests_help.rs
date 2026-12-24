@@ -291,23 +291,41 @@ fn every_row_of_the_named_pages_is_drawn_whole_at_100x30() {
         assert!(!page.rows.iter().any(|row| row.contains('\u{2026}')));
         page.assert_draws_its_entries();
     }
-    let drawn = |name: &str| {
-        let page = pages.iter().find(|p| p.name == name).expect("the page");
-        page.rows.join("\n")
-    };
-    let keys = drawn("piano and insert");
-    for needle in [
+}
+
+/// The rows of the letter keys: piano, then Insert.
+const LETTER_KEYS: [&[&str]; 2] = [
+    &[
         "a s d f g h j",
         "w e t y u",
         "k o l p ; '",
         "z/x",
-        "A S D ...",
-        "bksp",
-        "arrows",
+        "a s d ... '",
         "esc",
-    ] {
-        assert!(keys.contains(needle), "{needle}\n{keys}");
-    }
+        "AltGr",
+        "Caps Lock",
+    ],
+    &[
+        "a s d ... '",
+        "A S D ...",
+        "backspace",
+        "arrows",
+        "z/x",
+        "esc",
+    ],
+];
+
+#[test]
+fn every_letter_key_row_is_on_the_piano_and_insert_page() {
+    let pages = named_pages();
+    let page = pages.iter().find(|p| p.name == "piano and insert");
+    let listed: Vec<Vec<&str>> = page
+        .expect("the page")
+        .groups
+        .iter()
+        .map(|g| g.entries.iter().map(|e| e.chords.as_str()).collect())
+        .collect();
+    assert_eq!(listed, LETTER_KEYS);
 }
 
 #[test]

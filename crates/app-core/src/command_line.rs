@@ -397,7 +397,11 @@ mod tests {
             for name in command.names {
                 let unknown = Err(format!("Unknown command: {name}"));
                 assert_ne!(parse(name), unknown, "{name} is listed");
-                assert!(command.usage.contains(&format!(":{name}")), "{name}");
+                let shown = format!(":{name}");
+                assert!(
+                    command.usage.split_whitespace().any(|w| w == shown),
+                    "{name}"
+                );
                 names.push(name);
             }
         }
