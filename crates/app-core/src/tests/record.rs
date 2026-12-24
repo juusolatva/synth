@@ -1,8 +1,9 @@
 //! Recording: raw MIDI bytes and piano keys through a real engine into clips,
 //! undo by pass, and everything that ends a take.
 
-use engine::StreamErrorCode;
-use project::model::Project;
+use engine::{Event, StreamErrorCode};
+use project::edit::Edit;
+use project::model::{LoopRegion, Project};
 use project::timing::Tick;
 
 use super::fake_backend::Rig;
@@ -718,4 +719,116 @@ fn the_hints_of_a_take_fit_100_columns() {
     s.press("ctrl-k");
     let piano = line(&mut s, Screen::Pattern);
     assert!(piano.contains("z/x:octave  r:end take"), "{piano}");
+}
+
+#[test]
+fn a_punch_out_during_the_count_in_leaves_it_clicking() {
+    let mut s = Studio::with_defaults(empty_loop());
+    s.press("r");
+    s.press("r");
+    s.run(50);
+    assert!(!s.rig.app.view().transport.recording);
+    assert!(level(&mut s) > 0.05, "the rest of the count-in");
+    assert!(s.rig.shared().count_in_ticks() > 0);
+    s.run(1500);
+    assert_eq!(s.rig.shared().count_in_ticks(), 0);
+    // The click on the downbeat may still ring.
+    level(&mut s);
+    assert!(level(&mut s) < 1e-3, "the song");
+}
+
+#[test]
+fn a_loop_changed_during_a_take_moves_its_edge_and_splits_the_undo_step() {
+    let mut s = Studio::new(empty_loop());
+    s.press("r");
+    s.hit(60, 240, 480);
+    s.run(5);
+    let region = Some(LoopRegion {
+        start: 0,
+        end: BAR / 2,
+    });
+    s.app().edit("Loop", Edit::SetLoop { region }, None);
+    s.run(5);
+    // Just before the new end: the downbeat of the next pass, which has to
+    // begin before the note is written.
+    s.hit(64, BAR / 2 - 60, BAR / 2 - 20);
+    s.play_to(480);
+    assert_eq!(pitches(s.app()), [64, 60]);
+    assert_eq!(notes(s.app())[0].1, 0);
+    s.press("r");
+    s.run(10);
+    assert_eq!(s.undo_len(), 3);
+    for label in ["Record Track 1", "Loop", "Record Track 1"] {
+        s.press("u");
+        assert_eq!(status(&s.rig.app), format!("Undo: {label}"));
+    }
+}
+
+#[test]
+fn what_changes_during_a_take_holds_for_the_next_note() {
+    let mut s = Studio::new(empty_loop());
+    s.press("r");
+    s.command("latency 100");
+    s.hit(60, 960, 1200);
+    // 100 ms is 192 ticks at 120 bpm and 96 at 60.
+    s.command("bpm 60");
+    s.hit(64, 1920, 2160);
+    s.command("latency 0");
+    s.command("recq on");
+    s.hit(67, 2950, 3200);
+    s.press("r");
+    s.run(10);
+    let notes = notes(s.app());
+    near(notes[0].1, 960 - 192);
+    near(notes[1].1, 1920 - 96);
+    assert_eq!(notes[2].1, 2880);
+}
+
+/// Has the engine render a block, with no frame of the app.
+fn engine_block(s: &mut Studio) {
+    s.rig.fake.engine.as_mut().unwrap().process(&mut [0.0; 128]);
+}
+
+#[test]
+fn a_save_takes_the_keys_the_app_has_not_seen() {
+    let path = temp_path("record-unseen");
+    let mut s = Studio::new(empty_loop());
+    s.press("r");
+    s.play_to(480);
+    s.midi.router.feed(&[0x90, 60, 100]);
+    for _ in 0..8 {
+        engine_block(&mut s);
+    }
+    s.midi.router.feed(&[0x80, 60, 0]);
+    engine_block(&mut s);
+    type_command(s.app(), &format!("w {}", path.display()));
+    let saved = project::load_project(&path).unwrap();
+    assert_eq!(saved.patterns[0].notes.len(), 1);
+    cleanup(&path);
+}
+
+#[test]
+fn a_lost_end_of_a_finished_take_does_not_deafen_the_next() {
+    let mut s = Studio::new(empty_loop());
+    s.press("r");
+    s.hit(60, 480, 600);
+    // A seek finishes the take at once, before any frame.
+    press(s.app(), "home");
+    assert!(!s.rig.app.view().transport.recording);
+    // The engine's answer is lost on the way.
+    s.app().flush();
+    engine_block(&mut s);
+    let mut lost = false;
+    if let crate::app::AudioState::Running(a) = &mut s.rig.app.audio {
+        while let Some(event) = a.handle.poll_event() {
+            lost |= matches!(event, Event::RecordingEnded { .. });
+        }
+    }
+    assert!(lost);
+    s.run(10);
+    s.press("r");
+    s.hit(64, 960, 1200);
+    s.press("r");
+    s.run(10);
+    assert_eq!(pitches(s.app()), [60, 64]);
 }

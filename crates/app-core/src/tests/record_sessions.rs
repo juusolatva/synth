@@ -121,7 +121,6 @@ proptest! {
         prop_assert!(s.rig.is_running());
         prop_assert!(!s.rig.app.view().transport.recording);
         check_song(&s)?;
-        eprintln!("COUNT");
         let engine = s.rig.fake.engine.as_ref().unwrap();
         for slot in 0..MAX_TRACKS {
             prop_assert_eq!(engine.held_pitches(slot), 0, "slot {}", slot);

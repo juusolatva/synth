@@ -134,10 +134,10 @@ impl App {
     }
 
     fn click(&self) -> Click {
-        let running = self.recording_now();
         let on = match self.rec.settings.metronome {
             MetronomeMode::Off => false,
-            MetronomeMode::Rec => running,
+            // A punch-out leaves the count-in running, so it clicks to its end.
+            MetronomeMode::Rec => self.recording_now() || self.count_in_ticks() > 0,
             MetronomeMode::On => true,
         };
         Click {
