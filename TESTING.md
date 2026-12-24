@@ -36,7 +36,7 @@ Use a computer with speakers or headphones. The slower the computer, the more E1
 
 ## H Help
 
-Passed on 2026-12-24, except H7, which is new: the pages now use the width of the window.
+Passed on 2026-12-24, except H7, which is new: the pages now use the width of the window, section by section.
 
 Start: `./target/release/synth`, a new song on the Pattern screen.
 
@@ -106,8 +106,8 @@ Go on from H3, scrolled to the end.
 
 ### H7 Wide windows (added after the first test)
 
-1. [ ] In your usual window, about 190x40: `?`, then `Tab` through all pages → every page has two or three columns over the whole width, fits without scrolling, and no line is cut.
-2. [ ] On page 12, make the window narrower with the help open → the lines move into fewer columns, and scroll with `j` when they no longer fit. (Page 1 always keeps three columns and cuts long lines instead.)
+1. [ ] In your usual window, about 190x40: `?`, then `Tab` through all pages → every page fits without scrolling, no line is cut, and each section (yellow heading) stays whole in one column. Short sections share a column.
+2. [ ] On page 12, make the window narrower with the help open → the sections move into fewer columns, and scroll with `j` when they no longer fit. (Page 1 keeps its columns and cuts long lines instead.)
 
 ## A Autosave and recovery
 

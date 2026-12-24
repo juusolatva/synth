@@ -13,8 +13,8 @@ use crate::pointer::{GESTURE_HELP, MOUSE_HELP};
 use crate::roll_state::Viewport;
 use crate::view::{HelpEntry, HelpGroup, HelpView};
 
-/// The most columns a page flows over. The page "here" always has them all and
-/// cuts what is too long; the others have as many as fit uncut.
+/// The most columns a page flows over. The page "here" may use them all at any
+/// width and cuts what is too long; the others only as many as fit uncut.
 const MAX_COLUMNS: usize = 3;
 /// Blank cells at the right of each help column.
 pub const HELP_GUTTER: u16 = 2;
@@ -106,15 +106,19 @@ impl Layout {
             Body::Here => MAX_COLUMNS,
             _ => columns_that_fit(groups, viewport.help_cols),
         };
-        Self {
-            columns: share_out(groups, columns),
-            visible: usize::from(viewport.help_rows),
-        }
+        let visible = usize::from(viewport.help_rows);
+        let fits = |shared: &Vec<usize>| tallest(shared) <= visible;
+        // A group is broken only where whole ones would have to scroll, and
+        // then over no more columns than it takes.
+        let columns = Some(whole_groups(groups, columns))
+            .filter(fits)
+            .or_else(|| (1..columns).map(|n| share_out(groups, n)).find(fits))
+            .unwrap_or_else(|| share_out(groups, columns));
+        Self { columns, visible }
     }
 
-    /// The rows of the tallest column.
     fn total(&self) -> usize {
-        self.columns.iter().copied().max().unwrap_or(0)
+        tallest(&self.columns)
     }
 
     fn max_scroll(&self) -> usize {
@@ -127,6 +131,35 @@ fn columns_that_fit(groups: &[HelpGroup], width: u16) -> usize {
     let widest = groups.iter().map(HelpGroup::width).max().unwrap_or(0);
     let slot = widest + usize::from(HELP_GUTTER);
     (usize::from(width) / slot).clamp(1, MAX_COLUMNS)
+}
+
+/// The rows of the tallest of `columns`.
+fn tallest(columns: &[usize]) -> usize {
+    columns.iter().copied().max().unwrap_or(0)
+}
+
+/// The lines of each of at most `columns` columns, as low as they can be with
+/// every group whole in one of them.
+fn whole_groups(groups: &[HelpGroup], columns: usize) -> Vec<usize> {
+    let sizes: Vec<usize> = groups.iter().map(|g| 1 + g.entries.len()).collect();
+    let all: usize = sizes.iter().sum();
+    (tallest(&sizes)..all)
+        .map(|height| stack(&sizes, height))
+        .find(|stacked| stacked.len() <= columns)
+        .unwrap_or_else(|| vec![all])
+}
+
+/// Puts groups of `sizes` lines into columns of at most `height` lines, one
+/// column after the other.
+fn stack(sizes: &[usize], height: usize) -> Vec<usize> {
+    let mut columns: Vec<usize> = Vec::new();
+    for size in sizes {
+        match columns.last_mut() {
+            Some(column) if *column + size <= height => *column += size,
+            _ => columns.push(*size),
+        }
+    }
+    columns
 }
 
 /// The lines of each of at most `columns` columns, as even as they can be
@@ -513,6 +546,40 @@ mod tests {
             (vec![], 3, vec![0]),
         ] {
             assert_eq!(share_out(&groups(&lines), columns), shared, "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn whole_groups_share_columns_that_are_as_low_as_they_can_be() {
+        for (lines, columns, shared) in [
+            (vec![32, 6, 6, 26, 8], 3, vec![32, 12, 34]),
+            (vec![32, 6, 6], 3, vec![32, 12]),
+            (vec![7, 7], 3, vec![7, 7]),
+            (vec![7, 7], 1, vec![14]),
+            (vec![26], 3, vec![26]),
+            (vec![], 3, vec![0]),
+        ] {
+            assert_eq!(whole_groups(&groups(&lines), columns), shared, "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn a_group_is_broken_only_to_save_scrolling_and_over_few_columns() {
+        for (lines, rows, shared) in [
+            (vec![32, 6, 6, 26, 8], 34, vec![32, 12, 34]),
+            (vec![32, 6, 6, 26, 8], 33, vec![26, 26, 26]),
+            (vec![31], 31, vec![31]),
+            (vec![31], 26, vec![16, 15]),
+            (vec![31], 12, vec![11, 11, 9]),
+            // Too long for the overlay either way: as little to scroll as can be.
+            (vec![31], 5, vec![11, 11, 9]),
+        ] {
+            let viewport = Viewport {
+                help_rows: rows,
+                ..Viewport::default()
+            };
+            let layout = Layout::of(Body::Here, &groups(&lines), &viewport);
+            assert_eq!(layout.columns, shared, "{lines:?} in {rows} rows");
         }
     }
 }

@@ -448,6 +448,20 @@ fn a_wider_terminal_shares_the_page_out_over_more_columns() {
     }
 }
 
+/// Fails unless each column begins with a group's heading.
+fn assert_starts_columns_at_headings(view: &HelpView) {
+    let mut lines = help_lines(view, 60).into_iter();
+    for &count in &view.columns {
+        let column: Vec<Line> = lines.by_ref().take(count).collect();
+        let top = text_of(&column[0]);
+        assert!(
+            view.groups.iter().any(|g| g.title() == top),
+            "{}: {top}",
+            view.page
+        );
+    }
+}
+
 #[test]
 fn every_page_fits_uncut_in_a_window_of_a_1080p_display() {
     // About 190 columns; a little less, so that a wider font fits too.
@@ -458,7 +472,7 @@ fn every_page_fits_uncut_in_a_window_of_a_1080p_display() {
         let view = open(&app);
         let out = inside(&app, area).join("\n");
         assert!(view.total <= view.rows, "{}\n{out}", view.page);
-        assert!(view.columns.len() > 1, "{}\n{out}", view.page);
+        assert_starts_columns_at_headings(&view);
         assert!(!out.contains('\u{2026}'), "{}\n{out}", view.page);
         for entry in view.groups.iter().flat_map(|g| &g.entries) {
             let chords = entry.short_chords();

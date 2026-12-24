@@ -152,14 +152,15 @@ fn the_commands_page_lists_every_command() {
 }
 
 #[test]
-fn here_is_shared_out_over_three_columns_and_ends_in_the_mouse() {
+fn here_has_three_columns_and_ends_in_the_mouse() {
     for rows in [10, 26, 60] {
         let view = open(&help_app(rows));
         assert_eq!(view.columns.len(), 3, "{rows} rows");
         assert_eq!(view.columns.iter().sum::<usize>(), lines(&view));
-        assert_eq!(view.total, lines(&view).div_ceil(3), "{rows} rows");
         assert_eq!(view.groups.last().unwrap().scope, Scope::Mouse);
     }
+    let low = open(&help_app(26));
+    assert_eq!(low.total, lines(&low).div_ceil(3), "shared out evenly");
 }
 
 /// The lines of the open page: its headings and entries.
@@ -178,9 +179,9 @@ fn wide_app(cols: u16) -> App {
 }
 
 #[test]
-fn a_named_page_has_as_many_columns_as_fit_uncut() {
+fn a_named_page_has_no_more_columns_than_fit_uncut() {
     let mut app = wide_app(1);
-    turn_to(&mut app, "pattern");
+    turn_to(&mut app, "mouse");
     let widest = open(&app).groups.iter().map(HelpGroup::width).max();
     let slot = u16::try_from(widest.unwrap()).unwrap() + HELP_GUTTER;
     for (cols, columns) in [
@@ -200,7 +201,7 @@ fn a_named_page_has_as_many_columns_as_fit_uncut() {
 }
 
 #[test]
-fn no_column_of_any_page_ends_in_a_heading_or_is_left_short() {
+fn the_columns_of_every_page_hold_all_its_lines_and_end_in_no_heading() {
     for cols in [90, 130, 180, 300] {
         let mut app = wide_app(cols);
         for _ in 0..open(&app).pages {
@@ -218,8 +219,6 @@ fn no_column_of_any_page_ends_in_a_heading_or_is_left_short() {
                 foot += count;
                 assert!(!headings[foot - 1], "{what}");
             }
-            let even = lines(&view).div_ceil(view.columns.len());
-            assert!(view.total <= even + 1, "{what}");
             press(&mut app, "tab");
         }
     }
