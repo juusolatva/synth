@@ -130,7 +130,6 @@ impl Gesture {
             Self::InstEditorSelect => 28,
             Self::InstEditorClose => 29,
             Self::InstEditorBar => 30,
-            #[cfg(test)]
             Self::HelpScroll => 31,
             #[cfg(test)]
             Self::Probe => 32,

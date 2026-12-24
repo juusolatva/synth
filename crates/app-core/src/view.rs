@@ -265,12 +265,13 @@ pub struct HelpGroup {
 }
 
 impl HelpGroup {
-    /// The heading: the scope, and the mode unless it is Normal.
+    /// The heading: the scope in words, and the mode unless it is Normal.
     #[must_use]
     pub fn title(&self) -> String {
+        let scope = self.scope.name().replace('_', " ");
         match self.mode {
-            Mode::Normal => self.scope.name().to_owned(),
-            mode => format!("{} ({})", self.scope.name(), mode.name()),
+            Mode::Normal => scope,
+            mode => format!("{scope} ({})", mode.name()),
         }
     }
 }

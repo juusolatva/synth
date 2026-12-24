@@ -552,5 +552,5 @@ fn help_overlay_fits_with_editor_group_open_at_100x30() {
     let (lines, capacity) = help_overflow(&mut app);
     assert!(lines <= capacity, "{lines} rows, room for {capacity}");
     let out = render_view(&app.view(), MIN_WIDTH, MIN_HEIGHT);
-    assert_shows(&out, &["mixer_editor", "Close the insert"]);
+    assert_shows(&out, &["mixer editor", "Close the insert"]);
 }

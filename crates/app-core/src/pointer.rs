@@ -185,9 +185,9 @@ impl App {
         self.ui.mouse && !self.ui.viewport.too_small && self.ui.overlay_scope() == Some(Scope::Help)
     }
 
-    /// Handles a pointer event. The open help takes the wheel. Else ignored while [`App::pointer_active`] is false
-    /// (an open drag is cancelled then). Drags only store their position; see
-    /// the module docs.
+    /// Handles a pointer event. The open help takes the wheel; otherwise it is
+    /// ignored while [`App::pointer_active`] is false. Both cancel an open
+    /// drag. Drags only store their position; see the module docs.
     pub fn dispatch_pointer(&mut self, pointer: Pointer) {
         if self.help_takes_pointer() {
             self.drag_cancel();
