@@ -258,7 +258,7 @@ impl Audio {
     /// if the engine was playing and the app still wants it: a Stop pressed
     /// after the callback died never reached the engine, and recovery must
     /// never start playback on its own.
-    fn resume_point(&self, app_playing: bool) -> Resume {
+    pub(crate) fn resume_point(&self, app_playing: bool) -> Resume {
         let mut engine = match self.rebuilt {
             Some(r) if !self.watchdog.has_rendered() => r.resume,
             _ => Resume {
@@ -427,6 +427,8 @@ impl App {
     /// by replacing the state, so the UI thread is the last owner of the
     /// garbage ring.
     fn begin_recovery(&mut self, reason: LossReason, backend: &mut dyn AudioBackend) {
+        // The notes played so far are kept; playback resumes without recording.
+        self.finish_take();
         let AudioState::Running(a) = &self.audio else {
             return;
         };

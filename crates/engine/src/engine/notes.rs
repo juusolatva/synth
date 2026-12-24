@@ -32,6 +32,7 @@ impl Engine {
             return;
         }
         let pitch = pitch.min(127);
+        self.report(LiveNote { track, pitch, vel });
         let slot = usize::from(track);
         let bit = 1u128 << pitch;
         if vel > 0 {

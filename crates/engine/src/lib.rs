@@ -17,6 +17,7 @@ mod instrument;
 pub mod live;
 mod master;
 mod meter;
+mod metronome;
 pub mod mixer;
 pub mod offline;
 pub mod rt;
@@ -41,7 +42,7 @@ pub const BLOCK_FRAMES: usize = dsp::BLOCK;
 pub const COMMAND_QUEUE_CAPACITY: usize = 4096;
 
 /// Capacity of the engine-to-UI event queue.
-pub const EVENT_QUEUE_CAPACITY: usize = 256;
+pub const EVENT_QUEUE_CAPACITY: usize = 1024;
 
 /// Most commands applied per block, so a flood cannot stall one callback.
 pub const MAX_COMMANDS_PER_BLOCK: usize = 512;

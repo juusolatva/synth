@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use engine::{Command, EngineHandle, Event, TransportCmd};
+use engine::{Command, EngineHandle, TransportCmd};
 use project::compile::Compiler;
 use project::dirty::Dirty;
 use project::history::History;
@@ -14,12 +14,14 @@ use project::routing::{MASTER_INDEX, RETURN_BASE, STRIP_COUNT, TRACK_BASE};
 
 use crate::action::{Action, ActionKind};
 use crate::audio_supervisor::{Rebuilt, Recovery, RecoveryPolicy, Watchdog};
+use crate::export::ExportJob;
 use crate::key::{Key, KeyChord};
 use crate::keymap::{Keymap, Mode, Scope};
 use crate::meter_state::{LiveSlots, MeterState};
 use crate::midi::MidiState;
 use crate::outbox::Outbox;
 use crate::piano::Piano;
+use crate::record::Recording;
 use crate::roll_state::{MixerViewport, Viewport};
 use crate::song::default_song;
 use crate::ui_model::{STATUS_MS, UiModel};
@@ -147,6 +149,8 @@ pub struct App {
     pub(crate) auditions: Vec<Audition>,
     pub(crate) piano: Piano,
     pub(crate) midi: MidiState,
+    pub(crate) rec: Recording,
+    pub(crate) export: Option<ExportJob>,
     /// How long `a` on the Instrument screen sounds, in ms.
     pub(crate) gate_ms: u32,
     pub(crate) policy: RecoveryPolicy,
@@ -198,6 +202,8 @@ impl App {
             auditions: Vec::new(),
             piano: Piano::default(),
             midi: MidiState::default(),
+            rec: Recording::default(),
+            export: None,
             gate_ms: DEFAULT_GATE_MS,
             policy: RecoveryPolicy::default(),
             restart_requested: false,
@@ -239,6 +245,8 @@ impl App {
     /// Connects (or reconnects) an engine and brings it up to date: the
     /// mixer and the whole score.
     pub fn attach_audio(&mut self, mut handle: EngineHandle, device: String) {
+        self.finish_take();
+        self.recording_on_new_engine();
         self.midi.new_engine(handle.take_live());
         self.audio = AudioState::Running(Box::new(Audio::new(handle, device, self.now_ms)));
         self.meters.reset();
@@ -300,6 +308,7 @@ impl App {
         ));
         cmds.extend(engine::build::routing_command(&self.project).ok());
         cmds.push(Command::SettleMixer);
+        cmds.push(self.metronome_command());
         let dirty = Dirty {
             all_tracks: true,
             ..Dirty::default()
@@ -404,19 +413,14 @@ impl App {
         }
         self.revalidate_channel();
         self.end_keys_if_not_taken();
+        self.tell_metronome();
         self.flush();
     }
 
     fn dispatch_global(&mut self, action: Action) {
         match action {
-            Action::Quit if self.dirty => {
-                self.set_error("Unsaved changes: :w to save, :q! to quit without saving");
-            }
-            Action::Quit | Action::QuitForce => {
-                self.end_keys_on(|_| true);
-                self.outbox.push(Command::Panic);
-                self.should_quit = true;
-            }
+            Action::Quit => self.quit(false),
+            Action::QuitForce => self.quit(true),
             Action::Save => {
                 self.write(None, false);
             }
@@ -427,6 +431,8 @@ impl App {
             Action::ScreenInstrument => self.go_to(Screen::Instrument),
             Action::ScreenMixer => self.go_to(Screen::Mixer),
             Action::TransportPlayStop => self.play_stop(),
+            Action::TransportRecord => self.toggle_record(),
+            Action::MetronomeCycle => self.cycle_metronome(),
             Action::TransportPlayFromCursor => self.play_from_cursor(),
             Action::TransportToStart => self.transport_to_start(),
             Action::TransportToggleLoop => self.toggle_loop(),
@@ -456,6 +462,26 @@ impl App {
             // Pattern and Instrument actions go to their own handlers.
             _ => {}
         }
+    }
+
+    /// `q` and, with `force`, `:q!`. A take in progress is part of what the
+    /// unsaved-changes check sees. `q` refuses while an export runs; `:q!`
+    /// cancels it.
+    fn quit(&mut self, force: bool) {
+        self.poll_export();
+        if self.export_running() && !force {
+            self.set_error("Export running (:export-cancel, or :q! to quit)");
+            return;
+        }
+        self.finish_take();
+        if self.dirty && !force {
+            self.set_error("Unsaved changes: :w to save, :q! to quit without saving");
+            return;
+        }
+        self.abandon_export();
+        self.end_keys_on(|_| true);
+        self.outbox.push(Command::Panic);
+        self.should_quit = true;
     }
 
     /// Shows `screen`; a selection does not outlive the Pattern screen.
@@ -495,6 +521,7 @@ impl App {
         if self.engine_rate().is_none() {
             self.set_error("Audio is not running: nothing to play");
         } else if self.playing {
+            self.end_take();
             self.end_live_auditions_before_all_off();
             self.playing = false;
             self.outbox.push(Command::Transport(TransportCmd::Stop));
@@ -507,7 +534,7 @@ impl App {
     /// Also ends auditions now: their note-offs would otherwise land during
     /// playback and cut sequencer notes of the same pitch short. Notes played
     /// in piano mode stay.
-    fn start_playing(&mut self) {
+    pub(crate) fn start_playing(&mut self) {
         self.playing = true;
         self.loops_wrapped = 0;
         self.end_auditions_where(|a| !a.live);
@@ -547,6 +574,7 @@ impl App {
         let Some(tick) = self.play_cursor_tick() else {
             return;
         };
+        self.finish_take();
         self.end_live_auditions_before_all_off();
         let mut cmds = vec![Command::Transport(TransportCmd::Seek(tick))];
         if !self.playing {
@@ -563,6 +591,7 @@ impl App {
         } else if self.engine_rate().is_none() {
             self.set_error("Audio is not running: nothing to seek");
         } else {
+            self.finish_take();
             self.resume_from_start();
             self.end_live_auditions_before_all_off();
             self.outbox.push(Command::Transport(TransportCmd::Seek(0)));
@@ -582,12 +611,9 @@ impl App {
         self.end_auditions(self.now_ms);
         self.end_keys_if_not_taken();
         self.follow_playhead();
+        self.follow_engine();
+        self.poll_export();
         if let AudioState::Running(a) = &mut self.audio {
-            while let Some(event) = a.handle.poll_event() {
-                if event == Event::LoopWrapped {
-                    self.loops_wrapped = self.loops_wrapped.saturating_add(1);
-                }
-            }
             a.handle.collect_garbage(); // frees what the audio thread retired
             let shared = &a.handle.shared;
             let cpu = shared.take_cpu_load();

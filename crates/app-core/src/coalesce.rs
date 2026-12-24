@@ -10,9 +10,11 @@
 //! | `01` | patch parameters (`PatchParamId::coalesce_key`, `1 << 62 \| patch << 16 \| param`) |
 //! | `001` | arrangement keys: `1 << 61 \| kind << 56 \| id` with `kind < 8` ([`clip_move_key`], [`clip_len_key`], [`loop_start_key`], [`loop_end_key`]) |
 //! | `0001` | mixer keys: `1 << 60 \| kind << 56 \| class << 54 \| strip id << 22 \| extra` ([`fader_key`], [`pan_key`], [`trim_key`]) |
+//! | `11` | recording keys: `3 << 62 \| step` ([`take_key`]); `History` merges these however far apart they are |
 //!
 //! Note and clip ids are session counters and fit in [`NOTE_ID_BITS`] bits.
 
+use project::history::UNTIMED_KEYS;
 use project::ids::{ClipId, NoteId, ReturnId, StripId};
 
 /// Bits of a note id that a key keeps; the bits above hold the family.
@@ -74,6 +76,12 @@ pub(crate) fn loop_start_key() -> u64 {
 /// Repeated loop end edits: one undo step.
 pub(crate) fn loop_end_key() -> u64 {
     arrangement_key(LOOP_END, 0)
+}
+
+/// The coalesce key of one undo step of recording. The caller counts `step`
+/// up whenever a new undo step is to begin, and never reuses one.
+pub(crate) fn take_key(step: u64) -> u64 {
+    UNTIMED_KEYS | (step & !UNTIMED_KEYS)
 }
 
 /// Family bit of the mixer keys (bits 63 to 61 stay clear).
@@ -237,6 +245,21 @@ mod tests {
         let others: HashSet<u64> = boundary_ids().flat_map(note_keys).collect();
         assert!(seen.is_disjoint(&others));
         assert!(!seen.contains(&loop_start_key()) && !seen.contains(&loop_end_key()));
+    }
+
+    #[test]
+    fn take_keys_are_alone_in_their_family() {
+        let takes = [0, 1, (1 << 62) - 1].map(take_key);
+        assert!(takes.iter().all(|k| k >> 62 == 0b11));
+        assert_eq!(takes.iter().collect::<HashSet<_>>().len(), 3);
+        let others = boundary_ids().flat_map(note_keys);
+        let patch = PATCH_PARAMS
+            .iter()
+            .map(|d| d.id.coalesce_key(PatchId(u32::MAX)));
+        let rest = [loop_start_key(), loop_end_key(), fader_key(StripId::Master)];
+        for key in others.chain(patch).chain(rest) {
+            assert!(key < UNTIMED_KEYS, "{key:#x} would merge without a window");
+        }
     }
 
     #[test]

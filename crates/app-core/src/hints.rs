@@ -33,6 +33,20 @@ const PIANO_KEYS: [&str; 2] = ["a-':notes", "z/x:octave"];
 const PIANO: &[Hint] = &[
     (&[Action::NormalMode], "leave"),
     (&[Action::TransportPlayStop], "play"),
+    (&[Action::TransportRecord], "record"),
+];
+/// While a take runs.
+const RECORDING: &[Hint] = &[
+    (&[Action::TransportRecord], "end take"),
+    (&[Action::TransportPlayStop], "stop"),
+    (&[Action::PianoToggle], "piano"),
+    (&[Action::MetronomeCycle], "click"),
+    (&[Action::EditUndo], "undo"),
+];
+const PIANO_RECORDING: &[Hint] = &[
+    (&[Action::TransportRecord], "end take"),
+    (&[Action::TransportPlayStop], "stop"),
+    (&[Action::NormalMode], "leave"),
 ];
 /// So are Insert mode's, with Shift for a chord. Backspace is left to the
 /// help, so that the way out fits in 100 columns.
@@ -222,16 +236,31 @@ impl App {
 
     /// The context hints as they are written, most useful first.
     fn context_texts(&self) -> Vec<String> {
-        let takes = self.letters_taken() && self.ui.mode == Mode::Normal;
-        let (fixed, hints) = match self.ui.play_mode {
-            PlayMode::Piano if takes => (&PIANO_KEYS[..], PIANO.to_vec()),
-            PlayMode::Insert if takes => (&INSERT_KEYS[..], INSERT.to_vec()),
-            _ => (&[][..], self.context_hints()),
-        };
+        let (fixed, hints) = self.hint_table();
         let fixed = fixed.iter().map(|text| (*text).to_owned());
         fixed
             .chain(hints.iter().filter_map(|hint| self.hint_text(hint)))
             .collect()
+    }
+
+    /// The fixed texts and the hints of what has the keys.
+    fn hint_table(&self) -> (&'static [&'static str], Vec<Hint>) {
+        let takes = self.letters_taken() && self.ui.mode == Mode::Normal;
+        let recording = self.recording_now() && self.takes_hints();
+        match self.ui.play_mode {
+            PlayMode::Piano if takes => {
+                let hints = if recording { PIANO_RECORDING } else { PIANO };
+                (&PIANO_KEYS, hints.to_vec())
+            }
+            PlayMode::Insert if takes => (&INSERT_KEYS, INSERT.to_vec()),
+            _ if recording => (&[], RECORDING.to_vec()),
+            _ => (&[], self.context_hints()),
+        }
+    }
+
+    /// Whether no overlay, selection or text entry has its own hints.
+    fn takes_hints(&self) -> bool {
+        self.ui.mode == Mode::Normal && self.ui.picker.is_none() && !self.ui.help
     }
 
     fn context_hints(&self) -> Vec<Hint> {

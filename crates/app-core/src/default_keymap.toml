@@ -17,6 +17,9 @@
 "tab" = "screen.next"
 "shift-tab" = "screen.prev"
 "space" = "transport.play_stop"
+# Record the edited track, with a count-in from stopped; again to punch out.
+"r" = "transport.record"
+"ctrl-t" = "metronome.cycle"
 "home" = "transport.to_start"
 "ctrl-l" = "transport.toggle_loop"
 "?" = "help.toggle"

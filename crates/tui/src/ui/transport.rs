@@ -36,15 +36,21 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
 
 /// The transport line; the FOLLOW flag is dropped first when it does not fit `width`.
 fn transport_line(t: &TransportView, sound: &str, width: usize) -> Line<'static> {
-    let (glyph, color) = if t.playing {
+    let (glyph, color) = if t.recording {
+        ("\u{25cf}REC", Color::Red)
+    } else if t.playing {
         ("\u{25b6}", Color::Green)
     } else {
         ("\u{25a0}", Color::Gray)
     };
     let (num, den) = t.time_signature;
     let text = |follow: &str| {
+        let count = t
+            .count_in
+            .map_or_else(String::new, |beats| format!("COUNT {beats}  "));
+        let click = if t.click { "  CLICK" } else { "" };
         format!(
-            "{}  {}  {:.1} BPM {num}/{den}  {}  SNAP {}{follow}  {sound}",
+            "{count}{}  {}  {:.1} BPM {num}/{den}  {}  SNAP {}{click}{follow}  {sound}",
             t.position_bbt(),
             t.position_time(),
             t.bpm,
@@ -53,7 +59,8 @@ fn transport_line(t: &TransportView, sound: &str, width: usize) -> Line<'static>
         )
     };
     let mut body = text(if t.follow { "  FOLLOW" } else { "" });
-    if body.chars().count() + 3 > width {
+    let lead = glyph.chars().count() + 2;
+    if body.chars().count() + lead > width {
         body = text("");
     }
     Line::from(vec![

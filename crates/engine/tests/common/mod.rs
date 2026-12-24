@@ -189,5 +189,6 @@ pub fn with_bpm(score: &Arc<Score>, bpm: f32) -> Arc<Score> {
     Arc::new(s)
 }
 
+pub mod clock;
 pub mod mixer_util;
 pub mod rig;

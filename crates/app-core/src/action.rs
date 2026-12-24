@@ -80,6 +80,10 @@ pub enum Action {
     Noop,
     /// Leaves Visual mode; nothing else in Normal mode.
     NormalMode,
+    /// Starts or stops recording the edited track.
+    TransportRecord,
+    /// The metronome: off, while recording, always.
+    MetronomeCycle,
     /// Page-flip scrolling while the transport plays, on or off.
     FollowToggle,
     /// The letter keys play the edited track, or not.
@@ -222,7 +226,7 @@ pub(crate) enum ActionKind {
 
 /// `(action, TOML name, description for the help overlay)`, in declaration
 /// order. The Mixer actions are in `action_mixer::MIXER_TABLE`, which follows.
-const TABLE: [(Action, &str, &str); 110] = [
+const TABLE: [(Action, &str, &str); 112] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -370,6 +374,16 @@ const TABLE: [(Action, &str, &str); 110] = [
     ),
     (Action::Noop, "noop", "Do nothing"),
     (Action::NormalMode, "normal.mode", "Back to normal mode"),
+    (
+        Action::TransportRecord,
+        "transport.record",
+        "Record / stop recording",
+    ),
+    (
+        Action::MetronomeCycle,
+        "metronome.cycle",
+        "Click: off/rec/on",
+    ),
     (Action::FollowToggle, "follow.toggle", "Follow the playhead"),
     (Action::PianoToggle, "piano.toggle", "Piano mode on/off"),
     (Action::InsertStart, "insert.start", "Insert notes by step"),

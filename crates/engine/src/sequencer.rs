@@ -45,6 +45,9 @@ pub const EVENTS_PER_TRACK: usize = 1024;
 /// Loop wraps handled per window before the position wraps arithmetically.
 pub const MAX_WRAPS_PER_WINDOW: u32 = 8;
 
+/// One stretch per wrap, and the rest of the window.
+const MAX_SEGMENTS: usize = MAX_WRAPS_PER_WINDOW as usize + 1;
+
 /// A sounding note whose off is still to come.
 #[derive(Debug, Clone, Copy)]
 struct ActiveNote {
@@ -92,18 +95,24 @@ impl ActiveNotes {
 
 /// Where a window's frames land in the block-relative event frames.
 #[derive(Debug, Clone, Copy)]
-struct Segment {
+pub(crate) struct Segment {
     /// First song frame of the segment.
-    start: i64,
+    pub(crate) start: i64,
     /// One past the last song frame.
-    end: i64,
+    pub(crate) end: i64,
     /// Block-relative frame that `start` corresponds to.
-    rel0: i64,
+    pub(crate) rel0: i64,
 }
 
 impl Segment {
+    const EMPTY: Self = Self {
+        start: 0,
+        end: 0,
+        rel0: 0,
+    };
+
     /// Block-relative frame of song frame `f` (clamped to the segment start).
-    fn rel(&self, f: i64) -> u16 {
+    pub(crate) fn rel(&self, f: i64) -> u16 {
         u16::try_from(self.rel0 + (f.max(self.start) - self.start)).unwrap_or(u16::MAX)
     }
 }
@@ -271,6 +280,9 @@ pub struct Sequencer {
     armed: bool,
     slots: Vec<Slot>,
     dropped_notes: u32,
+    /// The stretches of song the last window played, in order.
+    segments: [Segment; MAX_SEGMENTS],
+    segment_count: usize,
 }
 
 impl Default for Sequencer {
@@ -288,6 +300,8 @@ impl Sequencer {
             armed: false,
             slots: (0..MAX_TRACKS).map(|_| Slot::new()).collect(),
             dropped_notes: 0,
+            segments: [Segment::EMPTY; MAX_SEGMENTS],
+            segment_count: 0,
         }
     }
 
@@ -380,8 +394,27 @@ impl Sequencer {
         for s in &mut self.slots {
             s.events.clear();
         }
-        self.position = self.position.saturating_add(n as i64);
+        let start = self.position;
+        self.position = start.saturating_add(n as i64);
         self.armed = true;
+        self.segments[0] = Segment {
+            start,
+            end: self.position,
+            rel0: 0,
+        };
+        self.segment_count = 1;
+    }
+
+    /// The song frames the last [`Self::advance`] or [`Self::advance_idle`]
+    /// played: one stretch, or one more per loop wrap.
+    pub(crate) fn segments(&self) -> &[Segment] {
+        &self.segments[..self.segment_count]
+    }
+
+    /// Whether the next window starts with a loop wrap: the position was
+    /// played up to the loop end.
+    pub(crate) fn wraps_at_start(&self, score: &Score) -> bool {
+        self.armed && loop_frames(score).is_some_and(|(_, le)| self.position == le)
     }
 
     /// Produces the events of the window `[position, position + n)` and moves
@@ -392,6 +425,7 @@ impl Sequencer {
         for s in &mut self.slots {
             s.events.clear();
         }
+        self.segment_count = 0;
         let mut end = self.position.saturating_add(n as i64);
         let lp = loop_frames(score);
         let mut seg = Segment {
@@ -460,6 +494,10 @@ impl Sequencer {
     }
 
     fn run_slots(&mut self, score: &Score, seg: &Segment) {
+        if let Some(slot) = self.segments.get_mut(self.segment_count) {
+            *slot = *seg;
+            self.segment_count += 1;
+        }
         for (i, slot) in self.slots.iter_mut().enumerate() {
             let track = score.tracks.get(i).and_then(|t| t.as_deref());
             slot.run(track, &score.tempo, seg, &mut self.dropped_notes);

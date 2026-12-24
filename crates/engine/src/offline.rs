@@ -14,8 +14,14 @@
 //! collection, event polling and sink writes happen between them, on the
 //! "UI" side, so a sink may allocate and do I/O freely.
 //!
+//! A WAV file is written next to its target and renamed over it only when the
+//! render succeeded ([`write_wav`]).
+//!
 //! An export builds the same mixer as live playback ([`crate::build::mixer_commands`]),
 //! so every track, return and master insert is in the file.
+
+mod file;
+mod tail;
 
 use std::fmt;
 use std::fs::File;
@@ -32,6 +38,9 @@ use project::timing::{Tick, frame_of};
 
 use crate::synth::{SynthPatch, compile_patch};
 use crate::{Command, Engine, EngineConfig, TransportCmd};
+
+pub use file::{ExportWatch, check_wav_export, render_project_to_wav, write_wav};
+use tail::{Tail, longest_delay_s};
 
 /// Renders `frames` frames of interleaved stereo by calling
 /// [`Engine::process`] with buffers of `callback_frames` frames (the last call
@@ -253,7 +262,8 @@ pub struct RenderOptions {
     pub sample_rate: u32,
     /// Song or loop region.
     pub range: RenderRange,
-    /// Longest tail after the range, in seconds.
+    /// Longest tail after the range, in seconds. A tail that gets that long
+    /// is faded out over its last 50 ms.
     pub max_tail_s: f32,
     /// Sample format, used by [`render_project_to_wav`].
     pub depth: BitDepth,
@@ -277,6 +287,9 @@ pub struct RenderStats {
     pub frames: u64,
     /// Of those, frames after the range end.
     pub tail_frames: u64,
+    /// The tail reached `max_tail_s` before it had been quiet for long
+    /// enough, so it was cut off (with a fade).
+    pub tail_capped: bool,
     /// Largest absolute sample written (linear).
     pub peak: f32,
     /// Non-finite samples the master guard replaced.
@@ -304,6 +317,8 @@ pub enum RenderError {
     NoLoop,
     /// The options cannot be rendered (for example a sample rate of 0).
     BadOptions(&'static str),
+    /// The range and its tail do not fit in the 4 GiB of a WAV file.
+    TooLong,
 }
 
 impl fmt::Display for RenderError {
@@ -312,6 +327,7 @@ impl fmt::Display for RenderError {
             Self::Io(e) => write!(f, "writing the audio failed: {e}"),
             Self::NoLoop => f.write_str("the project has no loop region to render"),
             Self::BadOptions(why) => write!(f, "invalid render options: {why}"),
+            Self::TooLong => f.write_str("the range is too long for a WAV file"),
         }
     }
 }
@@ -333,12 +349,6 @@ impl From<io::Error> for RenderError {
 
 /// Frames per `process` call of an export (eight internal blocks).
 const RENDER_CHUNK_FRAMES: usize = 512;
-
-/// A tail ends when the output stays below this (-80 dBFS) ...
-const TAIL_SILENCE_PEAK: f32 = 1e-4;
-
-/// ... for this many seconds.
-const TAIL_SILENCE_S: f32 = 0.5;
 
 /// The compiled patch of the track in slot 0, or the default patch when there
 /// is no such track or patch or it plays a drum kit (a fallback for tools that use `Engine::new`).
@@ -375,42 +385,6 @@ fn cut_score_at(score: &mut Score, end: Tick) {
     }
 }
 
-/// Tracks the tail: where it starts, how long it is and how long the output
-/// has been quiet.
-#[derive(Debug)]
-struct Tail {
-    quiet_frames: u64,
-    quiet_needed: u64,
-    max_frames: u64,
-    frames: u64,
-}
-
-impl Tail {
-    fn new(sample_rate: u32, max_tail_s: f32) -> Self {
-        let rate = f64::from(sample_rate);
-        Self {
-            quiet_frames: 0,
-            quiet_needed: (rate * f64::from(TAIL_SILENCE_S)).ceil() as u64,
-            // A NaN or negative length means no tail.
-            max_frames: (rate * f64::from(max_tail_s.max(0.0))) as u64,
-            frames: 0,
-        }
-    }
-
-    fn is_over(&self) -> bool {
-        self.frames >= self.max_frames || self.quiet_frames >= self.quiet_needed
-    }
-
-    fn accept(&mut self, frame: [f32; 2]) {
-        self.frames += 1;
-        if frame[0].abs() < TAIL_SILENCE_PEAK && frame[1].abs() < TAIL_SILENCE_PEAK {
-            self.quiet_frames += 1;
-        } else {
-            self.quiet_frames = 0;
-        }
-    }
-}
-
 /// Frames written and the output peak so far, for a range of `range_frames`.
 struct Totals {
     range_frames: u64,
@@ -419,17 +393,18 @@ struct Totals {
 }
 
 /// Takes the frames of `buf` from `skip` on into `totals`, feeding the tail
-/// detector once the range is done. Returns the end frame index of the part
-/// to write and whether the render is over.
-fn scan_chunk(buf: &[f32], skip: usize, tail: &mut Tail, totals: &mut Totals) -> (usize, bool) {
+/// detector (which fades the end of a tail that is too long) once the range is
+/// done. Returns the end frame index of the part to write and whether the
+/// render is over.
+fn scan_chunk(buf: &mut [f32], skip: usize, tail: &mut Tail, totals: &mut Totals) -> (usize, bool) {
     let mut end = skip;
-    for frame in buf.as_chunks::<2>().0.iter().skip(skip) {
+    for frame in buf.as_chunks_mut::<2>().0.iter_mut().skip(skip) {
         let past_range = totals.written >= totals.range_frames;
         if past_range && tail.is_over() {
             return (end, true);
         }
         if past_range {
-            tail.accept(*frame);
+            tail.take(frame);
         }
         totals.peak = totals.peak.max(frame[0].abs()).max(frame[1].abs());
         totals.written += 1;
@@ -486,8 +461,9 @@ fn setup_batch(
 /// the render never wraps, and queues `SetScore`, `Play` (and a `Seek` to the
 /// loop start for [`RenderRange::Loop`]) before the first `process` call. It
 /// then calls `process` with 512 frames at a time until the range end, and
-/// goes on until the output has stayed below -80 dBFS for 0.5 s or
-/// `max_tail_s` is reached. For a loop render the score is cut at the loop
+/// goes on until the output has stayed below -80 dBFS for 0.5 s (longer than
+/// the longest delay time of the project, by a tenth, if that is more) or
+/// `max_tail_s` is reached, where it is faded out. For a loop render the score is cut at the loop
 /// end: later notes are removed and sounding ones end there. The first [`Engine::latency_frames`] frames (the
 /// limiter lookahead) are discarded, so the audio lines up with the song and
 /// the delayed end of the last notes lands in the tail.
@@ -530,7 +506,8 @@ pub fn render_project(
 
     let mut buf = vec![0.0f32; RENDER_CHUNK_FRAMES * 2];
     let mut to_discard = engine.latency_frames();
-    let mut tail = Tail::new(options.sample_rate, options.max_tail_s);
+    let mut tail = Tail::new(options.sample_rate, options.max_tail_s)
+        .outlast_echoes(options.sample_rate, longest_delay_s(project));
     let mut totals = Totals {
         range_frames,
         written: 0,
@@ -543,7 +520,7 @@ pub fn render_project(
 
         let skip = to_discard.min(RENDER_CHUNK_FRAMES);
         to_discard -= skip;
-        let (end, finished) = scan_chunk(&buf, skip, &mut tail, &mut totals);
+        let (end, finished) = scan_chunk(&mut buf, skip, &mut tail, &mut totals);
         if end > skip {
             sink.write(&buf[skip * 2..end * 2])?;
         }
@@ -564,67 +541,10 @@ pub fn render_project(
     Ok(RenderStats {
         frames: written,
         tail_frames: tail.frames,
+        tail_capped: tail.is_capped(),
         peak,
         non_finite_samples: shared.non_finite_samples(),
         limiter_overshoots: shared.limiter_overshoots(),
         dropped_notes: shared.dropped_notes(),
     })
-}
-
-/// Renders `project` to a WAV file at `path` with `options.depth`.
-///
-/// A failed render leaves the (partial) file in place; delete it if needed.
-pub fn render_project_to_wav(
-    project: &Project,
-    options: &RenderOptions,
-    path: &Path,
-    progress: Option<&AtomicU32>,
-) -> Result<RenderStats, RenderError> {
-    if options.sample_rate == 0 {
-        return Err(RenderError::BadOptions("the sample rate is 0"));
-    }
-    let mut sink = WavSink::create(path, options.sample_rate, options.depth)?;
-    render_project(project, options, &mut sink, progress)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_tail_threshold_is_minus_80_dbfs_on_either_channel() {
-        let mut t = Tail::new(48_000, 10.0);
-        assert_eq!(t.quiet_needed, 24_000);
-        t.accept([5e-5, 5e-5]);
-        t.accept([5e-5, -5e-5]);
-        assert_eq!(t.quiet_frames, 2, "half the threshold is quiet");
-        t.accept([2e-4, 0.0]);
-        assert_eq!(t.quiet_frames, 0, "a loud left channel resets");
-        t.accept([5e-5, 5e-5]);
-        t.accept([0.0, 2e-4]);
-        assert_eq!(t.quiet_frames, 0, "a loud right channel resets");
-        t.accept([5e-5, 5e-5]);
-        t.accept([TAIL_SILENCE_PEAK, 0.0]);
-        assert_eq!(t.quiet_frames, 0, "exactly the threshold is loud");
-        assert_eq!(t.frames, 7);
-        assert!(!t.is_over());
-    }
-
-    #[test]
-    fn the_tail_ends_after_enough_quiet_or_at_the_cap() {
-        let mut t = Tail::new(1000, 10.0);
-        for _ in 0..499 {
-            t.accept([0.0, 0.0]);
-        }
-        assert!(!t.is_over());
-        t.accept([0.0, 0.0]);
-        assert!(t.is_over(), "0.5 s of quiet");
-        let mut t = Tail::new(1000, 0.05);
-        for _ in 0..49 {
-            t.accept([1.0, 1.0]);
-        }
-        assert!(!t.is_over());
-        t.accept([1.0, 1.0]);
-        assert!(t.is_over(), "the cap");
-    }
 }

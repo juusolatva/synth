@@ -17,6 +17,7 @@ impl App {
     /// cursors, selection, mode, overlays) start over; the song is clean. The
     /// screen, follow and the reported viewport stay.
     pub fn load_project(&mut self, project: Project, path: Option<PathBuf>) {
+        self.drop_take();
         self.end_auditions_where(|_| true);
         self.forget_keys();
         self.outbox.discard();
@@ -50,6 +51,7 @@ impl App {
 
     /// `:w [PATH]`, `:w! PATH` and `Ctrl-s`. Returns whether the song was saved.
     pub(crate) fn write(&mut self, path: Option<PathBuf>, force: bool) -> bool {
+        self.finish_take();
         let Some(target) = path.clone().or_else(|| self.song_path.clone()) else {
             self.set_error("No file name (use :w PATH)");
             return false;
@@ -65,6 +67,10 @@ impl App {
         };
         if !force && self.would_overwrite_other(path.is_some(), &resolved) {
             self.set_error("File exists (use :w! PATH to overwrite)");
+            return false;
+        }
+        if self.export_will_replace(&resolved) {
+            self.set_error("That file is being exported (:export-cancel, or another path)");
             return false;
         }
         self.save_to(&resolved, target)
@@ -107,6 +113,7 @@ impl App {
     /// `:e [PATH]`: loads a song file over the session. A bad file leaves
     /// the project and the terminal untouched.
     pub(crate) fn edit_file(&mut self, path: Option<PathBuf>, force: bool) {
+        self.finish_take();
         if self.dirty && !force {
             self.set_error("Unsaved changes: :w to save, :e! PATH to discard");
             return;
@@ -126,6 +133,7 @@ impl App {
 
     /// `:new`: the default song without a file name.
     pub(crate) fn new_song_command(&mut self, force: bool) {
+        self.finish_take();
         if self.dirty && !force {
             self.set_error("Unsaved changes: :w to save, :new! to discard");
             return;
@@ -140,11 +148,22 @@ fn show(path: &Path) -> String {
 }
 
 /// Whether two paths name the same file, whatever their spelling (`./a`,
-/// symlinks). Falls back to comparing the paths when either cannot be
-/// resolved (for example a file that does not exist yet).
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
+/// symlinks), also when it does not exist yet. Falls back to comparing the
+/// paths when either cannot be resolved.
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
+    match (full_path(a), full_path(b)) {
+        (Some(a), Some(b)) => a == b,
         _ => a == b,
     }
+}
+
+/// `path` from the root without symlinks; of a missing file, its directory's
+/// with the name added.
+fn full_path(path: &Path) -> Option<PathBuf> {
+    if let Ok(full) = path.canonicalize() {
+        return Some(full);
+    }
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+    let dir = dir.unwrap_or(Path::new(".")).canonicalize().ok()?;
+    Some(dir.join(path.file_name()?))
 }

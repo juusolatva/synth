@@ -26,7 +26,7 @@ use std::sync::Arc;
 use crate::dirty::Dirty;
 use crate::ids::{MAX_TRACKS, TrackId};
 use crate::model::{Clip, Pattern, Project, Track};
-use crate::timing::{PPQ, TempoSeg, Tick, tempo_segments};
+use crate::timing::{PPQ, TempoSeg, Tick, snap_floor, tempo_segments};
 use crate::validate::find_pattern;
 
 /// Upper bound of events one track compiles to. At 16 bytes per event that is
@@ -69,12 +69,22 @@ pub struct Score {
     pub version: u64,
 }
 
-fn swing_shift(swing: f32, start: Tick) -> Tick {
+/// How much later than written a note at pattern position `start` plays.
+#[must_use]
+pub fn swing_shift(swing: f32, start: Tick) -> Tick {
     let g = PPQ / 4;
     if start.div_euclid(g) % 2 == 0 {
         return 0;
     }
     (f64::from(swing) * g as f64 * 2.0 / 3.0).round() as Tick
+}
+
+/// The pattern position to write for a note that is to play at `heard`: the
+/// swing is taken off again in an odd 1/16 cell, but not past the cell's
+/// start.
+#[must_use]
+pub fn unswing(swing: f32, heard: Tick) -> Tick {
+    (heard - swing_shift(swing, heard)).max(snap_floor(heard, PPQ / 4))
 }
 
 /// Appends the events of one clip.

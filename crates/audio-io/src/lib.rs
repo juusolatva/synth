@@ -14,8 +14,8 @@ use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{
-    BufferSize, Device, ErrorKind, FromSample, I24, SampleFormat, SizedSample, StreamConfig,
-    SupportedStreamConfig,
+    BufferSize, Device, ErrorKind, FromSample, I24, OutputStreamTimestamp, SampleFormat,
+    SizedSample, StreamConfig, SupportedStreamConfig,
 };
 pub use devices::{DeviceEntry, available_hosts, enumerate, list_devices};
 use devices::{buffer_range, device_label, select_output};
@@ -168,6 +168,15 @@ pub(crate) fn buffer_plan(range: Option<(u32, u32)>, requested: u32) -> Vec<Buff
     }
 }
 
+/// Frames from a data callback to the moment its first sample is heard, as the
+/// host predicts it. 0 if the host does not say (or puts playback before the
+/// callback). No allocation: this runs in the data callback.
+fn latency_frames(at: OutputStreamTimestamp, sample_rate: u32) -> u32 {
+    let delay = at.playback.saturating_duration_since(at.callback);
+    // A float cast saturates.
+    (delay.as_secs_f64() * f64::from(sample_rate)).round() as u32
+}
+
 /// Opens the output device, builds an [`Engine`] at the device's sample rate,
 /// moves it into the audio callback and starts the stream.
 pub fn open(opts: &OutputOptions) -> Result<(AudioOutput, EngineHandle), AudioError> {
@@ -291,8 +300,10 @@ where
     let mut scratch = vec![0.0f32; MAX_CHUNK_FRAMES * 2];
     let err_shared = std::sync::Arc::clone(&shared);
 
-    let data_fn = move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+    let device_rate = config.sample_rate;
+    let data_fn = move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
         let start = Instant::now();
+        shared.publish_output_latency(latency_frames(info.timestamp(), device_rate));
         let frames = render_callback(&mut engine, &mut scratch, data, channels);
         if frames > 0 {
             let budget = frames as f32 / sample_rate;
@@ -358,6 +369,26 @@ mod tests {
                 ErrorKind::HostUnavailable
             ]
         );
+    }
+
+    #[test]
+    fn latency_is_playback_minus_callback_in_frames() {
+        let at = |callback, playback| OutputStreamTimestamp {
+            callback: cpal::StreamInstant::from_nanos(callback),
+            playback: cpal::StreamInstant::from_nanos(playback),
+        };
+        let table = [
+            (at(1_000, 1_000 + 10_000_000), 48_000, 480),
+            (at(1_000, 1_000 + 5_333_333), 48_000, 256),
+            (at(0, 1_000_000_000), 44_100, 44_100),
+            (at(5_000, 5_000), 48_000, 0),
+            // Playback before the callback: unknown, not a huge number.
+            (at(9_000_000, 0), 48_000, 0),
+            (at(0, u64::MAX), 192_000, u32::MAX),
+        ];
+        for (timestamp, rate, frames) in table {
+            assert_eq!(latency_frames(timestamp, rate), frames, "{timestamp:?}");
+        }
     }
 
     #[test]

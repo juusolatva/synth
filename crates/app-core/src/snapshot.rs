@@ -26,7 +26,8 @@ impl App {
             .status
             .as_ref()
             .filter(|(_, expires)| *expires > self.now_ms)
-            .map(|(m, _)| m.clone());
+            .map(|(m, _)| m.clone())
+            .or_else(|| self.export_progress());
         let roll = self.roll_view();
         let arrangement = (self.ui.screen == Screen::Arrangement).then(|| self.arrangement_view());
         ViewSnapshot {
@@ -170,6 +171,9 @@ impl App {
             .map_or(120.0, |p| p.bpm);
         TransportView {
             playing: self.playing,
+            recording: self.recording_now(),
+            count_in: self.count_in_beats(),
+            click: self.click_always(),
             playhead_tick: tick,
             position_ms: frame_of(tick, &segs),
             bpm,

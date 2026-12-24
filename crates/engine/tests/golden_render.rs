@@ -18,16 +18,22 @@
 //! `SYNTH_BLESS_GOLDEN=1` and `--include-ignored --nocapture`: the dump is
 //! rewritten and the new hashes are printed, to be pasted into [`HASHES`].
 
+mod common;
+
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+use common::rig::{drum_project, kit_drums};
 use engine::build::SampleRate;
 use engine::offline::{RenderOptions, RenderRange, VecSink, render_project};
 use engine::synth::compile_patch;
 use engine::{BLOCK_FRAMES, Command, Engine, EngineConfig};
 use project::demo::demo_song;
-use project::ids::{ParamId, synth};
-use project::model::LoopRegion;
+use project::ids::{ClipId, NoteId, ParamId, PatternId, ReturnId, synth};
+use project::model::{
+    Clip, EffectKind, InsertModel, LoopRegion, Note, PadSource, Pattern, Project, ReturnModel,
+    SendModel, StripModel,
+};
 use project::patch::{PatchSpec, presets};
 use project::timing::PPQ;
 
@@ -37,7 +43,7 @@ const SAMPLE_RATES: [SampleRate; 2] = [SampleRate(44_100), SampleRate(48_000)];
 const PRESETS: [&str; 3] = ["Sub Pluck Bass", "Saw Lead", "Warm Pad"];
 
 /// Hash of every sample's bits, in the order of [`scenes`].
-const HASHES: [(&str, u64); 8] = [
+const HASHES: [(&str, u64); 10] = [
     ("Sub Pluck Bass @ 44100", 0xe3cb_856c_31e6_f449),
     ("Sub Pluck Bass @ 48000", 0x3524_697f_b2ea_0ad5),
     ("Saw Lead @ 44100", 0xc3d1_f5b0_7be0_ce95),
@@ -46,6 +52,8 @@ const HASHES: [(&str, u64); 8] = [
     ("Warm Pad @ 48000", 0x1d99_5ebe_d3b6_fe5d),
     ("demo song @ 44100", 0x5c9e_1c44_d133_ccdd),
     ("demo song @ 48000", 0x62be_964b_d84d_becd),
+    ("kit with channel and return @ 44100", 0x4170_77b0_6eb3_acc8),
+    ("kit with channel and return @ 48000", 0x3076_420e_4625_bdde),
 ];
 
 /// Frames between two dumped frames. A prime, so the dump does not stay in
@@ -178,13 +186,92 @@ fn render_preset(patch: &PatchSpec, rate: SampleRate) -> Audio {
     Audio(audio)
 }
 
-/// The first two bars of the demo song, through the export path.
+/// The first two bars of the demo song.
 fn render_demo(rate: SampleRate) -> Audio {
     let mut project = demo_song();
     project.loop_region = Some(LoopRegion {
         start: 0,
         end: 2 * 4 * PPQ,
     });
+    render_loop(&project, rate)
+}
+
+fn insert(kind: EffectKind, params: &[(&str, f32)]) -> InsertModel {
+    InsertModel {
+        kind,
+        params: params.iter().map(|&(k, v)| (k.to_owned(), v)).collect(),
+        ..InsertModel::default()
+    }
+}
+
+/// One bar of the factory drum kit: the snare's channel has a compressor and
+/// sends to a return with a reverb.
+fn kit_song() -> Project {
+    let mut project = drum_project(kit_drums());
+    // Kick and snare on the beats, closed hi-hats between them.
+    let hits = [
+        (0, 60),
+        (1, 64),
+        (2, 62),
+        (3, 64),
+        (4, 60),
+        (5, 64),
+        (6, 62),
+        (7, 62),
+    ];
+    let notes = (1..)
+        .zip(hits)
+        .map(|(id, (eighth, pitch))| Note {
+            id: NoteId(id),
+            start: eighth * PPQ / 2,
+            length: PPQ / 4,
+            pitch,
+            velocity: 110,
+        })
+        .collect();
+    project.patterns.push(Pattern {
+        id: PatternId(200),
+        notes,
+        ..Pattern::default()
+    });
+    project.tracks[0].clips.push(Clip {
+        id: ClipId(9),
+        pattern: PatternId(200),
+        length: 4 * PPQ,
+        ..Clip::default()
+    });
+    project.loop_region = Some(LoopRegion {
+        start: 0,
+        end: 4 * PPQ,
+    });
+    let PadSource::Patch(snare) = project.drum_kits[0].pads[1].source;
+    let compressor = insert(
+        EffectKind::Compressor,
+        &[("threshold_db", -30.0), ("ratio", 6.0)],
+    );
+    let channel = StripModel {
+        inserts: vec![compressor],
+        sends: vec![SendModel {
+            to: ReturnId(300),
+            level_db: -6.0,
+            pre_fader: false,
+        }],
+        ..StripModel::default()
+    };
+    project.channels.insert(snare, channel);
+    project.mixer.returns.push(ReturnModel {
+        id: ReturnId(300),
+        strip: StripModel {
+            inserts: vec![insert(EffectKind::Reverb, &[("mix", 1.0)])],
+            ..StripModel::default()
+        },
+        ..ReturnModel::default()
+    });
+    project
+}
+
+/// The loop of `project` without a tail, through the export path.
+fn render_loop(project: &Project, rate: SampleRate) -> Audio {
     let options = RenderOptions {
         sample_rate: rate.0,
         range: RenderRange::Loop,
@@ -192,7 +279,7 @@ fn render_demo(rate: SampleRate) -> Audio {
         ..RenderOptions::default()
     };
     let mut sink = VecSink::default();
-    render_project(&project, &options, &mut sink, None).expect("the demo renders");
+    render_project(project, &options, &mut sink, None).expect("the loop renders");
     Audio(sink.samples)
 }
 
@@ -212,6 +299,11 @@ fn scenes() -> Vec<Scene> {
     scenes.extend(SAMPLE_RATES.map(|sr| Scene {
         name: format!("demo song @ {}", sr.0),
         audio: render_demo(sr),
+    }));
+    // Scenes are only ever appended: the dump holds them in this order.
+    scenes.extend(SAMPLE_RATES.map(|sr| Scene {
+        name: format!("kit with channel and return @ {}", sr.0),
+        audio: render_loop(&kit_song(), sr),
     }));
     for scene in &scenes {
         let peak = scene.audio.peak();
@@ -233,6 +325,24 @@ fn read_dump() -> Audio {
     let (samples, rest) = bytes.as_chunks::<4>();
     assert!(rest.is_empty(), "the golden dump is truncated");
     Audio(samples.iter().map(|b| f32::from_le_bytes(*b)).collect())
+}
+
+#[test]
+fn the_kit_scene_reaches_the_channel_and_the_return() {
+    let rate = SAMPLE_RATES[1];
+    let whole = render_loop(&kit_song(), rate).0;
+    let mut dry_channel = kit_song();
+    dry_channel
+        .channels
+        .values_mut()
+        .for_each(|c| c.inserts.clear());
+    assert!(whole != render_loop(&dry_channel, rate).0, "the compressor");
+    let mut no_return = kit_song();
+    no_return.mixer.returns[0].strip.inserts.clear();
+    assert!(whole != render_loop(&no_return, rate).0, "the reverb");
+    let mut no_send = kit_song();
+    no_send.channels.values_mut().for_each(|c| c.sends.clear());
+    assert!(whole != render_loop(&no_send, rate).0, "the send");
 }
 
 #[test]

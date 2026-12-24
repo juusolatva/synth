@@ -6,54 +6,17 @@ use std::sync::Arc;
 use project::compile::Score;
 use project::ids::{MAX_TRACKS, NO_INSERT, ParamId, ParamKind, strip, synth};
 use project::routing::RoutingTable;
-use project::timing::frame_of;
-use project::validate::MAX_TICK;
 
 use super::Engine;
 use crate::garbage::{Garbage, Retire};
 use crate::instrument::NoteEvent;
 use crate::live::LiveNote;
+use crate::metronome::Meter;
 use crate::mixer::StripRef;
 use crate::sequencer::retime;
-use crate::{Command, Event, TransportCmd};
+use crate::{Command, Event};
 
 impl Engine {
-    fn transport(&mut self, cmd: TransportCmd) {
-        match cmd {
-            TransportCmd::Play => {
-                if !self.playing {
-                    self.playing = true;
-                    self.play_start = self.sequencer.position();
-                }
-            }
-            TransportCmd::Pause => {
-                if self.playing {
-                    self.halt();
-                }
-            }
-            TransportCmd::Stop => {
-                if self.playing {
-                    self.halt();
-                    self.set_position(self.play_start);
-                } else {
-                    self.set_position(0);
-                    self.play_start = 0;
-                }
-            }
-            TransportCmd::Seek(tick) => {
-                // Bounded like every tick in a project, so the frame math
-                // cannot overflow whatever a caller sends.
-                let tick = tick.clamp(-MAX_TICK, MAX_TICK);
-                let frame = frame_of(tick, self.tempo());
-                self.play_start = frame;
-                if self.playing {
-                    self.all_off();
-                }
-                self.set_position(frame);
-            }
-        }
-    }
-
     fn set_score(&mut self, score: Arc<Score>) {
         let valid = score
             .tempo
@@ -104,6 +67,15 @@ impl Engine {
             Command::SetPadPatch(swap) => self.set_pad_patch(swap),
             Command::SetScore(score) => self.set_score(score),
             Command::Transport(cmd) => self.transport(cmd),
+            Command::SetMetronome {
+                on,
+                beat_ticks,
+                beats_per_bar,
+            } => self.metronome.set(on.then_some(Meter {
+                beat_ticks,
+                beats_per_bar,
+            })),
+            Command::SetRecording(on) => self.set_recording(on),
             // Handled by `drain_commands`.
             Command::BatchBegin | Command::BatchEnd => {}
             Command::SetParam { id, value } => self.set_param(id, value),
@@ -185,7 +157,7 @@ impl Engine {
 mod tests {
     use super::*;
     use project::model::TempoPoint;
-    use project::timing::{TempoSeg, tempo_segments};
+    use project::timing::{TempoSeg, frame_of, tempo_segments};
 
     fn map(bpm: f32) -> Vec<TempoSeg> {
         tempo_segments(&[TempoPoint { tick: 0, bpm }], 48_000)

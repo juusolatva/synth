@@ -4,6 +4,7 @@ mod common;
 
 use common::*;
 
+use project::history::UNTIMED_KEYS;
 use project::ids::{PatchId, TrackId};
 use project::model::{InstrumentRef, Project};
 use project::{Edit, History};
@@ -230,4 +231,27 @@ fn undo_and_redo_stop_the_step_below_from_absorbing_new_edits() {
     h.redo(&mut p).unwrap().unwrap();
     hist_edit(&mut p, &mut h, Step::new("vel", "d", Some(1), 300));
     assert_eq!(h.undo_len(), 3, "redo does not reopen the step either");
+}
+
+#[test]
+fn untimed_keys_merge_however_far_apart() {
+    let mut p = base();
+    let mut h = History::new();
+    let key = Some(UNTIMED_KEYS | 1);
+    hist_edit(&mut p, &mut h, Step::new("take", "one", key, 0));
+    hist_edit(&mut p, &mut h, Step::new("take", "two", key, 60_000));
+    assert_eq!(h.undo_len(), 1);
+    // Another key of the family, and the highest timed one, keep to their own.
+    let next = Some(UNTIMED_KEYS | 2);
+    hist_edit(&mut p, &mut h, Step::new("take", "three", next, 60_000));
+    let timed = Some(UNTIMED_KEYS - 1);
+    hist_edit(&mut p, &mut h, Step::new("a", "four", timed, 60_000));
+    hist_edit(&mut p, &mut h, Step::new("a", "five", timed, 120_000));
+    assert_eq!(h.undo_len(), 4);
+    // An undo seals the step it uncovers.
+    h.undo(&mut p).unwrap().unwrap();
+    h.undo(&mut p).unwrap().unwrap();
+    h.undo(&mut p).unwrap().unwrap();
+    hist_edit(&mut p, &mut h, Step::new("take", "six", key, 130_000));
+    assert_eq!(h.undo_len(), 2);
 }

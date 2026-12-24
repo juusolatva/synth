@@ -106,6 +106,29 @@ fn transport_bar_with_loop_off_and_playing() {
 }
 
 #[test]
+fn transport_bar_shows_a_take_its_count_in_and_the_click() {
+    let mut v = App::new().view();
+    v.transport.playing = true;
+    v.transport.recording = true;
+    v.transport.count_in = Some(3);
+    v.transport.click = true;
+    let out = render_view(&v, 100, 30);
+    assert_shows(
+        &out,
+        &["\u{25cf}REC COUNT 3  001.01.000", "CLICK", "patch: Init"],
+    );
+    assert!(
+        !out.contains('\u{25b6}'),
+        "in place of the play glyph:\n{out}"
+    );
+    v.transport.recording = false;
+    v.transport.count_in = None;
+    v.transport.click = false;
+    let out = render_view(&v, 100, 30);
+    assert!(!out.contains("REC") && !out.contains("COUNT") && !out.contains("CLICK"));
+}
+
+#[test]
 fn tabs_and_status_line() {
     let out = render_view(&App::new().view(), 120, 36);
     assert_shows(

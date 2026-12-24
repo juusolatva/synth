@@ -148,7 +148,7 @@ impl App {
     fn write_step(&mut self, key: char, advance: bool) {
         self.leave_visual();
         // A drum track's upper row and the keys past its pads do nothing.
-        let Some(pitch) = self.key_pitch(key) else {
+        let Some(pitch) = self.edited_track().and_then(|t| self.key_pitch(key, t)) else {
             return;
         };
         let snap = self.ui.roll.snap_ticks();

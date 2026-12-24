@@ -53,7 +53,11 @@ fn main() -> std::io::Result<()> {
     let mouse = !args.no_mouse;
     app.init_mouse(mouse);
     let mut term = terminal::TerminalGuard::new(mouse)?;
-    run(&mut app, &mut io, &mut term, &stop)
+    let result = run(&mut app, &mut io, &mut term, &stop);
+    // A cancelled export is waited for with the terminal already given back.
+    drop(term);
+    app.join_export();
+    result
 }
 
 /// The sound and MIDI devices the app is supervised against.
