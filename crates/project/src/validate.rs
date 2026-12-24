@@ -9,6 +9,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::automation::{
+    check_no_lanes, check_track_lanes, normalize_insert_lanes, normalize_track_lanes,
+};
 use crate::ids::{
     KitId, MAX_CHANNEL_INSERTS, MAX_INSERTS, MAX_RETURNS, MAX_TRACKS, NoteId, PatchId, PatternId,
     ReturnId, Slot, TrackId,
@@ -125,9 +128,10 @@ pub fn clamp_send_db(v: f32) -> f32 {
     clamp_f32(v, FADER_MIN_DB, FADER_MAX_DB, FADER_MIN_DB)
 }
 
-/// Drops non-finite insert parameters.
+/// Drops non-finite insert parameters and normalises the insert's lanes.
 pub fn clamp_insert(ins: &mut InsertModel) {
     ins.params.retain(|_, v| v.is_finite());
+    normalize_insert_lanes(ins);
 }
 
 /// Clamps a strip: trim -60..=24 dB, fader -120..=6 dB, pan -1..=1, send
@@ -165,7 +169,8 @@ pub fn clamp_limiter(l: &mut LimiterModel) {
     l.release_ms = clamp_f32(l.release_ms, 1.0, 2000.0, d.release_ms);
 }
 
-/// Reports too many returns and returns that have sends (returns have none).
+/// Reports too many returns, returns that have sends (returns have none) and
+/// automation lanes on a return.
 pub fn check_return_rules(returns: &[ReturnModel], problems: &mut Vec<String>) {
     if returns.len() > MAX_RETURNS {
         problems.push(format!(
@@ -175,6 +180,10 @@ pub fn check_return_rules(returns: &[ReturnModel], problems: &mut Vec<String>) {
     }
     for r in returns.iter().filter(|r| !r.strip.sends.is_empty()) {
         problems.push(format!("return \"{}\": returns cannot have sends", r.name));
+    }
+    for r in returns {
+        let owner = format!("return \"{}\"", r.name);
+        check_no_lanes(&owner, &r.strip.inserts, problems);
     }
 }
 
@@ -394,6 +403,7 @@ fn normalize_numbers(p: &mut Project) {
         t.clips.iter_mut().for_each(clamp_clip);
         t.clips.sort_by_key(|c| c.start);
         clamp_strip(&mut t.strip);
+        normalize_track_lanes(&mut t.automation);
     }
     for r in &mut p.mixer.returns {
         clamp_return_strip(&mut r.strip);
@@ -428,7 +438,13 @@ fn check_reserved_ids(p: &Project, problems: &mut Vec<String>) {
         .chain(p.patterns.iter().map(|x| ("pattern", x.id.0)))
         .chain(p.patches.iter().map(|x| ("patch", x.id.0)))
         .chain(p.drum_kits.iter().map(|x| ("kit", x.id.0)))
-        .chain(p.mixer.returns.iter().map(|x| ("return", x.id.0)));
+        .chain(p.mixer.returns.iter().map(|x| ("return", x.id.0)))
+        .chain(
+            p.tracks
+                .iter()
+                .flat_map(Track::lane_returns)
+                .map(|r| ("return", r.0)),
+        );
     for (kind, id) in ids.filter(|&(_, id)| id == u32::MAX) {
         problems.push(format!("{kind} id {id} is reserved"));
     }
@@ -497,6 +513,8 @@ fn check_structure(p: &Project, problems: &mut Vec<String>) {
         check_overlaps(&t.name, &t.clips, problems);
         check_strip_refs(&owner, &t.strip, &returns, &tracks, problems);
         check_strip_limits(&owner, &t.strip, problems);
+        let lanes = (&t.automation, t.strip.inserts.as_slice());
+        check_track_lanes(&owner, lanes, problems);
     }
     for r in &p.mixer.returns {
         let owner = format!("return \"{}\"", r.name);
@@ -506,6 +524,7 @@ fn check_structure(p: &Project, problems: &mut Vec<String>) {
     check_return_rules(&p.mixer.returns, problems);
     check_inserts_refs("master", &p.mixer.master.inserts, &tracks, problems);
     check_insert_count("master", &p.mixer.master.inserts, problems);
+    check_no_lanes("master", &p.mixer.master.inserts, problems);
     check_channels(p, (&patches, &returns, &tracks), problems);
     check_routing(p, problems);
 }
@@ -544,6 +563,10 @@ fn check_channel_fields(owner: &str, strip: &StripModel, problems: &mut Vec<Stri
         (
             "an insert sidechain",
             strip.inserts.iter().any(|i| i.sidechain.is_some()),
+        ),
+        (
+            "an automation lane",
+            strip.inserts.iter().any(|i| !i.automation.is_empty()),
         ),
     ];
     for (name, set) in unused {

@@ -71,9 +71,48 @@ fn chain(a: Edit, b: Edit) -> Edit {
     Edit::Group(all)
 }
 
+/// Whether `forward` sets the lane that the last edit of `counter` set. It
+/// replaces that one whole, so a long drag does not keep a lane per step.
+fn replaces_lane(counter: &Edit, forward: &Edit) -> bool {
+    let last = match counter {
+        Edit::Group(edits) => edits.last(),
+        edit => Some(edit),
+    };
+    let (
+        Some(Edit::SetLane { track, target, .. }),
+        Edit::SetLane {
+            track: new_track,
+            target: new_target,
+            ..
+        },
+    ) = (last, forward)
+    else {
+        return false;
+    };
+    (track, target) == (new_track, new_target)
+}
+
+/// Puts `forward` in the place of the last edit of `counter`.
+fn replace_last(counter: &mut Edit, forward: Edit) {
+    match counter {
+        Edit::Group(edits) => {
+            if let Some(last) = edits.last_mut() {
+                *last = forward;
+            }
+        }
+        edit => *edit = forward,
+    }
+}
+
 /// Appends `forward` and `inverse` to the step `top` (redo order: old forward
 /// then new; undo order: new inverse then old).
 fn merge_into(top: &mut Entry, forward: Edit, inverse: Edit, now_ms: u64) {
+    top.time_ms = now_ms;
+    if replaces_lane(&top.counter, &forward) {
+        // The older inverse already restores the lane from before both.
+        replace_last(&mut top.counter, forward);
+        return;
+    }
     top.counter = chain(
         std::mem::replace(&mut top.counter, Edit::Group(Vec::new())),
         forward,
@@ -82,7 +121,6 @@ fn merge_into(top: &mut Entry, forward: Edit, inverse: Edit, now_ms: u64) {
         inverse,
         std::mem::replace(&mut top.action, Edit::Group(Vec::new())),
     );
-    top.time_ms = now_ms;
 }
 
 impl History {

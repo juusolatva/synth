@@ -355,6 +355,7 @@ mod tests {
             bypass: true,
             params: BTreeMap::from([("b3_gain_db".to_string(), 3.0)]),
             sidechain: None,
+            ..InsertModel::default()
         };
         StripSnapshot {
             id: StripId::Track(TrackId(1)),

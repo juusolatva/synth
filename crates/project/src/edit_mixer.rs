@@ -381,7 +381,8 @@ impl Project {
         if index > list.len() {
             return Err(out_of_range("insert", index, list.len()));
         }
-        list.insert(index, insert.clone());
+        self.check_new_insert_lanes(target, &insert)?;
+        self.inserts_mut(target)?.insert(index, insert.clone());
         let op = MixerOp::InsertAdded {
             target,
             index: u8_index(index),
@@ -515,6 +516,7 @@ impl Project {
             to: send.to,
             slot,
             send: Some(send),
+            level_only: false,
         };
         Ok((Edit::RemoveSend { target, index }, Dirty::op(op)))
     }
@@ -531,6 +533,7 @@ impl Project {
             to: send.to,
             slot,
             send: None,
+            level_only: false,
         };
         let inverse = Edit::AddSend {
             target,
@@ -559,6 +562,7 @@ impl Project {
             to: send.to,
             slot,
             send: Some(send),
+            level_only: old.pre_fader == send.pre_fader,
         };
         let inverse = Edit::SetSend {
             target,

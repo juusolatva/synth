@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::automation::{AutoLane, TrackParam};
 use crate::ids::{ClipId, KitId, MAX_RETURNS, NoteId, PatchId, PatternId, ReturnId, Slot, TrackId};
 use crate::patch::PatchSpec;
 use crate::timing::{PPQ, Tick};
@@ -319,6 +320,10 @@ pub struct InsertModel {
     pub params: BTreeMap<String, f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sidechain: Option<SidechainModel>,
+    /// Automation lanes by parameter key, or `bypass`. They are kept here, so
+    /// they go where the insert goes. Only a track's inserts have them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub automation: BTreeMap<String, AutoLane>,
 }
 
 /// A send from a strip to a return.
@@ -443,6 +448,10 @@ pub struct Track {
     pub clips: Vec<Clip>,
     pub strip: StripModel,
     pub armed: bool,
+    /// Automation lanes of the sound, the strip and the sends. The lanes of
+    /// an insert are in [`InsertModel::automation`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub automation: BTreeMap<TrackParam, AutoLane>,
     #[serde(skip)]
     pub slot: Slot,
 }
@@ -457,6 +466,7 @@ impl PartialEq for Track {
             && self.clips == other.clips
             && self.strip == other.strip
             && self.armed == other.armed
+            && self.automation == other.automation
     }
 }
 
@@ -589,7 +599,8 @@ impl Project {
         }
     }
 
-    /// Recomputes `next_id` as one past the largest saved id in use.
+    /// Recomputes `next_id` as one past the largest saved id in use. A lane
+    /// may name a return that is gone: a new return must not take its id.
     pub fn recompute_next_id(&mut self) {
         let ids = self
             .tracks
@@ -598,7 +609,13 @@ impl Project {
             .chain(self.patterns.iter().map(|p| p.id.0))
             .chain(self.patches.iter().map(|p| p.id.0))
             .chain(self.drum_kits.iter().map(|k| k.id.0))
-            .chain(self.mixer.returns.iter().map(|r| r.id.0));
+            .chain(self.mixer.returns.iter().map(|r| r.id.0))
+            .chain(
+                self.tracks
+                    .iter()
+                    .flat_map(Track::lane_returns)
+                    .map(|r| r.0),
+            );
         self.next_id = ids.max().map_or(1, |m| m.saturating_add(1)).max(1);
     }
 }

@@ -85,6 +85,7 @@ pub fn raw_score(
     for (slot, events) in tracks {
         slots[slot] = Some(Arc::new(TrackScore {
             events: events.into_boxed_slice(),
+            lanes: Box::default(),
         }));
     }
     Arc::new(Score {

@@ -49,6 +49,9 @@ fn check_channel_edit(edit: &Edit) -> Result<(), EditError> {
         Edit::AddInsert { insert, .. } if insert.sidechain.is_some() => {
             "a channel insert takes no sidechain"
         }
+        Edit::AddInsert { insert, .. } if !insert.automation.is_empty() => {
+            "a channel insert takes no automation"
+        }
         Edit::SetInsertSidechain {
             sidechain: Some(_), ..
         } => "a channel insert takes no sidechain",

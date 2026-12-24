@@ -17,12 +17,15 @@ mod percussion;
 
 use std::ops::RangeInclusive;
 
+use serde::{Deserialize, Serialize};
+
 use crate::ids::PatchId;
 use crate::ids::synth as p;
 use crate::patch::{FilterMode, LfoWave, PatchSpec, Wave};
 
 /// The value of an `ids::synth` constant (so ids are not contiguous).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct PatchParamId(pub u16);
 
 impl PatchParamId {
