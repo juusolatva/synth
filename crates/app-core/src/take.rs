@@ -52,21 +52,16 @@ impl TakeRules {
 
     /// The pass and tick a compensated start counts as, or `None` if it was
     /// too long before the recording.
-    fn settle(&self, at: Moment, grid: Grid) -> Option<Moment> {
-        self.at_record_start(self.unwrapped(at))
+    fn settle(&self, open: &Open, grid: Grid) -> Option<Moment> {
+        let at = open.unwrapped();
+        self.at_record_start(at)
             .map(|at| self.at_loop_start(at, grid))
     }
 
-    /// The latency can reach back over the loop start into the pass before.
-    fn unwrapped(&self, mut at: Moment) -> Moment {
-        let Some((from, to)) = self.loop_region.filter(|&(from, to)| to > from) else {
-            return at;
-        };
-        while at.pass > 0 && at.tick < from {
-            at.tick += to - from;
-            at.pass -= 1;
-        }
-        at
+    /// The loop, if the latency carried a key at `tick` back over its start.
+    fn carried_over(&self, tick: Tick) -> Option<(Tick, Tick)> {
+        self.loop_region
+            .filter(|&(from, to)| to > from && tick >= from && self.compensated(tick) < from)
     }
 
     /// A start a little before the recording counts as its first tick.
@@ -125,8 +120,25 @@ pub(crate) struct KeyEvent {
 struct Open {
     /// Compensated.
     at: Moment,
+    /// The loop whose start `at` lies before although the key belongs after
+    /// it: it was played or kept in that loop, not before the loop.
+    carried: Option<(Tick, Tick)>,
     velocity: u8,
     gated: bool,
+}
+
+impl Open {
+    /// The start in the pass it was carried out of.
+    fn unwrapped(&self) -> Moment {
+        let mut at = self.at;
+        if let Some((from, to)) = self.carried {
+            while at.pass > 0 && at.tick < from {
+                at.tick += to - from;
+                at.pass -= 1;
+            }
+        }
+        at
+    }
 }
 
 /// How an open note ends.
@@ -185,6 +197,7 @@ impl Take {
                     pass: event.at.pass,
                     tick: self.rules.compensated(event.at.tick),
                 },
+                carried: self.rules.carried_over(event.at.tick),
                 velocity: event.vel.min(127),
                 gated: event.gated,
             });
@@ -253,6 +266,7 @@ impl Take {
                 pass,
                 tick: open.at.tick - (to - from),
             };
+            open.carried = Some((from, to));
         } else {
             self.close(pitch, End::Wrap(to), grid);
         }
@@ -271,7 +285,7 @@ impl Take {
         } else {
             end - open.at.tick
         };
-        let Some(at) = self.rules.settle(open.at, grid) else {
+        let Some(at) = self.rules.settle(&open, grid) else {
             return;
         };
         let room = match self.rules.loop_region {

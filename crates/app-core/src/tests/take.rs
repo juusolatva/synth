@@ -408,3 +408,31 @@ fn a_pass_stays_together_whatever_closes_first() {
         &[(0, 0, 3000, 840), (1, 1, 0, 60)],
     );
 }
+
+#[test]
+fn a_loop_moved_later_leaves_earlier_notes_where_they_were_played() {
+    let moved = || TakeRules {
+        loop_region: Some((2 * BAR, 3 * BAR)),
+        ..rules()
+    };
+    check(
+        "played before the new loop start",
+        moved(),
+        &[On(1, 960, 60), Off(1, 1200, 60)],
+        &[(1, 1, 960, 240)],
+    );
+    check(
+        "the same with latency",
+        late(moved()),
+        &[On(1, 960, 60), Off(1, 1200, 60)],
+        &[(1, 1, 920, 240)],
+    );
+
+    // Moved while a key is down that the latency had carried back.
+    let mut take = Take::new(0, late(looped()));
+    play(&mut take, &[On(1, 10, 60)]);
+    take.rules.loop_region = moved().loop_region;
+    play(&mut take, &[Off(1, 500, 60)]);
+    let got: Vec<Got> = take.drain().iter().map(row).collect();
+    assert_eq!(got, [(1, 0, BAR - 30, 490)], "the loop it was played in");
+}
