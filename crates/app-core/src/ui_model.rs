@@ -1,12 +1,13 @@
 //! UI-only state: what is shown and where the cursor is. Never saved.
 
+use crate::recover::Offers;
 use project::ids::{PatternId, StripId, TrackId};
 use project::patch::PatchSpec;
 
 use crate::arr_state::ArrUi;
 use crate::channel_page::ChannelUi;
 use crate::drag::DragState;
-use crate::keymap::Mode;
+use crate::keymap::{Mode, Scope};
 use crate::mixer_ui::MixerUi;
 use crate::param_list::Entry;
 use crate::piano::PlayMode;
@@ -110,6 +111,8 @@ pub(crate) struct UiModel {
     /// `Mode::Text`.
     pub entry: Option<Entry>,
     pub help: bool,
+    /// The open question about unsaved changes.
+    pub recover: Option<Offers>,
     pub command_line: String,
     pub instrument: InstrumentUi,
     pub mixer: MixerUi,
@@ -147,6 +150,7 @@ impl UiModel {
             picker: None,
             entry: None,
             help: false,
+            recover: None,
             command_line: String::new(),
             instrument: InstrumentUi::default(),
             mixer: MixerUi::default(),
@@ -161,6 +165,22 @@ impl UiModel {
         };
         ui.center_pitch(&RowMap::Chromatic);
         ui
+    }
+
+    /// Whether an overlay has the keys.
+    pub fn overlay_open(&self) -> bool {
+        self.overlay_scope().is_some()
+    }
+
+    /// The scope of the overlay that has the keys.
+    pub fn overlay_scope(&self) -> Option<Scope> {
+        if self.recover.is_some() {
+            Some(Scope::Recover)
+        } else if self.picker.is_some() {
+            Some(Scope::Picker)
+        } else {
+            self.help.then_some(Scope::Help)
+        }
     }
 
     /// The roll's rows of `map` as the frontend shows them.

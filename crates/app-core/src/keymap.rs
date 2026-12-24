@@ -71,13 +71,15 @@ pub enum Scope {
     ChannelEditor,
     Picker,
     Help,
+    /// The question about unsaved changes found at start.
+    Recover,
     /// A heading of the help overlay only: the piano keys are a fixed layout,
     /// so a keymap file has no table for it.
     Piano,
 }
 
 impl Scope {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Global,
         Self::Arrangement,
         Self::Pattern,
@@ -89,6 +91,7 @@ impl Scope {
         Self::ChannelEditor,
         Self::Picker,
         Self::Help,
+        Self::Recover,
     ];
 
     /// The name used in keymap files and as a help heading.
@@ -106,6 +109,7 @@ impl Scope {
             Self::ChannelEditor => "channel_editor",
             Self::Picker => "picker",
             Self::Help => "help",
+            Self::Recover => "recover",
             Self::Piano => "piano",
         }
     }

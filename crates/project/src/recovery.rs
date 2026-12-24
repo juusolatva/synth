@@ -259,6 +259,15 @@ pub fn lock_current(path: &Path) -> io::Result<LockState> {
     lock_current_with(path, File::try_lock)
 }
 
+/// What [`lock_current`] gives on a file system without locks, for the tests
+/// of its callers.
+#[doc(hidden)]
+pub fn lock_current_unsupported(path: &Path) -> io::Result<LockState> {
+    lock_current_with(path, |_| {
+        Err(TryLockError::Error(io::ErrorKind::Unsupported.into()))
+    })
+}
+
 fn lock_current_with(
     path: &Path,
     mut try_lock: impl FnMut(&File) -> Result<(), TryLockError>,

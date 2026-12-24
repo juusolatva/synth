@@ -50,6 +50,12 @@ pub enum Action {
     PickerDown,
     PickerConfirm,
     PickerCancel,
+    /// The recovery question: recover the unsaved changes.
+    RecoverAccept,
+    /// Delete their recovery file.
+    RecoverDelete,
+    /// Ask again another time.
+    RecoverLater,
     HelpToggle,
     CommandOpen,
     EditUndo,
@@ -226,7 +232,7 @@ pub(crate) enum ActionKind {
 
 /// `(action, TOML name, description for the help overlay)`, in declaration
 /// order. The Mixer actions are in `action_mixer::MIXER_TABLE`, which follows.
-const TABLE: [(Action, &str, &str); 112] = [
+const TABLE: [(Action, &str, &str); 115] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -315,6 +321,9 @@ const TABLE: [(Action, &str, &str); 112] = [
     (Action::PickerDown, "picker.down", "Picker: down"),
     (Action::PickerConfirm, "picker.confirm", "Picker: choose"),
     (Action::PickerCancel, "picker.cancel", "Picker: close"),
+    (Action::RecoverAccept, "recover.accept", "Recovery: recover"),
+    (Action::RecoverDelete, "recover.delete", "Recovery: delete"),
+    (Action::RecoverLater, "recover.later", "Recovery: later"),
     (Action::HelpToggle, "help.toggle", "Show / hide this help"),
     (Action::CommandOpen, "command.open", "Command line"),
     (Action::EditUndo, "edit.undo", "Undo"),

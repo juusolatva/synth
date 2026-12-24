@@ -71,6 +71,7 @@ mod quantize;
 mod quit;
 mod record;
 mod record_settings;
+mod recover;
 pub mod roll_math;
 mod roll_select;
 mod roll_state;
@@ -131,6 +132,7 @@ pub use names::one_cell_name;
 pub use outbox::{CommandSink, Outbox};
 pub use pointer::{Button, MOUSE_HELP, Pointer, PointerKind, Wheel};
 pub use project::patch_param::Section as ParamSection;
+pub use recover::{RecoveryView, newest_recovery};
 pub use roll_state::{ClipNote, MixerViewport, RollUi, Viewport};
 pub use snap::{
     ARR_SNAPS, ARR_ZOOMS_TICKS_PER_COL, ArrSnap, DEFAULT_ARR_SNAP_INDEX, DEFAULT_ARR_ZOOM_INDEX,

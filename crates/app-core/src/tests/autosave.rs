@@ -15,11 +15,11 @@ use super::{cleanup, press, status, temp_path, type_command};
 use crate::autosave::{Hook, Step};
 use crate::{App, AutosaveConfig, default_song};
 
-const DELAY: u64 = 10_000;
+pub(super) const DELAY: u64 = 10_000;
 /// Long enough for any write of a test.
 const PLENTY: Duration = Duration::from_secs(10);
 
-fn config(state_dir: Option<PathBuf>) -> AutosaveConfig {
+pub(super) fn config(state_dir: Option<PathBuf>) -> AutosaveConfig {
     AutosaveConfig {
         state_dir,
         delay_ms: DELAY,
@@ -32,16 +32,16 @@ fn listed(place: Place) -> Vec<PathBuf> {
 }
 
 /// An app with autosave on, in a directory of its own.
-struct Desk {
-    app: App,
+pub(super) struct Desk {
+    pub app: App,
     /// Stands for the path of the song, saved or not.
-    song: PathBuf,
-    now: u64,
+    pub song: PathBuf,
+    pub now: u64,
 }
 
 impl Desk {
     /// On a song that was never saved.
-    fn untitled(name: &str) -> Self {
+    pub fn untitled(name: &str) -> Self {
         let song = temp_path(&format!("autosave-{name}"));
         let mut app = App::new();
         app.init_autosave(config(Some(song.with_file_name("state"))));
@@ -49,39 +49,39 @@ impl Desk {
     }
 
     /// On a saved song.
-    fn named(name: &str) -> Self {
+    pub fn named(name: &str) -> Self {
         let mut desk = Self::untitled(name);
         desk.command(&format!("w {}", desk.song.display()));
         assert!(!desk.app.is_dirty(), "{}", status(&desk.app));
         desk
     }
 
-    fn file(&self, name: &str) -> PathBuf {
+    pub fn file(&self, name: &str) -> PathBuf {
         self.song.with_file_name(name)
     }
 
-    fn command(&mut self, text: &str) {
+    pub fn command(&mut self, text: &str) {
         type_command(&mut self.app, text);
     }
 
     /// A change that tells the versions of the song apart.
-    fn edit(&mut self, bpm: u32) {
+    pub fn edit(&mut self, bpm: u32) {
         self.command(&format!("bpm {bpm}"));
     }
 
-    fn after(&mut self, ms: u64) {
+    pub fn after(&mut self, ms: u64) {
         self.now += ms;
         self.app.tick(self.now);
     }
 
     /// Lets the delay pass and waits for the write it starts.
-    fn autosave(&mut self) {
+    pub fn autosave(&mut self) {
         self.after(DELAY);
         self.app.join_autosave();
     }
 
     /// Every recovery file of this desk, of whatever song.
-    fn files(&self) -> Vec<PathBuf> {
+    pub fn files(&self) -> Vec<PathBuf> {
         let mut files = listed(Place::untitled(&self.file("state")));
         for song in [&self.song, &self.file("other.song.ron")] {
             files.extend(listed(Place::beside(song).unwrap()));
@@ -90,7 +90,7 @@ impl Desk {
     }
 
     /// The project in the only recovery file.
-    fn recovered(&self) -> Project {
+    pub fn recovered(&self) -> Project {
         let files = self.files();
         assert_eq!(files.len(), 1, "{files:?}: {}", status(&self.app));
         load_project(&files[0]).unwrap()
@@ -175,7 +175,7 @@ impl Link {
     }
 
     /// The recovery files of any target.
-    fn files(desk: &Desk) -> Vec<String> {
+    pub fn files(desk: &Desk) -> Vec<String> {
         std::fs::read_dir(desk.song.parent().unwrap())
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())

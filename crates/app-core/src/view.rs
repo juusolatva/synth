@@ -1,6 +1,7 @@
 //! Read-only data a frontend needs to draw one frame (PLAN.md 6.1). Geometry
 //! is in model units (ticks, semitones, dB); renderers never read the project.
 
+use crate::recover::RecoveryView;
 use engine::StreamErrorCode;
 use project::timing::{PPQ, Tick};
 
@@ -304,6 +305,8 @@ pub struct ViewSnapshot {
     pub mixer: Option<MixerView>,
     pub picker: Option<PickerView>,
     pub help: Option<Vec<HelpGroup>>,
+    /// The question about unsaved changes.
+    pub recover: Option<RecoveryView>,
 }
 
 #[cfg(test)]

@@ -64,6 +64,7 @@ mod pointer_roll_drag;
 mod record;
 mod record_sessions;
 mod record_song;
+mod recover;
 mod recovery;
 mod recovery_resume;
 mod recovery_watchdog;

@@ -42,6 +42,8 @@ mod tests_pointer_inst;
 mod tests_pointer_mixer;
 #[cfg(test)]
 mod tests_pointer_roll;
+#[cfg(test)]
+mod tests_recover;
 
 use app_core::{ArrGeom, CellRect, InstGeom, MixerViewport, Mode, Screen, ViewSnapshot, Viewport};
 use ratatui::Frame;
@@ -148,6 +150,9 @@ pub fn draw(frame: &mut Frame, view: &ViewSnapshot) {
     }
     if let Some(help) = &view.help {
         overlay::help(frame, area, help);
+    }
+    if let Some(question) = &view.recover {
+        overlay::recovery(frame, area, question);
     }
 }
 

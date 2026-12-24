@@ -54,6 +54,7 @@ impl App {
                 selected: p.selected,
             }),
             help: self.ui.help.then(|| self.help_groups()),
+            recover: self.recovery_view(),
         }
     }
 

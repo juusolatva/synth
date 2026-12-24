@@ -153,20 +153,19 @@ impl App {
     }
 
     /// Whether the frontend should report key releases now: piano mode is on
-    /// and no command line, text entry, picker or help has the keys.
+    /// and no command line, text entry or overlay has the keys.
     #[must_use]
     pub fn wants_key_releases(&self) -> bool {
         self.ui.play_mode == PlayMode::Piano && self.letters_taken()
     }
 
     /// Whether the letter keys play or write now: a mode that takes them is on
-    /// and no command line, text entry, picker or help has the keys.
+    /// and no command line, text entry or overlay has the keys.
     pub(crate) fn letters_taken(&self) -> bool {
         self.ui.play_mode != PlayMode::Off
             && matches!(self.ui.mode, Mode::Normal | Mode::Visual)
             && self.ui.entry.is_none()
-            && self.ui.picker.is_none()
-            && !self.ui.help
+            && !self.ui.overlay_open()
     }
 
     /// Whether the frontend said it reports releases; `None` until it did.

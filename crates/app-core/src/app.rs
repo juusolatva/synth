@@ -335,10 +335,8 @@ impl App {
 
     /// The keymap scopes that apply to a key press right now.
     pub(crate) fn key_scopes(&self) -> Vec<Scope> {
-        if self.ui.picker.is_some() {
-            vec![Scope::Picker]
-        } else if self.ui.help {
-            vec![Scope::Help]
+        if let Some(overlay) = self.ui.overlay_scope() {
+            vec![overlay]
         } else if self.ui.screen == Screen::Pattern && self.ui.roll.lane_focus {
             vec![Scope::Lane, Scope::Pattern, Scope::Global]
         } else if self.ui.screen == Screen::Mixer && self.ui.mixer.editor.is_some() {
@@ -354,6 +352,10 @@ impl App {
     /// keymap. Unbound keys do nothing.
     pub fn dispatch_key(&mut self, chord: KeyChord) {
         self.ui.view_pinned = false;
+        if self.ui.recover.is_some() && self.ui.viewport.too_small {
+            self.unseen_question_key(chord);
+            return;
+        }
         if self.key_during_drag(chord) {
             return;
         }
@@ -380,6 +382,15 @@ impl App {
             .lookup_with_fallback(self.ui.mode, &scopes, chord)
         {
             self.dispatch(action);
+        }
+    }
+
+    /// The recovery question takes all keys, but while the terminal is too
+    /// small to show it only the keys that quit act, and every file stays.
+    fn unseen_question_key(&mut self, chord: KeyChord) {
+        let action = self.keymap.lookup(Mode::Normal, &[Scope::Global], chord);
+        if matches!(action, Some(Action::Quit | Action::QuitForce)) {
+            self.dispatch(Action::QuitForce);
         }
     }
 
@@ -450,6 +461,9 @@ impl App {
             Action::PickerDown => self.picker_move(1),
             Action::PickerConfirm => self.picker_confirm(),
             Action::PickerCancel => self.picker_cancel(),
+            Action::RecoverAccept => self.recover_accept(),
+            Action::RecoverDelete => self.recover_delete(),
+            Action::RecoverLater => self.recover_later(),
             Action::HelpToggle => self.ui.help = !self.ui.help,
             Action::CommandOpen => {
                 self.leave_visual();

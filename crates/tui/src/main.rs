@@ -14,6 +14,7 @@ mod terminal;
 mod ui;
 
 use std::io::{IsTerminal, Write};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use app_core::{App, AudioBackend, Fallback, Screen};
@@ -54,6 +55,8 @@ fn main() -> std::io::Result<()> {
     app.init_midi(!args.no_midi);
     let mouse = !args.no_mouse;
     app.init_mouse(mouse);
+    // Last: the messages above would hide one of its own.
+    app.check_recovery();
     let mut term = terminal::TerminalGuard::new(mouse)?;
     let result = run(&mut app, &mut io, &mut term, &stop);
     // The last write is waited for before the terminal is given back.
@@ -80,10 +83,7 @@ fn build_app(args: &args::RunArgs, backend: &mut dyn AudioBackend) -> App {
     let song = match &args.song {
         Some(path) => match app_core::load_song(path) {
             Ok(song) => song,
-            Err(e) => {
-                eprintln!("synth: {}: {e}", path.display());
-                std::process::exit(1);
-            }
+            Err(e) => fail_to_load(path, &e),
         },
         None => app_core::default_song(),
     };
@@ -100,6 +100,16 @@ fn build_app(args: &args::RunArgs, backend: &mut dyn AudioBackend) -> App {
         app.pin_output();
     }
     app
+}
+
+/// Exits 1 saying why the song cannot be loaded, and where unsaved changes of
+/// it are.
+fn fail_to_load(path: &Path, why: &str) -> ! {
+    eprintln!("synth: {}: {why}", path.display());
+    if let Some(file) = app_core::newest_recovery(path) {
+        eprintln!("synth: its newest recovery file is {}", file.display());
+    }
+    std::process::exit(1);
 }
 
 /// Exits 1 with a message unless stdin and stdout are terminals. Runs before

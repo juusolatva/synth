@@ -27,6 +27,13 @@ const PICKER: &[Hint] = &[
     (&[Action::PickerConfirm], "choose"),
     (&[Action::PickerCancel], "cancel"),
 ];
+const RECOVER: &[Hint] = &[
+    (&[Action::RecoverAccept], "recover"),
+    (&[Action::RecoverDelete], "delete"),
+    (&[Action::RecoverLater], "later"),
+];
+/// A file that cannot be read can only be passed over.
+const UNREADABLE: &[Hint] = &[(&[Action::RecoverLater], "continue")];
 const HELP: &[Hint] = &[(&[Action::HelpToggle], "close help")];
 /// The piano's note keys are a fixed layout, not actions.
 const PIANO_KEYS: [&str; 2] = ["a-':notes", "z/x:octave"];
@@ -210,7 +217,7 @@ impl App {
     /// The end of the status line: the context hints that fit beside `used`
     /// columns, then the general ones.
     pub(crate) fn hint_line(&self, used: usize) -> String {
-        let overlay = self.ui.picker.is_some() || self.ui.help;
+        let overlay = self.ui.overlay_open();
         let general: Vec<String> = GENERAL
             .iter()
             .filter(|_| !overlay)
@@ -260,10 +267,18 @@ impl App {
 
     /// Whether no overlay, selection or text entry has its own hints.
     fn takes_hints(&self) -> bool {
-        self.ui.mode == Mode::Normal && self.ui.picker.is_none() && !self.ui.help
+        self.ui.mode == Mode::Normal && !self.ui.overlay_open()
     }
 
     fn context_hints(&self) -> Vec<Hint> {
+        if let Some(offers) = &self.ui.recover {
+            let hints = if offers.readable() {
+                RECOVER
+            } else {
+                UNREADABLE
+            };
+            return hints.to_vec();
+        }
         if self.ui.picker.is_some() {
             return PICKER.to_vec();
         }

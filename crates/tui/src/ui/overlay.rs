@@ -1,11 +1,12 @@
-//! Overlays: the patch picker and the help screen.
+//! Overlays: the patch picker, the help screen and the recovery question.
 
-use app_core::{HelpGroup, MOUSE_HELP, PickerView};
+use app_core::{HelpGroup, MOUSE_HELP, PickerView, RecoveryView};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
+use unicode_width::UnicodeWidthChar;
 
 /// A rectangle of `width` x `height` (clamped to `area`) in the middle of `area`.
 fn centered(area: Rect, width: u16, height: u16) -> Rect {
@@ -55,6 +56,61 @@ pub fn picker(frame: &mut Frame, area: Rect, picker: &PickerView) {
             .block(Block::bordered().title(format!(" {}  enter:choose esc:cancel ", picker.title))),
         rect,
     );
+}
+
+/// The width of the recovery question.
+const QUESTION_WIDTH: u16 = 72;
+
+/// The question about unsaved changes, as tall as its wrapped lines need.
+pub fn recovery(frame: &mut Frame, area: Rect, question: &RecoveryView) {
+    let width = QUESTION_WIDTH.min(area.width);
+    // The borders and a blank cell at each side.
+    let text_width = usize::from(width.saturating_sub(4)).max(1);
+    let lines: Vec<Line> = question
+        .lines
+        .iter()
+        .map(String::as_str)
+        .chain([question.keys])
+        .flat_map(|line| wrap(line, text_width))
+        .map(|line| Line::from(format!(" {line}")))
+        .collect();
+    let height = u16::try_from(lines.len())
+        .unwrap_or(u16::MAX)
+        .saturating_add(2);
+    let rect = centered(area, width, height);
+    frame.render_widget(Clear, rect);
+    frame.render_widget(
+        Paragraph::new(lines).block(Block::bordered().title(format!(" {} ", question.title))),
+        rect,
+    );
+}
+
+/// `text` in lines of at most `width` columns, broken at spaces; a word longer
+/// than a line, such as a path, is broken where the line ends.
+pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut used = 0;
+    for c in text.chars() {
+        let cells = c.width().unwrap_or(0);
+        if used + cells > width && !line.is_empty() {
+            // The word that does not fit moves down, unless it is the line.
+            let at = if c == ' ' {
+                line.len()
+            } else {
+                line.rfind(' ').filter(|&at| at > 0).unwrap_or(line.len())
+            };
+            let rest = line.split_off(at).trim_start().to_owned();
+            lines.push(std::mem::replace(&mut line, rest));
+            used = line.chars().filter_map(UnicodeWidthChar::width).sum();
+        }
+        if c != ' ' || !line.is_empty() {
+            line.push(c);
+            used += cells;
+        }
+    }
+    lines.push(line);
+    lines
 }
 
 /// The longest chord column of the help overlay.

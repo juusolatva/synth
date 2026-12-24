@@ -113,8 +113,9 @@ impl App {
         }
     }
 
-    /// `:e [PATH]`: loads a song file over the session. A bad file leaves
-    /// the project and the terminal untouched.
+    /// `:e [PATH]`: loads a song file over the session and asks about its
+    /// recovery files. A bad file leaves the project and the terminal
+    /// untouched.
     pub(crate) fn edit_file(&mut self, path: Option<PathBuf>, force: bool) {
         self.finish_take();
         if self.dirty && !force {
@@ -130,6 +131,7 @@ impl App {
                 self.discard_recovery();
                 self.load_project(project, Some(path.clone()));
                 self.set_status(format!("Loaded {}", show(&path)));
+                self.check_recovery();
             }
             Err(e) => self.set_error(format!("Load failed: {e}")),
         }

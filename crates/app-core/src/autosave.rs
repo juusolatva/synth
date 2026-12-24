@@ -427,6 +427,24 @@ impl App {
         }
     }
 
+    /// Where the recovery files of the loaded song are; `None` with autosave
+    /// off.
+    pub(crate) fn recovery_place(&self) -> Option<Place> {
+        let auto = self.autosave.as_ref()?;
+        match &self.song_path {
+            Some(song) => Place::beside(song).ok(),
+            None => auto.config.state_dir.as_deref().map(Place::untitled),
+        }
+    }
+
+    /// Takes over the file a song was just recovered from: it holds that
+    /// song, so nothing is written until the next change.
+    pub(crate) fn adopt_recovery(&mut self, owned: Owned) {
+        if let Some(auto) = &mut self.autosave {
+            auto.file = Some(owned);
+        }
+    }
+
     /// Another song was loaded: what was known about the one before is void.
     /// A recovery file still held stays on disk.
     pub(crate) fn reset_autosave(&mut self) {
