@@ -1,7 +1,7 @@
 //! The help overlay: layout at the minimum size, gutters, cut descriptions,
 //! scrolling, and every binding on some page.
 
-use super::overlay::{fit, help_lines, help_rows, short_chord};
+use super::overlay::{fit, help_lines, help_page};
 use super::tests::{render_buffer, render_view, rows};
 use super::{MIN_HEIGHT, MIN_WIDTH, viewport};
 use app_core::{Action, App, DEFAULT_KEYMAP_TOML, HelpGroup, HelpView, Keymap, Scope};
@@ -128,7 +128,7 @@ fn screen(app: &App) -> String {
 
 /// The rows inside the overlay on a terminal of `area`.
 fn inside(app: &App, area: Rect) -> Vec<String> {
-    let rows = help_rows(area);
+    let rows = help_page(area).height;
     let (left, top) = (5, (area.height - rows) / 2);
     let buffer = render_buffer(&app.view(), area.width, area.height);
     (top..top + rows)
@@ -140,7 +140,8 @@ fn inside(app: &App, area: Rect) -> Vec<String> {
         .collect()
 }
 
-/// Every row inside the overlay, from the top of the open page to its end.
+/// Every line of the open page as drawn, scrolled through to its end: one
+/// column after the other.
 fn scrolled_through(app: &mut App) -> Vec<String> {
     let area = Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT);
     let mut out = inside(app, area);
@@ -148,10 +149,21 @@ fn scrolled_through(app: &mut App) -> Vec<String> {
         let first = open(app).first;
         press(app, "j");
         if open(app).first == first {
-            return out;
+            return column_lines(&open(app), &out);
         }
         out.extend(inside(app, area).pop());
     }
+}
+
+/// The lines of each of the page's columns in `rows`, as wide as the overlay.
+fn column_lines(view: &HelpView, rows: &[String]) -> Vec<String> {
+    let slot = usize::from(MIN_WIDTH - 10) / view.columns.len();
+    let line = |column: usize, row: &String| row.chars().skip(column * slot).take(slot).collect();
+    view.columns
+        .iter()
+        .enumerate()
+        .flat_map(|(column, &count)| rows[..count].iter().map(move |row| line(column, row)))
+        .collect()
 }
 
 /// A page after the first: what it lists and what it draws.
@@ -182,7 +194,7 @@ impl Page {
     fn assert_draws_its_entries(&self) {
         for group in &self.groups {
             for entry in &group.entries {
-                let chords = short_chord(&entry.chords);
+                let chords = entry.short_chords();
                 assert!(
                     self.draws(&group.title(), &chords, entry.description),
                     "{}: {chords} {}\n{:#?}",
@@ -253,10 +265,9 @@ fn assert_draws_bindings(page: &Page, group: &HelpGroup) -> usize {
         if group.scope != Scope::Channel {
             assert_eq!(entry.description, action.description());
         }
-        let chords = short_chord(&entry.chords);
+        let chords = entry.short_chords();
         assert!(
-            chords.split('/').any(|c| c == short_chord(&chord))
-                && page.draws(&group.title(), &chords, entry.description),
+            page.draws(&group.title(), &chords, entry.description),
             "{:?}: {chords} {}\n{:#?}",
             group.scope,
             entry.description,
@@ -369,10 +380,9 @@ fn a_long_page_scrolls_to_its_last_line_and_no_further() {
 #[test]
 fn the_title_names_the_page_and_its_keys() {
     let mut app = help_app();
-    press(&mut app, "tab");
-    press(&mut app, "tab");
+    press(&mut app, "shift-tab");
     let out = screen(&app);
-    assert!(out.contains("Help: pattern (3/12)  row 1-26 of "), "{out}");
+    assert!(out.contains("Help: mouse (12/12)  row 1-26 of "), "{out}");
     assert!(out.contains("tab:page j/k:scroll esc:close"), "{out}");
 }
 
@@ -395,29 +405,68 @@ fn the_title_of_a_page_that_fits_counts_the_rows_drawn() {
     }
 }
 
-#[test]
-fn a_resize_while_the_help_is_open_keeps_the_page_full() {
+/// The help open on its last page, the longest, scrolled to the end.
+fn mouse_page_end() -> App {
     let mut app = help_app();
-    press(&mut app, "tab");
-    press(&mut app, "tab");
+    press(&mut app, "shift-tab");
     press(&mut app, "G");
+    app
+}
+
+#[test]
+fn a_taller_terminal_keeps_the_page_full() {
+    let mut app = mouse_page_end();
     let total = open(&app).total;
     assert_eq!(open(&app).first, total - 26);
-    app.set_viewport(viewport(Rect::new(0, 0, 120, 40)));
+    app.set_viewport(viewport(Rect::new(0, 0, MIN_WIDTH, 36)));
     let view = open(&app);
-    assert_eq!((view.first, view.rows), (total - 36, 36));
-    let out = render_view(&app.view(), 120, 40);
+    assert_eq!((view.first, view.rows), (total - 32, 32));
+    let out = render_view(&app.view(), MIN_WIDTH, 36);
     assert!(
-        out.contains(&format!("row {}-{total} of {total}", total - 35)),
+        out.contains(&format!("row {}-{total} of {total}", total - 31)),
         "{out}"
     );
     app.set_viewport(viewport(Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT)));
     let view = open(&app);
     assert_eq!(
         (view.first, view.rows),
-        (total - 36, 26),
+        (total - 32, 26),
         "the place is kept"
     );
+}
+
+#[test]
+fn a_wider_terminal_shares_the_page_out_over_more_columns() {
+    let mut app = mouse_page_end();
+    assert_eq!(open(&app).columns.len(), 1);
+    app.set_viewport(viewport(Rect::new(0, 0, 190, MIN_HEIGHT)));
+    let view = open(&app);
+    assert_eq!((view.columns.len(), view.first), (3, 0));
+    let out = render_view(&app.view(), 190, MIN_HEIGHT);
+    for group in &view.groups {
+        assert!(out.contains(&group.title()), "{}\n{out}", group.title());
+    }
+}
+
+#[test]
+fn every_page_fits_uncut_in_a_window_of_a_1080p_display() {
+    // About 190 columns; a little less, so that a wider font fits too.
+    let area = Rect::new(0, 0, 180, 40);
+    let mut app = help_app();
+    app.set_viewport(viewport(area));
+    for _ in 0..open(&app).pages {
+        let view = open(&app);
+        let out = inside(&app, area).join("\n");
+        assert!(view.total <= view.rows, "{}\n{out}", view.page);
+        assert!(view.columns.len() > 1, "{}\n{out}", view.page);
+        assert!(!out.contains('\u{2026}'), "{}\n{out}", view.page);
+        for entry in view.groups.iter().flat_map(|g| &g.entries) {
+            let chords = entry.short_chords();
+            assert!(out.contains(&chords), "{chords}\n{out}");
+            assert!(out.contains(entry.description), "{chords}\n{out}");
+        }
+        press(&mut app, "tab");
+    }
 }
 
 #[test]

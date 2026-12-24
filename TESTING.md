@@ -45,6 +45,8 @@ Use a computer with speakers or headphones. The slower the computer, the more E1
 
 ## H Help
 
+Passed on 2026-12-24, except H7, which is new: the pages now use the width of the window.
+
 Start: `./synth`, a new song on the Pattern screen.
 
 ### H1 All pages (M15 B1)
@@ -73,7 +75,7 @@ For each row: press the keys, then `?`, read the page, then `Esc`. The question 
 
 Window exactly 100x30.
 
-1. [ ] `?` `Tab` `Tab` → `Help: pattern (3/12)  row 1-26 of 44`.
+1. [ ] `?` `Shift-Tab` → `Help: mouse (12/12)  row 1-26 of 44`.
 2. [ ] `j` `j` `k` → `row 2-27`, `row 3-28`, `row 2-27`.
 3. [ ] `g`, `Ctrl-d`, `Ctrl-u` → `row 1-26`, `row 14-39`, `row 1-26`.
 4. [ ] `k` → stays at `row 1-26`.
@@ -110,6 +112,11 @@ Go on from H3, scrolled to the end.
 8. [ ] Click bar 3 in the ruler (the row of bar numbers) → the position in the second line becomes `003.01.000`.
 9. [ ] `4`, drag the fader mark `◆` of Track 1 down, then `u` → the `fader` value falls, then is back at `0.0`.
 10. [ ] `:q!` → the program quits.
+
+### H7 Wide windows (added after the first test)
+
+1. [ ] In your usual window, about 190x40: `?`, then `Tab` through all pages → every page has two or three columns over the whole width, fits without scrolling, and no line is cut.
+2. [ ] On page 12, make the window narrower with the help open → the lines move into fewer columns, and scroll with `j` when they no longer fit. (Page 1 always keeps three columns and cuts long lines instead.)
 
 ## A Autosave and recovery
 

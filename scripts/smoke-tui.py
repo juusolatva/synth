@@ -306,14 +306,16 @@ def help_rows_shown(cap):
 
 
 def run_help(label):
-    """`?` opens the help, tab turns the page, `G` scrolls to its end, `?` closes
-    it, and the app still takes keys."""
+    """`?` opens the help, tab and shift-tab turn the page, `G` scrolls the long
+    last one to its end, `?` closes it, and the app still takes keys."""
     pid, fd, cap = start_ui(label, ())
     app = (pid, fd, label)
     os.write(fd, b"?")
     expect_on_screen(app, cap, "Help: here (1/12)")
     os.write(fd, b"\t\t")
     expect_on_screen(app, cap, "Help: pattern (3/12)")
+    os.write(fd, b"\x1b[Z" * 3)
+    expect_on_screen(app, cap, "Help: mouse (12/12)")
     before = help_rows_shown(cap)
     check(before is not None and before[0] < before[1], label, f"the page does not scroll; got {cap.describe()}", pid)
     os.write(fd, b"G")

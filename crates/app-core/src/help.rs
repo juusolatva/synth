@@ -10,10 +10,14 @@ use crate::key::KeyChord;
 use crate::keymap::{Mode, Scope};
 use crate::piano::{self, PlayMode};
 use crate::pointer::{GESTURE_HELP, MOUSE_HELP};
+use crate::roll_state::Viewport;
 use crate::view::{HelpEntry, HelpGroup, HelpView};
 
-/// The columns of the page "here"; the others have one.
-const HERE_COLUMNS: usize = 3;
+/// The most columns a page flows over. The page "here" always has them all and
+/// cuts what is too long; the others have as many as fit uncut.
+const MAX_COLUMNS: usize = 3;
+/// Blank cells at the right of each help column.
+pub const HELP_GUTTER: u16 = 2;
 
 /// What a page lists.
 #[derive(Debug, Clone, Copy)]
@@ -88,38 +92,70 @@ pub(crate) struct HelpState {
     pub scroll: usize,
 }
 
-/// The open page's size in rows.
-#[derive(Debug, Clone, Copy)]
-struct Extent {
-    total: usize,
+/// How the open page's lines lie in the overlay.
+#[derive(Debug, Clone)]
+struct Layout {
+    /// The lines of each column, from the left.
+    columns: Vec<usize>,
     visible: usize,
 }
 
-impl Extent {
-    fn of(groups: &[HelpGroup], columns: usize, visible: u16) -> Self {
-        let lines: usize = groups.iter().map(|g| 1 + g.entries.len()).sum();
-        let visible = usize::from(visible);
-        // A page that fits fills one column after the other, so its first
-        // column is the tallest; a longer one is shared out evenly.
-        let even = lines.div_ceil(columns);
-        let total = if even <= visible {
-            lines.min(visible)
-        } else {
-            even
+impl Layout {
+    fn of(body: Body, groups: &[HelpGroup], viewport: &Viewport) -> Self {
+        let columns = match body {
+            Body::Here => MAX_COLUMNS,
+            _ => columns_that_fit(groups, viewport.help_cols),
         };
-        Self { total, visible }
+        Self {
+            columns: share_out(groups, columns),
+            visible: usize::from(viewport.help_rows),
+        }
     }
 
-    fn max_scroll(self) -> usize {
-        self.total.saturating_sub(self.visible)
+    /// The rows of the tallest column.
+    fn total(&self) -> usize {
+        self.columns.iter().copied().max().unwrap_or(0)
+    }
+
+    fn max_scroll(&self) -> usize {
+        self.total().saturating_sub(self.visible)
     }
 }
 
-fn columns_of(body: Body) -> usize {
-    match body {
-        Body::Here => HERE_COLUMNS,
-        _ => 1,
+/// How many columns of `width` cells in all hold every line uncut.
+fn columns_that_fit(groups: &[HelpGroup], width: u16) -> usize {
+    let widest = groups.iter().map(HelpGroup::width).max().unwrap_or(0);
+    let slot = widest + usize::from(HELP_GUTTER);
+    (usize::from(width) / slot).clamp(1, MAX_COLUMNS)
+}
+
+/// The lines of each of at most `columns` columns, as even as they can be
+/// without a heading at the foot of one.
+fn share_out(groups: &[HelpGroup], columns: usize) -> Vec<usize> {
+    let headings: Vec<bool> = groups
+        .iter()
+        .flat_map(|g| std::iter::once(true).chain(g.entries.iter().map(|_| false)))
+        .collect();
+    // A heading and its first entry need two lines.
+    let even = headings.len().div_ceil(columns).max(2);
+    (even..headings.len())
+        .map(|height| fill(&headings, height))
+        .find(|filled| filled.len() <= columns)
+        .unwrap_or_else(|| vec![headings.len()])
+}
+
+/// Fills one column of `height` lines (at least 2) after the other. A heading that would be
+/// the last line of a column starts the next one.
+fn fill(headings: &[bool], height: usize) -> Vec<usize> {
+    let mut columns = Vec::new();
+    let mut rest = headings;
+    while rest.len() > height {
+        let taken = height - usize::from(rest[height - 1]);
+        columns.push(taken);
+        rest = &rest[taken..];
     }
+    columns.push(rest.len());
+    columns
 }
 
 impl App {
@@ -128,16 +164,15 @@ impl App {
         let state = self.ui.help?;
         let (name, body) = PAGES[state.page];
         let groups = self.help_page(body);
-        let columns = columns_of(body);
-        let extent = Extent::of(&groups, columns, self.ui.viewport.help_rows);
+        let layout = Layout::of(body, &groups, &self.ui.viewport);
         Some(HelpView {
             page: name,
             number: state.page + 1,
             pages: PAGES.len(),
-            columns,
-            first: state.scroll.min(extent.max_scroll()),
-            rows: extent.visible,
-            total: extent.total,
+            first: state.scroll.min(layout.max_scroll()),
+            rows: layout.visible,
+            total: layout.total(),
+            columns: layout.columns,
             keys: self.title_keys(),
             groups,
         })
@@ -179,10 +214,10 @@ impl App {
 
     /// Scrolls the open page by `rows` (negative: up), as far as it goes.
     pub(crate) fn scroll_help(&mut self, rows: isize) {
-        let Some((state, extent)) = self.ui.help.zip(self.help_extent()) else {
+        let Some((state, layout)) = self.ui.help.zip(self.help_layout()) else {
             return;
         };
-        let max = extent.max_scroll();
+        let max = layout.max_scroll();
         let scroll = state.scroll.min(max).saturating_add_signed(rows).min(max);
         self.ui.help = Some(HelpState { scroll, ..state });
     }
@@ -192,11 +227,10 @@ impl App {
         self.scroll_help(0);
     }
 
-    fn help_extent(&self) -> Option<Extent> {
+    fn help_layout(&self) -> Option<Layout> {
         let (_, body) = PAGES[self.ui.help?.page];
         let groups = self.help_page(body);
-        let rows = self.ui.viewport.help_rows;
-        Some(Extent::of(&groups, columns_of(body), rows))
+        Some(Layout::of(body, &groups, &self.ui.viewport))
     }
 
     fn help_page(&self, body: Body) -> Vec<HelpGroup> {
@@ -451,5 +485,34 @@ fn drum_description(action: Action) -> &'static str {
         Action::NoteToggle => "Toggle the hit",
         Action::NoteShorter | Action::NoteLonger => "No length for drum hits",
         _ => action.description(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Groups of so many lines each, headings included.
+    fn groups(lines: &[usize]) -> Vec<HelpGroup> {
+        lines
+            .iter()
+            .map(|&n| text_group(Scope::Mouse, Mode::Normal, vec![("key", "text"); n - 1]))
+            .collect()
+    }
+
+    #[test]
+    fn a_heading_at_the_foot_of_a_column_starts_the_next_one() {
+        for (lines, columns, shared) in [
+            (vec![8], 2, vec![4, 4]),
+            // The second heading is line 4, the foot of an even first column.
+            (vec![3, 5], 2, vec![5, 3]),
+            (vec![3, 6], 2, vec![5, 4]),
+            (vec![3, 3, 3], 3, vec![3, 3, 3]),
+            (vec![3, 3, 3], 1, vec![9]),
+            (vec![2], 3, vec![2]),
+            (vec![], 3, vec![0]),
+        ] {
+            assert_eq!(share_out(&groups(&lines), columns), shared, "{lines:?}");
+        }
     }
 }

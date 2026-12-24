@@ -4,8 +4,8 @@
 use super::press;
 use crate::commands::COMMANDS;
 use crate::{
-    App, Button, CellRect, HelpGroup, HelpView, Modifiers, Pointer, PointerKind, Scope, Viewport,
-    Wheel,
+    App, Button, CellRect, HELP_GUTTER, HelpGroup, HelpView, Modifiers, Pointer, PointerKind,
+    Scope, Viewport, Wheel,
 };
 
 const PLAIN: Modifiers = Modifiers {
@@ -152,16 +152,77 @@ fn the_commands_page_lists_every_command() {
 }
 
 #[test]
-fn here_flows_over_three_columns_and_ends_in_the_mouse() {
-    let mut app = help_app(10);
-    let view = open(&app);
-    assert_eq!(view.columns, 3);
-    let lines: usize = view.groups.iter().map(|g| 1 + g.entries.len()).sum();
-    assert_eq!(view.total, lines.div_ceil(3), "longer than its box");
-    // A page that fits fills its first column to the foot of the box.
-    app.set_viewport(sized(26));
-    assert_eq!(open(&app).total, lines.min(26));
-    assert_eq!(view.groups.last().unwrap().scope, Scope::Mouse);
+fn here_is_shared_out_over_three_columns_and_ends_in_the_mouse() {
+    for rows in [10, 26, 60] {
+        let view = open(&help_app(rows));
+        assert_eq!(view.columns.len(), 3, "{rows} rows");
+        assert_eq!(view.columns.iter().sum::<usize>(), lines(&view));
+        assert_eq!(view.total, lines(&view).div_ceil(3), "{rows} rows");
+        assert_eq!(view.groups.last().unwrap().scope, Scope::Mouse);
+    }
+}
+
+/// The lines of the open page: its headings and entries.
+fn lines(view: &HelpView) -> usize {
+    view.groups.iter().map(|g| 1 + g.entries.len()).sum()
+}
+
+/// An app with the help open on a page `cols` cells wide.
+fn wide_app(cols: u16) -> App {
+    let mut app = help_app(26);
+    app.set_viewport(Viewport {
+        help_cols: cols,
+        ..sized(26)
+    });
+    app
+}
+
+#[test]
+fn a_named_page_has_as_many_columns_as_fit_uncut() {
+    let mut app = wide_app(1);
+    turn_to(&mut app, "pattern");
+    let widest = open(&app).groups.iter().map(HelpGroup::width).max();
+    let slot = u16::try_from(widest.unwrap()).unwrap() + HELP_GUTTER;
+    for (cols, columns) in [
+        (1, 1),
+        (2 * slot - 1, 1),
+        (2 * slot, 2),
+        (3 * slot - 1, 2),
+        (3 * slot, 3),
+        (9 * slot, 3),
+    ] {
+        app.set_viewport(Viewport {
+            help_cols: cols,
+            ..sized(26)
+        });
+        assert_eq!(open(&app).columns.len(), columns, "{cols} cells");
+    }
+}
+
+#[test]
+fn no_column_of_any_page_ends_in_a_heading_or_is_left_short() {
+    for cols in [90, 130, 180, 300] {
+        let mut app = wide_app(cols);
+        for _ in 0..open(&app).pages {
+            let view = open(&app);
+            let what = format!("{} at {cols}: {:?}", view.page, view.columns);
+            assert_eq!(view.columns.iter().sum::<usize>(), lines(&view), "{what}");
+            assert_eq!(view.columns.iter().max(), Some(&view.total), "{what}");
+            let headings: Vec<bool> = view
+                .groups
+                .iter()
+                .flat_map(|g| (0..=g.entries.len()).map(|line| line == 0))
+                .collect();
+            let mut foot = 0;
+            for count in &view.columns {
+                foot += count;
+                assert!(!headings[foot - 1], "{what}");
+            }
+            let even = lines(&view).div_ceil(view.columns.len());
+            assert!(view.total <= even + 1, "{what}");
+            press(&mut app, "tab");
+        }
+    }
 }
 
 #[test]
@@ -169,7 +230,7 @@ fn the_page_scrolls_by_line_half_page_and_to_its_ends() {
     let mut app = help_app(10);
     turn_to(&mut app, "pattern");
     let view = open(&app);
-    assert_eq!((view.first, view.rows, view.columns), (0, 10, 1));
+    assert_eq!((view.first, view.rows), (0, 10));
     let max = view.total - view.rows;
     for (key, first) in [
         ("k", 0),
