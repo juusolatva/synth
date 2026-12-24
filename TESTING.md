@@ -383,7 +383,7 @@ In plain kitty. Headphones are best for R2. Start: `./synth`, then `:w take.song
 
 One round is four clicks.
 
-1. [ ] `Ctrl-k`, `r`. Round 1: `s` on clicks 2 and 4 → the snare sounds as you play it.
+1. [ ] `Ctrl-k`, `r`, and wait until `COUNT` is gone: round 1 starts on the next click. Round 1: `s` on clicks 2 and 4 → the snare sounds as you play it.
 2. [ ] Round 2: `d` on all four clicks → the snares of round 1 play by themselves.
 3. [ ] Round 3: `f` on click 3 → the snares and hats play.
 4. [ ] Listen to round 4, then `r`, `Space`, `Esc` → you heard all three layers, and `Recorded 7 notes`. Fails if a round is missing on the next one, or a hit sounds twice in the round you played it.
@@ -425,8 +425,8 @@ This makes the song very long. If you let it finish, the file takes about 1.5 GB
 2. [ ] `1`, `k`, `Enter` → `Pattern 1` opens. Then `:bpm 20`, `:bars 64`, `1`, `d` ×10, `2` → a song of more than two hours.
 3. [ ] `:export! 16 44100`, and at once `Space` → `Exporting N%` rises, and the song plays (slowly) without dropouts.
 4. [ ] `:q` → it refuses: `Export running (:export-cancel, or :q! to quit)`.
-5. [ ] `:export-cancel` → `Export cancelled`, and the song plays on. If the export was already finished, repeat from step 3 with `:export! 32`.
-6. [ ] `:q!`. Second window: `ls -la` → `take.wav` has the size from step 1, and there is no `.synth-save-` file.
+5. [ ] `:export-cancel` → `Export cancelled`, and the song plays on. If the export was already finished, it has replaced `take.wav`: note the new size, then repeat from step 3 with `:export! 32`.
+6. [ ] `:q!`. Second window: `ls -la` → `take.wav` still has the size you noted last, and there is no `.synth-save-` file.
 
 ## T Other terminals
 
