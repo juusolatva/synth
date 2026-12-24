@@ -36,7 +36,7 @@ Use a computer with speakers or headphones. The slower the computer, the more E1
 
 ## H Help
 
-Passed on 2026-12-24, except H7, which is new: the pages now use the width of the window, section by section.
+Passed on 2026-12-24.
 
 Start: `./target/release/synth`, a new song on the Pattern screen.
 
@@ -508,7 +508,7 @@ K1   delay with the MIDI keyboard: fine / disturbing
 K4   latency with the MIDI keyboard: N ms
 ```
 
-When all checks of a milestone pass, it is marked done in `PLAN.md` and `README.md`: M13b needs part E and T2, M14 needs P, R, X, T1, T3 and K, and M15 needs H and A.
+When all checks of a milestone pass, it is marked done in `PLAN.md` and `README.md`: M13b needs part E and T2, and M14 needs P, R, X, T1, T3 and K. M15 (H and A) is done.
 
 ### Cleaning up
 
