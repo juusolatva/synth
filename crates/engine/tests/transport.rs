@@ -178,7 +178,7 @@ fn stop_pause_seek_and_a_loop_wrap_all_release_the_notes() {
             }
             _ => {
                 run(&mut e, 2 * BEAT_FRAMES);
-                assert!(events(&mut h).contains(&Event::LoopWrapped));
+                assert!(events(&mut h).contains(&Event::LoopWrapped { pass: 0 }));
             }
         }
         run(&mut e, 64);
@@ -203,7 +203,10 @@ fn a_wrap_releases_the_note_before_restarting_it() {
     let t = h.shared.playhead_ticks();
     assert_eq!(t, 2 * BEAT, "position at the loop end, wrap is pending");
     run(&mut e, 64);
-    assert_eq!(events(&mut h), vec![Event::ScoreAck(1), Event::LoopWrapped]);
+    assert_eq!(
+        events(&mut h),
+        vec![Event::ScoreAck(1), Event::LoopWrapped { pass: 0 }]
+    );
     assert_eq!(h.shared.playhead_ticks(), ticks_of(64));
 }
 
@@ -219,7 +222,7 @@ fn loop_wraps_keep_the_playhead_inside_the_loop() {
         run(&mut e, 17 * 64);
         wraps += events(&mut h)
             .iter()
-            .filter(|e| **e == Event::LoopWrapped)
+            .filter(|e| **e == Event::LoopWrapped { pass: 0 })
             .count();
         let t = h.shared.playhead_ticks();
         assert!((BEAT..=2 * BEAT).contains(&t), "playhead {t}");
@@ -319,7 +322,7 @@ fn a_zero_length_loop_plays_on_without_wrapping() {
         transport(&mut h, TransportCmd::Seek(0));
         transport(&mut h, TransportCmd::Play);
         run(&mut e, 64 * 100);
-        assert!(!events(&mut h).contains(&Event::LoopWrapped));
+        assert!(!events(&mut h).contains(&Event::LoopWrapped { pass: 0 }));
         transport(&mut h, TransportCmd::Stop);
         run(&mut e, 64);
         events(&mut h);
@@ -336,7 +339,7 @@ fn a_loop_shorter_than_a_block_reports_every_wrap() {
     run(&mut e, 64);
     let wraps = events(&mut h)
         .iter()
-        .filter(|e| **e == Event::LoopWrapped)
+        .filter(|e| **e == Event::LoopWrapped { pass: 0 })
         .count();
     assert_eq!(wraps, 6, "wraps at frames 10, 20, 30, 40, 50 and 60");
 }
@@ -522,7 +525,7 @@ fn seek_and_the_playhead_use_the_tempo_of_the_installed_score() {
 fn wraps(h: &mut EngineHandle) -> usize {
     events(h)
         .iter()
-        .filter(|e| **e == Event::LoopWrapped)
+        .filter(|e| **e == Event::LoopWrapped { pass: 0 })
         .count()
 }
 

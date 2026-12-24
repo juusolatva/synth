@@ -13,6 +13,7 @@ use crate::instrument::{NoteEvent, TimedEvent};
 use crate::live::{self, LiveNote, LiveProducer, MAX_LIVE_PER_BLOCK};
 use crate::master::MasterChain;
 use crate::meter::MeterAcc;
+use crate::metronome::Metronome;
 use crate::mixer::{InstrumentBox, Mixer, Strip, StripKind};
 use crate::rt::AudioScope;
 use crate::sequencer::Sequencer;
@@ -27,8 +28,10 @@ mod apply;
 mod events;
 mod notes;
 mod strips;
+mod transport;
 
 use events::{LiveEvent, ScoreEvents, fill_track_events};
+use transport::Recorder;
 
 /// Tempo used for seeks while no score is installed.
 const FALLBACK_BPM: f32 = 120.0;
@@ -86,6 +89,13 @@ pub struct Engine {
     playing: bool,
     /// Position where the last `Play` started (where `Stop` returns to).
     play_start: i64,
+    /// Frames left of the count-in, a multiple of the block size.
+    count_in_left: i64,
+    /// Whether the sequencer advanced in this block: only then are its events
+    /// this block's.
+    sequencing: bool,
+    recorder: Recorder,
+    metronome: Metronome,
     master: MasterChain,
     /// Master levels accumulated since the last publish (once per callback).
     master_meter: MeterAcc,
@@ -104,6 +114,7 @@ pub struct EngineHandle {
     events: Consumer<Event>,
     pub shared: Arc<EngineShared>,
     sample_rate: u32,
+    limiter_latency_frames: u32,
 }
 
 impl Engine {
@@ -146,6 +157,8 @@ impl Engine {
         let (garbage_tx, garbage_rx) = RingBuffer::new(GARBAGE_QUEUE_CAPACITY);
         let (event_tx, event_rx) = RingBuffer::new(EVENT_QUEUE_CAPACITY);
         let shared = Arc::new(EngineShared::default());
+        let master = MasterChain::new(sr);
+        let latency = master.latency();
         let engine = Self {
             commands: rx,
             live_queue: live_rx,
@@ -176,7 +189,11 @@ impl Engine {
             sequencer: Sequencer::new(),
             playing: false,
             play_start: 0,
-            master: MasterChain::new(sr),
+            count_in_left: 0,
+            sequencing: false,
+            recorder: Recorder::default(),
+            metronome: Metronome::new(sr, latency),
+            master,
             master_meter: MeterAcc::default(),
             block: StereoBuf::SILENT,
             block_pos: BLOCK, // empty: the first call renders block 0
@@ -190,6 +207,7 @@ impl Engine {
                 events: event_rx,
                 shared,
                 sample_rate: config.sample_rate,
+                limiter_latency_frames: u32::try_from(latency).unwrap_or(u32::MAX),
             },
         )
     }
@@ -244,9 +262,7 @@ impl Engine {
         self.garbage.retry_pending();
         self.drain_commands();
         self.drain_live();
-        if self.playing {
-            self.advance_sequencer();
-        }
+        self.roll();
         self.publish_transport();
         self.render_mixer();
     }
@@ -255,7 +271,7 @@ impl Engine {
     fn render_mixer(&mut self) {
         let ctx = ProcessCtx {
             sidechain: None,
-            bpm: self.current_bpm(),
+            bpm: self.tempo_at_playhead().bpm,
             playing: self.playing,
         };
         self.mixer.begin_block();
@@ -274,6 +290,8 @@ impl Engine {
         // reduction joins the limiter's (the larger of the two shows).
         let insert_gr = self.mixer.take_master_insert_gr_db();
         self.master_meter.note_gr_db(insert_gr);
+        // After the master: not metered, and the fader leaves it alone.
+        self.metronome.mix(&mut self.block);
     }
 
     /// Renders the instrument of track `slot` into its strip and channel
@@ -285,7 +303,7 @@ impl Engine {
             return 0;
         };
         if let Some(inst) = self.instruments[slot].as_mut() {
-            let from_score = if self.playing {
+            let from_score = if self.sequencing {
                 self.sequencer.events(slot)
             } else {
                 &[]
@@ -310,8 +328,8 @@ impl Engine {
         self.mixer.process_subs(slot, ctx) + self.mixer.process_track(slot, ctx)
     }
 
-    /// Tempo at the playhead, for tempo-synced effects.
-    fn current_bpm(&self) -> f32 {
+    /// The tempo segment at the playhead.
+    fn tempo_at_playhead(&self) -> TempoSeg {
         let pos = self.sequencer.position();
         let tempo = self.tempo();
         tempo
@@ -319,7 +337,8 @@ impl Engine {
             .rev()
             .find(|seg| seg.start_frame <= pos)
             .or_else(|| tempo.first())
-            .map_or(FALLBACK_BPM, |seg| seg.bpm)
+            .copied()
+            .unwrap_or(self.fallback_tempo[0])
     }
 
     /// Applies queued commands: at most `MAX_COMMANDS_PER_BLOCK`, except that
@@ -385,26 +404,10 @@ impl Engine {
         }
     }
 
-    /// Advances the sequencer by one block. Each track's events are fetched
-    /// when that track renders.
-    fn advance_sequencer(&mut self) {
-        let wraps = match &self.score {
-            Some(score) => self.sequencer.advance(score, BLOCK),
-            None => {
-                self.sequencer.advance_idle(BLOCK);
-                0
-            }
-        };
-        for _ in 0..wraps {
-            self.emit(Event::LoopWrapped);
-        }
-        self.shared
-            .add_dropped_notes(self.sequencer.take_dropped_notes());
-    }
-
     fn publish_transport(&self) {
         let ticks = tick_of(self.sequencer.position(), self.tempo());
         self.shared.publish_transport(ticks, self.playing);
+        self.shared.publish_count_in(self.count_in_ticks_left());
     }
 
     /// Puts the sequencer at `frame`, with its cursors re-derived.
@@ -413,14 +416,6 @@ impl Engine {
         if let Some(score) = &self.score {
             self.sequencer.rederive(score);
         }
-    }
-
-    /// Stops advancing: releases every instrument (at frame 0, in order with
-    /// the live events) and forgets the notes of every track.
-    fn halt(&mut self) {
-        self.playing = false;
-        self.all_off();
-        self.emit(Event::TransportStopped);
     }
 }
 
@@ -530,6 +525,14 @@ impl EngineHandle {
     #[must_use]
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
+    }
+
+    /// Frames of delay of the master limiter. With
+    /// [`EngineShared::output_latency_frames`], how late the engine's audio is
+    /// heard.
+    #[must_use]
+    pub fn limiter_latency_frames(&self) -> u32 {
+        self.limiter_latency_frames
     }
 
     /// Free places in the command queue: a batch of at most this many commands

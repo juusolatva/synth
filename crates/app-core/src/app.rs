@@ -584,7 +584,7 @@ impl App {
         self.follow_playhead();
         if let AudioState::Running(a) = &mut self.audio {
             while let Some(event) = a.handle.poll_event() {
-                if event == Event::LoopWrapped {
+                if matches!(event, Event::LoopWrapped { .. }) {
                     self.loops_wrapped = self.loops_wrapped.saturating_add(1);
                 }
             }

@@ -59,6 +59,8 @@ pub struct EngineShared {
     dropped_notes: AtomicU32,
     dropped_events: AtomicU32,
     rejected_scores: AtomicU32,
+    count_in_ticks: AtomicI64,
+    output_latency_frames: AtomicU32,
 }
 
 impl EngineShared {
@@ -111,6 +113,16 @@ impl EngineShared {
     pub fn publish_transport(&self, playhead_ticks: i64, playing: bool) {
         self.playhead_ticks.store(playhead_ticks, Relaxed);
         self.playing.store(playing, Relaxed);
+    }
+
+    pub(crate) fn publish_count_in(&self, ticks_left: i64) {
+        self.count_in_ticks.store(ticks_left, Relaxed);
+    }
+
+    /// Frames between a data callback and the moment its audio is heard, 0 if
+    /// the host does not say. Once per callback.
+    pub fn publish_output_latency(&self, frames: u32) {
+        self.output_latency_frames.store(frames, Relaxed);
     }
 
     pub(crate) fn add_dropped_notes(&self, n: u32) {
@@ -198,6 +210,19 @@ impl EngineShared {
     #[must_use]
     pub fn is_playing(&self) -> bool {
         self.playing.load(Relaxed)
+    }
+
+    /// Ticks left of the count-in, 0 when there is none. The playhead stays
+    /// at the start position meanwhile.
+    #[must_use]
+    pub fn count_in_ticks(&self) -> i64 {
+        self.count_in_ticks.load(Relaxed)
+    }
+
+    /// The device's output latency in frames as last published, 0 if unknown.
+    #[must_use]
+    pub fn output_latency_frames(&self) -> u32 {
+        self.output_latency_frames.load(Relaxed)
     }
 
     /// Notes the sequencer dropped because a track's event list (1024 per

@@ -45,21 +45,43 @@ pub enum TransportCmd {
     /// the play start that `Stop` returns to, also while playing. Notes that
     /// start before it do not sound.
     Seek(Tick),
+    /// Like `Play`, after a count-in of this many ticks at the tempo of the
+    /// position, rounded up to whole blocks. The position stays where it is
+    /// and the song is silent until the count-in ends; `Stop`, `Pause` and
+    /// `Seek` end it too. No-op if already playing.
+    PlayAfter(Tick),
 }
 
 /// Engine-to-UI events (PLAN.md 2.5), polled with
 /// [`EngineHandle::poll_event`](crate::EngineHandle::poll_event). `Copy`, no
 /// heap. If the queue is full the event is dropped and counted in
-/// `EngineShared::dropped_events`. `RecordedNote`, `XRun` and `EventOverflow`
-/// arrive with later milestones.
+/// `EngineShared::dropped_events`. `XRun` and `EventOverflow` arrive with
+/// later milestones.
+///
+/// A `tick` is the playhead when the event's block started; during a count-in,
+/// the position minus what is left of it. A `pass` counts the loop wraps since
+/// recording started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     /// A score with this `version` is installed.
     ScoreAck(u64),
     /// Playback stopped (`Stop` or `Pause` while playing).
     TransportStopped,
-    /// The playhead wrapped at the loop end (one event per wrap).
-    LoopWrapped,
+    /// The playhead wrapped at the loop end (one event per wrap). `pass` is
+    /// the pass that starts, 0 when not recording.
+    LoopWrapped { pass: u32 },
+    /// A key went down or up (`vel` 0) while recording and the transport ran.
+    /// In a block that starts by wrapping, the note already belongs to the
+    /// loop start and the next pass, and comes before that `LoopWrapped`.
+    LiveNote {
+        tick: Tick,
+        pass: u32,
+        track: u8,
+        pitch: u8,
+        vel: u8,
+    },
+    /// Recording went off: `SetRecording(false)`, a stop, a pause or a seek.
+    RecordingEnded { tick: Tick, pass: u32 },
 }
 
 /// UI-to-engine messages (PLAN.md 2.5): live notes, panic, parameters (synth,
@@ -100,6 +122,16 @@ pub enum Command {
     /// engine's is retired and counted in `EngineShared::rejected_scores`.
     SetScore(Arc<Score>),
     Transport(TransportCmd),
+    /// The click on every beat while the transport runs, count-in included.
+    /// Bars start at tick 0 and are accented. Off at first; `beat_ticks` is
+    /// taken as at least a 1/64 note.
+    SetMetronome {
+        on: bool,
+        beat_ticks: u32,
+        beats_per_bar: u8,
+    },
+    /// Starts or stops reporting live notes as [`Event::LiveNote`].
+    SetRecording(bool),
     /// Installs a routing table (track outputs); the previous one is retired
     /// through the garbage queue.
     SetRouting(Box<RoutingTable>),

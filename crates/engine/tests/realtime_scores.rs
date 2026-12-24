@@ -82,9 +82,9 @@ fn send_step(
 fn drain_events(handle: &mut engine::EngineHandle, wraps: &mut i32, acks: &mut i32) {
     while let Some(e) = handle.poll_event() {
         match e {
-            Event::LoopWrapped => *wraps += 1,
+            Event::LoopWrapped { .. } => *wraps += 1,
             Event::ScoreAck(_) => *acks += 1,
-            Event::TransportStopped => {}
+            Event::TransportStopped | Event::LiveNote { .. } | Event::RecordingEnded { .. } => {}
         }
     }
 }
@@ -209,4 +209,69 @@ fn live_notes_over_a_looping_song_never_allocate_or_free() {
         while handle.poll_event().is_some() {}
     }
     assert_eq!(violations() - before, 0, "allocated or freed in process");
+}
+
+/// The transport and recording commands of step `i`.
+fn send_take(handle: &mut engine::EngineHandle, i: usize) {
+    let cmd = match i % 100 {
+        0 => Command::SetMetronome {
+            on: true,
+            beat_ticks: 120,
+            beats_per_bar: 4,
+        },
+        1 => Command::SetRecording(true),
+        2 => transport(TransportCmd::PlayAfter(240)),
+        40 => Command::SetRecording(false),
+        45 => Command::SetRecording(true),
+        60 => transport(TransportCmd::Seek(0)),
+        70 => Command::SetRecording(true),
+        90 => transport(TransportCmd::Stop),
+        _ => return,
+    };
+    handle.send(cmd).unwrap();
+}
+
+/// What the recording reported: notes in a count-in, notes in a later loop
+/// pass, and recordings ended.
+#[derive(Default)]
+struct Reported {
+    early: u32,
+    looped: u32,
+    ended: u32,
+}
+
+impl Reported {
+    fn drain(&mut self, handle: &mut engine::EngineHandle) {
+        while let Some(event) = handle.poll_event() {
+            match event {
+                Event::LiveNote { tick, .. } if tick < 0 => self.early += 1,
+                Event::LiveNote { pass, .. } if pass > 0 => self.looped += 1,
+                Event::RecordingEnded { .. } => self.ended += 1,
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
+fn a_count_in_click_and_recording_never_allocate_or_free() {
+    let (mut engine, mut handle) = Engine::new(EngineConfig {
+        sample_rate: common::SR,
+    });
+    let mut live = handle.take_live().unwrap();
+    handle.send(Command::SetScore(tiny_loop_score())).unwrap();
+    let mut buf = vec![0.0f32; 2 * 1021];
+    let before = violations();
+    let mut reported = Reported::default();
+    for i in 0..400usize {
+        send_take(&mut handle, i);
+        press_keys(&mut live, i);
+        engine.process(&mut buf[..2 * [64, 17, 1021, 333][i % 4]]);
+        handle.collect_garbage();
+        reported.drain(&mut handle);
+    }
+    assert_eq!(violations() - before, 0, "allocated or freed in process");
+    assert!(reported.early > 0, "keys during a count-in");
+    assert!(reported.looped > 0, "keys after a loop wrap");
+    assert!(reported.ended > 4, "recordings ended");
 }

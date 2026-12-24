@@ -200,7 +200,7 @@ fn timed_calls(
         loads.push(t0.elapsed().as_secs_f64() / budget_s);
         handle.collect_garbage();
         while let Some(event) = handle.poll_event() {
-            *wraps += usize::from(event == Event::LoopWrapped);
+            *wraps += usize::from(matches!(event, Event::LoopWrapped { .. }));
         }
         finite &= buf.iter().all(|x| x.is_finite());
     }

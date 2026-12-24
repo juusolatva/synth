@@ -152,7 +152,7 @@ fn monitor(
         std::thread::sleep(TICK);
         handle.collect_garbage();
         while let Some(event) = handle.poll_event() {
-            if event == Event::LoopWrapped {
+            if matches!(event, Event::LoopWrapped { .. }) {
                 loops += 1;
             }
         }
