@@ -5,7 +5,7 @@ A small music-making app written in Rust:
 - **Synthesizer**: sine, square, saw, triangle and noise oscillators, a state-variable filter, envelopes and an LFO, used to build instrument patches (bass, lead, pad, drums).
 - **Drum kits**: synthesized kick, snare, closed and open hi-hat and crash (the hats choke each other), a step grid to program them, and every pad's sound editable like any patch.
 - **Sequencer**: a horizontal arrangement timeline of clips on tracks, with a piano-roll / step pattern editor, looping, undo and WAV export.
-- **Live playing**: the computer keyboard as a piano, MIDI keyboards, and step-by-step note entry.
+- **Live playing and recording**: the computer keyboard as a piano, MIDI keyboards, step-by-step note entry, and recording into clips with a count-in and a metronome.
 - **Instrument effects**: every drum pad and synth sound can have up to 4 effects of its own, and a pad also its own level, pan, mute and sends to the returns.
 - **Mixer**: one channel strip per track (gain, pan, mute/solo, insert effects, sends), return buses, and a master chain ending in a limiter, with metering.
 
@@ -13,7 +13,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 to M13 are done, and M13b (instrument effects) passes its automated proofs with its manual checklist still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. The first half of M14 (live playing and step entry) is built and its manual checklist is open; recording and export from the app are not built yet. By milestone:
+M0 to M13 are done, and M13b (instrument effects) passes its automated proofs with its manual checklist still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -31,7 +31,7 @@ M0 to M13 are done, and M13b (instrument effects) passes its automated proofs wi
 - M12b: mouse support: clicks, drags (one undo step each) and the wheel on the Pattern, Arrangement, Instrument and Mixer screens.
 - M13: percussion synthesis (pitch envelope, per-oscillator level envelopes and fixed frequencies), five drum presets, drum tracks with a factory kit and a step grid.
 - M13b: effects on a drum pad or synth sound, and a pad's level, pan, mute and sends, on the Instrument screen's Channel page.
-- M14, first half: piano mode (`Ctrl-k`), MIDI keyboards, Insert mode (`i`) and quantize (`Q`).
+- M14: piano mode (`Ctrl-k`), MIDI keyboards, Insert mode (`i`), quantize (`Q`), recording with count-in and metronome (`r`), and `:export`.
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
@@ -79,7 +79,7 @@ The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar patter
 
 | Keys | Action |
 |---|---|
-| Live | `Ctrl-k` piano mode on / off; on the Pattern screen `i` Insert mode and `Q` quantize (see Playing live below) |
+| Live | `Ctrl-k` piano mode on / off; on the Pattern screen `i` Insert mode and `Q` quantize (see Playing live below); `r` record / end the take, `Ctrl-t` metronome off / rec / on (see Recording below) |
 | Pattern | `h j k l` cursor, `H L` one bar, `K J` octave, `Enter` toggle a note, `x` delete, `[ ]` velocity, `< >` shorter / longer, `, .` snap, `z Z` zoom, `Shift`+arrows move the note, `v` select (then `y` yank, `x` delete), `Ctrl-p` paste, `t` velocity lane |
 | Instrument | `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `a` audition, `p` patch picker, `{ }` pattern, `K J` audition octave, `f` Sound / Channel page |
 | Channel page | the effects of the pad or synth sound, and a pad's level, pan, mute and sends: `j k` row, `h l` `H L` level, pan or send level, `0` 0 dB or centre, `Enter` type a value, open an effect, add one or toggle mute, `i` add effect, `e` edit effect, `x` remove, `b` bypass, `<` `>` move, `m` mute, `S` add send, `p` pre/post, `R` new return with a reverb, `a` audition, `K J` pad, `f` back. In the effect editor `j k` row, `h l` `H L` step, `0` default, `Enter` type a value, `b` bypass, `a` audition, `e` or `Esc` close |
@@ -93,7 +93,7 @@ The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar patter
 | `F` | follow the playhead on / off |
 | Mixer | `h l` strip; `J` `K` area (Level, Inserts, Sends); on Level `j k` the fader (1 dB, `Shift` 0.1), `H L` pan, `p` centre the pan, `0` 0 dB, `-` `=` trim, `Enter` type a value, `m` `s` mute and solo, `o` output to Master or key-only, `c` `C` clear the clip latch of the strip / of all; in Inserts `j k` pick, `a` add, `x` remove, `b` bypass, `<` `>` move, `e` or `Enter` edit, `S` sidechain key (compressor); in Sends `j k` pick, `a` add, `H L` level, `p` pre/post, `x` remove; `R` new return. The master fader is edited on the master strip (`j k`). In the insert editor `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `b` `S`, `e` or `Esc` close |
 | Arrangement | `h l` `H L` move the cursor by the snap / a bar, `j k` between tracks, `,` `.` snap, `z` `Z` zoom; `n` new clip, `N` new pattern and clip, `Enter`/`i` open, `x` delete, `d` duplicate, `c` set pattern, `S` split, `<` `>` move, `J` `K` to another track, `+` `-` resize, `m` mute the clip, `M` mute the track, `s` solo the track, `T` new track, `[` `]` loop start / end, `g` seek, `P` play from the cursor |
-| `:` | command line: `:w [PATH]` save (`:w PATH` refuses to overwrite another existing file; `:w! PATH` does), `:wq` (or `:x`), `:e [PATH]` / `:new` load a song or start a new one (refuse with unsaved changes; `:e!` and `:new!` discard), `:bpm N`, `:bars N` (pattern length, with its clip and loop), `:track` new track, `:deltrack` delete a track (the highlighted one on the Arrangement), `:trackname TEXT`, `:return [NAME]` new return, `:delreturn`, `:returnname TEXT`, `:panlaw 0|-3|-4.5|-6`, `:newpat [BARS]` new pattern and clip, `:clone` copy the pattern, `:name TEXT` rename the pattern, `:mouse [on\|off]` capture the mouse or give text selection back, `:midi [on\|off]` list the MIDI devices or turn MIDI off and on, `:octave [N]` (0-8) the octave of the `a` key, `:gate MS` the audition gate, `:audio-restart` (`:ar`) rebuild the audio stream, `:q` (refuses with unsaved changes), `:q!` |
+| `:` | command line: `:w [PATH]` save (`:w PATH` refuses to overwrite another existing file; `:w! PATH` does), `:wq` (or `:x`), `:e [PATH]` / `:new` load a song or start a new one (refuse with unsaved changes; `:e!` and `:new!` discard), `:bpm N`, `:bars N` (pattern length, with its clip and loop), `:track` new track, `:deltrack` delete a track (the highlighted one on the Arrangement), `:trackname TEXT`, `:return [NAME]` new return, `:delreturn`, `:returnname TEXT`, `:panlaw 0|-3|-4.5|-6`, `:newpat [BARS]` new pattern and clip, `:clone` copy the pattern, `:name TEXT` rename the pattern, `:mouse [on\|off]` capture the mouse or give text selection back, `:midi [on\|off]` list the MIDI devices or turn MIDI off and on, `:octave [N]` (0-8) the octave of the `a` key, `:countin [0-4]`, `:metronome [off\|rec\|on]`, `:recq [on\|off]` and `:latency [MS\|auto]` (recording, see below), `:export` and `:export-cancel` (see Exporting below), `:gate MS` the audition gate, `:audio-restart` (`:ar`) rebuild the audio stream, `:q` (refuses with unsaved changes), `:q!` |
 | `?` | help |
 | `q` | quit, like `:q`: with unsaved changes it refuses and says so (`:w` to save, `:q!` to quit without saving) |
 | `Ctrl-c` | quit at once, losing unsaved changes (like `:q!`); while typing a command line or a value it cancels instead |
@@ -123,6 +123,32 @@ The wheel's scrolling also has keys: `Ctrl-y` and `Ctrl-e` scroll up and down, `
 **MIDI.** A connected MIDI keyboard plays the edited track, on any channel, with its velocity; plugging in and out is noticed, and the audio line says `MIDI`. `:midi` lists the devices, `:midi off` and `on` switch input for the session, and `--no-midi` starts without it. Only notes and "all notes off" are read: no sustain pedal, pitch bend or knobs. It needs the ALSA sequencer (`/dev/snd/seq`), which WSL2 does not have; `:midi` then says why. It has not yet been tried with real hardware.
 
 **Terminal limits.** Holding a note needs key releases, which only kitty and other terminals with the kitty keyboard protocol report. Elsewhere (and often under tmux or screen) a synth key plays for the `:gate` length (at least 0.7 s on the first press) and key repeat extends it, a drum key is one short hit per press or repeat, and the app says so. In kitty, while piano mode is on, characters typed with AltGr (`[ ] { } @` and the like on a Nordic layout) do not arrive, and Caps Lock is not supported; the command line, help and pickers are not affected.
+
+### Recording
+
+`r` records the track you are editing from a MIDI keyboard or from piano mode (`Ctrl-k`). When the song is stopped it first counts in one bar (`COUNT 4`, `3`, ...) and then records from where the playhead is; while the song plays it starts at once. `●REC` in the transport line shows that it is running. `r` again ends the take and lets the song play on, `Space` ends it and stops.
+
+To try it in a new song:
+
+1. `Ctrl-k` for piano mode, then `r`.
+2. After the count-in play a few notes. They appear in the clip under the playhead once it has passed them; where there is no clip, a new pattern `Take 1` is made.
+3. With a loop on (`Ctrl-l`), each time round adds to the notes already there, and you hear them on the next round.
+4. `r`, then `Space`. Leave piano mode with `Esc`; `u` takes the last round away (without a loop, the whole take), `Ctrl-r` puts it back.
+
+Notes keep the timing you played; `Q` on the Pattern screen straightens them afterwards, or `:recq on` snaps them to the Pattern snap while you record. On a drum track, keys without a pad are dropped. Saving, quitting, loading, seeking (`Home`, `g`, `P`) and deleting or changing the instrument of the track end the take first; if the audio device is lost, the notes already recorded stay.
+
+| Command | Meaning | Default |
+|---|---|---|
+| `:countin 0` to `4` | bars of count-in from stopped | 1 |
+| `:metronome off`, `rec`, `on` (`Ctrl-t` cycles) | no click, a click during count-in and recording, or whenever the song plays (`CLICK` in the transport line) | `rec` |
+| `:recq on`, `off` | snap note starts while recording | off |
+| `:latency MS` (0-1000), `auto` | how late your playing arrives; notes are moved that much earlier | `auto`, from the audio output |
+
+These last for the session. Recording needs audio. If recorded notes sit late or early against the click, set `:latency` by ear. Recording has not yet been tried with a real MIDI keyboard.
+
+### Exporting
+
+`:export` renders the whole song to a 24-bit, 48 kHz stereo WAV next to the song file (`song.song.ron` gives `song.wav`) while you keep working. The options come first and the rest of the line is the path: `:export [loop] [16|24|32] [44100|48000] [PATH]`, where `loop` renders only the loop region and `32` is float. A song that was never saved needs a path, and the path must end in `.wav`. An existing file is only replaced with `:export!`, and only once the new one is complete. The status line shows the progress and then the length and peak level; `:export-cancel` stops it, and `q` waits for it (`:q!` cancels). Muted and soloed tracks are exported as they sound, and the metronome is never in the file. The end of the song rings out until it is quiet, for at most 10 seconds (then it is faded out and the report says so).
 
 ### Make a drum loop
 
@@ -164,7 +190,7 @@ cargo run --release -p engine --example render -- [SONG.song.ron] [-o OUT.wav] [
 cargo run --release -p audio-io --example play -- [SONG.song.ron] [--loop] [--host NAME] [--device ID] [--buffer FRAMES]
 ```
 
-`render` writes a WAV file (default `demo.wav` for the embedded demo song, 48 kHz, 32-bit float) and prints the duration, peak, render speed and counters. `--range loop` renders the loop region once, and the tail continues until the output stays below -80 dBFS for half a second (at most `--tail-s`, default 10). Repeated renders on one machine are byte-identical. `play` plays the song through the audio device and shows the position, CPU load and xruns; it stops 2 s after the song end, or with `--loop` repeats the loop region until Ctrl-C.
+`render` is the same renderer as `:export`, without the app. It writes a WAV file (default `demo.wav` for the embedded demo song, 48 kHz, 32-bit float) and prints the duration, peak, render speed and counters. `--range loop` renders the loop region once, and the tail continues until the output stays below -80 dBFS for half a second, or a little longer than the longest delay time (at most `--tail-s`, default 10). Repeated renders on one machine are byte-identical. `play` plays the song through the audio device and shows the position, CPU load and xruns; it stops 2 s after the song end, or with `--loop` repeats the loop region until Ctrl-C.
 
 ## Checks (same as CI)
 

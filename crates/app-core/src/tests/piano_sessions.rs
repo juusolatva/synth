@@ -2,13 +2,15 @@
 //! once every key is up and the gates have run out.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use engine::Command;
 use proptest::prelude::*;
 
 use super::piano::key;
-use super::{press, sent};
-use crate::{App, KeyPhase, default_song};
+use super::{cleanup, press, sent, temp_path};
+use crate::command_line::{CommandLine, parse};
+use crate::{App, KeyPhase, Mode, default_song};
 
 #[derive(Debug, Clone, Copy)]
 enum Step {
@@ -52,10 +54,39 @@ fn sounding(commands: &[Command]) -> BTreeSet<(u8, u8)> {
     on
 }
 
-fn run(app: &mut App, step: Step) {
+/// The keys can spell `:w` and a file name, which would land in the crate's
+/// directory: a command that names a file it writes is given one in `dir`
+/// instead.
+fn keep_writes_in(app: &mut App, dir: &Path) {
+    if app.ui.mode != Mode::Command {
+        return;
+    }
+    let line = match parse(&app.ui.command_line) {
+        Ok(Some(CommandLine::Write {
+            path: Some(_),
+            force,
+        })) => {
+            let bang = if force { "!" } else { "" };
+            format!("w{bang} {}", dir.join("typed.song.ron").display())
+        }
+        Ok(Some(CommandLine::Export(request))) if request.path.is_some() => {
+            format!("export {}", dir.join("typed.wav").display())
+        }
+        _ => return,
+    };
+    app.ui.command_line = line;
+}
+
+/// Runs `step`; a file it writes by name goes into `dir`.
+fn run(app: &mut App, step: Step, dir: &Path) {
     match step {
         Step::Key(c, phase) => key(app, c, phase),
-        Step::Chord(chord) => press(app, chord),
+        Step::Chord(chord) => {
+            if chord == "enter" {
+                keep_writes_in(app, dir);
+            }
+            press(app, chord);
+        }
         Step::FocusLost => app.release_keys(),
         Step::Wait => app.tick(app.now_ms + 400),
     }
@@ -72,13 +103,50 @@ proptest! {
         let mut app = App::recording(default_song());
         app.set_key_releases(releases);
         press(&mut app, "ctrl-k");
+        let scratch = temp_path("piano-sessions");
         for step in steps {
-            run(&mut app, step);
+            run(&mut app, step, scratch.parent().unwrap());
         }
+        app.join_export();
+        cleanup(&scratch);
         for c in ['a', 's', 'w', ';', 'ö', '\''] {
             key(&mut app, c, KeyPhase::Release);
         }
         app.tick(app.now_ms + 60_000);
         prop_assert_eq!(sounding(sent(&app)), BTreeSet::new());
     }
+}
+
+#[test]
+fn a_typed_file_name_is_written_into_the_sessions_directory() {
+    let scratch = temp_path("piano-sessions-typed");
+    let dir = scratch.parent().unwrap();
+    let mut app = App::recording(default_song());
+    for (typed, written) in [
+        ("w a;w", "typed.song.ron"),
+        ("w! ..", "typed.song.ron"),
+        ("export a.wav", "typed.wav"),
+        ("export! loop ö", "typed.wav"),
+    ] {
+        press(&mut app, ":");
+        for c in typed.chars() {
+            app.dispatch_key(crate::KeyChord::char(c));
+        }
+        keep_writes_in(&mut app, dir);
+        let line = &app.ui.command_line;
+        assert!(
+            line.ends_with(&dir.join(written).display().to_string()),
+            "{line}"
+        );
+        press(&mut app, "esc");
+    }
+    // The session's own `enter` goes through the same.
+    press(&mut app, ":");
+    for c in "w a;w".chars() {
+        app.dispatch_key(crate::KeyChord::char(c));
+    }
+    run(&mut app, Step::Chord("enter"), dir);
+    assert!(dir.join("typed.song.ron").exists());
+    assert!(!Path::new("a;w").exists());
+    cleanup(&scratch);
 }

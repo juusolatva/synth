@@ -49,16 +49,16 @@ impl Studio {
         }
     }
 
-    fn app(&mut self) -> &mut App {
+    pub(super) fn app(&mut self) -> &mut App {
         &mut self.rig.app
     }
 
-    fn press(&mut self, chord: &str) {
+    pub(super) fn press(&mut self, chord: &str) {
         press(&mut self.rig.app, chord);
         self.run(5);
     }
 
-    fn command(&mut self, text: &str) {
+    pub(super) fn command(&mut self, text: &str) {
         type_command(&mut self.rig.app, text);
         self.run(5);
     }
@@ -90,19 +90,19 @@ impl Studio {
     }
 
     /// Plays `pitch` from `from` to `to`.
-    fn hit(&mut self, pitch: u8, from: Tick, to: Tick) {
+    pub(super) fn hit(&mut self, pitch: u8, from: Tick, to: Tick) {
         self.play_to(from);
         self.down(pitch);
         self.play_to(to);
         self.up(pitch);
     }
 
-    fn undo_len(&self) -> usize {
+    pub(super) fn undo_len(&self) -> usize {
         self.rig.app.history.undo_len()
     }
 
     /// The engine has what a fresh build of the project has.
-    fn check_mirror(&mut self) {
+    pub(super) fn check_mirror(&mut self) {
         self.run(20);
         let engine = self.rig.fake.engine.as_ref().unwrap();
         compare(&self.rig.app, engine);
