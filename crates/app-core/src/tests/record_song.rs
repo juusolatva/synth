@@ -32,28 +32,35 @@ fn blank() -> Project {
     song
 }
 
-/// `(pitch, start)` of the notes of the take on track `track`, by start.
-fn taken(song: &Project, track: usize) -> Vec<(u8, Tick)> {
+/// `(pitch, start, length, velocity)` of a note.
+type Played = (u8, Tick, Tick, u8);
+
+/// The notes of the take on track `track`, by start.
+fn taken(song: &Project, track: usize) -> Vec<Played> {
     let mut all: Vec<_> = song.tracks[track]
         .clips
         .iter()
         .flat_map(|clip| {
             let pattern = song.patterns.iter().find(|p| p.id == clip.pattern);
             let notes = pattern.map(|p| p.notes.as_slice()).unwrap_or_default();
-            notes.iter().map(|n| (n.pitch, clip.start + n.start))
+            notes
+                .iter()
+                .map(|n| (n.pitch, clip.start + n.start, n.length, n.velocity))
         })
         .collect();
     all.sort_by_key(|n| (n.1, n.0));
     all
 }
 
-fn assert_taken(song: &Project, track: usize, want: &[(u8, Tick)]) {
+/// Ticks may be off by the slack; pitch and velocity may not.
+fn is_near(got: &Played, want: &Played) -> bool {
+    let close = |a: Tick, b: Tick| (a - b).abs() <= SLACK;
+    (got.0, got.3) == (want.0, want.3) && close(got.1, want.1) && close(got.2, want.2)
+}
+
+fn assert_taken(song: &Project, track: usize, want: &[Played]) {
     let got = taken(song, track);
-    let near = got.len() == want.len()
-        && got
-            .iter()
-            .zip(want)
-            .all(|(g, w)| g.0 == w.0 && (g.1 - w.1).abs() <= SLACK);
+    let near = got.len() == want.len() && got.iter().zip(want).all(|(g, w)| is_near(g, w));
     assert!(near, "{got:?} is not near {want:?}");
 }
 
@@ -62,7 +69,9 @@ fn record_the_melody(s: &mut Studio) {
     s.press("r");
     assert_eq!(s.app().view().transport.count_in, Some(4));
     s.hit(60, 480, 960);
+    s.velocity = 70;
     s.hit(64, 1920, 2880);
+    s.velocity = 100;
     s.hit(67, BAR + 480, BAR + 1440);
     s.press("space");
     s.run(20);
@@ -96,7 +105,8 @@ fn undo_by_pass(s: &mut Studio) {
     let steps = s.undo_len();
     s.press("u");
     assert_eq!(status(s.app()), "Undo: Record Track 2");
-    assert_taken(&s.app().project, 1, &[(KICK, 480), (SNARE, 1920)]);
+    let first_pass = [(KICK, 480, 120, 100), (SNARE, 1920, 120, 100)];
+    assert_taken(&s.app().project, 1, &first_pass);
     s.check_mirror();
     s.press("u");
     assert_eq!(status(s.app()), "Undo: Record Track 2");
@@ -156,8 +166,14 @@ fn a_recorded_song_is_undone_by_pass_saved_reloaded_and_exported() {
     record_the_melody(&mut s);
     record_the_beat(&mut s);
     let song = s.app().project.clone();
-    assert_taken(&song, 0, &[(60, 480), (64, 1920), (67, BAR + 480)]);
+    let melody = [
+        (60, 480, 480, 100),
+        (64, 1920, 960, 70),
+        (67, BAR + 480, 960, 100),
+    ];
+    assert_taken(&song, 0, &melody);
     let beat = [(KICK, 480), (HAT, 960), (SNARE, 1920), (HAT, 2880)];
+    let beat = beat.map(|(pitch, start)| (pitch, start, 120, 100));
     assert_taken(&song, 1, &beat);
     s.check_mirror();
     undo_by_pass(&mut s);

@@ -132,7 +132,7 @@ To try it in a new song:
 
 1. `Ctrl-k` for piano mode, then `r`.
 2. After the count-in play a few notes. They appear in the clip under the playhead once it has passed them; where there is no clip, a new pattern `Take 1` is made.
-3. With a loop on (`Ctrl-l`), each time round adds to the notes already there, and you hear them on the next round.
+3. A new song already loops its 4 bars (`Ctrl-l` turns the loop off and on): each time round adds to the notes already there, and you hear them on the next round.
 4. `r`, then `Space`. Leave piano mode with `Esc`; `u` takes the last round away (without a loop, the whole take), `Ctrl-r` puts it back.
 
 Notes keep the timing you played; `Q` on the Pattern screen straightens them afterwards, or `:recq on` snaps them to the Pattern snap while you record. On a drum track, keys without a pad are dropped. Saving, quitting, loading, seeking (`Home`, `g`, `P`) and deleting or changing the instrument of the track end the take first; if the audio device is lost, the notes already recorded stay.
@@ -148,7 +148,7 @@ These last for the session. Recording needs audio. If recorded notes sit late or
 
 ### Exporting
 
-`:export` renders the whole song to a 24-bit, 48 kHz stereo WAV next to the song file (`song.song.ron` gives `song.wav`) while you keep working. The options come first and the rest of the line is the path: `:export [loop] [16|24|32] [44100|48000] [PATH]`, where `loop` renders only the loop region and `32` is float. A song that was never saved needs a path, and the path must end in `.wav`. An existing file is only replaced with `:export!`, and only once the new one is complete. The status line shows the progress and then the length and peak level; `:export-cancel` stops it, and `q` waits for it (`:q!` cancels). Muted and soloed tracks are exported as they sound, and the metronome is never in the file. The end of the song rings out until it is quiet, for at most 10 seconds (then it is faded out and the report says so).
+`:export` renders the whole song to a 24-bit, 48 kHz stereo WAV next to the song file (`song.song.ron` gives `song.wav`) while you keep working. The options come first and the rest of the line is the path: `:export [loop] [16|24|32] [44100|48000] [PATH]`, where `loop` renders only the loop region and `32` is float. A song that was never saved needs a path, and the path must end in `.wav`. An existing file is only replaced with `:export!`, and only once the new one is complete. The status line shows the progress and then the length and peak level; `:export-cancel` stops it, and `q` and `:q` refuse while it runs (`:q!` cancels it). Muted and soloed tracks are exported as they sound, and the metronome is never in the file. The end of the song rings out until it is quiet, for at most 10 seconds (then it is faded out and the report says so).
 
 ### Make a drum loop
 

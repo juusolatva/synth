@@ -22,6 +22,8 @@ const SLACK: Tick = 40;
 pub(super) struct Studio {
     pub(super) rig: Rig,
     pub(super) midi: Inputs,
+    /// Of the keys played from now on.
+    pub(super) velocity: u8,
 }
 
 impl Studio {
@@ -37,6 +39,7 @@ impl Studio {
         let mut studio = Self {
             rig: Rig::start(song, []),
             midi: Inputs::default(),
+            velocity: 100,
         };
         studio.run(10);
         studio
@@ -80,7 +83,7 @@ impl Studio {
     }
 
     fn down(&mut self, pitch: u8) {
-        self.midi.router.feed(&[0x90, pitch, 100]);
+        self.midi.router.feed(&[0x90, pitch, self.velocity]);
         self.run(1);
     }
 

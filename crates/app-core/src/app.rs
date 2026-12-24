@@ -465,7 +465,7 @@ impl App {
     }
 
     /// `q` and, with `force`, `:q!`. A take in progress is part of what the
-    /// unsaved-changes check sees. `q` waits for a running export; `:q!`
+    /// unsaved-changes check sees. `q` refuses while an export runs; `:q!`
     /// cancels it.
     fn quit(&mut self, force: bool) {
         self.poll_export();
