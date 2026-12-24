@@ -10,8 +10,8 @@ use crate::{App, MidiInputs, MidiRouter, MidiStatus, default_song};
 
 /// A router without devices; the test sets what they would report.
 #[derive(Default)]
-struct Inputs {
-    router: MidiRouter,
+pub(super) struct Inputs {
+    pub(super) router: MidiRouter,
     status: MidiStatus,
     enabled: bool,
     attached: u32,

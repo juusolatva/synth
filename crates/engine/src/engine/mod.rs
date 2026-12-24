@@ -456,6 +456,13 @@ impl Engine {
             .live_pad_patch(pad)
     }
 
+    /// The pitches held live on `slot` (bit `pitch`). Not real time safe: for
+    /// tests and diagnostics.
+    #[must_use]
+    pub fn held_pitches(&self, slot: usize) -> u128 {
+        self.held.get(slot).copied().unwrap_or(0)
+    }
+
     /// The installed score. Not real time safe: for tests and diagnostics.
     #[must_use]
     pub fn score(&self) -> Option<&Arc<Score>> {
