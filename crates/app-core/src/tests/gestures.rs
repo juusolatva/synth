@@ -14,7 +14,10 @@ use super::pointer_mixer::{Geo, default_app, down as mix_down, drag as mix_drag,
 use super::pointer_roll::{cell as roll_cell, click as roll_click, roll_app};
 use crate::drag::DragKind;
 use crate::pointer_inst::{Knob, KnobDrag};
-use crate::{App, ArrGeom, ChannelRow, KeyChord, LoopEnd, RowPart, Target};
+use crate::{
+    App, ArrGeom, ChannelRow, KeyChord, LoopEnd, Modifiers, Pointer, PointerKind, RowPart, Target,
+    Wheel,
+};
 
 /// One row of the spec's gesture tables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,12 +53,13 @@ enum Gesture {
     InstEditorSelect,
     InstEditorClose,
     InstEditorBar,
+    HelpScroll,
     #[cfg(test)]
     Probe,
 }
 
 impl Gesture {
-    const ALL: [Self; 32] = [
+    const ALL: [Self; 33] = [
         Self::MixerSelectStrip,
         Self::MixerFader,
         Self::MixerPan,
@@ -87,6 +91,7 @@ impl Gesture {
         Self::InstEditorSelect,
         Self::InstEditorClose,
         Self::InstEditorBar,
+        Self::HelpScroll,
         Self::Probe,
     ];
 
@@ -126,7 +131,9 @@ impl Gesture {
             Self::InstEditorClose => 29,
             Self::InstEditorBar => 30,
             #[cfg(test)]
-            Self::Probe => 31,
+            Self::HelpScroll => 31,
+            #[cfg(test)]
+            Self::Probe => 32,
         }
     }
 
@@ -135,6 +142,7 @@ impl Gesture {
         matches!(
             self,
             Self::MixerSelectStrip
+                | Self::HelpScroll
                 | Self::ArrCursor
                 | Self::ArrSelectTrack
                 | Self::ArrRulerSeek
@@ -202,6 +210,7 @@ const GESTURES: &[(Gesture, &str)] = &[
     (Gesture::InstEditorSelect, "j / k"),
     (Gesture::InstEditorClose, "e / esc"),
     (Gesture::InstEditorBar, "h l H L"),
+    (Gesture::HelpScroll, "j / k"),
     (Gesture::Probe, "(test gesture)"),
 ];
 
@@ -372,11 +381,44 @@ fn perform_channel(gesture: Gesture) -> (Option<Gesture>, usize) {
     (opened, app.history.undo_len())
 }
 
+/// The help's gesture: a wheel notch scrolls the open page as far as three
+/// presses of its row's key do.
+fn perform_help() -> (Option<Gesture>, usize) {
+    let open = || {
+        let mut app = default_app();
+        app.set_viewport(crate::Viewport {
+            help_rows: 5,
+            ..app.ui.viewport
+        });
+        super::press(&mut app, "?");
+        app
+    };
+    let (mut wheeled, mut keyed) = (open(), open());
+    wheeled.dispatch_pointer(Pointer {
+        kind: PointerKind::Wheel(Wheel::Down),
+        col: 10,
+        row: 10,
+        mods: Modifiers {
+            ctrl: false,
+            alt: false,
+            shift: false,
+        },
+    });
+    for _ in 0..3 {
+        super::press(&mut keyed, "j");
+    }
+    assert_eq!(wheeled.view().help, keyed.view().help);
+    assert_eq!(wheeled.view().help.map(|h| h.first), Some(3));
+    (None, wheeled.history.undo_len())
+}
+
 /// Presses, drags and releases; returns the gesture the press opened (`None`
 /// for a click that opens no drag) and the history depth afterwards.
 fn perform(gesture: Gesture) -> (Option<Gesture>, usize) {
-    if gesture == Gesture::RollStepToggle {
-        return perform_step();
+    match gesture {
+        Gesture::HelpScroll => return perform_help(),
+        Gesture::RollStepToggle => return perform_step(),
+        _ => {}
     }
     if matches!(gesture, Gesture::InstSelectRow | Gesture::InstParamBar) {
         return perform_inst(gesture);
@@ -428,7 +470,7 @@ fn gestures_table_exhaustive() {
     }
     assert_eq!(GESTURES.len(), Gesture::ALL.len());
     let selecting: Vec<_> = Gesture::ALL.iter().filter(|g| g.selects_only()).collect();
-    assert_eq!(selecting.len(), 14);
+    assert_eq!(selecting.len(), 15);
 }
 
 #[test]

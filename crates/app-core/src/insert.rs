@@ -8,13 +8,13 @@ use project::ids::{NoteId, PatternId};
 use project::model::{Note, Pattern};
 use project::timing::{Tick, snap_floor};
 
-use crate::action::Action;
 use crate::app::App;
 use crate::grid::NEW_NOTE_VELOCITY;
+use crate::help::text_group;
 use crate::key::{Key, KeyChord};
 use crate::keymap::{Mode, Scope};
 use crate::piano::{OCTAVE_DOWN, OCTAVE_UP, PlayMode, semitone};
-use crate::view::{HelpEntry, HelpGroup, Screen};
+use crate::view::{HelpGroup, Screen};
 
 /// The help overlay's rows of Insert mode.
 const HELP: [(&str, &str); 6] = [
@@ -234,17 +234,5 @@ impl App {
 
 /// The help group of Insert mode.
 pub(crate) fn help_group() -> HelpGroup {
-    let entries = HELP
-        .iter()
-        .map(|&(chords, description)| HelpEntry {
-            chords: chords.to_owned(),
-            action: Action::Noop,
-            description,
-        })
-        .collect();
-    HelpGroup {
-        scope: Scope::Pattern,
-        mode: Mode::Insert,
-        entries,
-    }
+    text_group(Scope::Pattern, Mode::Insert, HELP)
 }

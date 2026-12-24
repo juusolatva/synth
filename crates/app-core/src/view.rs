@@ -275,6 +275,45 @@ impl HelpGroup {
     }
 }
 
+/// The open page of the help overlay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelpView {
+    /// The page's name.
+    pub page: &'static str,
+    /// Which page it is, counted from 1.
+    pub number: usize,
+    pub pages: usize,
+    /// How many columns the lines flow over.
+    pub columns: usize,
+    /// Rows scrolled past, at most `total - rows`.
+    pub first: usize,
+    /// Rows the frontend shows.
+    pub rows: usize,
+    /// Rows of the whole page: its lines over its columns.
+    pub total: usize,
+    /// The keys of the overlay, for its title.
+    pub keys: String,
+    /// The page's lines: a heading per group, then its entries.
+    pub groups: Vec<HelpGroup>,
+}
+
+impl HelpView {
+    /// `Help: pattern (3/12)  row 1-26 of 44  tab:page j/k:scroll esc:close`.
+    #[must_use]
+    pub fn title(&self) -> String {
+        format!(
+            "Help: {} ({}/{})  row {}-{} of {}  {}",
+            self.page,
+            self.number,
+            self.pages,
+            self.first + 1,
+            self.total.min(self.first + self.rows),
+            self.total,
+            self.keys
+        )
+    }
+}
+
 /// Read-only data a frontend needs to draw one frame.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewSnapshot {
@@ -304,7 +343,7 @@ pub struct ViewSnapshot {
     /// `Some` only while the Mixer screen is shown.
     pub mixer: Option<MixerView>,
     pub picker: Option<PickerView>,
-    pub help: Option<Vec<HelpGroup>>,
+    pub help: Option<HelpView>,
     /// The question about unsaved changes.
     pub recover: Option<RecoveryView>,
 }

@@ -414,7 +414,7 @@ fn the_filter_curve_follows_the_cutoff_and_the_wave_the_selected_oscillator() {
 fn help_lists_instrument_bindings() {
     let mut app = on_instrument();
     press(&mut app, "?");
-    let help = app.view().help.unwrap();
+    let help = app.view().help.unwrap().groups;
     assert_eq!(help[0].scope, Scope::Instrument);
     for action in Action::ALL.into_iter().filter(|a| a.is_instrument()) {
         assert!(

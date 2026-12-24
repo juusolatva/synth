@@ -10,9 +10,10 @@ use project::model::{InstrumentRef, KitSpec, Track};
 
 use crate::action::Action;
 use crate::app::{AUDITION_MS, App, Audition, AuditionReq};
+use crate::help::text_group;
 use crate::key::{Key, KeyChord, KeyInput, KeyPhase};
 use crate::keymap::{Mode, Scope};
-use crate::view::{HelpEntry, HelpGroup};
+use crate::view::HelpGroup;
 
 /// Two-row piano layout, in semitones above the octave's C. `ö` and `ä` are
 /// the same physical keys as `;` and `'` on Nordic layouts.
@@ -406,17 +407,5 @@ impl App {
 
 /// The help group of the piano keys.
 pub(crate) fn help_group() -> HelpGroup {
-    let entries = HELP
-        .iter()
-        .map(|&(chords, description)| HelpEntry {
-            chords: chords.to_owned(),
-            action: Action::Noop,
-            description,
-        })
-        .collect();
-    HelpGroup {
-        scope: Scope::Piano,
-        mode: Mode::Normal,
-        entries,
-    }
+    text_group(Scope::Piano, Mode::Normal, HELP)
 }

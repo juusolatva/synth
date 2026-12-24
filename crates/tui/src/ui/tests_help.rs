@@ -1,13 +1,12 @@
-//! The help overlay: layout at the minimum size, gutters, cut descriptions and
-//! the overflow marker.
+//! The help overlay: layout at the minimum size, gutters, cut descriptions,
+//! scrolling, and every binding on some page.
 
-use super::overlay::{fit, flow_columns, help, help_lines};
-use super::tests::{render_buffer, rows};
-use super::{MIN_HEIGHT, MIN_WIDTH};
-use app_core::{Action, App, HelpGroup};
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
+use super::overlay::{fit, help_lines, short_chord};
+use super::tests::{render_buffer, render_view, rows};
+use super::{MIN_HEIGHT, MIN_WIDTH, viewport};
+use app_core::{Action, App, DEFAULT_KEYMAP_TOML, HelpGroup, HelpView, Keymap, Mode, Scope};
 use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::text::Line;
 
 const SCREENS: [Action; 4] = [
@@ -23,7 +22,7 @@ fn help_of(screen: Action, w: u16, h: u16) -> (Vec<HelpGroup>, Buffer) {
     app.dispatch(screen);
     app.dispatch(Action::HelpToggle);
     let view = app.view();
-    let groups = view.help.clone().expect("help is open");
+    let groups = view.help.clone().expect("help is open").groups;
     (groups, render_buffer(&view, w, h))
 }
 
@@ -36,8 +35,6 @@ fn the_help_of_every_screen_draws_at_the_minimum_size_with_its_groups() {
     for screen in SCREENS {
         let (groups, buffer) = help_of(screen, MIN_WIDTH, MIN_HEIGHT);
         let out = rows(&buffer).join("\n");
-        let overflow = out.contains(" more");
-        // The overflow marker may hide later groups, never all of them.
         let first = &groups[0];
         assert!(
             out.contains(&first.title()),
@@ -50,12 +47,7 @@ fn the_help_of_every_screen_draws_at_the_minimum_size_with_its_groups() {
             "{screen:?}: no entry {entry:?}\n{out}"
         );
         let shown = groups.iter().filter(|g| out.contains(&g.title())).count();
-        assert!(
-            shown == groups.len() || overflow,
-            "{screen:?}: {shown} of {} headings and no overflow marker\n{out}",
-            groups.len()
-        );
-        assert!(out.contains("mouse") || overflow, "{screen:?}\n{out}");
+        assert_eq!(shown, groups.len(), "{screen:?}: every heading\n{out}");
     }
 }
 
@@ -96,14 +88,14 @@ fn help_columns_are_separated_by_a_blank_gutter() {
 fn cut_descriptions_end_in_an_ellipsis() {
     let mut app = App::new();
     app.dispatch(Action::HelpToggle);
-    let groups = app.view().help.clone().expect("help is open");
-    let full: Vec<&str> = groups
+    let view = open(&app);
+    let full: Vec<&str> = view
+        .groups
         .iter()
         .flat_map(|g| g.entries.iter().map(|e| e.description))
-        .chain(app_core::MOUSE_HELP.iter().map(|(_, effect)| *effect))
         .collect();
     let mut cut = 0;
-    for line in help_lines(&groups, 28) {
+    for line in help_lines(&view, 28) {
         let text = text_of(&line);
         let text = text.trim_end();
         if text.starts_with(' ') && !full.iter().any(|d| text.ends_with(d)) {
@@ -114,35 +106,171 @@ fn cut_descriptions_end_in_an_ellipsis() {
     assert!(cut > 0, "the test must see a cut description");
 }
 
+fn open(app: &App) -> HelpView {
+    app.view().help.expect("help is open")
+}
+
+fn press(app: &mut App, chord: &str) {
+    app.dispatch_key(chord.parse().unwrap());
+}
+
+/// The help open over a terminal of the minimum size.
+fn help_app() -> App {
+    let mut app = App::new();
+    app.set_viewport(viewport(Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT)));
+    press(&mut app, "?");
+    app
+}
+
+fn screen(app: &App) -> String {
+    render_view(&app.view(), MIN_WIDTH, MIN_HEIGHT)
+}
+
+/// Every screenful of the open page, from the top to the end.
+fn scrolled_through(app: &mut App) -> String {
+    let mut out = screen(app);
+    loop {
+        let first = open(app).first;
+        press(app, "j");
+        if open(app).first == first {
+            return out;
+        }
+        out.push('\n');
+        out.push_str(&screen(app));
+    }
+}
+
+/// The groups of each page after the first, and all that the page draws.
+fn named_pages() -> Vec<(Vec<HelpGroup>, String)> {
+    let mut app = help_app();
+    (1..open(&app).pages)
+        .map(|_| {
+            press(&mut app, "tab");
+            (open(&app).groups, scrolled_through(&mut app))
+        })
+        .collect()
+}
+
+/// The keymap's tables, as the default keymap file has them.
+const TABLES: [(Mode, Scope); 13] = [
+    (Mode::Normal, Scope::Global),
+    (Mode::Normal, Scope::Arrangement),
+    (Mode::Normal, Scope::Pattern),
+    (Mode::Normal, Scope::Lane),
+    (Mode::Visual, Scope::Pattern),
+    (Mode::Normal, Scope::Instrument),
+    (Mode::Normal, Scope::Channel),
+    (Mode::Normal, Scope::Mixer),
+    (Mode::Normal, Scope::MixerEditor),
+    (Mode::Normal, Scope::ChannelEditor),
+    (Mode::Normal, Scope::Picker),
+    (Mode::Normal, Scope::Help),
+    (Mode::Normal, Scope::Recover),
+];
+
 #[test]
-fn lines_over_the_capacity_end_in_a_count_of_the_rest() {
-    let lines: Vec<Line> = (0..40).map(|i| Line::from(format!("line {i}"))).collect();
-    let columns = flow_columns(lines.clone(), 10);
-    assert_eq!(columns.len(), 3);
-    let last = columns[2].last().map(text_of).unwrap();
-    // 29 lines are kept and the marker stands for the other 11.
-    assert!(last.contains("+11 more"), "{last}");
-    assert_eq!(columns.iter().map(Vec::len).sum::<usize>(), 30);
-    // A fit needs no marker.
-    let fits = flow_columns(lines[..30].to_vec(), 10);
-    assert!(fits.iter().flatten().all(|l| !text_of(l).contains("more")));
+fn every_binding_of_the_keymap_is_on_a_page_at_100x30() {
+    let keymap = Keymap::default_keymap();
+    let pages = named_pages();
+    let mut found = 0;
+    for (mode, scope) in TABLES {
+        let (groups, drawn) = pages
+            .iter()
+            .find(|(groups, _)| groups.iter().any(|g| (g.mode, g.scope) == (mode, scope)))
+            .unwrap_or_else(|| panic!("no page for {mode:?} {scope:?}"));
+        let group = groups.iter().find(|g| (g.mode, g.scope) == (mode, scope));
+        for (chord, action) in keymap.bindings(mode, scope) {
+            let chord = chord.to_string();
+            let entry = group
+                .and_then(|g| g.entries.iter().find(|e| e.action == action))
+                .unwrap_or_else(|| panic!("{action} is not listed for {scope:?}"));
+            assert!(entry.chords.split('/').any(|c| c == chord), "{chord}");
+            if scope != Scope::Channel {
+                assert_eq!(entry.description, action.description());
+            }
+            let chords = format!(" {} ", short_chord(&entry.chords));
+            assert!(
+                drawn
+                    .lines()
+                    .any(|row| row.contains(&chords) && row.contains(entry.description)),
+                "{scope:?}: {chords:?} {}\n{drawn}",
+                entry.description
+            );
+            found += 1;
+        }
+    }
+    let written = DEFAULT_KEYMAP_TOML
+        .lines()
+        .filter(|line| line.starts_with('"'))
+        .count();
+    assert_eq!(found, written, "a table is missing from the list");
 }
 
 #[test]
-fn an_overlong_help_shows_the_marker_on_screen() {
+fn the_named_pages_cut_nothing_at_100x30() {
+    for (groups, drawn) in named_pages() {
+        assert!(!drawn.contains('\u{2026}'), "{drawn}");
+        for entry in groups.iter().flat_map(|g| &g.entries) {
+            let chords = short_chord(&entry.chords);
+            assert!(
+                drawn
+                    .lines()
+                    .any(|row| row.contains(&chords) && row.contains(entry.description)),
+                "{chords} {}\n{drawn}",
+                entry.description
+            );
+        }
+    }
+}
+
+#[test]
+fn a_long_page_scrolls_to_its_last_line_and_no_further() {
     let mut app = App::new();
-    app.dispatch(Action::HelpToggle);
-    let groups = app.view().help.clone().expect("help is open");
-    let many: Vec<HelpGroup> = groups
-        .iter()
-        .cycle()
-        .take(groups.len() * 4)
-        .cloned()
-        .collect();
-    let mut terminal = Terminal::new(TestBackend::new(MIN_WIDTH, MIN_HEIGHT)).unwrap();
-    terminal.draw(|f| help(f, f.area(), &many)).unwrap();
-    let out = rows(terminal.backend().buffer()).join("\n");
-    assert!(out.contains(" more"), "{out}");
+    app.set_viewport(viewport(Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT)));
+    press(&mut app, "ctrl-k");
+    press(&mut app, "?");
+    let view = open(&app);
+    assert!(view.total > view.rows, "the piano group makes here longer");
+    assert!(!screen(&app).contains("capture off"));
+    press(&mut app, "G");
+    assert_eq!(open(&app).first, view.total - view.rows);
+    let out = screen(&app);
+    assert!(out.contains("capture off"), "{out}");
+    let title = format!(
+        "row {}-{} of {}",
+        open(&app).first + 1,
+        view.total,
+        view.total
+    );
+    assert!(out.contains(&title), "{title}\n{out}");
+}
+
+#[test]
+fn the_title_names_the_page_and_its_keys() {
+    let mut app = help_app();
+    press(&mut app, "tab");
+    press(&mut app, "tab");
+    let out = screen(&app);
+    assert!(out.contains("Help: pattern (3/12)  row 1-26 of "), "{out}");
+    assert!(out.contains("tab:page j/k:scroll esc:close"), "{out}");
+}
+
+#[test]
+fn a_resize_while_the_help_is_open_keeps_the_page_full() {
+    let mut app = help_app();
+    press(&mut app, "tab");
+    press(&mut app, "tab");
+    press(&mut app, "G");
+    let total = open(&app).total;
+    assert_eq!(open(&app).first, total - 26);
+    app.set_viewport(viewport(Rect::new(0, 0, 120, 40)));
+    let view = open(&app);
+    assert_eq!((view.first, view.rows), (total - 36, 36));
+    let out = render_view(&app.view(), 120, 40);
+    assert!(
+        out.contains(&format!("row {}-{total} of {total}", total - 35)),
+        "{out}"
+    );
 }
 
 #[test]

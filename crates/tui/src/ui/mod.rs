@@ -106,6 +106,7 @@ pub fn viewport(area: Rect) -> Viewport {
         inst_rows: InstGeom::new(body).rows(),
         body,
         too_small: too_small(area),
+        help_rows: overlay::help_rows(area),
         ..piano_roll::viewport(rect_of(body))
     }
 }

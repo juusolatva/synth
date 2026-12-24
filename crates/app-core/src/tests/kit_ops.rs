@@ -400,7 +400,7 @@ fn hints_and_help_name_the_pads_on_a_drum_track() {
     let line = app.view().status;
     assert!(line.contains("K/J:pad"), "{line}");
     app.dispatch(Action::HelpToggle);
-    let groups = app.view().help.expect("help");
+    let groups = app.view().help.expect("help").groups;
     let instrument = groups
         .iter()
         .find(|g| g.scope == Scope::Instrument)

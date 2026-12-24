@@ -1,0 +1,287 @@
+//! The help overlay's pages: their order, what they list, scrolling, the
+//! title and the wheel.
+
+use super::press;
+use crate::{
+    App, Button, CellRect, HelpGroup, HelpView, Modifiers, Pointer, PointerKind, Scope, Viewport,
+    Wheel,
+};
+
+const PLAIN: Modifiers = Modifiers {
+    ctrl: false,
+    alt: false,
+    shift: false,
+};
+const CTRL: Modifiers = Modifiers {
+    ctrl: true,
+    ..PLAIN
+};
+const ALT: Modifiers = Modifiers { alt: true, ..PLAIN };
+
+/// An app with the help open over a page of `rows` rows.
+fn help_app(rows: u16) -> App {
+    let mut app = App::new();
+    app.set_viewport(sized(rows));
+    press(&mut app, "?");
+    app
+}
+
+fn sized(help_rows: u16) -> Viewport {
+    Viewport {
+        help_rows,
+        ..Viewport::default()
+    }
+}
+
+fn open(app: &App) -> HelpView {
+    app.view().help.expect("the help is open")
+}
+
+/// Opens the page called `name`.
+fn turn_to(app: &mut App, name: &str) {
+    for _ in 0..open(app).pages {
+        if open(app).page == name {
+            return;
+        }
+        press(app, "tab");
+    }
+    panic!("no page {name}");
+}
+
+/// The groups of every page but the first, as `?` shows them now.
+fn named_pages(app: &mut App) -> Vec<Vec<HelpGroup>> {
+    press(app, "?");
+    let pages = (1..open(app).pages)
+        .map(|_| {
+            press(app, "tab");
+            open(app).groups
+        })
+        .collect();
+    press(app, "esc");
+    pages
+}
+
+fn wheel(app: &mut App, wheel: Wheel, mods: Modifiers) {
+    app.dispatch_pointer(Pointer {
+        kind: PointerKind::Wheel(wheel),
+        col: 10,
+        row: 10,
+        mods,
+    });
+}
+
+#[test]
+fn the_pages_turn_both_ways_around_the_end() {
+    let mut app = help_app(26);
+    let mut names = Vec::new();
+    for number in 1..=open(&app).pages {
+        let view = open(&app);
+        assert_eq!(view.number, number);
+        names.push(view.page);
+        press(&mut app, if number % 2 == 0 { "l" } else { "tab" });
+    }
+    assert_eq!(
+        names,
+        [
+            "here",
+            "global",
+            "pattern",
+            "arrangement",
+            "instrument",
+            "channel",
+            "mixer",
+            "insert editor",
+            "piano and insert",
+            "overlays",
+            "commands",
+            "mouse",
+        ]
+    );
+    assert_eq!(open(&app).page, "here", "tab goes round");
+    press(&mut app, "shift-tab");
+    assert_eq!(open(&app).page, "mouse");
+    press(&mut app, "h");
+    assert_eq!(open(&app).page, "commands");
+    press(&mut app, "right");
+    press(&mut app, "left");
+    assert_eq!(open(&app).page, "commands");
+}
+
+#[test]
+fn a_named_page_is_the_same_in_every_state() {
+    let plain = named_pages(&mut App::new());
+    let mut channel = super::pointer_channel::editing();
+    assert_eq!(named_pages(&mut channel), plain, "a pad's insert editor");
+    let mut lane = App::new();
+    press(&mut lane, "t");
+    assert_eq!(named_pages(&mut lane), plain, "the velocity lane");
+    let mut piano = App::new();
+    press(&mut piano, "ctrl-k");
+    assert_eq!(named_pages(&mut piano), plain, "piano mode");
+}
+
+#[test]
+fn a_page_of_one_table_lists_it_whole_with_its_own_texts() {
+    let mut app = help_app(26);
+    turn_to(&mut app, "channel");
+    let channel = open(&app).groups;
+    assert_eq!(channel[0].scope, Scope::Channel);
+    let texts: Vec<_> = channel[0].entries.iter().map(|e| e.description).collect();
+    assert!(texts.contains(&"Bypass the effect"), "{texts:?}");
+    turn_to(&mut app, "insert editor");
+    let tables: Vec<_> = open(&app).groups.iter().map(|g| g.scope).collect();
+    assert_eq!(tables, [Scope::MixerEditor, Scope::ChannelEditor]);
+    turn_to(&mut app, "global");
+    let global = open(&app).groups;
+    // The Pattern screen is behind, which "here" filters by.
+    assert!(global[0].entries.iter().any(|e| e.chords == "esc"));
+}
+
+#[test]
+fn here_flows_over_three_columns_and_ends_in_the_mouse() {
+    let app = help_app(26);
+    let view = open(&app);
+    assert_eq!(view.columns, 3);
+    let lines: usize = view.groups.iter().map(|g| 1 + g.entries.len()).sum();
+    assert_eq!(view.total, lines.div_ceil(3));
+    assert_eq!(view.groups.last().unwrap().scope, Scope::Mouse);
+}
+
+#[test]
+fn the_page_scrolls_by_line_half_page_and_to_its_ends() {
+    let mut app = help_app(10);
+    turn_to(&mut app, "pattern");
+    let view = open(&app);
+    assert_eq!((view.first, view.rows, view.columns), (0, 10, 1));
+    let max = view.total - view.rows;
+    for (key, first) in [
+        ("k", 0),
+        ("j", 1),
+        ("down", 2),
+        ("up", 1),
+        ("ctrl-d", 6),
+        ("ctrl-u", 1),
+        ("G", max),
+        ("j", max),
+        ("ctrl-d", max),
+        ("g", 0),
+        ("ctrl-u", 0),
+    ] {
+        press(&mut app, key);
+        assert_eq!(open(&app).first, first, "after {key}");
+    }
+}
+
+#[test]
+fn a_page_that_fits_does_not_scroll() {
+    let mut app = help_app(200);
+    press(&mut app, "j");
+    press(&mut app, "G");
+    assert_eq!(open(&app).first, 0);
+}
+
+#[test]
+fn a_new_page_and_a_reopened_help_start_at_the_top() {
+    let mut app = help_app(5);
+    press(&mut app, "j");
+    press(&mut app, "tab");
+    assert_eq!(open(&app).first, 0);
+    press(&mut app, "j");
+    press(&mut app, "q");
+    assert!(app.view().help.is_none());
+    press(&mut app, "?");
+    let view = open(&app);
+    assert_eq!((view.page, view.first), ("here", 0));
+}
+
+#[test]
+fn a_resize_brings_the_scroll_back_inside_the_page() {
+    let mut app = help_app(10);
+    turn_to(&mut app, "mixer");
+    press(&mut app, "G");
+    let total = open(&app).total;
+    app.set_viewport(sized(20));
+    assert_eq!(open(&app).first, total - 20);
+    // The stored position was clamped too, not only the one drawn.
+    app.set_viewport(sized(10));
+    assert_eq!(open(&app).first, total - 20);
+}
+
+#[test]
+fn the_title_names_the_page_the_rows_and_the_keys() {
+    let mut app = help_app(10);
+    turn_to(&mut app, "pattern");
+    press(&mut app, "j");
+    let view = open(&app);
+    assert_eq!(
+        view.title(),
+        format!(
+            "Help: pattern (3/12)  row 2-11 of {}  tab:page j/k:scroll esc:close",
+            view.total
+        )
+    );
+    app.set_viewport(sized(200));
+    let view = open(&app);
+    let shown = format!("row 1-{0} of {0}", view.total);
+    assert!(view.title().contains(&shown), "{}", view.title());
+}
+
+#[test]
+fn the_status_line_names_the_keys_of_the_help() {
+    let mut app = help_app(26);
+    app.set_viewport(Viewport {
+        body: CellRect::new(0, 4, 100, 25),
+        ..sized(26)
+    });
+    let status = app.view().status;
+    assert!(status.contains("?:close help"), "{status}");
+    assert!(status.contains("j/k:scroll"), "{status}");
+}
+
+#[test]
+fn the_wheel_scrolls_the_help_as_the_keys_do() {
+    let mut keys = help_app(10);
+    let mut mouse = help_app(10);
+    for _ in 0..3 {
+        press(&mut keys, "j");
+    }
+    wheel(&mut mouse, Wheel::Down, PLAIN);
+    assert_eq!(open(&mouse).first, 3);
+    assert_eq!(open(&mouse), open(&keys));
+    wheel(&mut mouse, Wheel::Up, PLAIN);
+    assert_eq!(open(&mouse).first, 0);
+}
+
+#[test]
+fn the_help_ignores_every_other_pointer_input() {
+    let mut app = help_app(10);
+    let before = app.view();
+    wheel(&mut app, Wheel::Right, PLAIN);
+    wheel(&mut app, Wheel::Down, CTRL);
+    wheel(&mut app, Wheel::Down, ALT);
+    for kind in [
+        PointerKind::Down(Button::Left),
+        PointerKind::Drag(Button::Left),
+        PointerKind::Up(Button::Left),
+    ] {
+        app.dispatch_pointer(Pointer {
+            kind,
+            col: 10,
+            row: 10,
+            mods: PLAIN,
+        });
+    }
+    assert_eq!(app.view(), before);
+    app.set_mouse(false);
+    wheel(&mut app, Wheel::Down, PLAIN);
+    assert_eq!(open(&app).first, 0, "the mouse is off");
+}
+
+#[test]
+fn the_picker_ignores_the_wheel() {
+    let mut picker = App::new();
+    press(&mut picker, "p");
+    let before = picker.view();
+    wheel(&mut picker, Wheel::Down, PLAIN);
+    assert_eq!(picker.view(), before);
+}

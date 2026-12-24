@@ -204,7 +204,7 @@ fn editor_closed_when_leaving_mixer_and_keys_not_shadowed() {
         "the editor scope replaces Mixer"
     );
     press(&mut app, "?");
-    let groups = app.view().help.unwrap();
+    let groups = app.view().help.unwrap().groups;
     assert!(groups.iter().any(|g| g.scope == crate::Scope::MixerEditor));
     press(&mut app, "esc");
     press(&mut app, "2");

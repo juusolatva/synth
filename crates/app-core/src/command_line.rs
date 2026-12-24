@@ -2,6 +2,7 @@
 
 use project::model::PanLaw;
 
+use crate::commands::COMMANDS;
 use crate::export::{self, ExportRequest};
 use crate::mixer_sends::parse_pan_law;
 use crate::piano::MAX_OCTAVE;
@@ -100,6 +101,9 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
             Err(format!("{name} takes no argument"))
         }
     };
+    if !name.is_empty() && !COMMANDS.iter().any(|c| c.names.contains(&name)) {
+        return Err(format!("Unknown command: {name}"));
+    }
     match name {
         "" => Ok(None),
         "q" | "quit" => no_arg(CommandLine::Quit { force: false }),
@@ -383,6 +387,24 @@ mod tests {
         for bad in ["octave 9", "octave -1", "octave x", "octave 4 5"] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn every_listed_name_and_alias_is_parsed() {
+        let mut names: Vec<&str> = Vec::new();
+        for command in COMMANDS {
+            assert!(!command.description.is_empty(), "{}", command.usage);
+            for name in command.names {
+                let unknown = Err(format!("Unknown command: {name}"));
+                assert_ne!(parse(name), unknown, "{name} is listed");
+                assert!(command.usage.contains(&format!(":{name}")), "{name}");
+                names.push(name);
+            }
+        }
+        let listed = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), listed, "a name is listed once");
     }
 
     #[test]

@@ -1,0 +1,442 @@
+//! The help overlay (`?`): its pages, what is on them and how far the open one
+//! is scrolled. The page "here" follows what has the keys now; the others list
+//! a part of the keymap, the commands or the mouse, the same in every state.
+
+use crate::action::Action;
+use crate::app::App;
+use crate::commands::COMMANDS;
+use crate::insert;
+use crate::key::KeyChord;
+use crate::keymap::{Mode, Scope};
+use crate::piano::{self, PlayMode};
+use crate::pointer::MOUSE_HELP;
+use crate::view::{HelpEntry, HelpGroup, HelpView};
+
+/// The columns of the page "here"; the others have one.
+const HERE_COLUMNS: usize = 3;
+
+/// What a page lists.
+#[derive(Debug, Clone, Copy)]
+enum Body {
+    /// What works here and now, and the mouse.
+    Here,
+    /// Whole keymap tables.
+    Tables(&'static [(Mode, Scope)]),
+    /// The fixed layouts of the letter keys.
+    PianoInsert,
+    Commands,
+    Mouse,
+}
+
+/// The pages in the order of the keys: name and contents.
+const PAGES: [(&str, Body); 12] = [
+    ("here", Body::Here),
+    ("global", Body::Tables(&[(Mode::Normal, Scope::Global)])),
+    (
+        "pattern",
+        Body::Tables(&[
+            (Mode::Normal, Scope::Pattern),
+            (Mode::Visual, Scope::Pattern),
+            (Mode::Normal, Scope::Lane),
+        ]),
+    ),
+    (
+        "arrangement",
+        Body::Tables(&[(Mode::Normal, Scope::Arrangement)]),
+    ),
+    (
+        "instrument",
+        Body::Tables(&[(Mode::Normal, Scope::Instrument)]),
+    ),
+    ("channel", Body::Tables(&[(Mode::Normal, Scope::Channel)])),
+    ("mixer", Body::Tables(&[(Mode::Normal, Scope::Mixer)])),
+    (
+        "insert editor",
+        Body::Tables(&[
+            (Mode::Normal, Scope::MixerEditor),
+            (Mode::Normal, Scope::ChannelEditor),
+        ]),
+    ),
+    ("piano and insert", Body::PianoInsert),
+    (
+        "overlays",
+        Body::Tables(&[
+            (Mode::Normal, Scope::Picker),
+            (Mode::Normal, Scope::Help),
+            (Mode::Normal, Scope::Recover),
+        ]),
+    ),
+    ("commands", Body::Commands),
+    ("mouse", Body::Mouse),
+];
+
+/// The keys the title names: each action with the chord to show if it is
+/// bound to it, and what they do.
+type TitleKey = (&'static [(Action, &'static str)], &'static str);
+
+const TITLE_KEYS: [TitleKey; 3] = [
+    (&[(Action::HelpNextPage, "tab")], "page"),
+    (&[(Action::HelpDown, "j"), (Action::HelpUp, "k")], "scroll"),
+    (&[(Action::HelpToggle, "esc")], "close"),
+];
+
+/// The open help overlay: which page and how far down. Closing forgets it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct HelpState {
+    pub page: usize,
+    /// Rows above the first one shown.
+    pub scroll: usize,
+}
+
+/// The open page's size in rows.
+#[derive(Debug, Clone, Copy)]
+struct Extent {
+    total: usize,
+    visible: usize,
+}
+
+impl Extent {
+    fn of(groups: &[HelpGroup], columns: usize, visible: u16) -> Self {
+        let lines: usize = groups.iter().map(|g| 1 + g.entries.len()).sum();
+        Self {
+            total: lines.div_ceil(columns),
+            visible: usize::from(visible),
+        }
+    }
+
+    fn max_scroll(self) -> usize {
+        self.total.saturating_sub(self.visible)
+    }
+}
+
+fn columns_of(body: Body) -> usize {
+    match body {
+        Body::Here => HERE_COLUMNS,
+        _ => 1,
+    }
+}
+
+impl App {
+    /// The open help overlay as a frontend draws it.
+    pub(crate) fn help_view(&self) -> Option<HelpView> {
+        let state = self.ui.help?;
+        let (name, body) = PAGES[state.page];
+        let groups = self.help_page(body);
+        let columns = columns_of(body);
+        let extent = Extent::of(&groups, columns, self.ui.viewport.help_rows);
+        Some(HelpView {
+            page: name,
+            number: state.page + 1,
+            pages: PAGES.len(),
+            columns,
+            first: state.scroll.min(extent.max_scroll()),
+            rows: extent.visible,
+            total: extent.total,
+            keys: self.title_keys(),
+            groups,
+        })
+    }
+
+    /// `help.toggle`: opens on the first page, or closes.
+    pub(crate) fn toggle_help(&mut self) {
+        self.ui.help = match self.ui.help {
+            Some(_) => None,
+            None => Some(HelpState::default()),
+        };
+    }
+
+    /// The paging and scrolling actions; nothing while the help is closed.
+    pub(crate) fn help_action(&mut self, action: Action) {
+        let half = isize::try_from(self.ui.viewport.help_rows / 2)
+            .unwrap_or(1)
+            .max(1);
+        match action {
+            Action::HelpNextPage => self.turn_help_page(1),
+            Action::HelpPrevPage => self.turn_help_page(PAGES.len() - 1),
+            Action::HelpDown => self.scroll_help(1),
+            Action::HelpUp => self.scroll_help(-1),
+            Action::HelpHalfDown => self.scroll_help(half),
+            Action::HelpHalfUp => self.scroll_help(-half),
+            Action::HelpTop => self.scroll_help(isize::MIN),
+            Action::HelpBottom => self.scroll_help(isize::MAX),
+            _ => {}
+        }
+    }
+
+    /// `by` pages on, around the end; a page opens at its top.
+    fn turn_help_page(&mut self, by: usize) {
+        if let Some(state) = &mut self.ui.help {
+            *state = HelpState {
+                page: (state.page + by) % PAGES.len(),
+                scroll: 0,
+            };
+        }
+    }
+
+    /// Scrolls the open page by `rows` (negative: up), as far as it goes.
+    pub(crate) fn scroll_help(&mut self, rows: isize) {
+        let Some((state, extent)) = self.ui.help.zip(self.help_extent()) else {
+            return;
+        };
+        let max = extent.max_scroll();
+        let scroll = state.scroll.min(max).saturating_add_signed(rows).min(max);
+        self.ui.help = Some(HelpState { scroll, ..state });
+    }
+
+    /// Brings the scroll back inside the page, after a resize.
+    pub(crate) fn clamp_help(&mut self) {
+        self.scroll_help(0);
+    }
+
+    fn help_extent(&self) -> Option<Extent> {
+        let (_, body) = PAGES[self.ui.help?.page];
+        let groups = self.help_page(body);
+        let rows = self.ui.viewport.help_rows;
+        Some(Extent::of(&groups, columns_of(body), rows))
+    }
+
+    fn help_page(&self, body: Body) -> Vec<HelpGroup> {
+        match body {
+            Body::Here => self.here_groups(),
+            Body::Tables(tables) => self.table_groups(tables),
+            Body::PianoInsert => vec![piano::help_group(), insert::help_group()],
+            Body::Commands => vec![command_group()],
+            Body::Mouse => vec![mouse_group()],
+        }
+    }
+
+    /// Whole tables, as they are bound: nothing is left out for the current
+    /// state, and only the Channel page's table has its own texts.
+    fn table_groups(&self, tables: &[(Mode, Scope)]) -> Vec<HelpGroup> {
+        tables
+            .iter()
+            .map(|&(mode, scope)| HelpGroup {
+                scope,
+                mode,
+                entries: entries(self.keymap.bindings(mode, scope), |action| {
+                    (scope == Scope::Channel)
+                        .then(|| channel_description(action))
+                        .flatten()
+                        .unwrap_or_else(|| action.description())
+                }),
+            })
+            .collect()
+    }
+
+    /// The bindings of the current screen and of the global scope; the Pattern
+    /// screen also lists its Visual-mode and velocity-lane bindings after its
+    /// Normal ones, and the Channel page the Instrument keys it keeps.
+    fn here_groups(&self) -> Vec<HelpGroup> {
+        let screen = self.help_screen_scopes();
+        let mut tables: Vec<_> = screen.iter().map(|s| (Mode::Normal, *s)).collect();
+        if screen == [Scope::Pattern] {
+            tables.push((Mode::Visual, Scope::Pattern));
+            tables.push((Mode::Normal, Scope::Lane));
+        }
+        tables.push((Mode::Normal, Scope::Global));
+        // The keys of a mode that takes the letters come first, so they are
+        // seen without scrolling.
+        let play = match self.ui.play_mode {
+            PlayMode::Off => None,
+            PlayMode::Piano => Some(piano::help_group()),
+            PlayMode::Insert => Some(insert::help_group()),
+        };
+        let bound = tables.into_iter().filter_map(|(mode, scope)| {
+            let entries = self.here_entries(mode, scope);
+            (!entries.is_empty()).then_some(HelpGroup {
+                scope,
+                mode,
+                entries,
+            })
+        });
+        play.into_iter()
+            .chain(bound)
+            .chain([mouse_group()])
+            .collect()
+    }
+
+    /// The bindings of one table that work now. Global chords the screen scope
+    /// rebinds are left out: they do not work there.
+    fn here_entries(&self, mode: Mode, scope: Scope) -> Vec<HelpEntry> {
+        let mut bindings = self.keymap.bindings(mode, scope);
+        bindings.retain(|(chord, action)| {
+            !self.shadowed_by_screen(mode, scope, *chord) && !self.inert_here(scope, *action)
+        });
+        entries(bindings, |action| self.here_description(scope, action))
+    }
+
+    /// The action's description, or what it does on a drum track instead.
+    fn here_description(&self, scope: Scope, action: Action) -> &'static str {
+        let channel =
+            matches!(scope, Scope::Channel | Scope::Instrument) && self.channel_patch().is_some();
+        if let Some(text) = channel.then(|| channel_description(action)).flatten() {
+            return text;
+        }
+        match (scope, action) {
+            (Scope::Instrument, Action::CursorOctaveUp) if self.edited_kit().is_some() => {
+                "Next pad"
+            }
+            (Scope::Instrument, Action::CursorOctaveDown) if self.edited_kit().is_some() => {
+                "Previous pad"
+            }
+            (_, Action::PickerOpen) if self.edited_kit().is_some() => "Choose the pad's sound",
+            (Scope::Pattern, _) if self.edited_kit().is_some() => drum_description(action),
+            _ => action.description(),
+        }
+    }
+
+    /// The scopes that take the keys before Global, the first one first: an
+    /// open insert editor's (it replaces the screen's table), the Channel
+    /// page's two, else the screen's.
+    fn help_screen_scopes(&self) -> Vec<Scope> {
+        let channel = self.channel_patch().is_some();
+        let editing = if channel {
+            self.ui.instrument.channel.editor.is_some()
+        } else {
+            self.ui.screen == crate::Screen::Mixer && self.ui.mixer.editor.is_some()
+        };
+        if editing && channel {
+            vec![Scope::MixerEditor, Scope::ChannelEditor]
+        } else if editing {
+            vec![Scope::MixerEditor]
+        } else if channel {
+            vec![Scope::Channel, Scope::Instrument]
+        } else {
+            vec![self.ui.screen.scope()]
+        }
+    }
+
+    /// A chord that a scope in front of this one binds too.
+    fn shadowed_by_screen(&self, mode: Mode, scope: Scope, chord: KeyChord) -> bool {
+        let screen = self.help_screen_scopes();
+        let before = match screen.iter().position(|s| *s == scope) {
+            Some(at) => &screen[..at],
+            None if scope == Scope::Global => &screen[..],
+            None => &[],
+        };
+        self.keymap.lookup(mode, before, chord).is_some()
+    }
+
+    /// The sidechain key of the shared editor table, which a channel has
+    /// not.
+    fn inert_here(&self, scope: Scope, action: Action) -> bool {
+        self.channel_patch().is_some()
+            && scope == Scope::MixerEditor
+            && action == Action::MixerSidechain
+    }
+
+    /// `tab:page j/k:scroll esc:close`, with the chords of the keymap.
+    fn title_keys(&self) -> String {
+        let hints: Vec<String> = TITLE_KEYS
+            .iter()
+            .filter_map(|(actions, label)| {
+                let chords: Option<Vec<String>> = actions
+                    .iter()
+                    .map(|&(action, preferred)| self.help_chord(action, preferred))
+                    .collect();
+                Some(format!("{}:{label}", chords?.join("/")))
+            })
+            .collect();
+        hints.join(" ")
+    }
+
+    /// `preferred` if the help's table binds it to `action`, else another
+    /// chord that runs it.
+    fn help_chord(&self, action: Action, preferred: &str) -> Option<String> {
+        let mut chords: Vec<String> = self
+            .keymap
+            .bindings(Mode::Normal, Scope::Help)
+            .into_iter()
+            .filter(|(_, a)| *a == action)
+            .map(|(chord, _)| chord.to_string())
+            .collect();
+        chords.sort_by_key(|chord| chord != preferred);
+        chords.into_iter().next()
+    }
+}
+
+/// The chords of one action on one line; `bindings` are sorted by action.
+fn entries(
+    bindings: Vec<(KeyChord, Action)>,
+    describe: impl Fn(Action) -> &'static str,
+) -> Vec<HelpEntry> {
+    let mut entries: Vec<HelpEntry> = Vec::new();
+    for (chord, action) in bindings {
+        match entries.last_mut() {
+            Some(last) if last.action == action => {
+                last.chords.push('/');
+                last.chords.push_str(&chord.to_string());
+            }
+            _ => entries.push(HelpEntry {
+                chords: chord.to_string(),
+                action,
+                description: describe(action),
+            }),
+        }
+    }
+    entries
+}
+
+/// A group of rows that no key binding stands behind.
+pub(crate) fn text_group(
+    scope: Scope,
+    mode: Mode,
+    rows: impl IntoIterator<Item = (&'static str, &'static str)>,
+) -> HelpGroup {
+    let entries = rows
+        .into_iter()
+        .map(|(chords, description)| HelpEntry {
+            chords: chords.to_owned(),
+            action: Action::Noop,
+            description,
+        })
+        .collect();
+    HelpGroup {
+        scope,
+        mode,
+        entries,
+    }
+}
+
+fn command_group() -> HelpGroup {
+    let rows = COMMANDS.iter().map(|c| (c.usage, c.description));
+    text_group(Scope::Commands, Mode::Normal, rows)
+}
+
+fn mouse_group() -> HelpGroup {
+    text_group(Scope::Mouse, Mode::Normal, MOUSE_HELP.iter().copied())
+}
+
+/// What a key of the Channel page does there.
+fn channel_description(action: Action) -> Option<&'static str> {
+    Some(match action {
+        Action::ParamNext => "Next row",
+        Action::ParamPrev => "Previous row",
+        Action::ParamCoarseUp => "Level/pan/send up",
+        Action::ParamCoarseDown => "Level/pan/send down",
+        Action::ParamFineUp => "Fine step up",
+        Action::ParamFineDown => "Fine step down",
+        Action::ParamDefault => "0 dB / centre",
+        Action::ParamEnterValue => "Type, edit, add, mute",
+        Action::MixerEdit => "Edit the effect",
+        Action::MixerRemove => "Remove effect / send",
+        Action::MixerBypass => "Bypass the effect",
+        Action::MixerMoveEarlier => "Move effect up",
+        Action::MixerMoveLater => "Move effect down",
+        Action::MixerMute => "Mute the pad",
+        Action::MixerAlt => "Send pre / post",
+        Action::MixerAddReturn => "New reverb return",
+        _ => return None,
+    })
+}
+
+/// What an action of the Pattern screen does in the drum grid.
+fn drum_description(action: Action) -> &'static str {
+    match action {
+        Action::CursorOctaveUp => "Top pad",
+        Action::CursorOctaveDown => "Bottom pad",
+        Action::NoteToggle => "Toggle the hit",
+        Action::NoteShorter | Action::NoteLonger => "No length for drum hits",
+        _ => action.description(),
+    }
+}

@@ -9,7 +9,7 @@
 
 use crate::app::App;
 use crate::key::{Key, KeyChord, Modifiers};
-use crate::keymap::Mode;
+use crate::keymap::{Mode, Scope};
 
 /// A mouse button. Only [`Button::Left`] and [`Button::Right`] have gestures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,10 +120,20 @@ impl App {
             && matches!(self.ui.mode, Mode::Normal | Mode::Visual)
     }
 
-    /// Handles a pointer event. Ignored while [`App::pointer_active`] is false
+    /// Whether the open help has the pointer: the only overlay that does.
+    fn help_takes_pointer(&self) -> bool {
+        self.ui.mouse && !self.ui.viewport.too_small && self.ui.overlay_scope() == Some(Scope::Help)
+    }
+
+    /// Handles a pointer event. The open help takes the wheel. Else ignored while [`App::pointer_active`] is false
     /// (an open drag is cancelled then). Drags only store their position; see
     /// the module docs.
     pub fn dispatch_pointer(&mut self, pointer: Pointer) {
+        if self.help_takes_pointer() {
+            self.drag_cancel();
+            self.help_wheel(pointer);
+            return;
+        }
         if !self.pointer_active() {
             self.drag_cancel();
             return;

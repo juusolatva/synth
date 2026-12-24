@@ -206,7 +206,8 @@ fn the_instrument_help_fits_100x30_in_every_state() {
     for mut app in [synth(), synth_page, snare(), editor] {
         keys(&mut app, "?");
         let out = sized(&mut app, (MIN_WIDTH, MIN_HEIGHT));
-        assert!(!out.contains(" more"), "{out}");
+        let help = app.view().help.expect("help is open");
+        assert!(help.total <= help.rows, "{} rows\n{out}", help.total);
         assert_shows(&out, &["global", "mouse"]);
     }
 }

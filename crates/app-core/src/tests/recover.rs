@@ -13,7 +13,10 @@ use super::autosave::{DELAY, Desk, config};
 use super::mirror::check;
 use super::pointer::{down, up};
 use super::{press, status, type_command};
-use crate::{App, RecoveryView, Viewport, default_song, newest_recovery};
+use crate::{
+    App, Modifiers, Pointer, PointerKind, RecoveryView, Viewport, Wheel, default_song,
+    newest_recovery,
+};
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -456,6 +459,16 @@ fn the_question_takes_all_keys_and_ignores_the_mouse() {
         down(&mut desk.app, col);
         up(&mut desk.app, col);
     }
+    desk.app.dispatch_pointer(Pointer {
+        kind: PointerKind::Wheel(Wheel::Down),
+        col: 10,
+        row: 10,
+        mods: Modifiers {
+            ctrl: false,
+            alt: false,
+            shift: false,
+        },
+    });
     assert_eq!(asked(&desk), view);
     assert_eq!(desk.app.project, project);
     let drawn = desk.app.view();

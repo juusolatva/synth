@@ -77,14 +77,15 @@ fn help_lists_the_bindings_of_the_current_screen_and_global() {
     let mut app = App::new();
     assert!(app.view().help.is_none());
     press(&mut app, "?");
-    let help = app.view().help.unwrap();
+    let help = app.view().help.unwrap().groups;
     assert_eq!(
         help.iter().map(|g| (g.scope, g.mode)).collect::<Vec<_>>(),
         [
             (Scope::Pattern, Mode::Normal),
             (Scope::Pattern, Mode::Visual),
             (Scope::Lane, Mode::Normal),
-            (Scope::Global, Mode::Normal)
+            (Scope::Global, Mode::Normal),
+            (Scope::Mouse, Mode::Normal)
         ]
     );
     assert_eq!(help[1].title(), "pattern (visual)");
@@ -107,10 +108,10 @@ fn help_lists_the_bindings_of_the_current_screen_and_global() {
     assert!(app.view().help.is_none());
     press(&mut app, "4");
     press(&mut app, "?");
-    let help = app.view().help.unwrap();
+    let help = app.view().help.unwrap().groups;
     assert_eq!(
         help.iter().map(|g| g.scope).collect::<Vec<_>>(),
-        [Scope::Mixer, Scope::Global]
+        [Scope::Mixer, Scope::Global, Scope::Mouse]
     );
     press(&mut app, "esc");
     assert!(app.view().help.is_none());
@@ -121,7 +122,7 @@ fn arrangement_help_lists_each_chord_once_without_shadowed_globals() {
     let mut app = App::recording(default_song());
     press(&mut app, "1");
     press(&mut app, "?");
-    let help = app.view().help.unwrap();
+    let help = app.view().help.unwrap().groups;
     assert_eq!(help[0].scope, Scope::Arrangement);
     let mut chords: Vec<(Scope, String)> = Vec::new();
     for group in help.iter().filter(|g| g.mode == Mode::Normal) {

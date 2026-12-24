@@ -266,9 +266,14 @@ fn help_lists_every_visual_and_lane_binding_at_100x30() {
     app.dispatch(Action::HelpToggle);
     let view = app.view();
     let out = render_view(&view, MIN_WIDTH, MIN_HEIGHT);
-    let groups = view.help.as_ref().expect("help is open");
+    let help = view.help.as_ref().expect("help is open");
+    assert!(help.total <= help.rows, "{} rows", help.total);
+    let groups = &help.groups;
     let titles: Vec<String> = groups.iter().map(app_core::HelpGroup::title).collect();
-    assert_eq!(titles, ["pattern", "pattern (visual)", "lane", "global"]);
+    assert_eq!(
+        titles,
+        ["pattern", "pattern (visual)", "lane", "global", "mouse"]
+    );
     for group in groups {
         assert_shows(&out, &[&group.title()]);
         for entry in &group.entries {

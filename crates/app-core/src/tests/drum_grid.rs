@@ -492,7 +492,7 @@ fn hints_and_help_say_what_the_keys_do_in_the_grid() {
     press(&mut app, "v");
 
     press(&mut app, "?");
-    let help = app.view().help.expect("help");
+    let help = app.view().help.expect("help").groups;
     let group = help
         .iter()
         .find(|g| g.scope == Scope::Pattern && g.mode == Mode::Normal)
