@@ -202,13 +202,29 @@ impl Placer {
         note.at.tick.max(tick + shift)
     }
 
-    /// The tick to write a note played at `tick` to: the clip's swing undone,
-    /// then snapped on the pattern's grid.
+    /// The tick to write a note played at `tick` to. One that quantizing puts
+    /// at the loop end goes to the loop start.
     fn aligned(&self, project: &Project, track: &Track, tick: Tick) -> Tick {
+        let aligned = self.track_grid(project, track, tick);
+        match self.loop_region {
+            Some((from, to)) if tick < to && aligned >= to => from,
+            _ => aligned.max(0),
+        }
+    }
+
+    /// `tick` on the grid the take's track has there, the loop aside: what
+    /// `Take` asks to tell whether a start rounds to the loop end.
+    pub fn on_grid(&self, project: &Project, tick: Tick) -> Tick {
+        let track = project.tracks.iter().find(|t| t.id == self.track);
+        track.map_or(tick, |track| self.track_grid(project, track, tick))
+    }
+
+    /// The clip's swing undone, then snapped on the pattern's grid.
+    fn track_grid(&self, project: &Project, track: &Track, tick: Tick) -> Tick {
         let snapped = |at: Tick| self.snap.map_or(at, |grid| snap_nearest(at, grid));
         let under = clip_at(track, tick)
             .and_then(|clip| Some((clip, find_pattern(project, clip.pattern)?)));
-        let aligned = match under {
+        match under {
             Some((clip, pattern)) => {
                 let local = local_of(clip, pattern.length, tick);
                 let written = snapped(unswing(pattern.swing, local)).min(pattern.length);
@@ -221,10 +237,6 @@ impl Placer {
                 }
             }
             None => snapped(tick),
-        };
-        match self.loop_region {
-            Some((from, to)) if tick < to && aligned >= to => from,
-            _ => aligned.max(0),
         }
     }
 

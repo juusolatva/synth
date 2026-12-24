@@ -177,7 +177,9 @@ impl Run {
         if let Some((from, to)) = self.take.rules.loop_region.filter(crossed) {
             tick = from + (tick - to) % (to - from);
             self.now.pass += 1;
-            self.take.wrapped(self.now.pass);
+            let (project, placer) = (&self.project, &self.placer);
+            let grid = |t| placer.on_grid(project, t);
+            self.take.wrapped(self.now.pass, &grid);
         }
         self.now.tick = tick;
     }
@@ -207,18 +209,20 @@ impl Run {
     fn play(&mut self, keys: &[(Tick, u8, u8)]) {
         for &(later, pitch, vel) in keys {
             self.advance(later);
-            self.take.key(KeyEvent {
+            let event = KeyEvent {
                 at: self.now,
                 track: 0,
                 pitch,
                 vel: vel * 40,
                 gated: vel == 2,
-            });
+            };
             let (project, placer) = (&self.project, &self.placer);
+            self.take.key(event, &|t| placer.on_grid(project, t));
             let due = self.take.due(self.now, |n| placer.heard(project, n));
             self.commit(&due);
         }
-        self.take.ended(self.now);
+        let (project, placer) = (&self.project, &self.placer);
+        self.take.ended(self.now, &|t| placer.on_grid(project, t));
         let rest = self.take.drain();
         self.commit(&rest);
     }

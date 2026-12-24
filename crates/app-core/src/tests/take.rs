@@ -1,7 +1,7 @@
 //! Recording: how key events become notes of a take.
 
 use project::model::TempoPoint;
-use project::timing::{Tick, tempo_segments};
+use project::timing::{Tick, snap_nearest, tempo_segments};
 
 use crate::take::{KeyEvent, Moment, Take, TakeNote, TakeRules};
 
@@ -59,13 +59,20 @@ fn key(pass: u32, tick: Tick, pitch: u8, vel: u8) -> KeyEvent {
     }
 }
 
+/// The grid of a song without clips.
+fn song_grid(take: &Take) -> impl Fn(Tick) -> Tick + use<> {
+    let snap = take.rules.snap;
+    move |tick| snap_nearest(tick, snap)
+}
+
 fn play(take: &mut Take, events: &[Ev]) {
+    let grid = song_grid(take);
     for &event in events {
         match event {
-            On(pass, tick, pitch) => take.key(key(pass, tick, pitch, 90)),
-            Off(pass, tick, pitch) => take.key(key(pass, tick, pitch, 0)),
-            Wrap(pass) => take.wrapped(pass),
-            End(pass, tick) => take.ended(Moment { pass, tick }),
+            On(pass, tick, pitch) => take.key(key(pass, tick, pitch, 90), &grid),
+            Off(pass, tick, pitch) => take.key(key(pass, tick, pitch, 0), &grid),
+            Wrap(pass) => take.wrapped(pass, &grid),
+            End(pass, tick) => take.ended(Moment { pass, tick }, &grid),
         }
     }
 }
@@ -125,16 +132,19 @@ fn keys_open_and_close_notes() {
 #[test]
 fn other_tracks_and_gated_keys() {
     let mut take = Take::new(3, rules());
-    take.key(key(0, 0, 60, 90));
-    take.key(KeyEvent {
+    let grid = song_grid(&take);
+    take.key(key(0, 0, 60, 90), &grid);
+    let gated = KeyEvent {
         track: 3,
         gated: true,
         ..key(0, 100, 61, 90)
-    });
-    take.key(KeyEvent {
+    };
+    take.key(gated, &grid);
+    let release = KeyEvent {
         track: 3,
         ..key(0, 2000, 61, 0)
-    });
+    };
+    take.key(release, &grid);
     let got: Vec<Got> = take.drain().iter().map(row).collect();
     assert_eq!(got, [(0, 0, 100, 240)], "one snap, whatever the release");
 }
@@ -313,6 +323,12 @@ fn quantizing_can_round_to_the_loop_start() {
         quantized(960),
         &[On(0, 3360, 60), Off(0, 3400, 60)],
         &[(0, 1, 0, 60)],
+    );
+    check(
+        "held over the wrap it keeps its length",
+        quantized(960),
+        &[On(0, 3360, 60), Wrap(1), Off(1, 900, 60)],
+        &[(1, 1, 0, 1380)],
     );
     check(
         "rounds down",

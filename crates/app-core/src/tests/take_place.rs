@@ -2,10 +2,10 @@
 
 use project::edit::Edit;
 use project::ids::{ClipId, KitId, NoteId, PatternId, TrackId};
-use project::model::{Clip, InstrumentRef, KitSpec, Note, PadSpec, Pattern, Project};
-use project::timing::Tick;
+use project::model::{Clip, InstrumentRef, KitSpec, Note, PadSpec, Pattern, Project, TempoPoint};
+use project::timing::{Tick, tempo_segments};
 
-use crate::take::{Moment, TakeNote};
+use crate::take::{KeyEvent, Moment, Take, TakeNote, TakeRules};
 use crate::take_place::Placer;
 
 const BAR: Tick = 3840;
@@ -96,6 +96,39 @@ impl Song {
             self.project.apply(edit.clone()).unwrap();
         }
         edits
+    }
+
+    /// Plays a 100 tick key of pitch 60 into a quantizing take over
+    /// `loop_region`, and places its note.
+    fn record(&mut self, loop_region: (Tick, Tick), snap: Tick, tick: Tick) -> u32 {
+        let rules = TakeRules {
+            record_start: loop_region.0,
+            loop_region: Some(loop_region),
+            half_beat: 480,
+            latency_frames: 0,
+            tempo: tempo_segments(&[TempoPoint::default()], 48_000),
+            snap,
+            quantize: true,
+        };
+        self.placer.follow(&rules);
+        let mut take = Take::new(0, rules);
+        for (tick, vel) in [(tick, 90), (tick + 100, 0)] {
+            let event = KeyEvent {
+                at: Moment { pass: 0, tick },
+                track: 0,
+                pitch: 60,
+                vel,
+                gated: false,
+            };
+            take.key(event, &|t| self.placer.on_grid(&self.project, t));
+        }
+        let notes = take.drain();
+        assert_eq!(notes.len(), 1);
+        let edits = self.placer.place(&mut self.project, &notes[0]).unwrap();
+        for edit in edits {
+            self.project.apply(edit).unwrap();
+        }
+        notes[0].at.pass
     }
 
     fn notes(&self) -> Vec<Row> {
@@ -321,6 +354,69 @@ fn a_snapped_start_stays_inside_the_loop() {
     song.placer.loop_region = Some((960, BAR - 100));
     song.place(BAR - 200, 60);
     assert_eq!(song.notes()[0], (0, 960, 60, 60));
+}
+
+#[test]
+fn a_start_on_the_loop_end_goes_to_the_loop_start() {
+    let mut song = Song::new(&[once(0, 2 * BAR)]);
+    song.placer.snap = Some(960);
+    song.placer.loop_region = Some((960, BAR));
+    song.place(BAR - 200, 60);
+    assert_eq!(song.notes(), [(0, 960, 60, 60)]);
+}
+
+#[test]
+fn following_the_rules_snaps_and_loops() {
+    let mut song = Song::new(&[once(0, 2 * BAR)]);
+    assert_eq!(song.record((0, BAR), 960, 2000), 0);
+    assert_eq!(song.notes(), [(0, 1920, 100, 60)]);
+    assert_eq!(song.record((960, BAR), 960, BAR - 200), 1);
+    assert_eq!(song.notes()[0], (0, 960, 100, 60));
+
+    let mut song = Song::new(&[]);
+    song.record((0, 4 * BAR), 960, 2000);
+    assert_eq!(
+        song.spans(),
+        [(0, 4 * BAR, 4 * BAR)],
+        "the new clip is the loop"
+    );
+}
+
+#[test]
+fn rounding_to_the_loop_end_is_decided_on_the_pattern_grid() {
+    // In 7/8 the loop is one bar of 3360 ticks, off the song's 1/4 grid.
+    let mut song = Song::new(&[once(3360, 3360)]);
+    song.project.timing.time_signature = (7, 8);
+    assert_eq!(song.record((3360, 6720), 960, 6300), 0, "7/8");
+    assert_eq!(song.notes(), [(0, 2880, 100, 60)]);
+
+    let swung = Placed {
+        swing: 1.0,
+        ..once(0, BAR)
+    };
+    let mut song = Song::new(&[swung]);
+    assert_eq!(song.record((0, BAR), 320, 3690), 0, "swing undone first");
+    assert_eq!(song.notes(), [(0, 3520, 100, 60)]);
+
+    let mut song = Song::new(&[once(480, BAR - 480)]);
+    assert_eq!(song.record((0, BAR), 960, 3400), 0, "a clip off the grid");
+    assert_eq!(song.spans().len(), 1, "no stray take");
+    assert_eq!(song.notes(), [(0, 2880, 100, 60)]);
+
+    // The other way round: the pattern's grid reaches the end, the song's
+    // does not.
+    let mut song = Song::new(&[once(480, BAR - 480)]);
+    assert_eq!(song.record((0, BAR), 960, 3300), 0, "short of the end");
+    assert_eq!(song.notes(), [(0, 2880, 100, 60)]);
+}
+
+#[test]
+fn a_muted_clip_is_recorded_into() {
+    let mut song = Song::new(&[once(0, BAR)]);
+    song.project.tracks[0].clips[0].muted = true;
+    song.place(100, 200);
+    assert_eq!(song.spans().len(), 1);
+    assert_eq!(song.notes(), [(0, 100, 200, 60)]);
 }
 
 #[test]

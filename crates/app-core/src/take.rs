@@ -3,12 +3,16 @@
 //! here; where a note goes in the project is `take_place`. Nothing here knows
 //! the app or the engine.
 
-use project::timing::{TempoSeg, Tick, frame_of, snap_nearest, tick_of};
+use project::timing::{TempoSeg, Tick, frame_of, tick_of};
 
 /// The shortest recorded note, 1/64.
 pub(crate) const MIN_LENGTH: Tick = 60;
 /// A note this close before the loop end (1/32) was meant for the loop start.
 pub(crate) const EARLY_DOWNBEAT: Tick = 120;
+
+/// The song tick a start at a song tick is written to when quantizing:
+/// `Placer::on_grid`.
+pub(crate) type Grid<'a> = &'a dyn Fn(Tick) -> Tick;
 
 /// What a take measures notes by. It may change while the take runs.
 #[derive(Debug, Clone)]
@@ -48,9 +52,9 @@ impl TakeRules {
 
     /// The pass and tick a compensated start counts as, or `None` if it was
     /// too long before the recording.
-    fn settle(&self, at: Moment) -> Option<Moment> {
+    fn settle(&self, at: Moment, grid: Grid) -> Option<Moment> {
         self.at_record_start(self.unwrapped(at))
-            .map(|at| self.at_loop_start(at))
+            .map(|at| self.at_loop_start(at, grid))
     }
 
     /// The latency can reach back over the loop start into the pass before.
@@ -77,20 +81,22 @@ impl TakeRules {
         Some(at)
     }
 
-    /// A start just before the loop end, or one that quantizing rounds to
-    /// it, is the loop start of the next pass.
-    fn at_loop_start(&self, at: Moment) -> Moment {
-        let Some((from, to)) = self.loop_region.filter(|&(_, to)| at.tick < to) else {
-            return at;
-        };
-        let rounds_up = self.quantize && snap_nearest(at.tick, self.snap) >= to;
-        if rounds_up || self.early_downbeat(at.tick) {
-            Moment {
+    /// Whether a start is just before the loop end, or quantizing rounds it
+    /// to it.
+    fn belongs_to_next_pass(&self, start: Tick, grid: Grid) -> bool {
+        self.loop_region.is_some_and(|(_, to)| {
+            start < to && (self.early_downbeat(start) || (self.quantize && grid(start) >= to))
+        })
+    }
+
+    /// Such a start is the loop start of the next pass.
+    fn at_loop_start(&self, at: Moment, grid: Grid) -> Moment {
+        match self.loop_region {
+            Some((from, _)) if self.belongs_to_next_pass(at.tick, grid) => Moment {
                 pass: at.pass + 1,
                 tick: from,
-            }
-        } else {
-            at
+            },
+            _ => at,
         }
     }
 }
@@ -166,13 +172,13 @@ impl Take {
 
     /// A key event. Those of other tracks are ignored, as is a release with
     /// nothing open. A second press ends the first note there.
-    pub fn key(&mut self, event: KeyEvent) {
+    pub fn key(&mut self, event: KeyEvent, grid: Grid) {
         if event.track != self.slot {
             return;
         }
         let pitch = event.pitch.min(127);
-        self.wrap(pitch, event.at.pass);
-        self.close(pitch, End::Played(event.at.tick));
+        self.wrap(pitch, event.at.pass, grid);
+        self.close(pitch, End::Played(event.at.tick), grid);
         if event.vel > 0 {
             self.open[usize::from(pitch)] = Some(Open {
                 at: Moment {
@@ -187,17 +193,17 @@ impl Take {
 
     /// The loop wrapped into `pass`: notes held from before end at the loop
     /// end.
-    pub fn wrapped(&mut self, pass: u32) {
+    pub fn wrapped(&mut self, pass: u32, grid: Grid) {
         for pitch in 0..128 {
-            self.wrap(pitch, pass);
+            self.wrap(pitch, pass, grid);
         }
     }
 
     /// Recording ended at `at`: every open note ends there.
-    pub fn ended(&mut self, at: Moment) {
-        self.wrapped(at.pass);
+    pub fn ended(&mut self, at: Moment, grid: Grid) {
+        self.wrapped(at.pass, grid);
         for pitch in 0..128 {
-            self.close(pitch, End::Played(at.tick));
+            self.close(pitch, End::Played(at.tick), grid);
         }
     }
 
@@ -232,9 +238,9 @@ impl Take {
         std::mem::take(&mut self.pending)
     }
 
-    /// The wrap into `pass` as it affects one pitch. A key pressed just before
-    /// the loop end stays down as a note of the new pass.
-    fn wrap(&mut self, pitch: u8, pass: u32) {
+    /// The wrap into `pass` as it affects one pitch. A key whose note belongs
+    /// to the new pass stays down.
+    fn wrap(&mut self, pitch: u8, pass: u32, grid: Grid) {
         let Some((from, to)) = self.rules.loop_region else {
             return;
         };
@@ -242,17 +248,17 @@ impl Take {
         let Some(open) = held.as_mut().filter(|open| open.at.pass < pass) else {
             return;
         };
-        if self.rules.early_downbeat(open.at.tick) {
+        if self.rules.belongs_to_next_pass(open.at.tick, grid) {
             open.at = Moment {
                 pass,
                 tick: open.at.tick - (to - from),
             };
         } else {
-            self.close(pitch, End::Wrap(to));
+            self.close(pitch, End::Wrap(to), grid);
         }
     }
 
-    fn close(&mut self, pitch: u8, end: End) {
+    fn close(&mut self, pitch: u8, end: End, grid: Grid) {
         let Some(open) = self.open[usize::from(pitch)].take() else {
             return;
         };
@@ -265,7 +271,7 @@ impl Take {
         } else {
             end - open.at.tick
         };
-        let Some(at) = self.rules.settle(open.at) else {
+        let Some(at) = self.rules.settle(open.at, grid) else {
             return;
         };
         let room = match self.rules.loop_region {
