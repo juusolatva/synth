@@ -8,6 +8,7 @@ mod audition;
 mod chain;
 mod channel_audio;
 mod channel_page;
+mod channel_sessions;
 mod channel_song;
 mod command_line;
 mod compose_song;

@@ -4,7 +4,7 @@
 //! and commands pile up).
 
 use engine::build::mixer_commands;
-use engine::state::MixerState;
+use engine::state::{InstrumentState, MixerState};
 use engine::synth::compile_patch;
 use engine::{Engine, EngineConfig};
 use project::compile::{Score, compile_all};
@@ -153,7 +153,13 @@ pub(super) fn check(app: &mut App) {
     assert_eq!(state.master, want_mixer.master, "master");
     assert_eq!(state.pan_law, want_mixer.pan_law, "pan law");
     assert_eq!(state.routing, want_mixer.routing, "routing");
-    assert_eq!(state.instruments, want_mixer.instruments, "instruments");
+    // Which slots have a synth or a kit; what they play is compared below, as
+    // the state keeps the last whole patch and not the knobs turned since.
+    let kinds = |s: &MixerState| -> Vec<Option<bool>> {
+        let kind = |i: &InstrumentState| i.patch.is_some();
+        s.instruments.iter().map(|i| i.as_ref().map(kind)).collect()
+    };
+    assert_eq!(kinds(&state), kinds(&want_mixer), "instruments");
     let got = engine.score().expect("a score was sent");
     assert!(
         same_content(got, &expected),
@@ -161,7 +167,7 @@ pub(super) fn check(app: &mut App) {
     );
     for (slot, pad, patch) in patches {
         let held = match pad {
-            None => state.instruments[slot].as_ref().and_then(|i| i.patch),
+            None => engine.live_patch(slot),
             Some(pad) => engine.live_pad_patch(slot, pad),
         };
         assert_eq!(held, Some(patch), "track slot {slot}, pad {pad:?}");
