@@ -1,7 +1,8 @@
 //! The question about unsaved changes: what is offered and what the answers
 //! do to the song and the files.
 
-use std::fs::File;
+use std::fs::{File, Permissions};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -83,6 +84,15 @@ fn hints(desk: &mut Desk) -> String {
     viewport.body.w = 100;
     desk.app.set_viewport(viewport);
     desk.app.view().status
+}
+
+/// Longer than the pause `D` needs.
+const PAUSE: u64 = 700;
+
+/// `D`, pressed once the question has been up long enough.
+fn delete(desk: &mut Desk) {
+    desk.after(PAUSE);
+    press(&mut desk.app, "D");
 }
 
 /// Whether nobody holds the file at `path`.
@@ -186,7 +196,7 @@ fn files_are_offered_newest_first_and_delete_or_stay() {
     second.init_autosave(config(None));
     second.check_recovery();
     assert_eq!(second.view().recover, None);
-    press(&mut desk.app, "D");
+    delete(&mut desk);
     assert!(!new.exists());
     let view = asked(&desk);
     assert!(view.lines[0].contains("2 hours ago"), "{view:?}");
@@ -199,11 +209,64 @@ fn files_are_offered_newest_first_and_delete_or_stay() {
     assert_eq!(bpm(&desk.app.project), 120.0);
     assert!(!desk.app.is_dirty());
     restart(&mut desk);
-    press(&mut desk.app, "D");
+    delete(&mut desk);
     assert!(asked(&desk).lines[0].contains("3 days ago"));
-    press(&mut desk.app, "D");
+    delete(&mut desk);
     assert_eq!(question(&desk), None);
     assert!(!middle.exists() && !old.exists());
+}
+
+#[test]
+fn a_held_d_deletes_one_file_and_none_before_the_question_is_seen() {
+    let mut desk = Desk::named("held-d");
+    let old = leftover(&desk, &version(91.0), 2 * MINUTE);
+    let new = leftover(&desk, &version(90.0), MINUTE);
+    restart(&mut desk);
+    // Typed while the app was starting.
+    press(&mut desk.app, "D");
+    assert!(new.exists());
+    delete(&mut desk);
+    assert!(!new.exists());
+    // The repeats: each one starts the pause again.
+    for _ in 0..40 {
+        desk.after(PAUSE - 1);
+        press(&mut desk.app, "D");
+    }
+    assert!(old.exists());
+    delete(&mut desk);
+    assert!(!old.exists());
+}
+
+#[test]
+fn a_file_that_cannot_be_removed_is_reported_and_stays() {
+    let mut desk = Desk::named("stuck-offer");
+    let file = leftover(&desk, &version(90.0), MINUTE);
+    restart(&mut desk);
+    let dir = file.parent().unwrap();
+    let mode = |mode| std::fs::set_permissions(dir, Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    delete(&mut desk);
+    mode(0o700);
+    let said = status(&desk.app);
+    assert!(
+        said.starts_with("Cannot remove the recovery file: "),
+        "{said}"
+    );
+    assert_eq!(question(&desk), None);
+    assert!(file.exists());
+}
+
+#[test]
+fn ctrl_c_quits_from_the_question_and_keeps_the_file() {
+    let mut desk = Desk::named("ctrl-c");
+    let file = leftover(&desk, &version(90.0), MINUTE);
+    let kept = std::fs::read(&file).unwrap();
+    restart(&mut desk);
+    asked(&desk);
+    press(&mut desk.app, "ctrl-c");
+    assert!(desk.app.should_quit());
+    desk.app.finish_autosave(MINUTE);
+    assert_eq!(std::fs::read(&file).unwrap(), kept);
 }
 
 #[test]
@@ -269,7 +332,7 @@ fn a_file_that_cannot_be_read_is_shown_and_kept() {
     assert!(hint.ends_with("q:continue"), "{hint}");
     assert!(!free(&bad), "locked while shown");
     press(&mut desk.app, "enter");
-    press(&mut desk.app, "D");
+    delete(&mut desk);
     assert_eq!(asked(&desk), view);
     press(&mut desk.app, "esc");
     assert_eq!(asked(&desk).title, "Unsaved changes found");
@@ -288,7 +351,7 @@ fn without_locks_a_file_is_recovered_but_never_removed() {
     start(&mut desk);
     desk.app.check_recovery_with(lock_current_unsupported);
     assert_eq!(asked(&desk).lines[2], "another session may be using it");
-    press(&mut desk.app, "D");
+    delete(&mut desk);
     let note = asked(&desk).lines[3].clone();
     assert!(note.ends_with(&file.display().to_string()), "{note}");
     assert!(file.exists());

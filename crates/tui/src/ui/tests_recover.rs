@@ -79,6 +79,19 @@ fn a_long_path_is_shown_whole() {
 }
 
 #[test]
+fn a_reason_taller_than_the_screen_is_cut_above_the_keys() {
+    let problem = "track \"lead\": pattern 7 does not exist; ";
+    let mut view = App::new().view();
+    view.recover = Some(RecoveryView {
+        title: "Recovery file",
+        lines: vec![format!("x cannot be read: {}", problem.repeat(100))],
+        keys: "Esc continue",
+    });
+    let out = render_view(&view, MIN_WIDTH, MIN_HEIGHT);
+    assert_shows(&out, &["x cannot be read", "\u{2026}", "Esc continue"]);
+}
+
+#[test]
 fn lines_break_at_spaces_and_long_words_where_they_end() {
     let cases: [(&str, &[&str]); 5] = [
         ("", &[""]),

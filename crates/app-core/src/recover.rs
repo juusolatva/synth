@@ -13,6 +13,10 @@ use project::recovery::{Held, LockState, Place, lock_current};
 
 use crate::app::App;
 
+/// How long after a file is first offered, or after the last `D`, another `D`
+/// is ignored: a held key repeats, and must not delete files nobody has seen.
+const DELETE_PAUSE_MS: u64 = 700;
+
 /// The recovery question as it is drawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveryView {
@@ -30,12 +34,31 @@ pub(crate) struct Offers {
     queue: VecDeque<Offer>,
     /// Why the front one was not deleted.
     note: Option<String>,
+    /// When the question opened or `D` was last pressed.
+    quiet_since_ms: u64,
 }
 
 impl Offers {
     /// Whether the front one can be recovered or deleted.
     pub(crate) fn readable(&self) -> bool {
         matches!(self.queue.front(), Some(Offer::Song(_)))
+    }
+
+    /// Puts back a front one that was not to be deleted, saying how to if it
+    /// holds a song.
+    fn keep(&mut self, front: Offer) {
+        if let Offer::Song(found) = &front {
+            let path = found.path.display();
+            self.note = Some(format!("Not deleted. To delete it by hand: {path}"));
+        }
+        self.queue.push_front(front);
+    }
+
+    /// Whether a `D` at `now_ms` is late enough to count. Either way the
+    /// pause starts again.
+    fn pause_over(&mut self, now_ms: u64) -> bool {
+        let since_ms = std::mem::replace(&mut self.quiet_since_ms, now_ms);
+        now_ms.saturating_sub(since_ms) >= DELETE_PAUSE_MS
     }
 }
 
@@ -193,7 +216,11 @@ impl App {
             .flatten()
             .filter_map(|path| loaded.inspect(path, &look))
             .collect();
-        self.ui.recover = (!queue.is_empty()).then_some(Offers { queue, note: None });
+        self.ui.recover = (!queue.is_empty()).then_some(Offers {
+            queue,
+            note: None,
+            quiet_since_ms: self.now_ms,
+        });
     }
 
     /// The question, if it can be answered: not while the terminal is too
@@ -238,10 +265,15 @@ impl App {
     }
 
     /// `D`: removes the front file, unless another session may be using it.
+    /// One that follows too closely does nothing.
     pub(crate) fn recover_delete(&mut self) {
+        let now_ms = self.now_ms;
         let Some(offers) = self.shown_offers() else {
             return;
         };
+        if !offers.pause_over(now_ms) {
+            return;
+        }
         let Some(front) = offers.queue.pop_front() else {
             return;
         };
@@ -255,13 +287,7 @@ impl App {
                 }
                 self.close_if_answered();
             }
-            front => {
-                if let Offer::Song(found) = &front {
-                    let path = found.path.display();
-                    offers.note = Some(format!("Not deleted. To delete it by hand: {path}"));
-                }
-                offers.queue.push_front(front);
-            }
+            front => offers.keep(front),
         }
     }
 

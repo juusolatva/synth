@@ -6,7 +6,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// A rectangle of `width` x `height` (clamped to `area`) in the middle of `area`.
 fn centered(area: Rect, width: u16, height: u16) -> Rect {
@@ -62,16 +62,22 @@ pub fn picker(frame: &mut Frame, area: Rect, picker: &PickerView) {
 const QUESTION_WIDTH: u16 = 72;
 
 /// The question about unsaved changes, as tall as its wrapped lines need.
+/// What does not fit on the screen is cut off above the keys.
 pub fn recovery(frame: &mut Frame, area: Rect, question: &RecoveryView) {
     let width = QUESTION_WIDTH.min(area.width);
     // The borders and a blank cell at each side.
     let text_width = usize::from(width.saturating_sub(4)).max(1);
-    let lines: Vec<Line> = question
+    let keys = wrap(question.keys, text_width);
+    let mut body: Vec<String> = question
         .lines
         .iter()
-        .map(String::as_str)
-        .chain([question.keys])
         .flat_map(|line| wrap(line, text_width))
+        .collect();
+    let room = usize::from(area.height).saturating_sub(keys.len() + 2);
+    cut_rows(&mut body, room, text_width);
+    let lines: Vec<Line> = body
+        .into_iter()
+        .chain(keys)
         .map(|line| Line::from(format!(" {line}")))
         .collect();
     let height = u16::try_from(lines.len())
@@ -83,6 +89,19 @@ pub fn recovery(frame: &mut Frame, area: Rect, question: &RecoveryView) {
         Paragraph::new(lines).block(Block::bordered().title(format!(" {} ", question.title))),
         rect,
     );
+}
+
+/// Keeps the first `room` rows; if any are left out, the last one kept ends in
+/// an ellipsis.
+fn cut_rows(rows: &mut Vec<String>, room: usize, width: usize) {
+    if rows.len() <= room {
+        return;
+    }
+    rows.truncate(room);
+    if let Some(last) = rows.last_mut() {
+        while last.width() >= width && last.pop().is_some() {}
+        last.push(ELLIPSIS);
+    }
 }
 
 /// `text` in lines of at most `width` columns, broken at spaces; a word longer
