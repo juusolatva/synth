@@ -13,15 +13,57 @@
 //! There is no suspend handler (Ctrl-z is a key in raw mode); one added later
 //! must pair a disable on suspend with an enable on resume.
 //!
-//! Later milestones extend `Drop` and the panic hook to pop kitty keyboard
-//! flags (M2/M14) and to fade out the audio engine.
+//! While the app wants key releases (piano mode), the kitty keyboard flags
+//! are pushed and focus changes are reported. The terminal keeps a flag stack
+//! per screen, so both `Drop` and the panic hook pop them before the alternate
+//! screen is left.
+//!
+//! A later milestone may extend `Drop` and the panic hook to fade out the
+//! audio engine.
 
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::cursor::Show;
-use ratatui::crossterm::event::{DisableMouseCapture, EnableMouseCapture};
+use ratatui::crossterm::event::{
+    DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
 use ratatui::crossterm::execute;
+
+/// Whether the key flags are pushed: a static, so the panic hook can tell.
+static RELEASES: AtomicBool = AtomicBool::new(false);
+
+/// The kitty keyboard flags of piano mode. Alternate keys are needed for the
+/// shifted bindings: without them Shift+l arrives as `l`.
+fn key_flags() -> KeyboardEnhancementFlags {
+    KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+        | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+        | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
+        | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
+}
+
+/// Pushes or pops the key flags and focus reports through `out` when `on`
+/// differs from `state`.
+fn set_flags(out: &mut impl Write, state: &AtomicBool, on: bool) -> io::Result<()> {
+    if state.load(Ordering::SeqCst) == on {
+        return Ok(());
+    }
+    if on {
+        // Marked first: a write that fails half way must still be popped.
+        state.store(true, Ordering::SeqCst);
+        execute!(
+            out,
+            PushKeyboardEnhancementFlags(key_flags()),
+            EnableFocusChange
+        )?;
+    } else {
+        execute!(out, PopKeyboardEnhancementFlags, DisableFocusChange)?;
+        state.store(false, Ordering::SeqCst);
+    }
+    Ok(())
+}
 
 /// Owns the terminal for the lifetime of the UI and restores it on drop.
 #[derive(Debug)]
@@ -63,6 +105,7 @@ impl TerminalGuard {
         let terminal = ratatui::try_init()?;
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
+            let _ = set_flags(&mut io::stdout(), &RELEASES, false);
             disable_then(|| previous(info), &mut io::stdout());
         }));
         let mut guard = Self {
@@ -89,10 +132,21 @@ impl TerminalGuard {
     pub fn set_mouse(&mut self, on: bool) -> io::Result<()> {
         set_capture(&mut io::stdout(), &mut self.mouse, on)
     }
+
+    /// Whether the key flags are pushed.
+    pub fn releases(&self) -> bool {
+        RELEASES.load(Ordering::SeqCst)
+    }
+
+    /// Pushes or pops the key flags; nothing is written when they already are.
+    pub fn set_releases(&mut self, on: bool) -> io::Result<()> {
+        set_flags(&mut io::stdout(), &RELEASES, on)
+    }
 }
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
+        let _ = set_flags(&mut io::stdout(), &RELEASES, false);
         // Unconditional: it is harmless when capture is off.
         let _ = execute!(io::stdout(), DisableMouseCapture, Show);
         ratatui::restore();
@@ -162,6 +216,22 @@ mod tests {
         let ran = RefCell::new(false);
         disable_then(|| *ran.borrow_mut() = true, &mut Broken);
         assert!(*ran.borrow(), "the previous hook ran after a failed write");
+    }
+
+    #[test]
+    fn set_flags_pushes_the_four_flags_once_and_pops_once() {
+        let state = AtomicBool::new(false);
+        let mut out = Vec::new();
+        set_flags(&mut out, &state, false).unwrap();
+        assert!(out.is_empty(), "nothing to pop");
+        set_flags(&mut out, &state, true).unwrap();
+        assert_eq!(text(&out), "\x1b[>15u\x1b[?1004h");
+        out.clear();
+        set_flags(&mut out, &state, true).unwrap();
+        assert!(out.is_empty(), "idempotent");
+        set_flags(&mut out, &state, false).unwrap();
+        assert_eq!(text(&out), "\x1b[<1u\x1b[?1004l");
+        assert!(!state.load(Ordering::SeqCst));
     }
 
     #[test]

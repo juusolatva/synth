@@ -3,6 +3,7 @@
 use project::model::PanLaw;
 
 use crate::mixer_sends::parse_pan_law;
+use crate::piano::MAX_OCTAVE;
 
 /// A parsed command line.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +49,10 @@ pub enum CommandLine {
     /// `:mouse [on|off]`: capture the mouse or give text selection back;
     /// `None` shows the state.
     Mouse(Option<bool>),
+    /// `:octave [N]`: the octave of the piano's `a` key; `None` shows it.
+    Octave(Option<u8>),
+    /// `:midi [on|off]`: MIDI input; `None` lists the devices.
+    Midi(Option<bool>),
 }
 
 /// Longest pattern `:bars` accepts.
@@ -81,7 +86,13 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
         }
         "return" | "delreturn" | "returnname" | "panlaw" => parse_mixer_command(name, arg),
         "audio-restart" | "ar" => no_arg(CommandLine::AudioRestart),
-        "mouse" => parse_mouse(arg).map(|on| Some(CommandLine::Mouse(on))),
+        "mouse" => parse_switch(arg)
+            .map(|on| Some(CommandLine::Mouse(on)))
+            .ok_or_else(|| "usage: mouse [on|off]".to_owned()),
+        "midi" => parse_switch(arg)
+            .map(|on| Some(CommandLine::Midi(on)))
+            .ok_or_else(|| "usage: midi [on|off]".to_owned()),
+        "octave" => parse_octave(arg).map(|n| Some(CommandLine::Octave(n))),
         "gate" if arg.is_empty() => Ok(Some(CommandLine::Gate(None))),
         "gate" => arg
             .parse::<u32>()
@@ -96,13 +107,23 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
     }
 }
 
-/// The argument of `:mouse`: `on`, `off` or nothing.
-fn parse_mouse(arg: &str) -> Result<Option<bool>, String> {
+/// The argument of `:mouse` and `:midi`: `on`, `off` or nothing.
+fn parse_switch(arg: &str) -> Option<Option<bool>> {
     match arg {
-        "" => Ok(None),
-        "on" => Ok(Some(true)),
-        "off" => Ok(Some(false)),
-        _ => Err("usage: mouse [on|off]".to_owned()),
+        "" => Some(None),
+        "on" => Some(Some(true)),
+        "off" => Some(Some(false)),
+        _ => None,
+    }
+}
+
+/// The argument of `:octave`: 0 to [`MAX_OCTAVE`], or nothing.
+fn parse_octave(arg: &str) -> Result<Option<u8>, String> {
+    let usage = || format!("usage: octave [0-{MAX_OCTAVE}]");
+    match arg.parse::<u8>() {
+        _ if arg.is_empty() => Ok(None),
+        Ok(n) if n <= MAX_OCTAVE => Ok(Some(n)),
+        _ => Err(usage()),
     }
 }
 
@@ -266,6 +287,28 @@ mod tests {
         }
         for junk in ["mouse maybe", "mouse on off", "mouse ON"] {
             assert!(parse(junk).is_err(), "{junk}");
+        }
+    }
+
+    #[test]
+    fn midi_takes_on_off_or_nothing() {
+        for (text, on) in [
+            ("midi", None),
+            ("midi on", Some(true)),
+            ("midi off", Some(false)),
+        ] {
+            assert_eq!(parse(text), Ok(Some(CommandLine::Midi(on))), "{text}");
+        }
+        assert_eq!(parse("midi x"), Err("usage: midi [on|off]".to_owned()));
+    }
+
+    #[test]
+    fn octave_parses_its_range() {
+        assert_eq!(parse("octave"), Ok(Some(CommandLine::Octave(None))));
+        assert_eq!(parse("octave 0"), Ok(Some(CommandLine::Octave(Some(0)))));
+        assert_eq!(parse("octave 8"), Ok(Some(CommandLine::Octave(Some(8)))));
+        for bad in ["octave 9", "octave -1", "octave x", "octave 4 5"] {
+            assert!(parse(bad).is_err(), "{bad}");
         }
     }
 

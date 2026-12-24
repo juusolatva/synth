@@ -1,6 +1,6 @@
 [package]
 name = "audio-io"
-description = "Audio device I/O. The only crate that talks to cpal."
+description = "Audio and MIDI device I/O. The only crate that talks to cpal and midir."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 cpal = { version = "0.18", features = ["pipewire"] }
 engine.workspace = true
+midir = "0.11.2"
 
 [dev-dependencies]
 dsp.workspace = true

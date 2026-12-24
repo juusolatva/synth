@@ -12,6 +12,7 @@ usage: synth [SONG.song.ron] [options]
   --buffer FRAMES    requested device buffer size, 16 to 8192 (default buffer 256)
   --no-audio         run without opening an audio device
   --no-mouse         start without capturing the mouse (:mouse on turns it on)
+  --no-midi          start without opening MIDI devices (:midi on opens them)
   --list-devices     list audio hosts and output devices, then exit
   -h, --help         show this help
 
@@ -36,6 +37,8 @@ pub struct RunArgs {
     pub no_audio: bool,
     /// Start with mouse capture off.
     pub no_mouse: bool,
+    /// Start with MIDI input off.
+    pub no_midi: bool,
     /// The song to open; `None` starts a new one.
     pub song: Option<std::path::PathBuf>,
 }
@@ -95,6 +98,7 @@ pub fn parse(
             "--buffer" => run.output.buffer_frames = Some(parse_buffer(&value()?)?),
             "--no-audio" => run.no_audio = true,
             "--no-mouse" => run.no_mouse = true,
+            "--no-midi" => run.no_midi = true,
             "--list-devices" => return Ok(Command::ListDevices),
             "-h" | "--help" => return Ok(Command::Help),
             other if other.starts_with('-') => return Err(format!("unknown argument: {other}")),
@@ -174,6 +178,17 @@ mod tests {
         };
         assert!(off.no_mouse);
         assert!(USAGE.contains("--no-mouse"));
+    }
+
+    #[test]
+    fn no_midi_flag() {
+        let no_midi = |args: &[&str]| match parse_strs(args) {
+            Ok(Command::Run(run)) => run.no_midi,
+            other => panic!("{other:?}"),
+        };
+        assert!(!no_midi(&[]));
+        assert!(no_midi(&["--no-midi"]));
+        assert!(USAGE.contains("--no-midi"));
     }
 
     #[test]

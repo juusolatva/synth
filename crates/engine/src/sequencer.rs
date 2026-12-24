@@ -327,6 +327,13 @@ impl Sequencer {
         }
     }
 
+    /// [`Self::release_all`] for one slot: its instrument is going away.
+    pub(crate) fn release_slot(&mut self, slot: usize) {
+        if let Some(s) = self.slots.get_mut(slot) {
+            s.active.len = 0;
+        }
+    }
+
     /// Re-derives every cursor from the current position. Used for a seek, a
     /// wrap and a score swap. Active notes are kept.
     pub fn rederive(&mut self, score: &Score) {
@@ -353,6 +360,13 @@ impl Sequencer {
     #[must_use]
     pub fn active_notes(&self, slot: usize) -> usize {
         self.slots.get(slot).map_or(0, |s| s.active.len)
+    }
+
+    /// Whether `slot` started a note of `pitch` and has not released it.
+    pub(crate) fn is_active(&self, slot: usize, pitch: u8) -> bool {
+        self.slots
+            .get(slot)
+            .is_some_and(|s| s.active.find(pitch).is_some())
     }
 
     /// Notes dropped since the last call because an event list or an active

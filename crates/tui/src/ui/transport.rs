@@ -116,6 +116,9 @@ fn audio_line(view: &ViewSnapshot, width: usize) -> Line<'static> {
                 format!("{fader_db:+6.1}")
             };
             spans.push(Span::raw(format!("  fader {fader} dB")));
+            if view.midi {
+                spans.push(Span::raw("  MIDI"));
+            }
             spans.push(Span::raw(format!("  Output: {device}")));
             Line::from(spans)
         }

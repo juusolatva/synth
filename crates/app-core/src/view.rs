@@ -283,6 +283,8 @@ pub struct ViewSnapshot {
     pub command_line: Option<String>,
     pub transport: TransportView,
     pub audio: AudioView,
+    /// A MIDI keyboard is connected and in use.
+    pub midi: bool,
     pub roll: RollView,
     /// `Some` only while the Arrangement screen is shown.
     pub arrangement: Option<ArrangementView>,

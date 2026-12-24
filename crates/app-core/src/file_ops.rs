@@ -18,6 +18,7 @@ impl App {
     /// screen, follow and the reported viewport stay.
     pub fn load_project(&mut self, project: Project, path: Option<PathBuf>) {
         self.end_auditions_where(|_| true);
+        self.forget_keys();
         self.outbox.discard();
         self.playing = false;
         self.forget_resume();

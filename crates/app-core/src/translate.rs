@@ -471,6 +471,7 @@ impl App {
         // After the batch, so the note-off follows the command that reset the
         // voices; the next audition then starts a fresh note.
         self.end_auditions_where(|a| reset.contains(&a.track));
+        self.end_keys_on(|track| reset.contains(&track));
     }
 
     /// One `SetRouting` for the end state (an error is impossible after the

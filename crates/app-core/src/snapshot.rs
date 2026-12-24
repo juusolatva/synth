@@ -5,8 +5,10 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::action::Action;
 use crate::app::{App, AudioState};
+use crate::insert;
 use crate::key::KeyChord;
 use crate::keymap::{Mode, Scope};
+use crate::piano::{self, PlayMode};
 use crate::snap::SNAPS;
 use crate::view::{
     AudioView, HelpEntry, HelpGroup, PickerView, Screen, TransportView, ViewSnapshot,
@@ -36,6 +38,7 @@ impl App {
             command_line: (self.ui.mode == Mode::Command).then(|| self.ui.command_line.clone()),
             transport: self.transport_view(),
             audio: self.audio_view(),
+            midi: self.midi_connected(),
             roll,
             arrangement,
             patch_name: self
@@ -72,13 +75,7 @@ impl App {
         (roll, arrangement): (&RollView, Option<&ArrangementView>),
         message: Option<&str>,
     ) -> String {
-        let mode = match self.ui.mode {
-            Mode::Command => "COMMAND",
-            Mode::Text => "TEXT",
-            Mode::Visual => "VISUAL",
-            _ => "NORMAL",
-        };
-        let mut line = format!("{mode}  {}", self.ui.screen.label());
+        let mut line = format!("{}  {}", self.mode_label(), self.ui.screen.label());
         if self.ui.screen == crate::Screen::Pattern && roll.pattern_name.is_some() {
             let ui = &self.ui.roll;
             let vel = roll
@@ -108,6 +105,17 @@ impl App {
         line.push_str("    ");
         line.push_str(&self.hint_line(line.width()));
         line
+    }
+
+    /// The status line's first word: the mode, or what the letter keys play.
+    fn mode_label(&self) -> String {
+        let play = self.play_label();
+        match self.ui.mode {
+            Mode::Command => "COMMAND".to_owned(),
+            Mode::Text => "TEXT".to_owned(),
+            Mode::Visual => play.map_or_else(|| "VISUAL".to_owned(), |p| format!("VISUAL {p}")),
+            _ => play.unwrap_or_else(|| "NORMAL".to_owned()),
+        }
     }
 
     fn audio_view(&self) -> AudioView {
@@ -192,17 +200,22 @@ impl App {
             tables.push((Mode::Normal, Scope::Lane));
         }
         tables.push((Mode::Normal, Scope::Global));
-        tables
-            .into_iter()
-            .filter_map(|(mode, scope)| {
-                let entries = self.help_entries(mode, scope);
-                (!entries.is_empty()).then_some(HelpGroup {
-                    scope,
-                    mode,
-                    entries,
-                })
+        // The keys of a mode that takes the letters come first, so a small
+        // terminal still shows them.
+        let play = match self.ui.play_mode {
+            PlayMode::Off => None,
+            PlayMode::Piano => Some(piano::help_group()),
+            PlayMode::Insert => Some(insert::help_group()),
+        };
+        let bound = tables.into_iter().filter_map(|(mode, scope)| {
+            let entries = self.help_entries(mode, scope);
+            (!entries.is_empty()).then_some(HelpGroup {
+                scope,
+                mode,
+                entries,
             })
-            .collect()
+        });
+        play.into_iter().chain(bound).collect()
     }
 
     /// The bindings of one table, the chords of one action on one line. Global

@@ -70,6 +70,8 @@ impl App {
             Action::SelectDelete => self.select_delete(),
             Action::Yank => self.yank(),
             Action::Paste => self.paste(),
+            Action::InsertStart => self.start_insert(),
+            Action::PatternQuantize => self.quantize(),
             _ => {}
         }
     }
@@ -275,6 +277,7 @@ impl App {
             vel: NEW_NOTE_VELOCITY,
             gate_ms: AUDITION_MS as u32,
             retrigger: true,
+            live: false,
         });
     }
 

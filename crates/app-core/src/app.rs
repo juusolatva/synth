@@ -17,7 +17,9 @@ use crate::audio_supervisor::{Rebuilt, Recovery, RecoveryPolicy, Watchdog};
 use crate::key::{Key, KeyChord};
 use crate::keymap::{Keymap, Mode, Scope};
 use crate::meter_state::{LiveSlots, MeterState};
+use crate::midi::MidiState;
 use crate::outbox::Outbox;
+use crate::piano::Piano;
 use crate::roll_state::{MixerViewport, Viewport};
 use crate::song::default_song;
 use crate::ui_model::{STATUS_MS, UiModel};
@@ -100,6 +102,8 @@ pub(crate) struct Audition {
     /// Started or taken over by a held key (`a`), so key repeats extend it;
     /// a step toggle's preview is not held.
     pub held: bool,
+    /// Played with the keyboard in piano mode: starting playback keeps it.
+    pub live: bool,
 }
 
 /// One note to sound briefly while the transport is stopped.
@@ -111,6 +115,8 @@ pub(crate) struct AuditionReq {
     /// Send a new `NoteOn` even if the note already sounds (a step toggle);
     /// otherwise a repeat only extends the gate (a held key).
     pub retrigger: bool,
+    /// Played with the keyboard in piano mode, also during playback.
+    pub live: bool,
 }
 
 /// Application state.
@@ -139,6 +145,8 @@ pub struct App {
     /// What the app last told the engine (only `App` sends transport commands).
     pub(crate) playing: bool,
     pub(crate) auditions: Vec<Audition>,
+    pub(crate) piano: Piano,
+    pub(crate) midi: MidiState,
     /// How long `a` on the Instrument screen sounds, in ms.
     pub(crate) gate_ms: u32,
     pub(crate) policy: RecoveryPolicy,
@@ -188,6 +196,8 @@ impl App {
             loops_wrapped: 0,
             playing: false,
             auditions: Vec::new(),
+            piano: Piano::default(),
+            midi: MidiState::default(),
             gate_ms: DEFAULT_GATE_MS,
             policy: RecoveryPolicy::default(),
             restart_requested: false,
@@ -228,11 +238,13 @@ impl App {
 
     /// Connects (or reconnects) an engine and brings it up to date: the
     /// mixer and the whole score.
-    pub fn attach_audio(&mut self, handle: EngineHandle, device: String) {
+    pub fn attach_audio(&mut self, mut handle: EngineHandle, device: String) {
+        self.midi.new_engine(handle.take_live());
         self.audio = AudioState::Running(Box::new(Audio::new(handle, device, self.now_ms)));
         self.meters.reset();
         self.playing = false;
         self.auditions.clear();
+        self.forget_keys();
         self.outbox.discard();
         self.sync_engine();
         self.flush();
@@ -342,6 +354,10 @@ impl App {
             }
             _ => {}
         }
+        if self.play_key(chord) {
+            self.flush();
+            return;
+        }
         let scopes = self.key_scopes();
         if let Some(action) = self
             .keymap
@@ -387,6 +403,7 @@ impl App {
             ActionKind::Global => self.dispatch_global(action),
         }
         self.revalidate_channel();
+        self.end_keys_if_not_taken();
         self.flush();
     }
 
@@ -396,6 +413,7 @@ impl App {
                 self.set_error("Unsaved changes: :w to save, :q! to quit without saving");
             }
             Action::Quit | Action::QuitForce => {
+                self.end_keys_on(|_| true);
                 self.outbox.push(Command::Panic);
                 self.should_quit = true;
             }
@@ -425,7 +443,8 @@ impl App {
                 self.ui.mode = Mode::Command;
                 self.ui.command_line.clear();
             }
-            Action::NormalMode => self.leave_visual(),
+            Action::NormalMode => self.normal_mode(),
+            Action::PianoToggle => self.toggle_piano(),
             Action::FollowToggle => self.follow_toggle(),
             Action::EditUndo => self.undo(),
             Action::EditRedo => self.redo(),
@@ -449,6 +468,7 @@ impl App {
         let entering_arrangement =
             screen == Screen::Arrangement && self.ui.screen != Screen::Arrangement;
         self.ui.screen = screen;
+        self.end_insert_on(screen);
         if entering_arrangement {
             self.arr_row_to_edited_track();
             self.ensure_arr_visible();
@@ -475,6 +495,7 @@ impl App {
         if self.engine_rate().is_none() {
             self.set_error("Audio is not running: nothing to play");
         } else if self.playing {
+            self.end_live_auditions_before_all_off();
             self.playing = false;
             self.outbox.push(Command::Transport(TransportCmd::Stop));
         } else {
@@ -484,11 +505,21 @@ impl App {
     }
 
     /// Also ends auditions now: their note-offs would otherwise land during
-    /// playback and cut sequencer notes of the same pitch short.
+    /// playback and cut sequencer notes of the same pitch short. Notes played
+    /// in piano mode stay.
     fn start_playing(&mut self) {
         self.playing = true;
         self.loops_wrapped = 0;
-        self.end_auditions(u64::MAX);
+        self.end_auditions_where(|a| !a.live);
+    }
+
+    /// A Stop or Seek during playback releases every voice in the engine, so
+    /// the gated notes played by hand are over: forgetting them lets the next
+    /// tap of the same key start a note instead of extending a silent one.
+    pub(crate) fn end_live_auditions_before_all_off(&mut self) {
+        if self.playing {
+            self.end_auditions_where(|a| a.live);
+        }
     }
 
     /// Sends the note-off of every audition due at `now` and forgets it.
@@ -516,6 +547,7 @@ impl App {
         let Some(tick) = self.play_cursor_tick() else {
             return;
         };
+        self.end_live_auditions_before_all_off();
         let mut cmds = vec![Command::Transport(TransportCmd::Seek(tick))];
         if !self.playing {
             self.start_playing();
@@ -532,6 +564,7 @@ impl App {
             self.set_error("Audio is not running: nothing to seek");
         } else {
             self.resume_from_start();
+            self.end_live_auditions_before_all_off();
             self.outbox.push(Command::Transport(TransportCmd::Seek(0)));
         }
     }
@@ -547,6 +580,7 @@ impl App {
         self.now_ms = self.now_ms.max(now_ms);
         self.apply_pending_drag();
         self.end_auditions(self.now_ms);
+        self.end_keys_if_not_taken();
         self.follow_playhead();
         if let AudioState::Running(a) = &mut self.audio {
             while let Some(event) = a.handle.poll_event() {

@@ -86,7 +86,7 @@ fn click_cell(app: &mut App, at: (u16, u16)) {
     up(app, at);
 }
 
-fn click(app: &mut App, target: Target) {
+pub(super) fn click(app: &mut App, target: Target) {
     let at = cell_at(app, target);
     click_cell(app, at);
 }

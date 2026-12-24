@@ -32,11 +32,11 @@ ui='ratatui|ratatui-.*|crossterm|egui|eframe|egui-.*|termwiz|termion'
 hits=$(cargo tree -p dsp -e normal --prefix none --format '{p}' --depth 1 | awk 'NR>1 {print $1}' | grep -vx 'libm' || true)
 if [[ -n $hits ]]; then echo "error: crate 'dsp' must have no dependencies (found: $(echo "$hits" | tr '\n' ' '))" >&2; fail=1; fi
 
-forbid project "cpal|rtrb|$ui|engine|audio-io|app-core"
-forbid engine  "cpal|$ui|audio-io|app-core|tokio"
+forbid project "cpal|midir|rtrb|$ui|engine|audio-io|app-core"
+forbid engine  "cpal|midir|$ui|audio-io|app-core|tokio"
 forbid audio-io "$ui|app-core"
-forbid app-core "cpal|$ui|audio-io"   # the binary opens audio and hands app-core an EngineHandle
-forbid_direct tui "cpal"              # the TUI reaches cpal only through audio-io
+forbid app-core "cpal|midir|$ui|audio-io"   # the binary opens audio and hands app-core an EngineHandle
+forbid_direct tui "cpal|midir"        # the TUI reaches them only through audio-io
 
 if [[ $fail -ne 0 ]]; then exit 1; fi
 echo "crate boundaries OK"

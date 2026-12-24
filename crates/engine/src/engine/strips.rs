@@ -7,6 +7,7 @@ use project::ids::{MAX_INSERTS, MAX_TRACKS, NO_INSERT, ParamId};
 use super::events::take_track_events;
 use super::{Engine, InstrumentSlot};
 use crate::garbage::{Garbage, Retire};
+use crate::instrument::NoteEvent;
 use crate::mixer::{
     InsertConfig, InsertSlot, InsertSwap, InstrumentSwap, Mixer, Strip, StripRef, StripSwap,
 };
@@ -24,14 +25,36 @@ impl Engine {
         Some(slot)
     }
 
+    /// Runs `change` on the instrument of `track`. A synth releases all its
+    /// voices when their number changes, so the song's notes no longer sound
+    /// there and are forgotten: a key pressed later releases itself.
+    fn change_patch(&mut self, track: u8, change: impl FnOnce(&mut InstrumentSlot)) {
+        let voices = |slot: &InstrumentSlot| slot.instrument.0.live_patch().map(|p| p.voices);
+        let Some(slot) = self.flushed_instrument(track) else {
+            return;
+        };
+        let before = voices(slot);
+        change(slot);
+        if voices(slot) != before {
+            self.sequencer.release_slot(usize::from(track));
+        }
+    }
+
+    /// The number of voices, at once instead of with the block's events.
+    pub(super) fn set_voices(&mut self, id: ParamId, value: f32) {
+        self.change_patch(id.slot(), |slot| {
+            slot.instrument.0.handle(NoteEvent::Param { id, value });
+        });
+    }
+
     pub(super) fn set_patch(&mut self, swap: Box<PatchSwap>) {
-        if let Some(slot) = self.flushed_instrument(swap.track) {
+        self.change_patch(swap.track, |slot| {
             slot.instrument.0.set_patch(&swap.patch);
             // A drum kit has no patch of its own to record.
             if let Some(patch) = &mut slot.patch {
                 *patch = swap.patch;
             }
-        }
+        });
         self.garbage
             .retire(Garbage::Patch(Retire::new(swap)), &self.shared);
     }
@@ -53,6 +76,7 @@ impl Engine {
             && let Some(instrument) = swap.instrument.take()
         {
             take_track_events(&mut self.live, &mut self.live_count, swap.track, |_| {});
+            self.forget_notes(swap.track);
             self.retire_subs(swap.track);
             let new = InstrumentSlot {
                 instrument,
@@ -96,6 +120,7 @@ impl Engine {
         if let StripRef::Track(t) = target {
             self.retire_subs(t);
             self.retire_instrument(t);
+            self.forget_notes(t);
         }
     }
 

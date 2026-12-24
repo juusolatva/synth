@@ -1,17 +1,23 @@
-//! Native input to [`KeyChord`] translation. The keymap (app-core) maps the
+//! Native input to [`KeyInput`] translation. The keymap (app-core) maps the
 //! chord to an action.
 
-use app_core::{Button, Key, KeyChord, Modifiers, Pointer, PointerKind, Wheel};
+use app_core::{Button, Key, KeyChord, KeyInput, KeyPhase, Modifiers, Pointer, PointerKind, Wheel};
 use ratatui::crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 
-/// The chord of a key press or repeat; releases and other events give `None`.
-pub fn map_event(event: &Event) -> Option<KeyChord> {
-    match event {
-        Event::Key(key) if key.kind != KeyEventKind::Release => map_key(*key),
-        _ => None,
-    }
+/// The chord and phase of a key event; other events give `None`. Repeats and
+/// releases only arrive while the kitty keyboard flags are pushed.
+pub fn map_event(event: &Event) -> Option<KeyInput> {
+    let Event::Key(key) = event else {
+        return None;
+    };
+    let phase = match key.kind {
+        KeyEventKind::Press => KeyPhase::Press,
+        KeyEventKind::Repeat => KeyPhase::Repeat,
+        KeyEventKind::Release => KeyPhase::Release,
+    };
+    map_key(*key).map(|chord| KeyInput { chord, phase })
 }
 
 /// The pointer event of a mouse event. Middle-button and plain motion events
@@ -80,7 +86,7 @@ mod tests {
     }
 
     fn chord(code: KeyCode, modifiers: KeyModifiers) -> Option<String> {
-        map_event(&key(code, modifiers)).map(|c| c.to_string())
+        map_event(&key(code, modifiers)).map(|input| input.chord.to_string())
     }
 
     #[test]
@@ -235,16 +241,18 @@ mod tests {
     }
 
     #[test]
-    fn key_release_is_ignored() {
-        let mut release = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE);
-        release.kind = KeyEventKind::Release;
-        assert_eq!(map_event(&Event::Key(release)), None);
-    }
-
-    #[test]
-    fn repeat_counts_as_a_press() {
-        let mut repeat = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
-        repeat.kind = KeyEventKind::Repeat;
-        assert!(map_event(&Event::Key(repeat)).is_some());
+    fn the_phase_of_a_key_event_is_kept() {
+        for (kind, phase) in [
+            (KeyEventKind::Press, KeyPhase::Press),
+            (KeyEventKind::Repeat, KeyPhase::Repeat),
+            (KeyEventKind::Release, KeyPhase::Release),
+        ] {
+            let mut event = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
+            event.kind = kind;
+            let input = map_event(&Event::Key(event));
+            let chord = KeyChord::char('j');
+            assert_eq!(input, Some(KeyInput { chord, phase }), "{kind:?}");
+        }
+        assert_eq!(map_event(&Event::FocusLost), None);
     }
 }

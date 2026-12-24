@@ -11,6 +11,7 @@ use crate::app::App;
 use crate::key::KeyChord;
 use crate::keymap::{Mode, Scope};
 use crate::mixer_ui::Area;
+use crate::piano::PlayMode;
 use crate::view::Screen;
 
 /// The hints that end the status line while no overlay has the keys.
@@ -27,6 +28,19 @@ const PICKER: &[Hint] = &[
     (&[Action::PickerCancel], "cancel"),
 ];
 const HELP: &[Hint] = &[(&[Action::HelpToggle], "close help")];
+/// The piano's note keys are a fixed layout, not actions.
+const PIANO_KEYS: [&str; 2] = ["a-':notes", "z/x:octave"];
+const PIANO: &[Hint] = &[
+    (&[Action::NormalMode], "leave"),
+    (&[Action::TransportPlayStop], "play"),
+];
+/// So are Insert mode's, with Shift for a chord. Backspace is left to the
+/// help, so that the way out fits in 100 columns.
+const INSERT_KEYS: [&str; 3] = ["a-':write", "shift:chord", "z/x:octave"];
+const INSERT: &[Hint] = &[
+    (&[Action::NormalMode], "leave"),
+    (&[Action::TransportPlayStop], "play"),
+];
 const ARRANGEMENT: &[Hint] = &[
     (&[Action::ClipNew], "new clip"),
     (&[Action::ClipOpen], "open"),
@@ -38,6 +52,7 @@ const ARRANGEMENT: &[Hint] = &[
 ];
 const PATTERN: &[Hint] = &[
     (&[Action::NoteToggle], "note"),
+    (&[Action::InsertStart], "insert"),
     (&[Action::NoteShorter, Action::NoteLonger], "length"),
     (
         &[Action::StepVelocityDown, Action::StepVelocityUp],
@@ -46,6 +61,7 @@ const PATTERN: &[Hint] = &[
     (&[Action::SelectToggle], "select"),
     (&[Action::LaneFocusToggle], "lane"),
     (&[Action::PickerOpen], "patch"),
+    (&[Action::PatternQuantize], "quantize"),
 ];
 /// The selection's move keys, shown as one (`S-arrows`, as the help writes
 /// shift) when they are the shifted arrows.
@@ -62,10 +78,12 @@ const VISUAL: &[Hint] = &[
     (&[Action::SelectDelete], "delete"),
     (&[Action::NoteShorter, Action::NoteLonger], "length"),
     (&[Action::SelectCancel], "cancel"),
+    (&[Action::PatternQuantize], "quantize"),
 ];
 /// The drum grid, and a selection in it.
 const DRUMS: &[Hint] = &[
     (&[Action::NoteToggle], "hit"),
+    (&[Action::InsertStart], "insert"),
     (
         &[Action::StepVelocityDown, Action::StepVelocityUp],
         "velocity",
@@ -73,12 +91,14 @@ const DRUMS: &[Hint] = &[
     (&[Action::RollSnapNext, Action::RollSnapPrev], "step"),
     (&[Action::SelectToggle], "select"),
     (&[Action::PickerOpen], "sound"),
+    (&[Action::PatternQuantize], "quantize"),
 ];
 const DRUMS_VISUAL: &[Hint] = &[
     (MOVE, "move"),
     (&[Action::Yank], "copy"),
     (&[Action::SelectDelete], "delete"),
     (&[Action::SelectCancel], "cancel"),
+    (&[Action::PatternQuantize], "quantize"),
 ];
 const LANE: &[Hint] = &[
     (&[Action::LanePrevNote, Action::LaneNextNote], "note"),
@@ -187,10 +207,7 @@ impl App {
             .saturating_sub(used)
             .saturating_sub(general.width());
         let mut line = String::new();
-        for hint in self.context_hints() {
-            let Some(text) = self.hint_text(&hint) else {
-                continue;
-            };
+        for text in self.context_texts() {
             let width = text.width() + GAP.len();
             if width > room {
                 break;
@@ -201,6 +218,20 @@ impl App {
         }
         line.push_str(&general);
         line.trim_end().to_owned()
+    }
+
+    /// The context hints as they are written, most useful first.
+    fn context_texts(&self) -> Vec<String> {
+        let takes = self.letters_taken() && self.ui.mode == Mode::Normal;
+        let (fixed, hints) = match self.ui.play_mode {
+            PlayMode::Piano if takes => (&PIANO_KEYS[..], PIANO.to_vec()),
+            PlayMode::Insert if takes => (&INSERT_KEYS[..], INSERT.to_vec()),
+            _ => (&[][..], self.context_hints()),
+        };
+        let fixed = fixed.iter().map(|text| (*text).to_owned());
+        fixed
+            .chain(hints.iter().filter_map(|hint| self.hint_text(hint)))
+            .collect()
     }
 
     fn context_hints(&self) -> Vec<Hint> {
@@ -308,7 +339,7 @@ impl App {
             let found = self
                 .keymap
                 .lookup_with_fallback(self.ui.mode, &scopes, *chord);
-            found == Some(action)
+            found == Some(action) && !self.takes_play_key(*chord)
         };
         let in_scope = |scope: &Scope| {
             [self.ui.mode, Mode::Normal]

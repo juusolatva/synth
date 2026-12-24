@@ -7,6 +7,7 @@
 //! `--host pipewire` overrides it.
 
 mod devices;
+pub mod midi;
 mod render;
 
 use std::time::Instant;

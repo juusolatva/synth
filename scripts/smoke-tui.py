@@ -28,6 +28,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import smoke_common  # noqa: E402
 import smoke_mouse  # noqa: E402
+import smoke_midi  # noqa: E402
+import smoke_piano  # noqa: E402
 from smoke_common import (  # noqa: E402
     ENTER_ALT, LEAVE_ALT, READY, Capture, check, expect_on_screen,
     finish, quit_cleanly, raw, sgr, shown, spawn, start_ui, wait_or_kill,
@@ -198,6 +200,13 @@ def run_arrangement_panic(label):
 
 def run_mixer_panic(label):
     run_screen_panic(label, "mixer", b"4")
+
+
+def run_piano_panic(label):
+    """A panic in piano mode pops the keyboard flags before the restore."""
+    pid, fd, cap = smoke_piano.start_piano_panic(label)
+    check_panic_aborted(pid, fd, cap, label)
+    print(f"[{label}] panic in piano mode popped the flags and restored the terminal first")
 
 
 def run_mixer(label):
@@ -560,6 +569,11 @@ run_mixer_save_reload("mixer-save-reload")
 run_arrangement_mute_solo("arrangement-mute-solo")
 run_drums("drums")
 run_channel("channel")
+smoke_piano.run_piano_kitty("piano-kitty")
+smoke_piano.run_piano_plain("piano-plain")
+smoke_piano.run_piano_queued("piano-queued")
+run_piano_panic("piano-panic")
+smoke_midi.run_midi("midi")
 smoke_mouse.run_mouse_capture("mouse-capture")
 smoke_mouse.run_no_mouse("no-mouse")
 smoke_mouse.run_mouse_mixer("mouse-mixer")
