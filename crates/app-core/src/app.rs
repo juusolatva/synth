@@ -17,6 +17,7 @@ use crate::audio_supervisor::{Rebuilt, Recovery, RecoveryPolicy, Watchdog};
 use crate::key::{Key, KeyChord};
 use crate::keymap::{Keymap, Mode, Scope};
 use crate::meter_state::{LiveSlots, MeterState};
+use crate::midi::MidiState;
 use crate::outbox::Outbox;
 use crate::piano::Piano;
 use crate::roll_state::{MixerViewport, Viewport};
@@ -145,6 +146,7 @@ pub struct App {
     pub(crate) playing: bool,
     pub(crate) auditions: Vec<Audition>,
     pub(crate) piano: Piano,
+    pub(crate) midi: MidiState,
     /// How long `a` on the Instrument screen sounds, in ms.
     pub(crate) gate_ms: u32,
     pub(crate) policy: RecoveryPolicy,
@@ -195,6 +197,7 @@ impl App {
             playing: false,
             auditions: Vec::new(),
             piano: Piano::default(),
+            midi: MidiState::default(),
             gate_ms: DEFAULT_GATE_MS,
             policy: RecoveryPolicy::default(),
             restart_requested: false,
@@ -235,7 +238,8 @@ impl App {
 
     /// Connects (or reconnects) an engine and brings it up to date: the
     /// mixer and the whole score.
-    pub fn attach_audio(&mut self, handle: EngineHandle, device: String) {
+    pub fn attach_audio(&mut self, mut handle: EngineHandle, device: String) {
+        self.midi.new_engine(handle.take_live());
         self.audio = AudioState::Running(Box::new(Audio::new(handle, device, self.now_ms)));
         self.meters.reset();
         self.playing = false;

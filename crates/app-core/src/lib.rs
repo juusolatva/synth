@@ -42,6 +42,8 @@ mod keymap;
 mod kit_ops;
 mod meter_ballistics;
 mod meter_state;
+mod midi;
+mod midi_router;
 mod mixer_detail;
 mod mixer_edit;
 mod mixer_editor_view;
@@ -104,6 +106,8 @@ pub use hit_mixer::hit_mixer;
 pub use hit_roll::hit_roll;
 pub use key::{ChordError, Key, KeyChord, KeyInput, KeyPhase, Modifiers};
 pub use keymap::{DEFAULT_KEYMAP_TOML, Keymap, KeymapError, Mode, Scope};
+pub use midi::{MidiInputs, MidiStatus};
+pub use midi_router::{LiveSink, MidiRouter};
 pub use mixer_editor_view::InsertEditorView;
 pub use mixer_layout::{
     EDITOR_WIDTH, FlagCells, MixerCell, MixerHit, MixerLayout, MixerRows, MixerSlot, RED_DB,

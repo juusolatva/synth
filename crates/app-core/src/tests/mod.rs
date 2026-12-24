@@ -26,6 +26,7 @@ mod instrument_scroll;
 mod instrument_view;
 mod kit_ops;
 mod live_edit;
+mod midi;
 mod mirror;
 mod mirror_arr;
 mod mirror_channels;

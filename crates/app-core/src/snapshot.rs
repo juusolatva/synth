@@ -37,6 +37,7 @@ impl App {
             command_line: (self.ui.mode == Mode::Command).then(|| self.ui.command_line.clone()),
             transport: self.transport_view(),
             audio: self.audio_view(),
+            midi: self.midi_connected(),
             roll,
             arrangement,
             patch_name: self

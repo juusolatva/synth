@@ -532,6 +532,7 @@ impl App {
             CommandLine::PanLaw(law) => self.set_pan_law(law),
             CommandLine::AudioRestart => self.dispatch(crate::Action::AudioRestart),
             CommandLine::Mouse(on) => self.mouse_command(on),
+            CommandLine::Midi(on) => self.midi_command(on),
             CommandLine::Bpm(bpm) => self.set_bpm(bpm),
         }
     }

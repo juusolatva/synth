@@ -4,6 +4,7 @@ mod args;
 mod audio;
 mod devices;
 mod input;
+mod midi;
 #[cfg(debug_assertions)]
 mod null_audio;
 mod releases;
@@ -43,12 +44,22 @@ fn main() -> std::io::Result<()> {
     // The backend owns the stream. It is created before the terminal and
     // declared first, so it is dropped last: the terminal is restored before
     // audio shuts down (PLAN.md 2.3). `--no-audio` keeps it unopened.
-    let mut backend = make_backend(&args);
-    let mut app = build_app(&args, backend.as_mut());
+    let mut io = Devices {
+        audio: make_backend(&args),
+        midi: midi::TuiMidi::default(),
+    };
+    let mut app = build_app(&args, io.audio.as_mut());
+    app.init_midi(!args.no_midi);
     let mouse = !args.no_mouse;
     app.init_mouse(mouse);
     let mut term = terminal::TerminalGuard::new(mouse)?;
-    run(&mut app, backend.as_mut(), &mut term, &stop)
+    run(&mut app, &mut io, &mut term, &stop)
+}
+
+/// The sound and MIDI devices the app is supervised against.
+struct Devices {
+    audio: Box<dyn AudioBackend>,
+    midi: midi::TuiMidi,
 }
 
 /// The app on the song of `args`, with audio opened unless `--no-audio`. A
@@ -145,11 +156,11 @@ fn smoke_panic_mode() -> Option<String> {
 /// the engine gets its Panic before the guards and the backend drop.
 fn run(
     app: &mut App,
-    backend: &mut dyn AudioBackend,
+    io: &mut Devices,
     term: &mut terminal::TerminalGuard,
     stop: &signals::StopFlag,
 ) -> std::io::Result<()> {
-    let result = run_loop(app, backend, term, stop);
+    let result = run_loop(app, io, term, stop);
     if stop.is_set() {
         app.terminate();
     }
@@ -158,7 +169,7 @@ fn run(
 
 fn run_loop(
     app: &mut App,
-    backend: &mut dyn AudioBackend,
+    io: &mut Devices,
     term: &mut terminal::TerminalGuard,
     stop: &signals::StopFlag,
 ) -> std::io::Result<()> {
@@ -202,7 +213,8 @@ fn run_loop(
         // After a stall, don't try to catch up on missed frames.
         next_frame = next_frame.max(Instant::now());
         app.tick(elapsed_ms());
-        app.supervise_audio(backend);
+        app.supervise_audio(io.audio.as_mut());
+        app.supervise_midi(&mut io.midi);
         releases::sync(app, term, &elapsed_ms)?;
     }
     Ok(())

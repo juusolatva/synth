@@ -51,6 +51,8 @@ pub enum CommandLine {
     Mouse(Option<bool>),
     /// `:octave [N]`: the octave of the piano's `a` key; `None` shows it.
     Octave(Option<u8>),
+    /// `:midi [on|off]`: MIDI input; `None` lists the devices.
+    Midi(Option<bool>),
 }
 
 /// Longest pattern `:bars` accepts.
@@ -84,7 +86,12 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
         }
         "return" | "delreturn" | "returnname" | "panlaw" => parse_mixer_command(name, arg),
         "audio-restart" | "ar" => no_arg(CommandLine::AudioRestart),
-        "mouse" => parse_mouse(arg).map(|on| Some(CommandLine::Mouse(on))),
+        "mouse" => parse_switch(arg)
+            .map(|on| Some(CommandLine::Mouse(on)))
+            .ok_or_else(|| "usage: mouse [on|off]".to_owned()),
+        "midi" => parse_switch(arg)
+            .map(|on| Some(CommandLine::Midi(on)))
+            .ok_or_else(|| "usage: midi [on|off]".to_owned()),
         "octave" => parse_octave(arg).map(|n| Some(CommandLine::Octave(n))),
         "gate" if arg.is_empty() => Ok(Some(CommandLine::Gate(None))),
         "gate" => arg
@@ -100,13 +107,13 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
     }
 }
 
-/// The argument of `:mouse`: `on`, `off` or nothing.
-fn parse_mouse(arg: &str) -> Result<Option<bool>, String> {
+/// The argument of `:mouse` and `:midi`: `on`, `off` or nothing.
+fn parse_switch(arg: &str) -> Option<Option<bool>> {
     match arg {
-        "" => Ok(None),
-        "on" => Ok(Some(true)),
-        "off" => Ok(Some(false)),
-        _ => Err("usage: mouse [on|off]".to_owned()),
+        "" => Some(None),
+        "on" => Some(Some(true)),
+        "off" => Some(Some(false)),
+        _ => None,
     }
 }
 
@@ -281,6 +288,18 @@ mod tests {
         for junk in ["mouse maybe", "mouse on off", "mouse ON"] {
             assert!(parse(junk).is_err(), "{junk}");
         }
+    }
+
+    #[test]
+    fn midi_takes_on_off_or_nothing() {
+        for (text, on) in [
+            ("midi", None),
+            ("midi on", Some(true)),
+            ("midi off", Some(false)),
+        ] {
+            assert_eq!(parse(text), Ok(Some(CommandLine::Midi(on))), "{text}");
+        }
+        assert_eq!(parse("midi x"), Err("usage: midi [on|off]".to_owned()));
     }
 
     #[test]
