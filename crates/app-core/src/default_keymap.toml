@@ -72,6 +72,9 @@
 "t" = "lane.focus"
 "p" = "picker.open"
 "P" = "transport.play_from_cursor"
+# The letter keys write notes, step by step (piano.rs has their layout).
+"i" = "insert.start"
+"Q" = "pattern.quantize"
 
 # Arrangement screen. h/l move the cursor by the snap, H/L by a bar, j/k
 # between tracks, `,` `.` change the snap and z/Z zoom, as in the Pattern

@@ -1,5 +1,6 @@
 //! Playing the edited track with the computer keyboard: the piano mode, its
-//! layout and the keys held down.
+//! layout and the keys held down. Insert mode (`insert.rs`) writes with the
+//! same layout.
 //!
 //! With key releases (kitty protocol) a note lasts as long as its key is down.
 //! Without them a press is an audition with a gate that repeats extend.
@@ -41,8 +42,8 @@ const LAYOUT: [(char, u8); 20] = [
 /// the n-th pad.
 const WHITE: [u8; 11] = [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17];
 
-const OCTAVE_DOWN: char = 'z';
-const OCTAVE_UP: char = 'x';
+pub(crate) const OCTAVE_DOWN: char = 'z';
+pub(crate) const OCTAVE_UP: char = 'x';
 pub(crate) const MAX_OCTAVE: u8 = 8;
 /// `a` is C4 (MIDI 60).
 const DEFAULT_OCTAVE: u8 = 4;
@@ -69,6 +70,8 @@ pub(crate) enum PlayMode {
     Off,
     /// They play the edited track.
     Piano,
+    /// They write notes into the edited pattern, step by step.
+    Insert,
 }
 
 /// A key held down and the note it started.
@@ -108,7 +111,7 @@ fn note_key(chord: KeyChord) -> Option<char> {
     (ours && !mods.ctrl && !mods.alt).then_some(c)
 }
 
-fn semitone(key: char) -> Option<u8> {
+pub(crate) fn semitone(key: char) -> Option<u8> {
     LAYOUT.iter().find(|(c, _)| *c == key).map(|(_, s)| *s)
 }
 
@@ -142,7 +145,13 @@ impl App {
     /// and no command line, text entry, picker or help has the keys.
     #[must_use]
     pub fn wants_key_releases(&self) -> bool {
-        self.ui.play_mode == PlayMode::Piano
+        self.ui.play_mode == PlayMode::Piano && self.letters_taken()
+    }
+
+    /// Whether the letter keys play or write now: a mode that takes them is on
+    /// and no command line, text entry, picker or help has the keys.
+    pub(crate) fn letters_taken(&self) -> bool {
+        self.ui.play_mode != PlayMode::Off
             && matches!(self.ui.mode, Mode::Normal | Mode::Visual)
             && self.ui.entry.is_none()
             && self.ui.picker.is_none()
@@ -213,7 +222,22 @@ impl App {
 
     /// The status line's name of the play mode, e.g. `PIANO C4`.
     pub(crate) fn play_label(&self) -> Option<String> {
-        (self.ui.play_mode == PlayMode::Piano).then(|| format!("PIANO C{}", self.piano.octave))
+        let name = match self.ui.play_mode {
+            PlayMode::Off => return None,
+            PlayMode::Piano => "PIANO",
+            PlayMode::Insert => "INSERT",
+        };
+        Some(format!("{name} C{}", self.piano.octave))
+    }
+
+    /// `z` and `x`.
+    pub(crate) fn shift_octave(&mut self, up: bool) {
+        let octave = self.piano.octave;
+        self.set_octave(Some(if up {
+            octave + 1
+        } else {
+            octave.saturating_sub(1)
+        }));
     }
 
     /// `:octave [N]`: sets the octave of the `a` key, or shows it.
@@ -224,9 +248,13 @@ impl App {
         self.set_status(format!("Octave {}", self.piano.octave));
     }
 
-    /// Whether `chord` plays (or moves the octave) instead of what the keymap
-    /// says.
-    pub(crate) fn takes_note_key(&self, chord: KeyChord) -> bool {
+    /// Whether `chord` plays, writes or moves the octave instead of what the
+    /// keymap says.
+    pub(crate) fn takes_play_key(&self, chord: KeyChord) -> bool {
+        self.takes_note_key(chord) || self.step_key(chord).is_some()
+    }
+
+    fn takes_note_key(&self, chord: KeyChord) -> bool {
         self.wants_key_releases() && note_key(chord).is_some()
     }
 
@@ -237,16 +265,19 @@ impl App {
             && note_key(chord).and_then(semitone).is_some()
     }
 
-    /// A press of `chord` for the piano. Returns whether it took the key.
+    /// A press of `chord` for the piano or Insert mode. Returns whether it
+    /// took the key.
     pub(crate) fn play_key(&mut self, chord: KeyChord) -> bool {
+        if let Some(key) = self.step_key(chord) {
+            self.run_step_key(key);
+            return true;
+        }
         if !self.takes_note_key(chord) {
             return false;
         }
         match note_key(chord) {
-            Some(OCTAVE_DOWN) => {
-                self.set_octave(Some(self.piano.octave.saturating_sub(1)));
-            }
-            Some(OCTAVE_UP) => self.set_octave(Some(self.piano.octave + 1)),
+            Some(OCTAVE_DOWN) => self.shift_octave(false),
+            Some(OCTAVE_UP) => self.shift_octave(true),
             Some(key) => self.press_note(key),
             None => {}
         }
@@ -255,7 +286,7 @@ impl App {
 
     /// The pitch `key` plays on the edited track: a chromatic note, or on a
     /// drum track the pad of a white key.
-    fn key_pitch(&self, key: char) -> Option<u8> {
+    pub(crate) fn key_pitch(&self, key: char) -> Option<u8> {
         let semitone = semitone(key)?;
         match self.edited_kit() {
             Some(kit) => {
@@ -340,7 +371,7 @@ impl App {
     }
 
     /// `Esc` in Normal mode: ends a selection or the lane's focus, and leaves
-    /// piano mode.
+    /// piano or Insert mode.
     pub(crate) fn normal_mode(&mut self) {
         if self.ui.mode != Mode::Visual {
             self.ui.play_mode = PlayMode::Off;

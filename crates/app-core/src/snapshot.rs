@@ -5,6 +5,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::action::Action;
 use crate::app::{App, AudioState};
+use crate::insert;
 use crate::key::KeyChord;
 use crate::keymap::{Mode, Scope};
 use crate::piano::{self, PlayMode};
@@ -199,9 +200,13 @@ impl App {
             tables.push((Mode::Normal, Scope::Lane));
         }
         tables.push((Mode::Normal, Scope::Global));
-        // The piano keys come first while they play, so a small terminal
-        // still shows them.
-        let piano = (self.ui.play_mode == PlayMode::Piano).then(piano::help_group);
+        // The keys of a mode that takes the letters come first, so a small
+        // terminal still shows them.
+        let play = match self.ui.play_mode {
+            PlayMode::Off => None,
+            PlayMode::Piano => Some(piano::help_group()),
+            PlayMode::Insert => Some(insert::help_group()),
+        };
         let bound = tables.into_iter().filter_map(|(mode, scope)| {
             let entries = self.help_entries(mode, scope);
             (!entries.is_empty()).then_some(HelpGroup {
@@ -210,7 +215,7 @@ impl App {
                 entries,
             })
         });
-        piano.into_iter().chain(bound).collect()
+        play.into_iter().chain(bound).collect()
     }
 
     /// The bindings of one table, the chords of one action on one line. Global

@@ -84,6 +84,10 @@ pub enum Action {
     FollowToggle,
     /// The letter keys play the edited track, or not.
     PianoToggle,
+    /// Pattern screen: the letter keys write notes, step by step.
+    InsertStart,
+    /// Moves note starts to the snap grid.
+    PatternQuantize,
     /// Piano roll: the next finer snap (the list runs coarse to fine).
     RollSnapNext,
     /// Piano roll: the next coarser snap.
@@ -218,7 +222,7 @@ pub(crate) enum ActionKind {
 
 /// `(action, TOML name, description for the help overlay)`, in declaration
 /// order. The Mixer actions are in `action_mixer::MIXER_TABLE`, which follows.
-const TABLE: [(Action, &str, &str); 108] = [
+const TABLE: [(Action, &str, &str); 110] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -368,6 +372,12 @@ const TABLE: [(Action, &str, &str); 108] = [
     (Action::NormalMode, "normal.mode", "Back to normal mode"),
     (Action::FollowToggle, "follow.toggle", "Follow the playhead"),
     (Action::PianoToggle, "piano.toggle", "Piano mode on/off"),
+    (Action::InsertStart, "insert.start", "Insert notes by step"),
+    (
+        Action::PatternQuantize,
+        "pattern.quantize",
+        "Quantize to the snap",
+    ),
     (Action::RollSnapNext, "roll.snap_next", "Snap finer"),
     (Action::RollSnapPrev, "roll.snap_prev", "Snap coarser"),
     (Action::RollZoomIn, "roll.zoom_in", "Zoom in"),
@@ -597,6 +607,8 @@ impl Action {
             | Self::SelectDelete
             | Self::Yank
             | Self::Paste
+            | Self::InsertStart
+            | Self::PatternQuantize
             | Self::LaneFocusToggle
             | Self::LanePrevNote
             | Self::LaneNextNote

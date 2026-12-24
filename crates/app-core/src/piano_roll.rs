@@ -70,6 +70,8 @@ impl App {
             Action::SelectDelete => self.select_delete(),
             Action::Yank => self.yank(),
             Action::Paste => self.paste(),
+            Action::InsertStart => self.start_insert(),
+            Action::PatternQuantize => self.quantize(),
             _ => {}
         }
     }

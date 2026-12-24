@@ -21,6 +21,7 @@ mod file_ops;
 mod gaps;
 mod gestures;
 mod hit;
+mod insert;
 mod instrument;
 mod instrument_scroll;
 mod instrument_view;

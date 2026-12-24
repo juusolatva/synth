@@ -468,6 +468,7 @@ impl App {
         let entering_arrangement =
             screen == Screen::Arrangement && self.ui.screen != Screen::Arrangement;
         self.ui.screen = screen;
+        self.end_insert_on(screen);
         if entering_arrangement {
             self.arr_row_to_edited_track();
             self.ensure_arr_visible();

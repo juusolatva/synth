@@ -241,7 +241,7 @@ fn compose(r: &mut Rig) {
     r.command("track", 1);
     r.command("trackname Kick", 1);
     r.command("newpat 1", 1);
-    r.step("2 i", 0);
+    r.step("2", 0);
     r.step("enter l l l l enter l l l l enter l l l l enter", 4);
     r.step("4", 0);
 }

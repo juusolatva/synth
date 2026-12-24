@@ -73,7 +73,7 @@ pub fn help(frame: &mut Frame, area: Rect, groups: &[HelpGroup]) {
     let rect = centered(
         area,
         area.width.saturating_sub(8),
-        area.height.saturating_sub(4),
+        area.height.saturating_sub(2),
     );
     let block = Block::bordered().title(" Help  esc:close ");
     let inner = block.inner(rect);

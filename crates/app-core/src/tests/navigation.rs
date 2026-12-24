@@ -189,11 +189,11 @@ fn footer_hints_fit_the_width_with_wide_names() {
 fn footer_follows_a_remapped_key() {
     let mut app = App::new();
     let old = app.keymap.to_toml();
-    let toml = old.replace("\nq = \"quit\"\n", "\nQ = \"quit\"\n");
+    let toml = old.replace("\nq = \"quit\"\n", "\nW = \"quit\"\n");
     assert_ne!(toml, old, "the quit key was remapped");
     app.keymap = crate::Keymap::from_toml(&toml).unwrap();
     let line = footer(&mut app, 100);
-    assert!(line.ends_with("?:help  Q:quit"), "{line}");
+    assert!(line.ends_with("?:help  W:quit"), "{line}");
 }
 
 #[test]
