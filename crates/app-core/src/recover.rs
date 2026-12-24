@@ -34,7 +34,7 @@ pub(crate) struct Offers {
     queue: VecDeque<Offer>,
     /// Why the front one was not deleted.
     note: Option<String>,
-    /// When the question opened or `D` was last pressed.
+    /// When the front one was first shown or `D` was last pressed.
     quiet_since_ms: u64,
 }
 
@@ -294,6 +294,7 @@ impl App {
     /// `Esc`: every file stays and nothing more is asked. For one that cannot
     /// be read, on to the next.
     pub(crate) fn recover_later(&mut self) {
+        let now_ms = self.now_ms;
         let Some(offers) = self.shown_offers() else {
             return;
         };
@@ -301,6 +302,8 @@ impl App {
             self.ui.recover = None;
         } else {
             offers.queue.pop_front();
+            // The next one has not been seen yet.
+            offers.quiet_since_ms = now_ms;
             self.close_if_answered();
         }
     }

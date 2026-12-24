@@ -14,6 +14,7 @@ use project::Project;
 use project::recovery::{Owned, Place};
 
 use crate::app::App;
+use crate::file_ops::same_file;
 
 /// How long after a failed write the next try is.
 const RETRY_MS: u64 = 60_000;
@@ -172,15 +173,17 @@ impl Autosave {
         write: impl FnOnce() -> io::Result<Owned> + Send + 'static,
     ) {
         let (send, done) = mpsc::channel();
+        let from_thread = send.clone();
         let spawned = thread::Builder::new()
             .name("autosave".to_owned())
             .spawn(move || {
                 // Nobody listens once the app has stopped waiting.
-                let _ = send.send(write());
+                let _ = from_thread.send(write());
             });
-        // A thread that did not start drops the sender, which reads as a
-        // failed write.
-        drop(spawned);
+        if let Err(e) = spawned {
+            // A thread that did not start is a failed write.
+            let _ = send.send(Err(e));
+        }
         self.job = Some(Job {
             done,
             revision,
@@ -435,6 +438,14 @@ impl App {
             Some(song) => Place::beside(song).ok(),
             None => auto.config.state_dir.as_deref().map(Place::untitled),
         }
+    }
+
+    /// Whether `path` is the recovery file of this session.
+    pub(crate) fn is_own_recovery(&self, path: &Path) -> bool {
+        self.autosave
+            .as_ref()
+            .and_then(|auto| auto.file.as_ref())
+            .is_some_and(|own| same_file(own.path(), path))
     }
 
     /// Takes over the file a song was just recovered from: it holds that

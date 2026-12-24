@@ -343,6 +343,55 @@ fn a_file_that_cannot_be_read_is_shown_and_kept() {
 }
 
 #[test]
+fn a_d_right_after_passing_over_an_unreadable_file_deletes_nothing() {
+    let mut desk = Desk::named("esc-then-d");
+    let file = leftover(&desk, &version(90.0), 2 * MINUTE);
+    let bad = leftover(&desk, &version(91.0), MINUTE);
+    std::fs::write(&bad, "not a song").unwrap();
+    restart(&mut desk);
+    assert_eq!(asked(&desk).title, "Recovery file");
+    desk.after(PAUSE);
+    press(&mut desk.app, "esc");
+    press(&mut desk.app, "D");
+    assert_eq!(asked(&desk).title, "Unsaved changes found");
+    assert!(file.exists());
+    delete(&mut desk);
+    assert!(!file.exists());
+}
+
+/// Its session would remove or replace what is saved there.
+#[test]
+fn a_recovery_file_in_use_is_neither_saved_over_nor_opened() {
+    let mut desk = Desk::named("onto-own");
+    let own = leftover(&desk, &version(90.0), MINUTE);
+    restart(&mut desk);
+    press(&mut desk.app, "enter");
+    let refused = "That is a recovery file in use (choose another path)";
+    for command in ["w", "w!"] {
+        desk.command(&format!("{command} {}", own.display()));
+        assert_eq!(status(&desk.app), refused);
+    }
+    desk.command(&format!("e! {}", own.display()));
+    let said = status(&desk.app);
+    assert!(
+        said.starts_with("That is this song's recovery file"),
+        "{said}"
+    );
+    assert!(desk.app.is_dirty());
+    assert_eq!(bpm(&load_project(&own).unwrap()), 90.0);
+
+    let other = held(&desk, &version(92.0), MINUTE);
+    desk.command(&format!("w! {}", other.path().display()));
+    assert_eq!(status(&desk.app), refused);
+    // One that a crash left is a file like any other.
+    let path = other.path().to_path_buf();
+    drop(other);
+    desk.command(&format!("w! {}", path.display()));
+    assert_eq!(bpm(&load_project(&path).unwrap()), 90.0);
+    assert!(!own.exists());
+}
+
+#[test]
 fn without_locks_a_file_is_recovered_but_never_removed() {
     let mut desk = Desk::named("unknown");
     // Also one that holds nothing new.

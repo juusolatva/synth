@@ -1,6 +1,7 @@
 //! Autosave: when a recovery file is written, what it holds and when it goes.
 
-use std::os::unix::fs::MetadataExt;
+use std::fs::Permissions;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -700,11 +701,12 @@ fn a_recovery_file_that_cannot_be_removed_is_reported() {
     desk.edit(90);
     desk.autosave();
     let file = desk.files().remove(0);
-    // A directory in its place cannot be removed as a file.
-    std::fs::remove_file(&file).unwrap();
-    std::fs::create_dir(&file).unwrap();
+    let dir = desk.file("state");
+    let mode = |mode| std::fs::set_permissions(&dir, Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
     desk.command(&format!("w {}", desk.song.display()));
+    mode(0o700);
     assert!(status(&desk.app).starts_with("Cannot remove the recovery file"));
     assert!(desk.app.status_is_error() && !desk.app.is_dirty());
-    assert!(file.is_dir());
+    assert!(file.exists());
 }

@@ -106,14 +106,15 @@ impl Place {
         };
         let mut files = Vec::new();
         for entry in entries {
-            let entry = entry?;
+            // One that cannot be read must not hide the others.
+            let Ok(entry) = entry else { continue };
             if !self.matches(&entry.file_name()) {
                 continue;
             }
             // It can go between the listing and here.
             let Ok(meta) = entry.metadata() else { continue };
             if meta.is_file() {
-                files.push((meta.modified()?, entry.path()));
+                files.push((meta.modified().unwrap_or(UNIX_EPOCH), entry.path()));
             }
         }
         files.sort_by(|a, b| b.cmp(a));
@@ -212,6 +213,15 @@ impl Held {
         read_project(file)
     }
 
+    /// Whether the path still names this file.
+    fn is_named(&self) -> io::Result<bool> {
+        let (held, named) = (
+            self.file.metadata()?,
+            std::fs::symlink_metadata(&self.path)?,
+        );
+        Ok((held.dev(), held.ino()) == (named.dev(), named.ino()))
+    }
+
     /// When the file was written.
     pub fn modified(&self) -> io::Result<SystemTime> {
         self.file.metadata()?.modified()
@@ -232,9 +242,13 @@ impl Deref for Owned {
 
 impl Owned {
     /// Removes the file, then releases the lock. One that is already gone is
-    /// no error.
+    /// no error, and another file that was put in its place stays.
     pub fn remove(self) -> io::Result<()> {
-        match std::fs::remove_file(&self.0.path) {
+        let removed = self.0.is_named().and_then(|named| match named {
+            true => std::fs::remove_file(&self.0.path),
+            false => Ok(()),
+        });
+        match removed {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         }
@@ -250,6 +264,19 @@ pub enum LockState {
     Free(Owned),
     /// The file system cannot say. The file must not be removed or taken over.
     Unknown(Held),
+}
+
+/// Whether `path` is a recovery file of a living session, this one included:
+/// it would replace or remove what is saved there.
+#[must_use]
+pub fn is_in_use(path: &Path) -> bool {
+    let name = path.file_name().map_or(&[][..], OsStr::as_bytes);
+    let mark = MARK.as_bytes();
+    let named_like_one = name
+        .windows(mark.len())
+        .rposition(|part| part == mark)
+        .is_some_and(|at| is_id(&name[at + mark.len()..]));
+    named_like_one && matches!(lock_current(path), Ok(LockState::InUse))
 }
 
 /// Locks the file that `path` names now. This is the only way to open a
@@ -292,14 +319,13 @@ fn lock_current_with(
             Err(TryLockError::WouldBlock) => return Ok(LockState::InUse),
             Err(TryLockError::Error(_)) => false,
         };
-        let (held, named) = (file.metadata()?, std::fs::symlink_metadata(path)?);
-        if (held.dev(), held.ino()) != (named.dev(), named.ino()) {
-            continue;
-        }
         let held = Held {
             path: path.to_path_buf(),
             file,
         };
+        if !held.is_named()? {
+            continue;
+        }
         return Ok(if locked {
             LockState::Free(Owned(held))
         } else {

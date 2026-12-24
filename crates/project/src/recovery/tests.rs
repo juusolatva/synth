@@ -209,6 +209,34 @@ fn removing_a_file_that_is_already_gone_is_no_error() {
 }
 
 #[test]
+fn another_file_put_in_its_place_is_not_removed() {
+    let dir = Dir::new("replaced");
+    let place = Place::beside(&dir.file("a.song.ron")).unwrap();
+    let path = place.new_file();
+    let owned = put(&place, &path, 90.0);
+    crate::save_project(&path, &song(91.0)).unwrap();
+    owned.remove().unwrap();
+    assert_eq!(bpm(&free(&path)), 91.0);
+}
+
+#[test]
+fn only_a_locked_recovery_file_is_in_use() {
+    let dir = Dir::new("in-use");
+    let place = Place::beside(&dir.file("a.song.ron")).unwrap();
+    let path = place.new_file();
+    assert!(!is_in_use(&path), "missing");
+    let owned = put(&place, &path, 90.0);
+    assert!(is_in_use(&path));
+    drop(owned);
+    assert!(!is_in_use(&path));
+    // Any other file that somebody locks is not one.
+    let locked = dir.file("b.autosave-1.song.ron");
+    let file = File::create(&locked).unwrap();
+    file.try_lock().unwrap();
+    assert!(!is_in_use(&locked));
+}
+
+#[test]
 fn a_cancelled_write_leaves_what_was_there() {
     let dir = Dir::new("cancel");
     let place = Place::untitled(&dir.0);
