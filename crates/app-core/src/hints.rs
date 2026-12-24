@@ -34,8 +34,9 @@ const PIANO: &[Hint] = &[
     (&[Action::NormalMode], "leave"),
     (&[Action::TransportPlayStop], "play"),
 ];
-/// So are Insert mode's, with Shift for a chord and Backspace.
-const INSERT_KEYS: [&str; 4] = ["a-':write", "shift:chord", "backspace:delete", "z/x:octave"];
+/// So are Insert mode's, with Shift for a chord. Backspace is left to the
+/// help, so that the way out fits in 100 columns.
+const INSERT_KEYS: [&str; 3] = ["a-':write", "shift:chord", "z/x:octave"];
 const INSERT: &[Hint] = &[
     (&[Action::NormalMode], "leave"),
     (&[Action::TransportPlayStop], "play"),
