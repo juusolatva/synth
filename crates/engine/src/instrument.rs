@@ -23,8 +23,8 @@ pub trait Instrument: Send + std::fmt::Debug {
     /// have no single patch (drum kits).
     fn set_patch(&mut self, _patch: &SynthPatch) {}
     /// The patch the instrument is playing now, `SetParam` edits included.
-    /// For tests and diagnostics (not real time safe to rely on); `None` for
-    /// instruments that have no patch.
+    /// `None` for instruments that have no patch. The audio thread calls it, so
+    /// it must not allocate.
     fn live_patch(&self) -> Option<SynthPatch> {
         None
     }

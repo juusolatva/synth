@@ -110,7 +110,7 @@ def run_piano_plain(label):
     """A terminal that answers no: nothing is pushed, the app says why notes do
     not sustain, and a key plays for the gate."""
     app, cap = enter_piano(label, PLAIN_REPLY)
-    pid, fd, _ = app
+    _, fd, _ = app
     expect_on_screen(app, cap, "kitty-capable")
     os.write(fd, b"a")
     expect_meter(app, cap, True, "no level after the key")

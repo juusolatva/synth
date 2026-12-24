@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use project::compile::Score;
-use project::ids::{MAX_TRACKS, NO_INSERT, ParamId, ParamKind, strip};
+use project::ids::{MAX_TRACKS, NO_INSERT, ParamId, ParamKind, strip, synth};
 use project::routing::RoutingTable;
 use project::timing::frame_of;
 use project::validate::MAX_TICK;
@@ -141,6 +141,7 @@ impl Engine {
             return;
         }
         match id.kind() {
+            Some(ParamKind::Synth) if id.param() == synth::VOICES => self.set_voices(id, value),
             Some(ParamKind::Synth) if usize::from(id.slot()) < MAX_TRACKS => {
                 self.push_track_event(id.slot(), NoteEvent::Param { id, value });
             }

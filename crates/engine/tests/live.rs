@@ -396,9 +396,8 @@ fn notes_for_tracks_without_an_instrument_are_dropped() {
     assert!(rig.handle.take_live().is_none(), "handed out once");
 }
 
-/// An engine with a real instrument on track 0, a key of `PITCH` held from the
-/// start and a song playing over it.
-fn held_over(setup: Vec<Command>, notes: Vec<project::compile::ScoreEvent>) -> Rig {
+/// An engine with a real instrument on track 0, playing a song.
+fn sounding(setup: Vec<Command>, notes: Vec<project::compile::ScoreEvent>) -> Rig {
     let (engine, mut handle) = Engine::bare(EngineConfig { sample_rate: SR });
     let live = handle.take_live().unwrap();
     let mut rig = Rig {
@@ -412,8 +411,66 @@ fn held_over(setup: Vec<Command>, notes: Vec<project::compile::ScoreEvent>) -> R
     }
     rig.send(Command::SetScore(raw_score(vec![(0, notes)], None, 1)));
     rig.transport(TransportCmd::Play);
+    rig
+}
+
+/// [`sounding`], with a key of `PITCH` held from the start.
+fn held_over(setup: Vec<Command>, notes: Vec<project::compile::ScoreEvent>) -> Rig {
+    let mut rig = sounding(setup, notes);
     rig.key(PITCH, 127);
     rig
+}
+
+fn sine_synth() -> Vec<Command> {
+    let synth = engine::synth::SynthInstrument::new(SR as f32, SynthPatch::sine());
+    vec![
+        strip_cmd(StripRef::Track(0), &neutral()),
+        instrument_cmd(0, synth),
+    ]
+}
+
+/// The level after `change` and a tap of the pitch that a long song note plays.
+fn level_after_change_and_tap(change: Command) -> f32 {
+    let mut rig = sounding(sine_synth(), vec![ev(0, PITCH, 100, 8 * BEAT as u32)]);
+    rig.run(BEAT_FRAMES);
+    rig.send(change);
+    // In the block of the change, which must not see the old song note.
+    rig.key(PITCH, 100);
+    rig.key(PITCH, 0);
+    rig.run(BEAT_FRAMES);
+    level(&mut rig)
+}
+
+/// The voice count of `patch`, as a knob change.
+fn voices_param(patch: SynthPatch) -> Command {
+    Command::SetParam {
+        id: ParamId::synth(0, synth::VOICES),
+        value: f32::from(patch.voices),
+    }
+}
+
+fn whole_patch(patch: SynthPatch) -> Command {
+    Command::SetPatch(Box::new(engine::PatchSwap { track: 0, patch }))
+}
+
+#[test]
+fn a_new_voice_count_forgets_the_song_notes() {
+    let same = SynthPatch::sine();
+    let fewer = SynthPatch {
+        voices: same.voices - 1,
+        ..same
+    };
+    for (name, change) in [
+        ("param", voices_param as fn(SynthPatch) -> _),
+        ("patch", whole_patch),
+    ] {
+        // The voices were released, so the tap ends with its own off.
+        let ended = level_after_change_and_tap(change(fewer));
+        assert!(ended < 1e-4, "{name}: {ended}");
+        // The same count releases nothing: the song note sounds on.
+        let kept = level_after_change_and_tap(change(same));
+        assert!(kept > 0.05, "{name}: {kept}");
+    }
 }
 
 /// The master peak of the next quarter of a beat.
@@ -437,18 +494,11 @@ fn assert_sounds_until_released(rig: &mut Rig) {
 #[test]
 fn a_mono_patch_keeps_the_held_key_under_the_song() {
     for song_pitch in [PITCH, PITCH + 7] {
-        let mono = ParamId::synth(0, synth::VOICES);
-        let setup = vec![
-            strip_cmd(StripRef::Track(0), &neutral()),
-            instrument_cmd(
-                0,
-                engine::synth::SynthInstrument::new(SR as f32, SynthPatch::sine()),
-            ),
-            Command::SetParam {
-                id: mono,
-                value: 1.0,
-            },
-        ];
+        let mut setup = sine_synth();
+        setup.push(voices_param(SynthPatch {
+            voices: 1,
+            ..SynthPatch::sine()
+        }));
         let mut rig = held_over(setup, vec![ev(BEAT, song_pitch, 100, BEAT as u32)]);
         assert_sounds_until_released(&mut rig);
     }
