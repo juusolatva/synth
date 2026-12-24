@@ -6,6 +6,7 @@ mod arrangement;
 mod audio;
 mod audition;
 mod autosave;
+mod autosave_sessions;
 mod chain;
 mod channel_audio;
 mod channel_page;

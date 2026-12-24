@@ -94,6 +94,14 @@ def run_quit(keys, label, extra_args=(), refusal=None):
     print(f"[{label}] started{' with audio' if WITH_AUDIO else ''}, quit with exit 0, terminal restored")
 
 
+def run_demo_song(label):
+    """The demo song opens and quits. A copy, so that no recovery file beside the
+    one in the repository is met."""
+    with tempfile.TemporaryDirectory(prefix="synth-smoke-") as directory:
+        song = shutil.copy(os.path.join(smoke_common.ROOT, "songs", "demo.song.ron"), directory)
+        run_quit(b"q", label, [song])
+
+
 def restored_before(out, msg):
     """True if the terminal was restored and `msg` was printed after that (raw bytes)."""
     return LEAVE_ALT in out and msg in out and out.index(LEAVE_ALT) < out.index(msg)
@@ -550,7 +558,7 @@ run_quit(b"\r:q!\r", "edit-:q!")
 run_quit(b":q\r", "clean-:q")
 # `q` refuses with unsaved changes (and says so); Ctrl-c then quits at once.
 run_quit(b"\rq", "edit-q-refuses", refusal=("Unsaved changes", b"\x03"))
-run_quit(b"q", "demo-song", [os.path.join(smoke_common.ROOT, "songs", "demo.song.ron")])
+run_demo_song("demo-song")
 run_refuses_bad_song("bad-song")
 run_no_device("no-device")
 run_panic("panic")
@@ -581,6 +589,9 @@ smoke_record.run_record("record")
 smoke_record.run_export("export")
 smoke_recover.run_lost_write("lost-write")
 smoke_recover.run_loop_error("loop-error")
+smoke_recover.run_kill("kill-saved", True)
+smoke_recover.run_kill("kill-untitled", False)
+smoke_recover.run_term_then_discard("term-discard")
 smoke_mouse.run_mouse_capture("mouse-capture")
 smoke_mouse.run_no_mouse("no-mouse")
 smoke_mouse.run_mouse_mixer("mouse-mixer")
