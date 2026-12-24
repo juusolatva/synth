@@ -10,9 +10,9 @@ use project::timing::frame_of;
 use project::validate::MAX_TICK;
 
 use super::Engine;
-use super::events::ALL;
 use crate::garbage::{Garbage, Retire};
 use crate::instrument::NoteEvent;
+use crate::live::LiveNote;
 use crate::mixer::StripRef;
 use crate::sequencer::retime;
 use crate::{Command, Event, TransportCmd};
@@ -47,7 +47,7 @@ impl Engine {
                 let frame = frame_of(tick, self.tempo());
                 self.play_start = frame;
                 if self.playing {
-                    self.push_event(ALL, NoteEvent::AllOff);
+                    self.all_off();
                 }
                 self.set_position(frame);
             }
@@ -92,12 +92,14 @@ impl Engine {
     pub(super) fn apply(&mut self, cmd: Command) {
         match cmd {
             Command::NoteOn { track, pitch, vel } => {
-                self.push_track_event(track, NoteEvent::On { pitch, vel });
+                self.play(LiveNote { track, pitch, vel });
             }
-            Command::NoteOff { track, pitch } => {
-                self.push_track_event(track, NoteEvent::Off { pitch });
-            }
-            Command::Panic => self.push_event(ALL, NoteEvent::AllOff),
+            Command::NoteOff { track, pitch } => self.play(LiveNote {
+                track,
+                pitch,
+                vel: 0,
+            }),
+            Command::Panic => self.all_off(),
             Command::SetPatch(swap) => self.set_patch(swap),
             Command::SetPadPatch(swap) => self.set_pad_patch(swap),
             Command::SetScore(score) => self.set_score(score),

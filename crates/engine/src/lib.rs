@@ -14,6 +14,7 @@ pub mod effects;
 mod engine;
 mod garbage;
 mod instrument;
+pub mod live;
 mod master;
 mod meter;
 pub mod mixer;

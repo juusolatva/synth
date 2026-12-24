@@ -5,6 +5,7 @@
 
 mod common;
 
+use engine::live::{LiveNote, LiveProducer};
 use engine::{Command, Engine, EngineConfig, Event, TransportCmd, offline};
 
 #[path = "common/alloc_guard.rs"]
@@ -161,4 +162,51 @@ fn render_project_allocates_only_outside_the_audio_scope() {
         assert!(stats.peak > 0.0);
         assert_eq!(sink.samples.len() as u64, stats.frames * 2);
     }
+}
+
+/// The halts, restarts and seeks between the key presses of step `i`.
+fn send_interruption(handle: &mut engine::EngineHandle, i: usize) {
+    let cmd = match i % 50 {
+        10 => Command::Panic,
+        20 => transport(TransportCmd::Pause),
+        30 => transport(TransportCmd::Play),
+        40 => transport(TransportCmd::Seek(0)),
+        _ => return,
+    };
+    handle.send(cmd).unwrap();
+}
+
+/// Keys down and up in step `i`; every seventh step floods the queue.
+fn press_keys(live: &mut LiveProducer, i: usize) {
+    let keys = if i.is_multiple_of(7) { 600 } else { 3 };
+    for k in 0..keys {
+        // Full queue: the rest of a flood is refused, not stored.
+        let _ = live.push(LiveNote {
+            track: 0,
+            pitch: 58 + ((i + k) % 8) as u8,
+            vel: if (i + k).is_multiple_of(3) { 0 } else { 100 },
+        });
+    }
+}
+
+/// The live queue flooded past a block's share, with keys held across loop
+/// wraps, a halt, a seek and a panic.
+#[test]
+fn live_notes_over_a_looping_song_never_allocate_or_free() {
+    let (mut engine, mut handle) = Engine::new(EngineConfig {
+        sample_rate: common::SR,
+    });
+    let mut live = handle.take_live().unwrap();
+    handle.send(Command::SetScore(tiny_loop_score())).unwrap();
+    handle.send(transport(TransportCmd::Play)).unwrap();
+    let mut buf = vec![0.0f32; 2 * 1021];
+    let before = violations();
+    for i in 0..300usize {
+        send_interruption(&mut handle, i);
+        press_keys(&mut live, i);
+        engine.process(&mut buf[..2 * [64, 17, 1021, 333][i % 4]]);
+        handle.collect_garbage();
+        while handle.poll_event().is_some() {}
+    }
+    assert_eq!(violations() - before, 0, "allocated or freed in process");
 }

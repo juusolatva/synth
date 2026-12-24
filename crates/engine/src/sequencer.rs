@@ -355,6 +355,13 @@ impl Sequencer {
         self.slots.get(slot).map_or(0, |s| s.active.len)
     }
 
+    /// Whether `slot` started a note of `pitch` and has not released it.
+    pub(crate) fn is_active(&self, slot: usize, pitch: u8) -> bool {
+        self.slots
+            .get(slot)
+            .is_some_and(|s| s.active.find(pitch).is_some())
+    }
+
     /// Notes dropped since the last call because an event list or an active
     /// table was full.
     pub fn take_dropped_notes(&mut self) -> u32 {

@@ -7,6 +7,7 @@
 
 mod common;
 
+use engine::live::{LiveNote, LiveProducer};
 use engine::synth::compile_patch;
 use engine::{BLOCK_FRAMES, Command, Engine, EngineConfig, EngineHandle, PatchSwap};
 use project::ids::{ParamId, strip, synth};
@@ -201,6 +202,27 @@ fn upfront_script() -> Vec<Command> {
     v
 }
 
+/// What the harness pushes at a block boundary.
+enum Input {
+    Command(Command),
+    Live(LiveNote),
+}
+
+impl Input {
+    fn push(self, handle: &mut EngineHandle, live: &mut LiveProducer) {
+        match self {
+            Self::Command(cmd) => handle.send(cmd).unwrap(),
+            Self::Live(note) => live.push(note).unwrap(),
+        }
+    }
+}
+
+impl From<Command> for Input {
+    fn from(cmd: Command) -> Self {
+        Self::Command(cmd)
+    }
+}
+
 /// Renders with a repeating pattern of callback sizes: `upfront` commands are
 /// queued before frame 0, `injected` ones at their block boundary.
 fn render_script(
@@ -212,12 +234,13 @@ fn render_script(
     render_on(pair, sizes, upfront, injected)
 }
 
-fn render_on(
+fn render_on<I: Into<Input>>(
     (mut engine, mut handle): (Engine, EngineHandle),
     sizes: &[usize],
     upfront: Vec<Command>,
-    injected: Vec<(usize, Command)>,
+    injected: Vec<(usize, I)>,
 ) -> Vec<f32> {
+    let mut live = handle.take_live().expect("not taken yet");
     let mut pending = injected.into_iter().peekable();
     for cmd in upfront {
         handle.send(cmd).unwrap();
@@ -229,8 +252,8 @@ fn render_on(
         // Inject every command due at this exact block boundary.
         while let Some((block, _)) = pending.peek() {
             if block * BLOCK_FRAMES == frame {
-                let (_, cmd) = pending.next().unwrap();
-                handle.send(cmd).unwrap();
+                let input: Input = pending.next().unwrap().1.into();
+                input.push(&mut handle, &mut live);
             } else {
                 break;
             }
@@ -820,4 +843,50 @@ fn channel_script() -> Vec<(usize, Command)> {
 fn a_drum_kit_with_channels_is_callback_size_invariant() {
     let setup = || engine::build::mixer_commands(&channel_project(), SR);
     assert_kit_invariant(setup, channel_script);
+}
+
+/// Keys from the live queue over the song of [`render_song`], mixed with
+/// commands: some share pitches with the song, one is held over a loop wrap.
+fn live_script() -> Vec<(usize, Input)> {
+    use common::BEAT;
+    use engine::TransportCmd::Seek;
+    let key = |track, pitch, vel| Input::Live(LiveNote { track, pitch, vel });
+    vec![
+        (10, key(0, 60, 100)),
+        (10, key(1, 36, 90)),
+        (90, key(0, 64, 110)),
+        (200, key(0, 60, 0)),
+        (200, Input::from(note_on(72, 80))),
+        (201, key(0, 72, 0)),
+        (300, key(1, 36, 0)),
+        (300, key(1, 43, 100)),
+        (480, Input::from(Command::Transport(Seek(8 * BEAT - 100)))),
+        (481, key(0, 60, 100)),
+        (600, key(0, 60, 0)),
+        (600, key(0, 64, 0)),
+        (650, key(1, 43, 0)),
+        (700, key(0, 67, 100)),
+        (700, Input::from(Command::Panic)),
+    ]
+}
+
+#[test]
+fn identical_output_for_any_callback_size_with_live_notes() {
+    let render = |sizes: &[usize]| {
+        let upfront = vec![
+            Command::SetInstrument(Box::new(engine::mixer::InstrumentSwap {
+                track: 1,
+                patch: None,
+                instrument: Some(engine::mixer::InstrumentBox(Box::new(
+                    engine::synth::SynthInstrument::new(SR as f32, Default::default()),
+                ))),
+            })),
+            common::rig::strip_cmd(engine::mixer::StripRef::Track(1), &Default::default()),
+            Command::SetScore(common::song_a()),
+            Command::Transport(engine::TransportCmd::Play),
+        ];
+        let pair = Engine::new(EngineConfig { sample_rate: SR });
+        render_on(pair, sizes, upfront, live_script())
+    };
+    assert_size_invariant(0.05, render);
 }

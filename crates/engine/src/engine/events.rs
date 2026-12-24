@@ -33,12 +33,31 @@ impl LiveEvent {
     }
 }
 
+/// One track's sequencer events of a block, and the pitches held live on it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ScoreEvents<'a> {
+    pub(super) events: &'a [TimedEvent],
+    /// Bit `pitch`: the song's note-offs for it are left out.
+    pub(super) held: u128,
+}
+
+impl ScoreEvents<'_> {
+    fn releases_held(&self, event: NoteEvent) -> bool {
+        match event {
+            NoteEvent::Off { pitch } | NoteEvent::On { pitch, vel: 0 } => {
+                self.held >> pitch.min(127) & 1 == 1
+            }
+            _ => false,
+        }
+    }
+}
+
 /// Fills `out` with the events track `track` sees this block: the pending
 /// live events at frame 0 in arrival order, then its sequencer events.
 /// Returns the count (events that do not fit are dropped).
 pub(super) fn fill_track_events(
     live: &[LiveEvent],
-    from_score: &[TimedEvent],
+    from_score: ScoreEvents,
     track: u8,
     out: &mut [TimedEvent],
 ) -> usize {
@@ -49,8 +68,13 @@ pub(super) fn fill_track_events(
             frame: 0,
             event: e.event,
         });
+    let score = from_score
+        .events
+        .iter()
+        .copied()
+        .filter(|e| !from_score.releases_held(e.event));
     let mut n = 0;
-    for (slot, ev) in out.iter_mut().zip(mine.chain(from_score.iter().copied())) {
+    for (slot, ev) in out.iter_mut().zip(mine.chain(score)) {
         *slot = ev;
         n += 1;
     }
@@ -90,6 +114,10 @@ mod tests {
         NoteEvent::On { pitch, vel: 100 }
     }
 
+    fn unheld(events: &[TimedEvent]) -> ScoreEvents<'_> {
+        ScoreEvents { events, held: 0 }
+    }
+
     #[test]
     fn all_events_are_seen_once_per_track() {
         let mut live = [
@@ -107,8 +135,14 @@ mod tests {
             frame: 0,
             event: NoteEvent::AllOff,
         }; 4];
-        assert_eq!(fill_track_events(&live[..count], &[], 2, &mut out), 2);
-        assert_eq!(fill_track_events(&live[..count], &[], 1, &mut out), 0);
+        assert_eq!(
+            fill_track_events(&live[..count], unheld(&[]), 2, &mut out),
+            2
+        );
+        assert_eq!(
+            fill_track_events(&live[..count], unheld(&[]), 1, &mut out),
+            0
+        );
     }
 
     #[test]
@@ -125,7 +159,25 @@ mod tests {
             },
         ];
         let mut out = [score[0]; 2];
-        assert_eq!(fill_track_events(&live, &score, 0, &mut out), 2);
+        assert_eq!(fill_track_events(&live, unheld(&score), 0, &mut out), 2);
         assert_eq!((out[0].frame, out[1].frame), (0, 5));
+    }
+
+    #[test]
+    fn score_offs_of_held_pitches_are_left_out() {
+        let at = |event| TimedEvent { frame: 3, event };
+        let score = [
+            at(NoteEvent::Off { pitch: 60 }),
+            at(NoteEvent::On { pitch: 60, vel: 0 }),
+            at(NoteEvent::Off { pitch: 61 }),
+            at(on(60)),
+        ];
+        let held = ScoreEvents {
+            events: &score,
+            held: 1 << 60,
+        };
+        let mut out = [score[0]; 4];
+        assert_eq!(fill_track_events(&[], held, 0, &mut out), 2);
+        assert_eq!(out[..2], score[2..]);
     }
 }

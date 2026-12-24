@@ -10,6 +10,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use crate::effects::ProcessCtx;
 use crate::garbage::{GARBAGE_QUEUE_CAPACITY, Garbage, GarbageSink};
 use crate::instrument::{NoteEvent, TimedEvent};
+use crate::live::{self, LiveNote, LiveProducer, MAX_LIVE_PER_BLOCK};
 use crate::master::MasterChain;
 use crate::meter::MeterAcc;
 use crate::mixer::{InstrumentBox, Mixer, Strip, StripKind};
@@ -24,18 +25,20 @@ use crate::{
 
 mod apply;
 mod events;
+mod notes;
 mod strips;
 
-use events::{ALL, LiveEvent, fill_track_events};
+use events::{LiveEvent, ScoreEvents, fill_track_events};
 
 /// Tempo used for seeks while no score is installed.
 const FALLBACK_BPM: f32 = 120.0;
 
-/// Room for the live events of one block. A command makes at most one live
-/// event and a block drains at most this many commands (an open batch is
-/// finished past `MAX_COMMANDS_PER_BLOCK`, up to the queue capacity), so no
-/// event, `Panic` included, is ever dropped.
-const LIVE_LEN: usize = MAX_COMMANDS_PER_BLOCK + COMMAND_QUEUE_CAPACITY;
+/// Room for the live events of one block. A command or a live note makes at
+/// most one live event, and a block drains at most this many commands (an open
+/// batch is finished past `MAX_COMMANDS_PER_BLOCK`, up to the queue capacity)
+/// and `MAX_LIVE_PER_BLOCK` live notes, so no event, `Panic` included, is ever
+/// dropped.
+const LIVE_LEN: usize = MAX_COMMANDS_PER_BLOCK + COMMAND_QUEUE_CAPACITY + MAX_LIVE_PER_BLOCK;
 
 /// Room in the per-block event list: live events plus one track's sequencer
 /// events.
@@ -59,6 +62,7 @@ pub(crate) struct InstrumentSlot {
 #[derive(Debug)]
 pub struct Engine {
     commands: Consumer<Command>,
+    live_queue: Consumer<LiveNote>,
     garbage: GarbageSink,
     shared: Arc<EngineShared>,
     mixer: Mixer,
@@ -68,6 +72,8 @@ pub struct Engine {
     /// (PLAN.md 2.2).
     live: Box<[LiveEvent]>,
     live_count: usize,
+    /// Per track, the pitches held live (bit `pitch`).
+    held: [u128; MAX_TRACKS],
     /// Scratch: one track's events for one block, refilled per track.
     track_events: Box<[TimedEvent]>,
     event_tx: Producer<Event>,
@@ -92,6 +98,8 @@ pub struct Engine {
 #[derive(Debug)]
 pub struct EngineHandle {
     commands: Producer<Command>,
+    /// `None` once taken.
+    live: Option<LiveProducer>,
     garbage: Consumer<Garbage>,
     events: Consumer<Event>,
     pub shared: Arc<EngineShared>,
@@ -134,17 +142,20 @@ impl Engine {
     pub fn bare(config: EngineConfig) -> (Self, EngineHandle) {
         let sr = config.sample_rate as f32;
         let (tx, rx) = RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+        let (live_tx, live_rx) = live::queue();
         let (garbage_tx, garbage_rx) = RingBuffer::new(GARBAGE_QUEUE_CAPACITY);
         let (event_tx, event_rx) = RingBuffer::new(EVENT_QUEUE_CAPACITY);
         let shared = Arc::new(EngineShared::default());
         let engine = Self {
             commands: rx,
+            live_queue: live_rx,
             garbage: GarbageSink::new(garbage_tx),
             shared: Arc::clone(&shared),
             mixer: Mixer::new(sr),
             instruments: Box::new(std::array::from_fn(|_| None)),
             live: vec![LiveEvent::EMPTY; LIVE_LEN].into_boxed_slice(),
             live_count: 0,
+            held: [0; MAX_TRACKS],
             track_events: vec![
                 TimedEvent {
                     frame: 0,
@@ -174,6 +185,7 @@ impl Engine {
             engine,
             EngineHandle {
                 commands: tx,
+                live: Some(live_tx),
                 garbage: garbage_rx,
                 events: event_rx,
                 shared,
@@ -231,6 +243,7 @@ impl Engine {
         self.live_count = 0;
         self.garbage.retry_pending();
         self.drain_commands();
+        self.drain_live();
         if self.playing {
             self.advance_sequencer();
         }
@@ -276,6 +289,10 @@ impl Engine {
                 self.sequencer.events(slot)
             } else {
                 &[]
+            };
+            let from_score = ScoreEvents {
+                events: from_score,
+                held: self.held[slot],
             };
             let n = fill_track_events(
                 &self.live[..self.live_count],
@@ -342,13 +359,15 @@ impl Engine {
         }
     }
 
+    fn has_instrument(&self, track: u8) -> bool {
+        self.instruments
+            .get(usize::from(track))
+            .is_some_and(Option::is_some)
+    }
+
     /// A live event for one track, only if it has an instrument.
     fn push_track_event(&mut self, track: u8, event: NoteEvent) {
-        let has_instrument = self
-            .instruments
-            .get(usize::from(track))
-            .is_some_and(Option::is_some);
-        if has_instrument {
+        if self.has_instrument(track) {
             self.push_event(track, event);
         }
     }
@@ -400,7 +419,7 @@ impl Engine {
     /// the live events) and forgets the active notes of every track.
     fn halt(&mut self) {
         self.playing = false;
-        self.push_event(ALL, NoteEvent::AllOff);
+        self.all_off();
         self.sequencer.release_all();
         self.emit(Event::TransportStopped);
     }
@@ -454,6 +473,12 @@ impl EngineHandle {
                 self.shared.note_dropped_command();
                 cmd
             })
+    }
+
+    /// The sending end of the live-note queue. `None` after the first call.
+    /// Its notes are applied after the commands of the same block.
+    pub fn take_live(&mut self) -> Option<LiveProducer> {
+        self.live.take()
     }
 
     /// Queues several commands so that the engine sees all of them or none:
