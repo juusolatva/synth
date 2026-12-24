@@ -139,6 +139,28 @@ fn the_rows_marks_and_bars_hit_where_they_are_drawn() {
     }
 }
 
+/// Characters two cells and no cell wide do not shift the rest of the row.
+#[test]
+fn a_send_to_a_wide_named_return_hits_where_it_is_drawn() {
+    for name in [
+        "\u{9f13} Room",
+        "\u{9f13}".repeat(20).as_str(),
+        "Cafe\u{301}",
+    ] {
+        let mut app = snare(T100);
+        keys(&mut app, ":");
+        for c in format!("returnname {name}").chars() {
+            app.dispatch_key(KeyChord::char(c));
+        }
+        keys(&mut app, "enter");
+        let screen = Screen::new(app, T100);
+        let send = |p| part(ChannelRow::Send(1), p);
+        screen.assert_word(" pre ", "pre", send(RowPart::Tap));
+        screen.assert_word(" pre ", "x", send(RowPart::Remove));
+        screen.assert_bar(" pre ", |cell| send(RowPart::Bar(cell)));
+    }
+}
+
 #[test]
 fn the_editor_hits_where_it_is_drawn() {
     for size in [T100, T120] {

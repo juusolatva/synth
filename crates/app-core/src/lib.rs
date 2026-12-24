@@ -112,6 +112,7 @@ pub use mixer_layout::{
 pub use mixer_pan::PanThumb;
 pub use mixer_ui::Area;
 pub use mixer_view::{InsertSlotView, MeterView, MixerView, SendView, StripKind, StripView};
+pub use names::one_cell_name;
 pub use outbox::{CommandSink, Outbox};
 pub use pointer::{Button, MOUSE_HELP, Pointer, PointerKind, Wheel};
 pub use project::patch_param::Section as ParamSection;

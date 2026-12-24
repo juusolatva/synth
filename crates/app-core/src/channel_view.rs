@@ -8,6 +8,7 @@ use crate::channel_page::{ChannelRow, NO_RETURN, PAN_ROW};
 use crate::geom_inst::{SEND_NAME_CHARS, scroll_offset};
 use crate::mixer_layout::scale_fill;
 use crate::mixer_view::{kind_name, pan_text};
+use crate::names::one_cell_name;
 use crate::param_list::{EntryTarget, fill, prompt};
 
 /// One line of the Channel page.
@@ -131,7 +132,7 @@ impl App {
             let name = returns
                 .iter()
                 .find(|r| r.id == send.to)
-                .map_or("?", |r| r.name.as_str());
+                .map_or_else(|| "?".to_owned(), |r| one_cell_name(&r.name));
             let tap = if send.pre_fader { "pre" } else { "post" };
             let label = format!("{name:<SEND_NAME_CHARS$.SEND_NAME_CHARS$} {tap}");
             rows.push(ChannelRowView {
