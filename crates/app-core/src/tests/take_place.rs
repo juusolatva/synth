@@ -366,6 +366,20 @@ fn a_start_on_the_loop_end_goes_to_the_loop_start() {
 }
 
 #[test]
+fn a_start_on_a_loop_start_off_the_grid_stays_in_the_loop() {
+    let mut song = Song::new(&[once(0, 2 * BAR)]);
+    song.placer.snap = Some(960);
+    // The nearest line, 960, is before the loop.
+    song.placer.loop_region = Some((1200, BAR));
+    assert_eq!(song.placer.heard(&song.project, &note(1200, 60, 60)), 1200);
+    song.place(1200, 60);
+    assert_eq!(song.notes(), [(0, 1200, 60, 60)]);
+    // One played before the loop is not moved into it.
+    song.place(1100, 60);
+    assert_eq!(song.notes()[0], (0, 960, 60, 60));
+}
+
+#[test]
 fn following_the_rules_snaps_and_loops() {
     let mut song = Song::new(&[once(0, 2 * BAR)]);
     assert_eq!(song.record((0, BAR), 960, 2000), 0);

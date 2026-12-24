@@ -202,12 +202,14 @@ impl Placer {
         note.at.tick.max(tick + shift)
     }
 
-    /// The tick to write a note played at `tick` to. One that quantizing puts
-    /// at the loop end goes to the loop start.
+    /// The tick to write a note played at `tick` to. One in the loop stays
+    /// there: quantizing it to the loop end, or to before the loop, puts it at
+    /// the loop start.
     fn aligned(&self, project: &Project, track: &Track, tick: Tick) -> Tick {
         let aligned = self.track_grid(project, track, tick);
         match self.loop_region {
             Some((from, to)) if tick < to && aligned >= to => from,
+            Some((from, to)) if (from..to).contains(&tick) => aligned.max(from),
             _ => aligned.max(0),
         }
     }
