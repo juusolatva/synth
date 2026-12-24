@@ -76,9 +76,9 @@ impl Subs {
     }
 
     pub(super) fn remove(&mut self, track: u8, sub: u8) -> Option<Box<Strip>> {
-        let old = self.slot(track, sub)?.take()?;
+        let old = self.slot(track, sub)?.take();
         self.masks[usize::from(track)] &= !(1 << sub);
-        Some(old)
+        old
     }
 
     /// The strips there are, of every track.
