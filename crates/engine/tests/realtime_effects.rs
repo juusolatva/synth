@@ -57,6 +57,9 @@ fn param_id(strip: StripRef, insert_pos: u8, param: u16) -> ParamId {
         StripRef::Track(s) => ParamId::track_insert(s, insert_pos, param),
         StripRef::Return(s) => ParamId::return_insert(s, insert_pos, param),
         StripRef::Master => ParamId::master_insert(insert_pos, param),
+        StripRef::Sub { track, sub } => {
+            ParamId::track_insert(track, insert_pos, param).for_sub(sub)
+        }
     }
 }
 

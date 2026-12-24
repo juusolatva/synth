@@ -118,6 +118,23 @@ pub fn keyed(source: TrackId) -> InsertModel {
     }
 }
 
+/// `AddSend`, `RemoveSend` or (any other `kind`) `SetSend` on `target`.
+pub fn send_edit_on(kind: u8, target: StripId, index: usize, send: SendModel) -> Edit {
+    match kind {
+        0 => Edit::AddSend {
+            target,
+            index,
+            send,
+        },
+        1 => Edit::RemoveSend { target, index },
+        _ => Edit::SetSend {
+            target,
+            index,
+            send,
+        },
+    }
+}
+
 pub fn send_to(to: ReturnId, level_db: f32) -> SendModel {
     SendModel {
         to,

@@ -116,7 +116,7 @@ impl App {
 
     /// Appends a send to the chosen return (-12 dB, post-fader) and selects it.
     pub(crate) fn mixer_send_picked(&mut self, strip: StripId, chosen: usize) {
-        let StripId::Track(track) = strip else {
+        let StripId::Track(_) = strip else {
             return;
         };
         let Some((to, _)) = self.free_returns(strip).into_iter().nth(chosen) else {
@@ -128,8 +128,15 @@ impl App {
             level_db: NEW_SEND_DB,
             pre_fader: false,
         };
-        if self.edit("Add send", Edit::AddSend { track, index, send }, None)
-            && self.ui.mixer.cursor == strip
+        if self.edit(
+            "Add send",
+            Edit::AddSend {
+                target: strip,
+                index,
+                send,
+            },
+            None,
+        ) && self.ui.mixer.cursor == strip
         {
             self.ui.mixer.send = u8::try_from(index).unwrap_or(0);
             self.revalidate_mixer();
@@ -143,7 +150,7 @@ impl App {
         };
         let index = usize::from(self.ui.mixer.send);
         let edit = Edit::RemoveSend {
-            track: at.track,
+            target: StripId::Track(at.track),
             index,
         };
         self.edit("Remove send", edit, None);
@@ -175,7 +182,7 @@ impl App {
             return;
         }
         let edit = Edit::SetSend {
-            track: at.track,
+            target: StripId::Track(at.track),
             index,
             send: SendModel { level_db, ..send },
         };
@@ -197,7 +204,7 @@ impl App {
         };
         let pre_fader = !send.pre_fader;
         let edit = Edit::SetSend {
-            track: at.track,
+            target: StripId::Track(at.track),
             index: usize::from(self.ui.mixer.send),
             send: SendModel { pre_fader, ..send },
         };
@@ -278,9 +285,11 @@ impl App {
             .iter()
             .filter_map(|t| {
                 let index = t.strip.sends.iter().position(|s| s.to == id)?;
-                Some(Edit::RemoveSend { track: t.id, index })
+                let target = StripId::Track(t.id);
+                Some(Edit::RemoveSend { target, index })
             })
             .collect();
+        edits.extend(self.project.channel_send_removals(id));
         edits.push(Edit::RemoveReturn { id });
         self.edit("Delete return", Edit::Group(edits), None);
     }

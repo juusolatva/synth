@@ -101,6 +101,7 @@ fn key_strips(p: &mut Project, source: TrackId, seeds: &[KeySeed]) {
                 .inserts
                 .len(),
             StripId::Master => p.mixer.master.inserts.len(),
+            StripId::Channel(_) => unreachable!("a channel takes no key"),
         };
         if index >= 8 {
             continue;
@@ -125,7 +126,10 @@ fn delete_return_with_sends(p: &Project, id: ReturnId) -> Edit {
         .iter()
         .filter_map(|t| {
             let index = t.strip.sends.iter().position(|s| s.to == id)?;
-            Some(Edit::RemoveSend { track: t.id, index })
+            Some(Edit::RemoveSend {
+                target: StripId::Track(t.id),
+                index,
+            })
         })
         .collect();
     edits.push(Edit::RemoveReturn { id });
@@ -164,7 +168,12 @@ fn send_project(returns: usize, masks: &[u8]) -> Project {
                 level_db,
                 pre_fader: ri % 2 == 1,
             };
-            p.apply(Edit::AddSend { track, index, send }).unwrap();
+            p.apply(Edit::AddSend {
+                target: StripId::Track(track),
+                index,
+                send,
+            })
+            .unwrap();
         }
     }
     p
@@ -260,6 +269,7 @@ proptest! {
                 StripId::Track(_) => p.tracks[1].strip.inserts.len(),
                 StripId::Return(_) => p.mixer.returns[0].strip.inserts.len(),
                 StripId::Master => p.mixer.master.inserts.len(),
+            StripId::Channel(_) => unreachable!("a channel takes no key"),
             };
             if index < 8 {
                 p.apply(Edit::AddInsert { target, index, insert }).unwrap();

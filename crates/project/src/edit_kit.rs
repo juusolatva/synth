@@ -34,7 +34,8 @@ impl Project {
         }
     }
 
-    /// No track and no pad (of any kit, used or not) may name the patch.
+    /// No track and no pad (of any kit, used or not) may name the patch, and
+    /// it may not have a channel.
     pub(crate) fn check_patch_unused(&self, id: PatchId) -> Result<(), EditError> {
         let synth = InstrumentRef::Synth(id);
         if let Some(t) = self.tracks.iter().find(|t| t.instrument == synth) {
@@ -49,6 +50,9 @@ impl Project {
                 "patch {} is on a pad of kit \"{}\"",
                 id.0, k.name
             )));
+        }
+        if self.channels.contains_key(&id) {
+            return Err(EditError::InUse(format!("patch {} has a channel", id.0)));
         }
         Ok(())
     }
@@ -110,6 +114,8 @@ impl Project {
             slot: track.slot,
             instrument: self.instrument_snapshot(new),
             rebuild,
+            channels: self.channel_subs(new).into(),
+            return_slots: self.return_slots().into(),
         });
         // A new instrument object carries its patches; only a synth that stays
         // one is sent the patch.

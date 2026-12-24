@@ -284,6 +284,56 @@ pub fn reference_plus_kit_project(load: Load) -> Project {
     project
 }
 
+/// Where the reverb of [`reference_plus_channels_project`]'s pads is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadReverb {
+    /// One return that every pad sends to.
+    Shared,
+    /// A reverb on each pad's own channel.
+    Own,
+}
+
+/// [`reference_plus_kit_project`] with a Compressor and an Eq on the channel
+/// of every pad, and a reverb (M13b).
+#[must_use]
+pub fn reference_plus_channels_project(load: Load, reverb: PadReverb) -> Project {
+    let mut project = reference_plus_kit_project(load);
+    let compressor = insert(
+        EffectKind::Compressor,
+        &[("threshold_db", -30.0), ("ratio", 6.0)],
+    );
+    let mut channel = StripModel {
+        inserts: vec![compressor, reference_eq()],
+        ..StripModel::default()
+    };
+    let id = ReturnId(KIT_ID);
+    match reverb {
+        PadReverb::Own => channel.inserts.push(insert(EffectKind::Reverb, &[])),
+        PadReverb::Shared => {
+            channel.sends.push(SendModel {
+                to: id,
+                level_db: -9.0,
+                pre_fader: false,
+            });
+            let wet = insert(EffectKind::Reverb, &[("wet", 1.0), ("dry", 0.0)]);
+            project.mixer.returns.push(ReturnModel {
+                id,
+                name: "Room".to_owned(),
+                strip: StripModel {
+                    inserts: vec![wet],
+                    ..StripModel::default()
+                },
+                slot: Slot(0),
+            });
+        }
+    }
+    for pad in &project.drum_kits[0].pads {
+        project.channels.insert(pad.patch(), channel.clone());
+    }
+    project.recompute_next_id();
+    project
+}
+
 /// A bare engine with `project` installed and playing from tick 0.
 ///
 /// # Panics

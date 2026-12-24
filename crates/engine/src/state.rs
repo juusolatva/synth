@@ -38,6 +38,14 @@ pub struct StripState {
     pub inserts: Vec<InsertState>,
 }
 
+/// A channel strip: the track slot and the sub it sits on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubState {
+    pub track: u8,
+    pub sub: u8,
+    pub strip: StripState,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MasterState {
     pub fader_db: f32,
@@ -59,6 +67,10 @@ pub struct MixerState {
     pub tracks: Vec<Option<StripState>>,
     /// One entry per return slot (8).
     pub returns: Vec<Option<StripState>>,
+    /// The channel strips that are not neutral, by track slot and sub. A
+    /// neutral one sounds like none, and may linger after its settings went
+    /// back to the default.
+    pub subs: Vec<SubState>,
     pub master: MasterState,
     /// One entry per track slot (64).
     pub instruments: Vec<Option<InstrumentState>>,
@@ -77,6 +89,17 @@ impl InsertState {
 }
 
 impl StripState {
+    const NEUTRAL: Self = Self {
+        trim_db: 0.0,
+        fader_db: 0.0,
+        pan: 0.0,
+        mute: false,
+        solo: false,
+        solo_safe: false,
+        sends: Vec::new(),
+        inserts: Vec::new(),
+    };
+
     fn of(strip: &Strip) -> Self {
         let mut sends: Vec<_> = strip
             .sends
@@ -112,6 +135,15 @@ impl MixerState {
                 .collect(),
             returns: (0..project::ids::MAX_RETURNS)
                 .map(|i| mixer.return_strip(i).map(StripState::of))
+                .collect(),
+            subs: mixer
+                .sub_strips()
+                .map(|(track, sub, s)| SubState {
+                    track,
+                    sub,
+                    strip: StripState::of(s),
+                })
+                .filter(|s| s.strip != StripState::NEUTRAL)
                 .collect(),
             master: MasterState {
                 fader_db: master.fader_db(),

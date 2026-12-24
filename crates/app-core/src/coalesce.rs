@@ -96,6 +96,7 @@ fn mixer_key(kind: u64, strip: StripId, extra: u64) -> u64 {
         StripId::Master => (0, 0),
         StripId::Track(t) => (1, u64::from(t.0)),
         StripId::Return(r) => (2, u64::from(r.0)),
+        StripId::Channel(p) => (3, u64::from(p.0)),
     };
     MIXER_FAMILY
         | (kind << 56)
@@ -187,7 +188,7 @@ mod tests {
 
     #[test]
     fn mixer_coalesce_keys_disjoint() {
-        use project::ids::{ReturnId, TrackId};
+        use project::ids::{PatchId, ReturnId, TrackId};
         let strips = [
             StripId::Master,
             StripId::Track(TrackId(0)),
@@ -196,6 +197,8 @@ mod tests {
             StripId::Return(ReturnId(0)),
             StripId::Return(ReturnId(1)),
             StripId::Return(ReturnId(u32::MAX)),
+            StripId::Channel(PatchId(1)),
+            StripId::Channel(PatchId(u32::MAX)),
         ];
         let mut seen = HashSet::new();
         for kind in 0..16 {

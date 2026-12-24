@@ -522,6 +522,7 @@ fn insert_count(p: &Project, target: StripId) -> usize {
             .find(|x| x.id == r)
             .map(|x| x.strip.inserts.len()),
         StripId::Master => Some(p.mixer.master.inserts.len()),
+        StripId::Channel(c) => p.channels.get(&c).map(|x| x.inserts.len()),
     }
     .unwrap_or(0)
 }
@@ -582,11 +583,7 @@ fn send_edit(p: &Project, kind: u8, op: &Op) -> Edit {
         level_db: fval(op),
         pre_fader: op.a & 1 == 1,
     };
-    match kind {
-        0 => Edit::AddSend { track, index, send },
-        1 => Edit::RemoveSend { track, index },
-        _ => Edit::SetSend { track, index, send },
-    }
+    common::send_edit_on(kind, StripId::Track(track), index, send)
 }
 
 fn add_return_edit(p: &mut Project, op: &Op) -> Edit {
@@ -1124,7 +1121,7 @@ impl MixerShadow {
 
     fn apply_send(&mut self, op: &MixerOp) {
         let &MixerOp::SendSet {
-            track,
+            target,
             to,
             slot,
             send,
@@ -1140,7 +1137,7 @@ impl MixerShadow {
             known,
             "SendSet names slot {slot:?} which is not return {to:?}"
         );
-        let sends = &mut self.strip_mut(StripId::Track(track)).strip.sends;
+        let sends = &mut self.strip_mut(target).strip.sends;
         sends.retain(|s| s.to != to);
         sends.extend(send);
     }
@@ -1255,6 +1252,7 @@ impl MixerShadow {
                 slot,
                 instrument,
                 rebuild,
+                .. // Channels: `properties_channels.rs`.
             } => {
                 let t = self.tracks.get_mut(&slot.0).expect("the track exists");
                 assert_eq!(t.id, StripId::Track(*track));

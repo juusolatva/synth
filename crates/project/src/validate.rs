@@ -10,8 +10,8 @@
 use std::collections::BTreeSet;
 
 use crate::ids::{
-    KitId, MAX_INSERTS, MAX_RETURNS, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot,
-    TrackId,
+    KitId, MAX_CHANNEL_INSERTS, MAX_INSERTS, MAX_RETURNS, MAX_TRACKS, NoteId, PatchId, PatternId,
+    ReturnId, Slot, TrackId,
 };
 use crate::model::{
     Clip, InsertModel, InstrumentRef, KitSpec, LimiterModel, LoopRegion, MAX_CHOKE, MAX_PADS,
@@ -356,6 +356,9 @@ pub fn validate_and_normalize(p: &mut Project) -> Result<(), Vec<String>> {
     normalize_numbers(p);
     assign_slots(p);
     check_structure(p, &mut problems);
+    // After the checks, so a default entry for a missing patch is reported.
+    p.channels
+        .retain(|_, strip| *strip != StripModel::default());
     assign_session_state(p);
     if problems.is_empty() {
         Ok(())
@@ -396,6 +399,7 @@ fn normalize_numbers(p: &mut Project) {
         clamp_return_strip(&mut r.strip);
     }
     clamp_master(&mut p.mixer.master);
+    p.channels.values_mut().for_each(clamp_strip);
 }
 
 fn check_timing(p: &Project, problems: &mut Vec<String>) {
@@ -502,7 +506,51 @@ fn check_structure(p: &Project, problems: &mut Vec<String>) {
     check_return_rules(&p.mixer.returns, problems);
     check_inserts_refs("master", &p.mixer.master.inserts, &tracks, problems);
     check_insert_count("master", &p.mixer.master.inserts, problems);
+    check_channels(p, (&patches, &returns, &tracks), problems);
     check_routing(p, problems);
+}
+
+/// Reports a channel of a missing patch, with too many inserts or a bad send,
+/// or with a field a channel does not have.
+fn check_channels(
+    p: &Project,
+    (patches, returns, tracks): (&BTreeSet<PatchId>, &BTreeSet<ReturnId>, &BTreeSet<TrackId>),
+    problems: &mut Vec<String>,
+) {
+    for (patch, strip) in &p.channels {
+        let owner = format!("channel of patch {}", patch.0);
+        if !patches.contains(patch) {
+            problems.push(format!("{owner}: the patch is missing"));
+        }
+        if strip.inserts.len() > MAX_CHANNEL_INSERTS {
+            problems.push(format!(
+                "{owner}: {} inserts, but at most {MAX_CHANNEL_INSERTS} are supported",
+                strip.inserts.len()
+            ));
+        }
+        check_strip_refs(&owner, strip, returns, tracks, problems);
+        check_strip_limits(&owner, strip, problems);
+        check_channel_fields(&owner, strip, problems);
+    }
+}
+
+/// Reports the fields that must stay at their defaults on a channel.
+fn check_channel_fields(owner: &str, strip: &StripModel, problems: &mut Vec<String>) {
+    let unused = [
+        ("trim_db", strip.trim_db != 0.0),
+        ("output", strip.output != Output::Master),
+        ("solo", strip.solo),
+        ("solo_safe", strip.solo_safe.is_some()),
+        (
+            "an insert sidechain",
+            strip.inserts.iter().any(|i| i.sidechain.is_some()),
+        ),
+    ];
+    for (name, set) in unused {
+        if set {
+            problems.push(format!("{owner}: a channel cannot set {name}"));
+        }
+    }
 }
 
 /// Reports a track whose instrument names a missing patch or kit.

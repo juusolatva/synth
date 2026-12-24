@@ -16,6 +16,12 @@ pub enum StripRef {
     Track(u8),
     Return(u8),
     Master,
+    /// The channel strip of one instrument on a track. `sub` is the drum pad's
+    /// position in the kit, or [`project::ids::SYNTH_SUB`].
+    Sub {
+        track: u8,
+        sub: u8,
+    },
 }
 
 /// A boxed effect. Compares by identity; not `Clone`.

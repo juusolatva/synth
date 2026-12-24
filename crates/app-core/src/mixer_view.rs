@@ -259,7 +259,8 @@ impl App {
                     model: &ret.strip,
                 })
             }
-            StripId::Master => None,
+            // The Mixer screen shows no channels.
+            StripId::Master | StripId::Channel(_) => None,
         }
     }
 

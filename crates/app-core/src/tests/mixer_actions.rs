@@ -165,6 +165,7 @@ fn inserts_of(p: &Project, id: StripId) -> &[InsertModel] {
             .find(|x| x.id == r)
             .map_or(&[], |x| &x.strip.inserts),
         StripId::Master => &p.mixer.master.inserts,
+        StripId::Channel(c) => p.channels.get(&c).map_or(&[], |x| &x.inserts),
     }
 }
 
@@ -314,7 +315,7 @@ fn send_edit(p: &Project, a: &MixerAction) -> Option<Edit> {
                 pre_fader: pre,
             };
             Some(Edit::AddSend {
-                track: pick(&track_ids(p), track)?,
+                target: StripId::Track(pick(&track_ids(p), track)?),
                 index: 0,
                 send,
             })
@@ -323,7 +324,7 @@ fn send_edit(p: &Project, a: &MixerAction) -> Option<Edit> {
             let track = pick(&track_ids(p), track)?;
             let n = p.tracks.iter().find(|t| t.id == track)?.strip.sends.len();
             (n > 0).then(|| Edit::RemoveSend {
-                track,
+                target: StripId::Track(track),
                 index: usize::from(at) % n,
             })
         }
@@ -359,7 +360,10 @@ pub(super) fn delete_return_edit(p: &Project, id: ReturnId) -> Edit {
         .iter()
         .filter_map(|t| {
             let index = t.strip.sends.iter().position(|s| s.to == id)?;
-            Some(Edit::RemoveSend { track: t.id, index })
+            Some(Edit::RemoveSend {
+                target: StripId::Track(t.id),
+                index,
+            })
         })
         .collect();
     edits.push(Edit::RemoveReturn { id });

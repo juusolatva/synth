@@ -63,6 +63,7 @@ impl App {
                 .find(|x| x.id == r)
                 .map(|r| r.name.clone()),
             StripId::Master => Some("Master".to_owned()),
+            StripId::Channel(p) => self.project.patch(p).map(|p| p.name.clone()),
         }
         .unwrap_or_default()
     }

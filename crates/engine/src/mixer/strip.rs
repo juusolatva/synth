@@ -30,6 +30,9 @@ pub enum StripKind {
     Track,
     Return,
     Master,
+    /// A drum pad's or synth's own strip, summed into its track's strip. It
+    /// has no meter and never takes part in solo.
+    Channel,
 }
 
 /// The initial state of a strip built on the UI thread.
@@ -126,6 +129,26 @@ impl SendState {
     fn is_silent(&self) -> bool {
         self.span.start == 0.0 && self.span.end == 0.0
     }
+}
+
+/// Factors on a strip's send levels, per channel (left, right).
+type Sides = [[f32; BLOCK]; 2];
+
+/// What a channel's sends take over from its track's strip over one block, so
+/// that a muted or faded track is not heard through the returns.
+#[derive(Debug)]
+pub(crate) struct Follow {
+    /// Pre-fader sends: the track's trim and mute (solo included).
+    pre: [f32; BLOCK],
+    /// Post-fader sends: also the track's fader and pan.
+    post: Sides,
+}
+
+/// Where a strip's sends go.
+pub(crate) struct Sends<'a> {
+    pub(crate) returns: &'a mut ReturnBank,
+    /// What a channel's sends take over from its track; `None` for a track.
+    pub(crate) follow: Option<&'a Follow>,
 }
 
 /// An insert effect in a strip, with its bypass crossfade.
@@ -483,7 +506,7 @@ impl Strip {
     }
 
     fn set_send_param(&mut self, param: u16, value: f32) {
-        if self.kind != StripKind::Track {
+        if !matches!(self.kind, StripKind::Track | StripKind::Channel) {
             return;
         }
         let send = |base: u16| {
@@ -542,30 +565,52 @@ impl Strip {
         self.solo_safe = on;
     }
 
+    /// What the sends of this track's channels follow in this block. Call
+    /// after [`begin_block`](Self::begin_block) and before
+    /// [`process`](Self::process), which consumes the mute ramp this copies.
+    pub(crate) fn follow(&self) -> Follow {
+        let mut ramp = self.mute_gain;
+        let mute: [f32; BLOCK] = std::array::from_fn(|_| ramp.next_value());
+        let trim = self.spans.trim.values();
+        let fader = self.spans.fader.values();
+        let pre: [f32; BLOCK] = std::array::from_fn(|i| trim[i] * mute[i]);
+        let post = [self.spans.pan_l, self.spans.pan_r].map(|pan| {
+            let pan = pan.values();
+            std::array::from_fn(|i| pre[i] * fader[i] * pan[i])
+        });
+        Follow { pre, post }
+    }
+
     /// Runs the whole chain on `input`: guard, trim, inserts, pre-fader sends,
-    /// fader, mute and pan, post-fader sends, meter. Returns the count of
-    /// non-finite samples the guards replaced.
+    /// fader, mute and pan, post-fader sends, meter. A channel strip also
+    /// scales its sends by what it `follow`s, and keeps no meter. Returns the
+    /// count of non-finite samples the guards replaced.
     pub(crate) fn process(
         &mut self,
         ctx: &ProcessCtx,
         bus: &mut Bus,
-        mut returns: Option<&mut ReturnBank>,
+        mut sends: Option<Sends>,
     ) -> u32 {
         let mute = self.mute_gains();
         let mut bad = sanitize(&mut self.input);
         scale(&mut self.input, self.spans.trim, self.spans.trim);
         bad += self.run_inserts(ctx, bus);
         bus.write_tap(Tap::PreFader, &self.input);
-        if let Some(r) = returns.as_deref_mut() {
-            self.add_sends(r, true, Some(&mute));
+        if let Some(to) = sends.as_mut() {
+            let pre = to
+                .follow
+                .map_or(mute, |f| std::array::from_fn(|i| mute[i] * f.pre[i]));
+            self.add_sends(to.returns, true, Some(&[pre, pre]));
         }
         scale(&mut self.input, self.spans.fader, self.spans.fader);
         bus.write_tap(Tap::PostFader, &self.input);
         self.apply_mute_and_pan(&mute);
-        if let Some(r) = returns {
-            self.add_sends(r, false, None);
+        if let Some(to) = sends {
+            self.add_sends(to.returns, false, to.follow.map(|f| &f.post));
         }
-        self.meter.add_block(&self.input.l, &self.input.r);
+        if self.kind != StripKind::Channel {
+            self.meter.add_block(&self.input.l, &self.input.r);
+        }
         bad
     }
 
@@ -592,7 +637,10 @@ impl Strip {
                 ..*ctx
             };
             bad += slot.process(&mut self.input, &ctx, dry);
-            if let Some(gr) = slot.effect.0.meter() {
+            // Nothing publishes or resets a channel's meter.
+            if self.kind != StripKind::Channel
+                && let Some(gr) = slot.effect.0.meter()
+            {
                 self.meter.note_gr_db(gr);
             }
         }
@@ -614,12 +662,12 @@ impl Strip {
     }
 
     /// Adds the sends of one position (pre or post fader) into the returns.
-    fn add_sends(&self, returns: &mut ReturnBank, pre: bool, mute: Option<&[f32; BLOCK]>) {
+    fn add_sends(&self, returns: &mut ReturnBank, pre: bool, factors: Option<&Sides>) {
         for (send, ret) in self.sends.iter().zip(returns.iter_mut()) {
             let (Some(gain), Some(ret)) = (send.tap_gain(pre), ret.as_deref_mut()) else {
                 continue;
             };
-            add_scaled(&mut ret.input, &self.input, gain, mute);
+            add_scaled(&mut ret.input, &self.input, gain, factors);
         }
     }
 
@@ -651,19 +699,13 @@ fn scale_channel(ch: &mut [f32; BLOCK], span: BlockSpan) {
     }
 }
 
-fn add_scaled(
-    dst: &mut StereoBuf,
-    src: &StereoBuf,
-    mut gain: [f32; BLOCK],
-    mute: Option<&[f32; BLOCK]>,
-) {
-    if let Some(m) = mute {
-        for (g, &m) in gain.iter_mut().zip(m) {
-            *g *= m;
-        }
-    }
-    add_channel(&mut dst.l, &src.l, &gain);
-    add_channel(&mut dst.r, &src.r, &gain);
+fn add_scaled(dst: &mut StereoBuf, src: &StereoBuf, gain: [f32; BLOCK], factors: Option<&Sides>) {
+    let side = |i: usize| match factors {
+        Some(f) => std::array::from_fn(|k| gain[k] * f[i][k]),
+        None => gain,
+    };
+    add_channel(&mut dst.l, &src.l, &side(0));
+    add_channel(&mut dst.r, &src.r, &side(1));
 }
 
 fn add_channel(dst: &mut [f32; BLOCK], src: &[f32; BLOCK], gain: &[f32; BLOCK]) {

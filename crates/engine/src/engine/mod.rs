@@ -263,14 +263,14 @@ impl Engine {
         self.master_meter.note_gr_db(insert_gr);
     }
 
-    /// Renders the instrument of track `slot` into its strip and runs the
-    /// strip. A slot without a strip is skipped, instrument included (it has
-    /// no output path). Returns the non-finite samples replaced.
+    /// Renders the instrument of track `slot` into its strip and channel
+    /// strips and runs them. A slot without a strip is skipped, instrument
+    /// included (it has no output path). Returns the non-finite samples
+    /// replaced.
     fn render_track(&mut self, slot: usize, ctx: &ProcessCtx) -> u32 {
-        let Some(input) = self.mixer.track_input(slot) else {
+        let Some(split_pads) = self.mixer.begin_track(slot) else {
             return 0;
         };
-        input.clear();
         if let Some(inst) = self.instruments[slot].as_mut() {
             let from_score = if self.playing {
                 self.sequencer.events(slot)
@@ -283,9 +283,14 @@ impl Engine {
                 slot as u8,
                 &mut self.track_events,
             );
-            inst.instrument.0.render(&self.track_events[..n], input);
+            let instrument = &mut inst.instrument.0;
+            instrument.set_split(split_pads);
+            if let Some(input) = self.mixer.instrument_input(slot) {
+                instrument.render(&self.track_events[..n], input);
+            }
+            self.mixer.collect_pads(slot, instrument.as_ref());
         }
-        self.mixer.process_track(slot, ctx)
+        self.mixer.process_subs(slot, ctx) + self.mixer.process_track(slot, ctx)
     }
 
     /// Tempo at the playhead, for tempo-synced effects.

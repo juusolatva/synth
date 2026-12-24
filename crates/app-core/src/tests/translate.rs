@@ -239,7 +239,7 @@ fn sends_set_and_clear_level_and_position_on_the_return_slot() {
     let on = commands_of(
         &mut app,
         Edit::AddSend {
-            track: TrackId(1),
+            target: StripId::Track(TrackId(1)),
             index: 0,
             send,
         },
@@ -247,7 +247,7 @@ fn sends_set_and_clear_level_and_position_on_the_return_slot() {
     let off = commands_of(
         &mut app,
         Edit::RemoveSend {
-            track: TrackId(1),
+            target: StripId::Track(TrackId(1)),
             index: 0,
         },
     );
@@ -364,7 +364,10 @@ fn another_patch_on_a_track_sends_set_patch() {
         instrument: InstrumentRef::Synth(project::ids::PatchId(77)),
         armed: t.armed,
     };
-    assert_eq!(commands_of(&mut app, props), [m("SetPatch"), m("SetScore")]);
+    // M13b: the old sound's channel strip goes, whether there was one or not.
+    let old = show(&Command::RemoveStrip(StripRef::Sub { track: 0, sub: 16 }));
+    let want = [m("SetPatch"), old, m("SetScore")];
+    assert_eq!(commands_of(&mut app, props), want);
 }
 
 #[test]

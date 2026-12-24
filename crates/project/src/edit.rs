@@ -209,19 +209,19 @@ pub enum Edit {
         index: usize,
         sidechain: Option<SidechainModel>,
     },
-    /// At most one send per return.
+    /// At most one send per return. Sends belong to a track or a channel.
     AddSend {
-        track: TrackId,
+        target: StripId,
         index: usize,
         send: SendModel,
     },
     RemoveSend {
-        track: TrackId,
+        target: StripId,
         index: usize,
     },
     /// Replaces the send at `index`; `send.to` must not change.
     SetSend {
-        track: TrackId,
+        target: StripId,
         index: usize,
         send: SendModel,
     },
@@ -887,6 +887,10 @@ impl Project {
                 &tracks,
                 problems,
             );
+        }
+        for (patch, strip) in &self.channels {
+            let owner = format!("channel of patch {}", patch.0);
+            check_strip_refs(&owner, strip, returns, &tracks, problems);
         }
         crate::validate::check_inserts_refs("master", &mixer.master.inserts, &tracks, problems);
     }

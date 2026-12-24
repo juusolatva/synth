@@ -45,13 +45,15 @@ impl Engine {
     }
 
     /// Installs the instrument; the new one starts clean, so pending events
-    /// of the track are dropped (and `ALL` events marked as seen by it).
+    /// of the track are dropped (and `ALL` events marked as seen by it). The
+    /// track's channel strips belonged to the old one and are retired.
     pub(super) fn set_instrument(&mut self, mut swap: Box<InstrumentSwap>) {
         let track = usize::from(swap.track);
         if track < MAX_TRACKS
             && let Some(instrument) = swap.instrument.take()
         {
             take_track_events(&mut self.live, &mut self.live_count, swap.track, |_| {});
+            self.retire_subs(swap.track);
             let new = InstrumentSlot {
                 instrument,
                 patch: swap.patch,
@@ -83,7 +85,8 @@ impl Engine {
             .retire(Garbage::StripSwap(Retire::new(swap)), &self.shared);
     }
 
-    /// Removes a track or return strip; a track's instrument goes with it.
+    /// Removes a track, return or channel strip; a track's instrument and
+    /// channel strips go with it.
     pub(super) fn remove_strip(&mut self, target: StripRef) {
         if let Some(mut old) = self.mixer.remove(target) {
             Mixer::publish_retired(target, &mut old, &self.shared.meters);
@@ -91,7 +94,15 @@ impl Engine {
                 .retire(Garbage::Strip(Retire::new(old)), &self.shared);
         }
         if let StripRef::Track(t) = target {
+            self.retire_subs(t);
             self.retire_instrument(t);
+        }
+    }
+
+    fn retire_subs(&mut self, track: u8) {
+        while let Some(old) = self.mixer.take_sub(track) {
+            self.garbage
+                .retire(Garbage::Strip(Retire::new(old)), &self.shared);
         }
     }
 

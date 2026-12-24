@@ -75,36 +75,29 @@ fn ninth_insert_and_ninth_return_rejected() {
 
 #[test]
 fn send_edits_emit_ops_with_the_return_slot() {
-    let added = ops_of(
-        &[],
-        Edit::AddSend {
-            track: TrackId(5),
-            index: 0,
-            send: send_to(ReturnId(7), -6.0),
-        },
-    );
     let setup = [Edit::AddSend {
-        track: TrackId(5),
+        target: T5,
         index: 0,
         send: send_to(ReturnId(7), -6.0),
     }];
+    let added = ops_of(&[], setup[0].clone());
     let removed = ops_of(
         &setup,
         Edit::RemoveSend {
-            track: TrackId(5),
+            target: T5,
             index: 0,
         },
     );
     let changed = ops_of(
         &setup,
         Edit::SetSend {
-            track: TrackId(5),
+            target: T5,
             index: 0,
             send: send_to(ReturnId(7), 100.0),
         },
     );
     let op = |send| MixerOp::SendSet {
-        track: TrackId(5),
+        target: T5,
         to: ReturnId(7),
         slot: Slot(0),
         send,
@@ -123,7 +116,7 @@ fn send_edits_emit_ops_with_the_return_slot() {
 fn duplicate_send_to_same_return_rejected() {
     let mut p = base();
     let add = Edit::AddSend {
-        track: TrackId(5),
+        target: T5,
         index: 0,
         send: send_to(ReturnId(7), 0.0),
     };
@@ -135,28 +128,28 @@ fn duplicate_send_to_same_return_rejected() {
 fn send_errors() {
     let mut p = base();
     p.apply(Edit::AddSend {
-        track: TrackId(5),
+        target: T5,
         index: 0,
         send: send_to(ReturnId(7), 0.0),
     })
     .unwrap();
     let bad = [
         Edit::AddSend {
-            track: TrackId(5),
+            target: T5,
             index: 0,
             send: send_to(ReturnId(99), 0.0),
         },
         Edit::AddSend {
-            track: TrackId(6),
+            target: T6,
             index: 3,
             send: send_to(ReturnId(7), 0.0),
         },
         Edit::RemoveSend {
-            track: TrackId(5),
+            target: T5,
             index: 1,
         },
         Edit::SetSend {
-            track: TrackId(5),
+            target: T5,
             index: 0,
             send: send_to(ReturnId(99), 0.0),
         },
@@ -175,7 +168,7 @@ fn remove_send_with_a_dangling_return_fails_and_changes_nothing() {
     let e = fails_on(
         &mut p,
         Edit::RemoveSend {
-            track: TrackId(5),
+            target: T5,
             index: 0,
         },
     );
@@ -232,7 +225,7 @@ fn return_inverse_restores_position_and_slot() {
 fn remove_return_in_use_is_refused() {
     let mut p = base();
     p.apply(Edit::AddSend {
-        track: TrackId(6),
+        target: T6,
         index: 0,
         send: send_to(ReturnId(7), 0.0),
     })
@@ -482,6 +475,8 @@ fn existing_edits_emit_mixer_ops() {
         slot: Slot(0),
         instrument,
         rebuild: false,
+        channels: [].into(),
+        return_slots: [(ReturnId(7), Slot(0))].into(),
     };
     assert_eq!(dirty.mixer_ops, [changed]);
 }

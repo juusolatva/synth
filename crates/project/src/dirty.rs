@@ -51,14 +51,17 @@ impl InstrumentSnapshot {
 }
 
 /// A strip as it was when an op ran: model (inserts, sends, flags), id, slot,
-/// instrument with its resolved patches (`None` for returns), and the
-/// `(ReturnId, Slot)` map needed to turn `SendModel.to` into return slots.
+/// instrument with its resolved patches (`None` for returns), the channels of
+/// those patches, and the `(ReturnId, Slot)` map needed to turn
+/// `SendModel.to` (the strip's and its channels') into return slots.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StripSnapshot {
     pub id: StripId,
     pub slot: Slot,
     pub strip: StripModel,
     pub instrument: Option<InstrumentSnapshot>,
+    /// `(sub, channel)`: see `ids::SYNTH_SUB`.
+    pub channels: Vec<(u8, StripModel)>,
     pub return_slots: Vec<(ReturnId, Slot)>,
 }
 
@@ -133,9 +136,10 @@ pub enum MixerOp {
         target: StripId,
         index: u8,
     },
-    /// `slot` = the return's slot at the time of the op; `None` = send removed.
+    /// A send of a track or a channel. `slot` = the return's slot at the time
+    /// of the op; `None` = send removed.
     SendSet {
-        track: TrackId,
+        target: StripId,
         to: ReturnId,
         slot: Slot,
         send: Option<SendModel>,
@@ -151,11 +155,23 @@ pub enum MixerOp {
     /// `instrument` is resolved at the time of the op. `rebuild` is true when
     /// the old or the new instrument is a drum kit, so the engine needs another
     /// instrument object; a synth that stays a synth only needs the patch.
+    /// `channels` and `return_slots` are as in [`StripSnapshot`]: the new
+    /// instrument's channels, in full.
     InstrumentChanged {
         track: TrackId,
         slot: Slot,
         instrument: InstrumentSnapshot,
         rebuild: bool,
+        /// Boxed slices keep the ops small.
+        channels: Box<[(u8, StripModel)]>,
+        return_slots: Box<[(ReturnId, Slot)]>,
+    },
+    /// An edit (an undo or redo too) created the channel of `patch`. Comes
+    /// before the value op. Like [`MixerOp::PatchParam`], it and the value ops
+    /// on `StripId::Channel` carry no tracks: translation finds them in the
+    /// end-state project.
+    ChannelCreated {
+        patch: PatchId,
     },
     PanLaw(PanLaw),
     Limiter(LimiterModel),

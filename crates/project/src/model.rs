@@ -480,6 +480,11 @@ pub struct Project {
     pub patterns: Vec<Pattern>,
     pub tracks: Vec<Track>,
     pub mixer: MixerModel,
+    /// Instrument channels by patch: a strip between a drum pad or synth and
+    /// its track, using `fader_db`, `pan`, `mute`, `inserts` and `sends`. An
+    /// entry equal to the default is never kept. Not written when empty.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub channels: BTreeMap<PatchId, StripModel>,
     #[serde(skip)]
     pub next_id: u32,
     #[serde(skip)]
@@ -497,6 +502,7 @@ impl Default for Project {
             patterns: Vec::new(),
             tracks: Vec::new(),
             mixer: MixerModel::default(),
+            channels: BTreeMap::new(),
             next_id: 1,
             next_session_id: 1,
         }
@@ -507,14 +513,27 @@ impl PartialEq for Project {
     /// Content equality: ignores the id counters (and, through [`Track`],
     /// slots and session ids).
     fn eq(&self, other: &Self) -> bool {
-        self.meta == other.meta
-            && self.timing == other.timing
-            && self.loop_region == other.loop_region
-            && self.patches == other.patches
-            && self.drum_kits == other.drum_kits
-            && self.patterns == other.patterns
-            && self.tracks == other.tracks
-            && self.mixer == other.mixer
+        (
+            &self.meta,
+            &self.timing,
+            &self.loop_region,
+            &self.patches,
+            &self.drum_kits,
+            &self.patterns,
+            &self.tracks,
+            &self.mixer,
+            &self.channels,
+        ) == (
+            &other.meta,
+            &other.timing,
+            &other.loop_region,
+            &other.patches,
+            &other.drum_kits,
+            &other.patterns,
+            &other.tracks,
+            &other.mixer,
+            &other.channels,
+        )
     }
 }
 

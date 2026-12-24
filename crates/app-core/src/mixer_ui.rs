@@ -115,6 +115,8 @@ impl App {
                 Some(RETURN_BASE + usize::from(r.slot.0))
             }
             StripId::Master => Some(MASTER_INDEX),
+            // Channels have no meter.
+            StripId::Channel(_) => None,
         }
     }
 
@@ -126,11 +128,13 @@ impl App {
         }
     }
 
-    /// The sends of a track (returns and the master have none).
+    /// The sends of a track or channel (returns and the master have none).
     pub(crate) fn strip_sends(&self, id: StripId) -> &[SendModel] {
         match id {
-            StripId::Track(_) => self.strip_model(id).map_or(&[], |s| &s.sends),
-            _ => &[],
+            StripId::Track(_) | StripId::Channel(_) => {
+                self.strip_model(id).map_or(&[], |s| &s.sends)
+            }
+            StripId::Return(_) | StripId::Master => &[],
         }
     }
 
