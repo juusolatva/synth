@@ -330,7 +330,7 @@ fn keymap_toml_round_trip_includes_mixer() {
 fn every_mixer_action_has_help_text() {
     let mut app = mixer_app(1, 0, 8);
     press(&mut app, "?");
-    let help = app.view().help.unwrap();
+    let help = app.view().help.unwrap().groups;
     let mixer = help.iter().find(|g| g.scope == Scope::Mixer).unwrap();
     let editor_only = |a: &Action| {
         let km = Keymap::default_keymap();
@@ -352,7 +352,7 @@ fn every_mixer_action_has_help_text() {
     // The editor's own keys are listed while it is open.
     press_keys(&mut app, "? a enter");
     press_keys(&mut app, "e ?");
-    let help = app.view().help.unwrap();
+    let help = app.view().help.unwrap().groups;
     let editor = help.iter().find(|g| g.scope == Scope::MixerEditor).unwrap();
     for action in Action::ALL.into_iter().filter(editor_only) {
         let entry = editor.entries.iter().find(|e| e.action == action);

@@ -34,7 +34,11 @@ const RECOVER: &[Hint] = &[
 ];
 /// A file that cannot be read can only be passed over.
 const UNREADABLE: &[Hint] = &[(&[Action::RecoverLater], "continue")];
-const HELP: &[Hint] = &[(&[Action::HelpToggle], "close help")];
+const HELP: &[Hint] = &[
+    (&[Action::HelpToggle], "close help"),
+    (&[Action::HelpNextPage], "page"),
+    (&[Action::HelpDown, Action::HelpUp], "scroll"),
+];
 /// The piano's note keys are a fixed layout, not actions.
 const PIANO_KEYS: [&str; 2] = ["a-':notes", "z/x:octave"];
 const PIANO: &[Hint] = &[
@@ -282,7 +286,7 @@ impl App {
         if self.ui.picker.is_some() {
             return PICKER.to_vec();
         }
-        if self.ui.help {
+        if self.ui.help.is_some() {
             return HELP.to_vec();
         }
         match (self.ui.screen, self.ui.mode) {

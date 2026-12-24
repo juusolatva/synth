@@ -1,6 +1,5 @@
 //! The Mixer screen rendered into a `TestBackend` (M12 S10).
 
-use super::overlay::help_lines;
 use super::tests::{assert_named_colours, assert_shows, render_view};
 use super::tests_pointer_common::{BODY_Y, Probe, Size, T100, T120};
 use super::{MIN_HEIGHT, MIN_WIDTH, mixer, viewport};
@@ -531,21 +530,18 @@ fn tiny_window_does_not_panic() {
     }
 }
 
-/// The lines of the help overlay at the minimum size, against its capacity.
+/// The rows of the help's first page, against those a minimum size shows.
 fn help_overflow(app: &mut App) -> (usize, usize) {
     app.dispatch(Action::HelpToggle);
-    let view = app.view();
-    let groups = view.help.as_ref().unwrap();
-    let lines = help_lines(groups, usize::from(MIN_WIDTH - 10) / 3);
-    let height = usize::from(MIN_HEIGHT) - 4 - 2;
-    (lines.len(), 3 * height)
+    let help = app.view().help.expect("help is open");
+    (help.total, help.rows)
 }
 
 #[test]
 fn help_overlay_fits_with_mixer_group_at_100x30() {
     let mut app = mixer_app(T100, 1);
     let (lines, capacity) = help_overflow(&mut app);
-    assert!(lines <= capacity, "{lines} lines, room for {capacity}");
+    assert!(lines <= capacity, "{lines} rows, room for {capacity}");
 }
 
 #[test]
@@ -554,7 +550,7 @@ fn help_overlay_fits_with_editor_group_open_at_100x30() {
     add_compressor(&mut app);
     press(&mut app, &["e"]);
     let (lines, capacity) = help_overflow(&mut app);
-    assert!(lines <= capacity, "{lines} lines, room for {capacity}");
+    assert!(lines <= capacity, "{lines} rows, room for {capacity}");
     let out = render_view(&app.view(), MIN_WIDTH, MIN_HEIGHT);
-    assert_shows(&out, &["mixer_editor", "Close the insert"]);
+    assert_shows(&out, &["mixer editor", "Close the insert"]);
 }

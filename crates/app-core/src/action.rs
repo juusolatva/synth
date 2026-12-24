@@ -57,6 +57,14 @@ pub enum Action {
     /// Ask again another time.
     RecoverLater,
     HelpToggle,
+    HelpNextPage,
+    HelpPrevPage,
+    HelpDown,
+    HelpUp,
+    HelpHalfDown,
+    HelpHalfUp,
+    HelpTop,
+    HelpBottom,
     CommandOpen,
     EditUndo,
     EditRedo,
@@ -232,7 +240,7 @@ pub(crate) enum ActionKind {
 
 /// `(action, TOML name, description for the help overlay)`, in declaration
 /// order. The Mixer actions are in `action_mixer::MIXER_TABLE`, which follows.
-const TABLE: [(Action, &str, &str); 115] = [
+const TABLE: [(Action, &str, &str); 123] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -325,6 +333,22 @@ const TABLE: [(Action, &str, &str); 115] = [
     (Action::RecoverDelete, "recover.delete", "Recovery: delete"),
     (Action::RecoverLater, "recover.later", "Recovery: later"),
     (Action::HelpToggle, "help.toggle", "Show / hide this help"),
+    (Action::HelpNextPage, "help.next_page", "Help: next page"),
+    (
+        Action::HelpPrevPage,
+        "help.prev_page",
+        "Help: previous page",
+    ),
+    (Action::HelpDown, "help.down", "Help: scroll down"),
+    (Action::HelpUp, "help.up", "Help: scroll up"),
+    (
+        Action::HelpHalfDown,
+        "help.half_down",
+        "Help: half a page down",
+    ),
+    (Action::HelpHalfUp, "help.half_up", "Help: half a page up"),
+    (Action::HelpTop, "help.top", "Help: top"),
+    (Action::HelpBottom, "help.bottom", "Help: bottom"),
     (Action::CommandOpen, "command.open", "Command line"),
     (Action::EditUndo, "edit.undo", "Undo"),
     (Action::EditRedo, "edit.redo", "Redo"),

@@ -13,7 +13,7 @@ use crate::app::App;
 use crate::arrangement::MAX_CURSOR_BARS;
 use crate::geom_arr::ArrGeom;
 use crate::geom_roll::RollGeom;
-use crate::pointer::{Pointer, Wheel};
+use crate::pointer::{Pointer, PointerKind, Wheel};
 use crate::view::Screen;
 
 /// Rows scrolled by one vertical notch.
@@ -40,6 +40,20 @@ impl App {
             self.scroll_cols(notch);
         } else {
             self.scroll_rows(notch);
+        }
+    }
+
+    /// The wheel over the open help scrolls its page, as `j` and `k` do.
+    /// Every other pointer event, and a modified or sideways notch, does
+    /// nothing.
+    pub(crate) fn help_wheel(&mut self, pointer: Pointer) {
+        if pointer.mods.ctrl || pointer.mods.alt {
+            return;
+        }
+        match pointer.kind {
+            PointerKind::Wheel(Wheel::Up) => self.scroll_help(-WHEEL_ROWS),
+            PointerKind::Wheel(Wheel::Down) => self.scroll_help(WHEEL_ROWS),
+            _ => {}
         }
     }
 

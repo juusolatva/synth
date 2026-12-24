@@ -40,7 +40,7 @@ fn assert_saved_as(app: &App, path: &Path) {
 fn assert_clean_session(app: &App) {
     assert_eq!(app.history.undo_len(), 0);
     assert_eq!(app.ui.mode, crate::Mode::Normal);
-    assert!(!app.ui.help);
+    assert!(app.ui.help.is_none());
     assert!(app.ui.roll.anchor.is_none());
 }
 

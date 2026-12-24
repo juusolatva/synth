@@ -23,6 +23,7 @@ mod fake_backend;
 mod file_ops;
 mod gaps;
 mod gestures;
+mod help;
 mod hit;
 mod insert;
 mod instrument;

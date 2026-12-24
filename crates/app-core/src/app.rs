@@ -464,7 +464,15 @@ impl App {
             Action::RecoverAccept => self.recover_accept(),
             Action::RecoverDelete => self.recover_delete(),
             Action::RecoverLater => self.recover_later(),
-            Action::HelpToggle => self.ui.help = !self.ui.help,
+            Action::HelpToggle => self.toggle_help(),
+            Action::HelpNextPage
+            | Action::HelpPrevPage
+            | Action::HelpDown
+            | Action::HelpUp
+            | Action::HelpHalfDown
+            | Action::HelpHalfUp
+            | Action::HelpTop
+            | Action::HelpBottom => self.help_action(action),
             Action::CommandOpen => {
                 self.leave_visual();
                 self.ui.mode = Mode::Command;
@@ -726,6 +734,7 @@ impl App {
             arr_cols: viewport.arr_cols.max(1),
             arr_tracks: viewport.arr_tracks.max(1),
             inst_rows: viewport.inst_rows.max(1),
+            help_rows: viewport.help_rows.max(1),
             mixer: MixerViewport {
                 strips: viewport.mixer.strips.max(1),
                 strips_with_editor: viewport.mixer.strips_with_editor.max(1),
@@ -743,6 +752,7 @@ impl App {
             self.ensure_arr_visible();
             self.revalidate_mixer();
             self.instrument_reveal();
+            self.clamp_help();
         }
     }
 

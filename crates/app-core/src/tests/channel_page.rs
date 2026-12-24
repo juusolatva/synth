@@ -285,7 +285,7 @@ fn a_typed_level_and_send_level_show_their_prompt() {
 #[test]
 fn the_help_says_what_the_keys_do_on_the_channel_page() {
     let described = |app: &App| -> Vec<(Action, &'static str)> {
-        let groups = app.view().help.expect("help");
+        let groups = app.view().help.expect("help").groups;
         let entries = groups.into_iter().flat_map(|g| g.entries);
         entries.map(|e| (e.action, e.description)).collect()
     };

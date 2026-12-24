@@ -2,6 +2,7 @@
 
 use project::model::PanLaw;
 
+use crate::commands::{COMMANDS, names};
 use crate::export::{self, ExportRequest};
 use crate::mixer_sends::parse_pan_law;
 use crate::piano::MAX_OCTAVE;
@@ -100,6 +101,10 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
             Err(format!("{name} takes no argument"))
         }
     };
+    let known = |&(usage, _): &(&str, _)| names(usage).any(|n| n == name);
+    if !name.is_empty() && !COMMANDS.iter().any(known) {
+        return Err(format!("Unknown command: {name}"));
+    }
     match name {
         "" => Ok(None),
         "q" | "quit" => no_arg(CommandLine::Quit { force: false }),
@@ -383,6 +388,41 @@ mod tests {
         for bad in ["octave 9", "octave -1", "octave x", "octave 4 5"] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn long_names_do_what_the_short_ones_do() {
+        for (short, long) in [
+            ("q", "quit"),
+            ("q!", "quit!"),
+            ("w a", "write a"),
+            ("w! a", "write! a"),
+            ("e a", "edit a"),
+            ("e! a", "edit! a"),
+            ("wq", "x"),
+            ("ar", "audio-restart"),
+        ] {
+            assert!(matches!(parse(short), Ok(Some(_))), "{short}");
+            assert_eq!(parse(long), parse(short), "{long}");
+        }
+    }
+
+    #[test]
+    fn every_listed_name_and_alias_is_parsed() {
+        let mut listed: Vec<&str> = Vec::new();
+        for (usage, description) in COMMANDS {
+            assert!(!description.is_empty(), "{usage}");
+            assert!(usage.starts_with(':'), "{usage}");
+            for name in names(usage) {
+                let unknown = Err(format!("Unknown command: {name}"));
+                assert_ne!(parse(name), unknown, "{name} is listed");
+                listed.push(name);
+            }
+        }
+        let count = listed.len();
+        listed.sort_unstable();
+        listed.dedup();
+        assert_eq!(listed.len(), count, "a name is listed once");
     }
 
     #[test]

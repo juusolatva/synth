@@ -9,7 +9,7 @@
 
 use crate::app::App;
 use crate::key::{Key, KeyChord, Modifiers};
-use crate::keymap::Mode;
+use crate::keymap::{Mode, Scope};
 
 /// A mouse button. Only [`Button::Left`] and [`Button::Right`] have gestures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +63,66 @@ pub const MOUSE_HELP: &[(&str, &str)] = &[
     ("alt-wheel", "sideways (alt-h/l)"),
     ("ctrl-wheel", "zoom (z/Z)"),
     ("capture off", "wheel: arrows?"),
+];
+
+/// The clicks and drags of each screen, for the help's mouse page: it has the
+/// width for them, "here" does not.
+pub(crate) const GESTURE_HELP: [(Scope, &[(&str, &str)]); 6] = [
+    (
+        Scope::Pattern,
+        &[
+            ("click", "put the cursor there; leaves Visual"),
+            ("double-click", "add a note (enter)"),
+            ("right-click", "delete the note (x)"),
+            ("drag a note", "move it, in Visual the whole selection"),
+            ("drag its end", "resize it (< >)"),
+            ("drag empty grid", "select a rectangle (v)"),
+            ("click a drum step", "toggle the hit; right-click deletes"),
+        ],
+    ),
+    (
+        Scope::Arrangement,
+        &[
+            ("click a lane", "put the cursor there, on that track"),
+            ("click a track", "select it, by its name at the left"),
+            ("click the ruler", "go there (g)"),
+            ("drag a clip", "move it, also to another track"),
+            ("drag its end", "resize it (+ -)"),
+            ("drag a loop mark", "set that loop edge ([ ])"),
+        ],
+    ),
+    (
+        Scope::Instrument,
+        &[
+            ("click a row", "select it (j k)"),
+            ("drag a bar", "set the value (h l H L)"),
+            ("click a page name", "Sound or Channel page (f)"),
+            ("click < >", "drum track: previous / next pad"),
+        ],
+    ),
+    (
+        Scope::Channel,
+        &[
+            ("click a row", "select it"),
+            ("click + add", "add an effect or a send (i S)"),
+            ("click it again", "selected effect: edit; mute row: mute"),
+            ("click x", "remove the effect or send"),
+            ("click on/bypassed", "bypass the effect (b)"),
+            ("click pre/post", "change the send's tap (p)"),
+            ("drag a bar", "set the level, pan or send"),
+            ("editor: click", "select a row; state: bypass; [x]: close"),
+            ("editor: drag", "set the value on a bar"),
+        ],
+    ),
+    (
+        Scope::Mixer,
+        &[
+            ("click a name", "select the strip (h l)"),
+            ("drag a fader", "set the level (j k)"),
+            ("drag the pan", "set the pan (H L)"),
+        ],
+    ),
+    (Scope::Help, &[("wheel", "scroll the page (j k)")]),
 ];
 
 /// Status texts of the mouse switch (exact; tests and README quote them).
@@ -120,10 +180,20 @@ impl App {
             && matches!(self.ui.mode, Mode::Normal | Mode::Visual)
     }
 
-    /// Handles a pointer event. Ignored while [`App::pointer_active`] is false
-    /// (an open drag is cancelled then). Drags only store their position; see
-    /// the module docs.
+    /// Whether the open help has the pointer: the only overlay that does.
+    fn help_takes_pointer(&self) -> bool {
+        self.ui.mouse && !self.ui.viewport.too_small && self.ui.overlay_scope() == Some(Scope::Help)
+    }
+
+    /// Handles a pointer event. The open help takes the wheel; otherwise it is
+    /// ignored while [`App::pointer_active`] is false. Both cancel an open
+    /// drag. Drags only store their position; see the module docs.
     pub fn dispatch_pointer(&mut self, pointer: Pointer) {
+        if self.help_takes_pointer() {
+            self.drag_cancel();
+            self.help_wheel(pointer);
+            return;
+        }
         if !self.pointer_active() {
             self.drag_cancel();
             return;

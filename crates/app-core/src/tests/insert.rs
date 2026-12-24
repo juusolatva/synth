@@ -393,7 +393,7 @@ fn the_help_and_hints_name_insert_mode() {
     }
     assert!(line.chars().count() <= 100, "{line}");
     press(&mut app, "?");
-    let help = app.view().help.unwrap();
+    let help = app.view().help.unwrap().groups;
     assert_eq!(
         (help[0].scope, help[0].mode),
         (Scope::Pattern, Mode::Insert)

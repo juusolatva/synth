@@ -76,6 +76,10 @@ pub enum Scope {
     /// A heading of the help overlay only: the piano keys are a fixed layout,
     /// so a keymap file has no table for it.
     Piano,
+    /// A help heading only: the `:` commands.
+    Commands,
+    /// A help heading only: the mouse.
+    Mouse,
 }
 
 impl Scope {
@@ -111,6 +115,8 @@ impl Scope {
             Self::Help => "help",
             Self::Recover => "recover",
             Self::Piano => "piano",
+            Self::Commands => "commands",
+            Self::Mouse => "mouse",
         }
     }
 }

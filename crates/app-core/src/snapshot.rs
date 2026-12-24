@@ -3,16 +3,10 @@
 use project::timing::{Tick, frame_of, tempo_segments};
 use unicode_width::UnicodeWidthStr;
 
-use crate::action::Action;
 use crate::app::{App, AudioState};
-use crate::insert;
-use crate::key::KeyChord;
-use crate::keymap::{Mode, Scope};
-use crate::piano::{self, PlayMode};
+use crate::keymap::Mode;
 use crate::snap::SNAPS;
-use crate::view::{
-    AudioView, HelpEntry, HelpGroup, PickerView, Screen, TransportView, ViewSnapshot,
-};
+use crate::view::{AudioView, PickerView, Screen, TransportView, ViewSnapshot};
 use crate::view_arr::ArrangementView;
 use crate::view_roll::RollView;
 use engine::StreamErrorCode;
@@ -53,7 +47,7 @@ impl App {
                 items: p.items.iter().map(|i| i.label.clone()).collect(),
                 selected: p.selected,
             }),
-            help: self.ui.help.then(|| self.help_groups()),
+            help: self.help_view(),
             recover: self.recovery_view(),
         }
     }
@@ -192,155 +186,5 @@ impl App {
             Screen::Arrangement => self.ui.arr.snap().label(),
             _ => SNAPS[self.ui.roll.snap_index.min(SNAPS.len() - 1)].label,
         }
-    }
-
-    /// The bindings of the current screen and of the global scope; the Pattern
-    /// screen also lists its Visual-mode and velocity-lane bindings after its
-    /// Normal ones, and the Channel page the Instrument keys it keeps.
-    fn help_groups(&self) -> Vec<HelpGroup> {
-        let screen = self.help_screen_scopes();
-        let mut tables: Vec<_> = screen.iter().map(|s| (Mode::Normal, *s)).collect();
-        if screen == [Scope::Pattern] {
-            tables.push((Mode::Visual, Scope::Pattern));
-            tables.push((Mode::Normal, Scope::Lane));
-        }
-        tables.push((Mode::Normal, Scope::Global));
-        // The keys of a mode that takes the letters come first, so a small
-        // terminal still shows them.
-        let play = match self.ui.play_mode {
-            PlayMode::Off => None,
-            PlayMode::Piano => Some(piano::help_group()),
-            PlayMode::Insert => Some(insert::help_group()),
-        };
-        let bound = tables.into_iter().filter_map(|(mode, scope)| {
-            let entries = self.help_entries(mode, scope);
-            (!entries.is_empty()).then_some(HelpGroup {
-                scope,
-                mode,
-                entries,
-            })
-        });
-        play.into_iter().chain(bound).collect()
-    }
-
-    /// The bindings of one table, the chords of one action on one line. Global
-    /// chords the screen scope rebinds are left out: they do not work there.
-    fn help_entries(&self, mode: Mode, scope: Scope) -> Vec<HelpEntry> {
-        let mut entries: Vec<HelpEntry> = Vec::new();
-        let bindings = self
-            .keymap
-            .bindings(mode, scope)
-            .into_iter()
-            .filter(|(chord, action)| {
-                !self.shadowed_by_screen(mode, scope, *chord) && !self.inert_here(scope, *action)
-            });
-        for (chord, action) in bindings {
-            match entries.last_mut() {
-                Some(last) if last.action == action => {
-                    last.chords.push('/');
-                    last.chords.push_str(&chord.to_string());
-                }
-                _ => entries.push(HelpEntry {
-                    chords: chord.to_string(),
-                    action,
-                    description: self.help_description(scope, action),
-                }),
-            }
-        }
-        entries
-    }
-
-    /// The action's description, or what it does on a drum track instead.
-    fn help_description(&self, scope: Scope, action: Action) -> &'static str {
-        let channel =
-            matches!(scope, Scope::Channel | Scope::Instrument) && self.channel_patch().is_some();
-        if let Some(text) = channel.then(|| channel_description(action)).flatten() {
-            return text;
-        }
-        match (scope, action) {
-            (Scope::Instrument, Action::CursorOctaveUp) if self.edited_kit().is_some() => {
-                "Next pad"
-            }
-            (Scope::Instrument, Action::CursorOctaveDown) if self.edited_kit().is_some() => {
-                "Previous pad"
-            }
-            (_, Action::PickerOpen) if self.edited_kit().is_some() => "Choose the pad's sound",
-            (Scope::Pattern, _) if self.edited_kit().is_some() => drum_description(action),
-            _ => action.description(),
-        }
-    }
-
-    /// The scopes that take the keys before Global, the first one first: an
-    /// open insert editor's (it replaces the screen's table), the Channel
-    /// page's two, else the screen's.
-    fn help_screen_scopes(&self) -> Vec<Scope> {
-        let channel = self.channel_patch().is_some();
-        let editing = if channel {
-            self.ui.instrument.channel.editor.is_some()
-        } else {
-            self.ui.screen == Screen::Mixer && self.ui.mixer.editor.is_some()
-        };
-        if editing && channel {
-            vec![Scope::MixerEditor, Scope::ChannelEditor]
-        } else if editing {
-            vec![Scope::MixerEditor]
-        } else if channel {
-            vec![Scope::Channel, Scope::Instrument]
-        } else {
-            vec![self.ui.screen.scope()]
-        }
-    }
-
-    /// A chord that a scope in front of this one binds too.
-    fn shadowed_by_screen(&self, mode: Mode, scope: Scope, chord: KeyChord) -> bool {
-        let screen = self.help_screen_scopes();
-        let before = match screen.iter().position(|s| *s == scope) {
-            Some(at) => &screen[..at],
-            None if scope == Scope::Global => &screen[..],
-            None => &[],
-        };
-        self.keymap.lookup(mode, before, chord).is_some()
-    }
-
-    /// The sidechain key of the shared editor table, which a channel has
-    /// not.
-    fn inert_here(&self, scope: Scope, action: Action) -> bool {
-        self.channel_patch().is_some()
-            && scope == Scope::MixerEditor
-            && action == Action::MixerSidechain
-    }
-}
-
-/// What a key of the Channel page does there.
-fn channel_description(action: Action) -> Option<&'static str> {
-    Some(match action {
-        Action::ParamNext => "Next row",
-        Action::ParamPrev => "Previous row",
-        Action::ParamCoarseUp => "Level/pan/send up",
-        Action::ParamCoarseDown => "Level/pan/send down",
-        Action::ParamFineUp => "Fine step up",
-        Action::ParamFineDown => "Fine step down",
-        Action::ParamDefault => "0 dB / centre",
-        Action::ParamEnterValue => "Type, edit, add, mute",
-        Action::MixerEdit => "Edit the effect",
-        Action::MixerRemove => "Remove effect / send",
-        Action::MixerBypass => "Bypass the effect",
-        Action::MixerMoveEarlier => "Move effect up",
-        Action::MixerMoveLater => "Move effect down",
-        Action::MixerMute => "Mute the pad",
-        Action::MixerAlt => "Send pre / post",
-        Action::MixerAddReturn => "New reverb return",
-        _ => return None,
-    })
-}
-
-/// What an action of the Pattern screen does in the drum grid.
-fn drum_description(action: Action) -> &'static str {
-    match action {
-        Action::CursorOctaveUp => "Top pad",
-        Action::CursorOctaveDown => "Bottom pad",
-        Action::NoteToggle => "Toggle the hit",
-        Action::NoteShorter | Action::NoteLonger => "No length for drum hits",
-        _ => action.description(),
     }
 }

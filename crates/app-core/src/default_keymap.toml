@@ -297,7 +297,22 @@
 "q" = "recover.later"
 "ctrl-c" = "quit.force"
 
+# The help overlay: tab or h/l turn the pages, the rest scrolls the page.
 [normal.help]
+"tab" = "help.next_page"
+"l" = "help.next_page"
+"right" = "help.next_page"
+"shift-tab" = "help.prev_page"
+"h" = "help.prev_page"
+"left" = "help.prev_page"
+"j" = "help.down"
+"down" = "help.down"
+"k" = "help.up"
+"up" = "help.up"
+"ctrl-d" = "help.half_down"
+"ctrl-u" = "help.half_up"
+"g" = "help.top"
+"G" = "help.bottom"
 "esc" = "help.toggle"
 "?" = "help.toggle"
 "q" = "help.toggle"

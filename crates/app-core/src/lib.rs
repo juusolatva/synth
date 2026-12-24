@@ -20,6 +20,7 @@ mod channel_page;
 mod channel_view;
 mod coalesce;
 mod command_line;
+mod commands;
 mod drag;
 mod drum_roll;
 mod edits;
@@ -31,6 +32,7 @@ mod geom_arr;
 mod geom_inst;
 mod geom_roll;
 mod grid;
+mod help;
 mod hints;
 mod hit;
 mod hit_arr;
@@ -140,8 +142,8 @@ pub use snap::{
 };
 pub use song::{INIT_PATCH_NAME, default_song, load_song};
 pub use view::{
-    AudioView, Curve, HelpEntry, HelpGroup, InstrumentView, PadHeader, ParamRowView, PickerView,
-    Screen, TransportView, ViewSnapshot, bar_beat_tick,
+    AudioView, Curve, HelpEntry, HelpGroup, HelpView, InstrumentView, PadHeader, ParamRowView,
+    PickerView, Screen, TransportView, ViewSnapshot, bar_beat_tick,
 };
 pub use view_arr::{ArrangementView, ClipView, TrackRowView};
 pub use view_roll::{

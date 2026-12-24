@@ -110,9 +110,9 @@ fn help_with_the_editor_open_lists_only_the_scopes_in_effect() {
     let mut app = mixer_app(1, 0, 8);
     inserts_of(&mut app, 0, 1);
     press_keys(&mut app, "J e ?");
-    let groups = app.view().help.unwrap();
+    let groups = app.view().help.unwrap().groups;
     let scopes: Vec<Scope> = groups.iter().map(|g| g.scope).collect();
-    assert_eq!(scopes, [Scope::MixerEditor, Scope::Global]);
+    assert_eq!(scopes, [Scope::MixerEditor, Scope::Global, Scope::Mouse]);
     let global = &groups[1];
     assert!(
         global
@@ -124,7 +124,7 @@ fn help_with_the_editor_open_lists_only_the_scopes_in_effect() {
     // Closed again: the Mixer table is back and esc is listed under Global.
     press_keys(&mut app, "? e");
     press_keys(&mut app, "?");
-    let groups = app.view().help.unwrap();
+    let groups = app.view().help.unwrap().groups;
     assert_eq!(groups[0].scope, Scope::Mixer);
 }
 

@@ -13,7 +13,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 to M13 are done, and M13b (instrument effects) passes its automated proofs with its manual checklist still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. Of M15, autosave and recovery are built, with their manual checklist open; the help pages are still to come. By milestone:
+M0 to M13 are done, and M13b (instrument effects) passes its automated proofs with its manual checklist still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. M15 (autosave and recovery, and the help pages) is built and passes its automated proofs; its manual checklists are open. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -32,7 +32,7 @@ M0 to M13 are done, and M13b (instrument effects) passes its automated proofs wi
 - M13: percussion synthesis (pitch envelope, per-oscillator level envelopes and fixed frequencies), five drum presets, drum tracks with a factory kit and a step grid.
 - M13b: effects on a drum pad or synth sound, and a pad's level, pan, mute and sends, on the Instrument screen's Channel page.
 - M14: piano mode (`Ctrl-k`), MIDI keyboards, Insert mode (`i`), quantize (`Q`), recording with count-in and metronome (`r`), and `:export`.
-- M15, part A: autosave and recovery of unsaved changes.
+- M15: autosave and recovery of unsaved changes, and a help overlay in scrolling pages that lists every key, `:` command and mouse gesture.
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
@@ -76,7 +76,7 @@ cargo run --release -p tui -- --no-midi       # open no MIDI devices (:midi on o
 cargo run --release -p tui -- songs/demo.song.ron   # open a song (default: a new empty song)
 ```
 
-The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar pattern and `:bars N` changes the length). It needs a terminal of at least 100x30. Keys (`?` shows the full list, generated from the keymap in `crates/app-core/src/default_keymap.toml`). The table is a summary; `?` lists every key.
+The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar pattern and `:bars N` changes the length). It needs a terminal of at least 100x30. Keys (`?` shows the full list, generated from the keymap in `crates/app-core/src/default_keymap.toml`). The table is a summary; `?` lists every key. The help opens on `here`, what works where you are (long descriptions are cut there), and has a page for each set of keys, one for the letter keys of piano and Insert mode, one for the `:` commands and one for the mouse; those show every line whole.
 
 | Keys | Action |
 |---|---|
@@ -95,13 +95,13 @@ The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar patter
 | Mixer | `h l` strip; `J` `K` area (Level, Inserts, Sends); on Level `j k` the fader (1 dB, `Shift` 0.1), `H L` pan, `p` centre the pan, `0` 0 dB, `-` `=` trim, `Enter` type a value, `m` `s` mute and solo, `o` output to Master or key-only, `c` `C` clear the clip latch of the strip / of all; in Inserts `j k` pick, `a` add, `x` remove, `b` bypass, `<` `>` move, `e` or `Enter` edit, `S` sidechain key (compressor); in Sends `j k` pick, `a` add, `H L` level, `p` pre/post, `x` remove; `R` new return. The master fader is edited on the master strip (`j k`). In the insert editor `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `b` `S`, `e` or `Esc` close |
 | Arrangement | `h l` `H L` move the cursor by the snap / a bar, `j k` between tracks, `,` `.` snap, `z` `Z` zoom; `n` new clip, `N` new pattern and clip, `Enter`/`i` open, `x` delete, `d` duplicate, `c` set pattern, `S` split, `<` `>` move, `J` `K` to another track, `+` `-` resize, `m` mute the clip, `M` mute the track, `s` solo the track, `T` new track, `[` `]` loop start / end, `g` seek, `P` play from the cursor |
 | `:` | command line: `:w [PATH]` save (`:w PATH` refuses to overwrite another existing file; `:w! PATH` does), `:wq` (or `:x`), `:e [PATH]` / `:new` load a song or start a new one (refuse with unsaved changes; `:e!` and `:new!` discard), `:bpm N`, `:bars N` (pattern length, with its clip and loop), `:track` new track, `:deltrack` delete a track (the highlighted one on the Arrangement), `:trackname TEXT`, `:return [NAME]` new return, `:delreturn`, `:returnname TEXT`, `:panlaw 0|-3|-4.5|-6`, `:newpat [BARS]` new pattern and clip, `:clone` copy the pattern, `:name TEXT` rename the pattern, `:mouse [on\|off]` capture the mouse or give text selection back, `:midi [on\|off]` list the MIDI devices or turn MIDI off and on, `:octave [N]` (0-8) the octave of the `a` key, `:countin [0-4]`, `:metronome [off\|rec\|on]`, `:recq [on\|off]` and `:latency [MS\|auto]` (recording, see below), `:export` and `:export-cancel` (see Exporting below), `:gate MS` the audition gate, `:audio-restart` (`:ar`) rebuild the audio stream, `:q` (refuses with unsaved changes), `:q!` (quit and throw them away) |
-| `?` | help |
+| `?` | help: `Tab` `Shift-Tab` or `h` `l` turn the pages, `j` `k` `Ctrl-d` `Ctrl-u` `g` `G` or the wheel scroll, `?` `Esc` `q` close |
 | `q` | quit, like `:q`: with unsaved changes it refuses and says so (`:w` to save, `:q!` to quit without saving) |
 | `Ctrl-c` | quit at once, keeping unsaved changes in a recovery file (unlike `:q!`; see Autosave and recovery); while typing a command line or a value it cancels instead |
 
 **Mouse.** The TUI captures the mouse by default (a hint at startup says so), which is why the terminal's own text selection does not work. `:mouse off` (or starting with `--no-mouse`) gives it back, `:mouse on` captures again, and `:mouse` alone shows the state. With capture off, some terminals (GNOME Terminal, kitty) turn the wheel on the alternate screen into Up and Down arrow keys, which then move the cursor or, on the Mixer, a fader. That is the terminal's doing, not the app's. Under tmux, `set -g mouse on` is needed for the mouse to reach the app. If a crash leaves capture on in your terminal, `reset` fixes it.
 
-Every mouse action has a keyboard equivalent and the same undo step: a drag is one undo step (`u` returns it whole), a drag that ends where it began leaves no step, and `Esc` during a drag cancels it. Drags snap to the grid. The wheel and Ctrl-wheel do not move the cursor; the next key shows the cursor again. The mouse is ignored below 100x30, in the command line, in text entry and while a picker, the help or the recovery question is open.
+Every mouse action has a keyboard equivalent and the same undo step: a drag is one undo step (`u` returns it whole), a drag that ends where it began leaves no step, and `Esc` during a drag cancels it. Drags snap to the grid. The wheel and Ctrl-wheel do not move the cursor; the next key shows the cursor again. The mouse is ignored below 100x30, in the command line, in text entry and while a picker or the recovery question is open; in the help only the wheel works, and scrolls it.
 
 | Screen | Mouse |
 |---|---|

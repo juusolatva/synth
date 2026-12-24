@@ -7,6 +7,7 @@ use project::patch::PatchSpec;
 use crate::arr_state::ArrUi;
 use crate::channel_page::ChannelUi;
 use crate::drag::DragState;
+use crate::help::HelpState;
 use crate::keymap::{Mode, Scope};
 use crate::mixer_ui::MixerUi;
 use crate::param_list::Entry;
@@ -110,7 +111,7 @@ pub(crate) struct UiModel {
     /// The typed entry in progress; `Some` exactly while the mode is
     /// `Mode::Text`.
     pub entry: Option<Entry>,
-    pub help: bool,
+    pub help: Option<HelpState>,
     /// The open question about unsaved changes.
     pub recover: Option<Offers>,
     pub command_line: String,
@@ -149,7 +150,7 @@ impl UiModel {
             track: None,
             picker: None,
             entry: None,
-            help: false,
+            help: None,
             recover: None,
             command_line: String::new(),
             instrument: InstrumentUi::default(),
@@ -179,7 +180,7 @@ impl UiModel {
         } else if self.picker.is_some() {
             Some(Scope::Picker)
         } else {
-            self.help.then_some(Scope::Help)
+            self.help.is_some().then_some(Scope::Help)
         }
     }
 

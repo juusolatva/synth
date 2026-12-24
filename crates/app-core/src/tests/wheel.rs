@@ -185,8 +185,8 @@ fn view_scroll_actions_in_help_and_table() {
         (Action::ViewScrollRight, "view.scroll_right", "alt-l"),
     ];
     let mut app = App::recording(default_song());
-    app.ui.help = true;
-    let groups = app.view().help.expect("the help is open");
+    app.dispatch(Action::HelpToggle);
+    let groups = app.view().help.expect("the help is open").groups;
     let global = groups.iter().find(|g| g.scope == Scope::Global).unwrap();
     for (action, name, chord) in names {
         assert_eq!(action.name(), name);

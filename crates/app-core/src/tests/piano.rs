@@ -549,7 +549,7 @@ fn the_status_line_and_hints_name_the_piano() {
 fn help_lists_the_piano_keys_first_while_they_play() {
     let mut app = App::new();
     press(&mut app, "?");
-    let help = app.view().help.unwrap();
+    let help = app.view().help.unwrap().groups;
     assert!(
         help.iter().all(|g| g.scope != Scope::Piano),
         "off: not listed"
@@ -557,7 +557,7 @@ fn help_lists_the_piano_keys_first_while_they_play() {
     press(&mut app, "?");
     press(&mut app, "ctrl-k");
     press(&mut app, "?");
-    let help = app.view().help.unwrap();
+    let help = app.view().help.unwrap().groups;
     assert_eq!(help[0].title(), "piano");
     assert!(help[0].entries.iter().any(|e| e.chords == "AltGr"));
 }

@@ -156,7 +156,7 @@ impl Session {
     /// `esc` more would end it and release every key.
     fn close_overlays(&mut self) {
         let open = |app: &App| {
-            app.ui.help
+            app.ui.help.is_some()
                 || app.ui.picker.is_some()
                 || app.ui.entry.is_some()
                 || app.ui.mode == Mode::Command
