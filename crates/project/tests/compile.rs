@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use project::compile::{Compiler, ScoreEvent, compile_all, compile_track};
+use project::compile::{Compiler, ScoreEvent, compile_all, compile_track, swing_shift, unswing};
 use project::ids::{MAX_TRACKS, PatternId, Slot, TrackId};
 use project::model::{Clip, Note, Pattern, TempoPoint, Track};
 use project::{Dirty, Project, project_from_ron};
@@ -479,4 +479,22 @@ fn a_huge_clip_offset_compiles_in_bounded_time() {
     let ticks: Vec<_> = e.iter().map(|x| x.tick).collect();
     assert_eq!(ticks.len(), 14);
     assert_eq!(ticks[..3], [5, 12, 19]);
+}
+
+/// Taking the swing off a played position and compiling it swings it back.
+#[test]
+fn unswing_is_the_inverse_of_swing() {
+    for swing in [0.0_f32, 0.5, 1.0] {
+        let shift = swing_shift(swing, 240);
+        for start in [240, 300, 479 - shift, 720] {
+            assert_eq!(unswing(swing, start + shift), start, "{swing} {start}");
+        }
+        // Even cells have no swing, and nothing goes before its cell.
+        for at in [0, 100, 480, 700] {
+            assert_eq!(unswing(swing, at), at, "{swing} {at}");
+        }
+        assert_eq!(unswing(swing, 240), 240);
+        assert_eq!(unswing(swing, 250), 250 - shift.min(10));
+    }
+    assert_eq!([0.0, 0.5, 1.0].map(|s| swing_shift(s, 240)), [0, 80, 160]);
 }

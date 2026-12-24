@@ -13,6 +13,9 @@ use crate::model::Project;
 pub const HISTORY_LIMIT: usize = 500;
 /// Two pushes with the same coalesce key at most this far apart become one step.
 pub const COALESCE_WINDOW_MS: u64 = 500;
+/// Coalesce keys from this one up (both top bits set) merge however long
+/// apart they are pushed: the caller decides what one step is.
+pub const UNTIMED_KEYS: u64 = 0b11 << 62;
 
 #[derive(Debug, Clone)]
 struct Entry {
@@ -24,6 +27,16 @@ struct Entry {
     counter: Edit,
     key: Option<u64>,
     time_ms: u64,
+}
+
+impl Entry {
+    /// Whether a push with `key` at `now_ms` becomes part of this step.
+    fn takes(&self, key: Option<u64>, now_ms: u64) -> bool {
+        key.is_some_and(|key| {
+            let in_time = now_ms.saturating_sub(self.time_ms) <= COALESCE_WINDOW_MS;
+            self.key == Some(key) && (key >= UNTIMED_KEYS || in_time)
+        })
+    }
 }
 
 /// An open gesture (a pointer drag): every edit pushed while it is open
@@ -81,8 +94,9 @@ impl History {
 
     /// Records an applied edit (`forward`) and its `inverse` (from
     /// [`Project::apply`]). Clears redo. If `coalesce` equals the key of the
-    /// newest step and it was pushed at most [`COALESCE_WINDOW_MS`] earlier,
-    /// the two become one step (so a drag is one undo).
+    /// newest step and it was pushed at most [`COALESCE_WINDOW_MS`] earlier
+    /// (at any time for a key of [`UNTIMED_KEYS`]), the two become one step
+    /// (so a drag is one undo).
     pub fn push(
         &mut self,
         label: &str,
@@ -107,9 +121,8 @@ impl History {
             ..
         } = entry;
         self.redo.clear();
-        if let (Some(key), Some(top)) = (coalesce, self.undo.back_mut())
-            && top.key == Some(key)
-            && now_ms.saturating_sub(top.time_ms) <= COALESCE_WINDOW_MS
+        if let Some(top) = self.undo.back_mut()
+            && top.takes(coalesce, now_ms)
         {
             merge_into(top, forward, inverse, now_ms);
             return;

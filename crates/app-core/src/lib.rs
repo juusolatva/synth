@@ -73,6 +73,11 @@ mod row_map;
 mod snap;
 mod snapshot;
 mod song;
+// Recording: the app does not use these two until it is wired up.
+#[cfg_attr(not(test), expect(dead_code))]
+mod take;
+#[cfg_attr(not(test), expect(dead_code))]
+mod take_place;
 mod track_ops;
 mod translate;
 mod translate_channel;
