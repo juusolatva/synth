@@ -14,6 +14,8 @@ const CLIENT: &str = "synth-midi";
 const POLL: Duration = Duration::from_secs(1);
 /// The wait before trying again without MIDI support.
 const RETRY: Duration = Duration::from_secs(10);
+/// The message releasing every note.
+const ALL_NOTES_OFF: [u8; 3] = [0xB0, 123, 0];
 
 /// Takes one MIDI message with its status byte, on a device's thread.
 pub type Sink = Arc<dyn Fn(&[u8]) + Send + Sync>;
@@ -63,9 +65,9 @@ fn lock(status: &Mutex<Status>) -> MutexGuard<'_, Status> {
 type Port = (String, String);
 
 /// An open connection; dropping it closes the port.
-struct Device {
+struct Device<C = MidiInputConnection<()>> {
     port: Port,
-    _connection: MidiInputConnection<()>,
+    _connection: C,
 }
 
 /// A client used only to list the ports.
@@ -90,7 +92,7 @@ fn run(sink: &Sink, status: &Mutex<Status>) {
     loop {
         let listed = list(&scanner);
         // Closed before the status says so: no message follows.
-        open.retain(|d| listed.contains(&d.port));
+        close_gone(&mut open, &listed, sink);
         let error = connect_new(listed, &mut open, sink);
         let devices = open.iter().map(|d| d.port.1.clone()).collect();
         *lock(status) = Status { devices, error };
@@ -105,6 +107,17 @@ fn wait_for_scanner(status: &Mutex<Status>) -> MidiInput {
             Err(e) => lock(status).error = Some(e.to_string()),
         }
         thread::sleep(RETRY);
+    }
+}
+
+/// Closes the open ports that are no longer listed. A closed port sends no more
+/// note-offs, and another of the same name may take its place unnoticed, so
+/// `sink` is then told to release every note.
+fn close_gone<C>(open: &mut Vec<Device<C>>, listed: &[Port], sink: &Sink) {
+    let before = open.len();
+    open.retain(|d| listed.contains(&d.port));
+    if open.len() < before {
+        sink(&ALL_NOTES_OFF);
     }
 }
 
@@ -202,5 +215,40 @@ mod tests {
         ] {
             assert_eq!(shown_name(raw), None, "{raw}");
         }
+    }
+
+    fn port(id: &str) -> Port {
+        (id.to_owned(), "Keys".to_owned())
+    }
+
+    /// What the sink heard while closing the gone ones of `open`.
+    fn heard_on_close(open: &[&str], listed: &[&str]) -> Vec<Vec<u8>> {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let shared = Arc::clone(&heard);
+        let sink: Sink = Arc::new(move |m: &[u8]| shared.lock().unwrap().push(m.to_vec()));
+        let mut open: Vec<Device<()>> = open
+            .iter()
+            .map(|id| Device {
+                port: port(id),
+                _connection: (),
+            })
+            .collect();
+        let listed: Vec<Port> = listed.iter().map(|id| port(id)).collect();
+        close_gone(&mut open, &listed, &sink);
+        assert!(open.iter().all(|d| listed.contains(&d.port)));
+        heard.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn closing_a_port_releases_every_note() {
+        // The second port has the same name, so the names alone do not change.
+        assert_eq!(heard_on_close(&["24:0"], &["28:0"]), [[0xB0, 123, 0]]);
+        assert_eq!(heard_on_close(&["24:0", "28:0"], &[]), [[0xB0, 123, 0]]);
+    }
+
+    #[test]
+    fn ports_that_stay_release_nothing() {
+        assert!(heard_on_close(&["24:0"], &["24:0", "28:0"]).is_empty());
+        assert!(heard_on_close(&[], &["24:0"]).is_empty());
     }
 }
