@@ -94,6 +94,8 @@ struct Work {
     project: Project,
     options: RenderOptions,
     target: PathBuf,
+    /// `:export!`: whatever is at the target is replaced.
+    force: bool,
     cancel: Arc<AtomicBool>,
     progress: Arc<AtomicU32>,
 }
@@ -105,6 +107,12 @@ impl Work {
             check: &mut || {
                 if self.cancel.load(Ordering::Relaxed) {
                     Err(io::ErrorKind::Interrupted.into())
+                } else if !self.force && self.target.symlink_metadata().is_ok() {
+                    // It was not there when the export was asked for.
+                    Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "the target appeared during the export",
+                    ))
                 } else {
                     Ok(())
                 }
@@ -153,22 +161,27 @@ impl ExportJob {
         }
     }
 
-    /// `Exported song.wav (3:12, peak -1.2 dB)`, with what else there is to know.
+    /// `Exported song.wav (3:12, peak -1.2 dB)`. The status line is cut at the
+    /// terminal width, so only the file's name is given, and what else there is
+    /// to know comes first, in place of the word `peak`.
     fn report(&self, stats: &RenderStats) -> String {
         let seconds = stats.frames / u64::from(self.options.sample_rate.max(1));
-        let peak = if stats.peak > 0.0 {
-            format!("peak {:.1} dB", stats.peak_dbfs())
+        let mut notes = Vec::new();
+        if self.soloed {
+            notes.push("solo on".to_owned());
+        }
+        if stats.tail_capped {
+            notes.push(format!("tail cut at {} s", self.options.max_tail_s));
+        }
+        let label = if notes.is_empty() { "peak " } else { "" };
+        notes.push(format!("{}:{:02}", seconds / 60, seconds % 60));
+        notes.push(if stats.peak > 0.0 {
+            format!("{label}{:.1} dB", stats.peak_dbfs())
         } else {
             "silent".to_owned()
-        };
-        let mut notes = format!("{}:{:02}, {peak}", seconds / 60, seconds % 60);
-        if stats.tail_capped {
-            notes.push_str(&format!(", tail cut at {} s", self.options.max_tail_s));
-        }
-        if self.soloed {
-            notes.push_str(", solo on");
-        }
-        format!("Exported {} ({notes})", self.named.display())
+        });
+        let name = self.named.file_name().unwrap_or(self.named.as_os_str());
+        format!("Exported {} ({})", name.display(), notes.join(", "))
     }
 }
 
@@ -205,6 +218,7 @@ impl App {
             project: self.project.clone(),
             options: request.options,
             target: destination.target,
+            force: request.force,
             cancel: Arc::clone(&cancel),
             progress: Arc::clone(&progress),
         };
@@ -405,5 +419,20 @@ mod tests {
         );
         let silent = RenderStats { peak: 0.0, ..stats };
         assert_eq!(job(0).report(&silent), "Exported song.wav (3:12, silent)");
+        let mut both = job(0);
+        both.soloed = true;
+        both.named = PathBuf::from("/a/long/way/down/song.wav");
+        let cut = RenderStats {
+            tail_capped: true,
+            ..stats
+        };
+        let line = both.report(&cut);
+        assert_eq!(
+            line,
+            "Exported song.wav (solo on, tail cut at 10 s, 3:12, -1.2 dB)"
+        );
+        // It fits in 100 columns after what the pattern screen says first.
+        let before = "NORMAL  Pat  C4 step 1/64 vel 100  | ";
+        assert!(before.len() + line.len() <= 100);
     }
 }

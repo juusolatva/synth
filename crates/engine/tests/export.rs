@@ -128,6 +128,39 @@ fn a_failure_at_any_step_leaves_the_old_file_and_nothing_else() {
     }
 }
 
+/// The permission bits of the temporary file in `dir`.
+fn temp_mode(dir: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = std::fs::read_dir(dir)
+        .expect("the dir")
+        .map(|e| e.expect("an entry"))
+        .find(|e| e.file_name().display().to_string().ends_with(".tmp"))
+        .expect("a temporary file");
+    temp.metadata().expect("its metadata").permissions().mode() & 0o777
+}
+
+#[test]
+fn the_last_check_comes_when_the_file_is_ready_to_be_renamed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("last-check");
+    let out = dir.file("old.wav");
+    std::fs::write(&out, b"the old file").unwrap();
+    std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mut modes = Vec::new();
+    let watch = ExportWatch {
+        progress: None,
+        check: &mut || {
+            modes.push(temp_mode(&dir.0));
+            Ok(())
+        },
+    };
+    write_wav(&blip(), &opts(), &out, watch).expect("export");
+    // The old file's permissions are copied just before the fsync, so the
+    // check after it sees them and the one before finalizing does not.
+    assert_eq!(modes.last(), Some(&0o600));
+    assert_ne!(modes[modes.len() - 2], 0o600);
+}
+
 #[test]
 fn options_that_cannot_work_create_nothing() {
     let dir = Dir::new("options");

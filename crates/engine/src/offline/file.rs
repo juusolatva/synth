@@ -39,9 +39,9 @@ const MAX_WAV_DATA_BYTES: u64 = u32::MAX as u64 - 1024;
 pub struct ExportWatch<'a> {
     /// See [`render_project`].
     pub progress: Option<&'a AtomicU32>,
-    /// Asked before every write, before the file is finalized and before it
-    /// replaces the target. An error stops the export and is returned, so
-    /// this is how to cancel one.
+    /// Asked before every write, before the file is finalized and, once it is
+    /// on disk, before it replaces the target. An error stops the export and
+    /// is returned, so this is how to cancel one.
     pub check: &'a mut dyn FnMut() -> io::Result<()>,
 }
 
@@ -87,20 +87,21 @@ pub fn write_wav(
         return Err(RenderError::BadOptions("the target is not a regular file"));
     }
     let file = TempTarget::create(target)?;
-    let sink = WavSink::new(
-        BufWriter::new(file.file()),
-        options.sample_rate,
-        options.depth,
-    )?;
-    let mut sink = Checked {
-        sink,
-        check: watch.check,
-    };
-    let stats = render_project(project, options, &mut sink, watch.progress)?;
-    (sink.check)()?;
+    let check = watch.check;
     // The writer borrows the file, which the commit takes.
-    drop(sink);
-    file.commit()?;
+    let stats = {
+        let sink = WavSink::new(
+            BufWriter::new(file.file()),
+            options.sample_rate,
+            options.depth,
+        )?;
+        let mut sink = Checked {
+            sink,
+            check: &mut *check,
+        };
+        render_project(project, options, &mut sink, watch.progress)?
+    };
+    file.commit_if(check)?;
     Ok(stats)
 }
 

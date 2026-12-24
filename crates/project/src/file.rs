@@ -221,11 +221,19 @@ impl TempTarget {
     /// Gives the file the permissions of the existing target (if there is
     /// one), fsyncs it, renames it over the target and fsyncs the directory
     /// (best effort). Everything written must have been flushed to the file.
-    pub fn commit(mut self) -> std::io::Result<()> {
+    pub fn commit(self) -> std::io::Result<()> {
+        self.commit_if(|| Ok(()))
+    }
+
+    /// [`TempTarget::commit`], asking `check` between the fsync and the rename:
+    /// an error leaves the target as it is. The fsync can take long, so this
+    /// is where to stop a save that was cancelled meanwhile.
+    pub fn commit_if(mut self, check: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
         if let Ok(meta) = std::fs::metadata(&self.target) {
             self.file.set_permissions(meta.permissions())?;
         }
         self.file.sync_all()?;
+        check()?;
         std::fs::rename(&self.tmp, &self.target)?;
         self.committed = true;
         if let Ok(d) = std::fs::File::open(dir_of(&self.target)) {

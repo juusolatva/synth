@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use engine::offline::{BitDepth, RenderOptions, render_project_to_wav};
-use project::model::{EffectKind, InsertModel, Project};
+use project::model::{EffectKind, InsertModel, Project, ReturnModel, StripModel};
 
 use super::{cleanup, note, one_bar_song, press, running, status, temp_path, type_command};
 use crate::App;
@@ -114,10 +114,7 @@ fn export_writes_the_song_as_a_wav_next_to_it_the_same_each_time() {
     let mut desk = Desk::new("export-default", tune());
     let report = desk.export("export");
     let out = desk.file("song.wav");
-    assert!(
-        report.starts_with(&format!("Exported {} (0:0", out.display())),
-        "{report}"
-    );
+    assert!(report.starts_with("Exported song.wav (0:0"), "{report}");
     assert!(
         report.contains(", peak -") && report.ends_with(" dB)"),
         "{report}"
@@ -247,12 +244,37 @@ fn a_running_export_shows_its_progress_and_is_the_only_one() {
         status(&desk.app)
     );
     assert!(view.status.contains("| Exporting "), "{}", view.status);
+    let start = Instant::now();
+    while status(&desk.app) == "Exporting 0%" {
+        assert!(start.elapsed() < Duration::from_secs(60), "no progress");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        status(&desk.app).starts_with("Exporting "),
+        "{}",
+        status(&desk.app)
+    );
     let second = desk.file("second.wav");
     desk.command(&format!("export {}", second.display()));
     assert!(status(&desk.app).contains("already running"));
     desk.command("export-cancel");
     finish(&mut desk.app);
     assert!(!second.exists());
+}
+
+#[test]
+fn a_file_that_appears_while_exporting_is_kept_without_a_bang() {
+    for (command, kept) in [("export 16", true), ("export! 16", false)] {
+        let mut desk = Desk::new("export-appears", long_song(400));
+        let out = desk.file("song.wav");
+        desk.command(command);
+        std::fs::write(&out, b"made meanwhile").unwrap();
+        let report = finish(&mut desk.app);
+        assert_eq!(desk.app.status_is_error(), kept, "{command}: {report}");
+        assert_eq!(report.contains("appeared during the export"), kept);
+        assert_eq!(std::fs::read(&out).unwrap() == b"made meanwhile", kept);
+        assert_eq!(desk.names(), ["song.song.ron", "song.wav"]);
+    }
 }
 
 #[test]
@@ -310,7 +332,25 @@ fn the_report_says_that_a_solo_is_on_and_that_the_tail_was_cut() {
     let mut desk = Desk::new("export-report", song);
     let report = desk.export("export");
     assert!(
-        report.ends_with(" dB, tail cut at 10 s, solo on)"),
+        report.starts_with("Exported song.wav (solo on, tail cut at 10 s, 0:"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_soloed_return_is_a_solo_too() {
+    let mut song = tune();
+    song.mixer.returns.push(ReturnModel {
+        strip: StripModel {
+            solo: true,
+            ..StripModel::default()
+        },
+        ..ReturnModel::default()
+    });
+    let mut desk = Desk::new("export-return-solo", song);
+    let report = desk.export("export");
+    assert!(
+        report.starts_with("Exported song.wav (solo on, "),
         "{report}"
     );
 }
