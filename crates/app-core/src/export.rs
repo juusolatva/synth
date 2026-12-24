@@ -3,6 +3,7 @@
 //! engine, so no metronome and no played keys. The file replaces its target
 //! only when the render is complete ([`engine::offline::write_wav`]).
 
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -74,7 +75,7 @@ pub(crate) fn parse_request(force: bool, arg: &str) -> ExportRequest {
 fn default_path(song: &Path) -> PathBuf {
     let stem = song
         .file_name()
-        .and_then(|n| n.to_str())
+        .and_then(OsStr::to_str)
         .and_then(|n| n.strip_suffix(".song.ron"));
     match stem {
         Some(stem) => song.with_file_name(format!("{stem}.wav")),
