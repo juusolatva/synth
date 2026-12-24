@@ -55,6 +55,7 @@ mod names;
 mod outbox;
 mod param_list;
 mod param_off;
+mod piano;
 mod piano_roll;
 mod pointer;
 mod pointer_arr;
@@ -101,7 +102,7 @@ pub use hit_arr::{LoopMarkers, hit_arr, loop_marker_cols};
 pub use hit_inst::hit_inst;
 pub use hit_mixer::hit_mixer;
 pub use hit_roll::hit_roll;
-pub use key::{ChordError, Key, KeyChord, Modifiers};
+pub use key::{ChordError, Key, KeyChord, KeyInput, KeyPhase, Modifiers};
 pub use keymap::{DEFAULT_KEYMAP_TOML, Keymap, KeymapError, Mode, Scope};
 pub use mixer_editor_view::InsertEditorView;
 pub use mixer_layout::{

@@ -275,6 +275,7 @@ impl App {
             vel: NEW_NOTE_VELOCITY,
             gate_ms: AUDITION_MS as u32,
             retrigger: true,
+            live: false,
         });
     }
 

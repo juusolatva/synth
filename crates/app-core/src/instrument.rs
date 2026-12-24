@@ -155,13 +155,14 @@ impl App {
         if self.engine_rate().is_none() {
             self.set_error("No audio");
         } else if self.playing {
-            self.set_status("Stop playback to audition; edits are audible while playing");
+            self.set_status("Stop playback to audition, or play with ctrl-k; edits are audible");
         } else {
             self.audition(AuditionReq {
                 pitch: self.ui.roll.cursor_pitch,
                 vel: AUDITION_VELOCITY,
                 gate_ms: self.gate_ms,
                 retrigger: false,
+                live: false,
             });
         }
     }

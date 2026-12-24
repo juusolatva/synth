@@ -105,6 +105,22 @@ impl KeyChord {
     }
 }
 
+/// What happened to a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyPhase {
+    Press,
+    /// The key is held and the terminal or window system sends it again.
+    Repeat,
+    Release,
+}
+
+/// One key event of a frontend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyInput {
+    pub chord: KeyChord,
+    pub phase: KeyPhase,
+}
+
 /// Why a chord string was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChordError(pub String);

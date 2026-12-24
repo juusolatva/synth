@@ -145,6 +145,8 @@ impl App {
                 self.drag_end();
             }
         }
+        // A click may have opened a picker or a typed entry.
+        self.end_keys_if_not_taken();
         self.flush();
     }
 

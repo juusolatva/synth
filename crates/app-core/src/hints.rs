@@ -27,6 +27,12 @@ const PICKER: &[Hint] = &[
     (&[Action::PickerCancel], "cancel"),
 ];
 const HELP: &[Hint] = &[(&[Action::HelpToggle], "close help")];
+/// The piano's note keys are a fixed layout, not actions.
+const PIANO_KEYS: [&str; 2] = ["a-':notes", "z/x:octave"];
+const PIANO: &[Hint] = &[
+    (&[Action::NormalMode], "leave"),
+    (&[Action::TransportPlayStop], "play"),
+];
 const ARRANGEMENT: &[Hint] = &[
     (&[Action::ClipNew], "new clip"),
     (&[Action::ClipOpen], "open"),
@@ -187,10 +193,7 @@ impl App {
             .saturating_sub(used)
             .saturating_sub(general.width());
         let mut line = String::new();
-        for hint in self.context_hints() {
-            let Some(text) = self.hint_text(&hint) else {
-                continue;
-            };
+        for text in self.context_texts() {
             let width = text.width() + GAP.len();
             if width > room {
                 break;
@@ -201,6 +204,20 @@ impl App {
         }
         line.push_str(&general);
         line.trim_end().to_owned()
+    }
+
+    /// The context hints as they are written, most useful first.
+    fn context_texts(&self) -> Vec<String> {
+        let piano = self.wants_key_releases() && self.ui.mode == Mode::Normal;
+        let (fixed, hints) = if piano {
+            (&PIANO_KEYS[..], PIANO.to_vec())
+        } else {
+            (&[][..], self.context_hints())
+        };
+        let fixed = fixed.iter().map(|text| (*text).to_owned());
+        fixed
+            .chain(hints.iter().filter_map(|hint| self.hint_text(hint)))
+            .collect()
     }
 
     fn context_hints(&self) -> Vec<Hint> {
@@ -308,7 +325,7 @@ impl App {
             let found = self
                 .keymap
                 .lookup_with_fallback(self.ui.mode, &scopes, *chord);
-            found == Some(action)
+            found == Some(action) && !self.takes_note_key(*chord)
         };
         let in_scope = |scope: &Scope| {
             [self.ui.mode, Mode::Normal]

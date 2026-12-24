@@ -71,6 +71,9 @@ pub enum Scope {
     ChannelEditor,
     Picker,
     Help,
+    /// A heading of the help overlay only: the piano keys are a fixed layout,
+    /// so a keymap file has no table for it.
+    Piano,
 }
 
 impl Scope {
@@ -103,6 +106,7 @@ impl Scope {
             Self::ChannelEditor => "channel_editor",
             Self::Picker => "picker",
             Self::Help => "help",
+            Self::Piano => "piano",
         }
     }
 }

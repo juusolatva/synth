@@ -9,6 +9,7 @@ use crate::drag::DragState;
 use crate::keymap::Mode;
 use crate::mixer_ui::MixerUi;
 use crate::param_list::Entry;
+use crate::piano::PlayMode;
 use crate::pointer::Pointer;
 use crate::roll_state::{RollUi, Viewport};
 use crate::row_map::{RowMap, RowWindow};
@@ -91,6 +92,9 @@ pub(crate) struct InstrumentUi {
 pub(crate) struct UiModel {
     pub screen: Screen,
     pub mode: Mode,
+    /// What the letter keys play. Beside `mode`, which a selection, typed
+    /// entry and the command line overwrite.
+    pub play_mode: PlayMode,
     pub roll: RollUi,
     pub arr: ArrUi,
     /// Page-flip the view to the playhead while the transport plays.
@@ -133,6 +137,7 @@ impl UiModel {
         let mut ui = Self {
             screen: Screen::Pattern,
             mode: Mode::Normal,
+            play_mode: PlayMode::Off,
             roll: RollUi::default(),
             arr: ArrUi::default(),
             follow: true,

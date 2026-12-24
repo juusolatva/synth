@@ -293,10 +293,12 @@ impl App {
 
     // ---- auditions -------------------------------------------------------
 
-    /// Sounds a note for its gate, if the transport is stopped and audio
-    /// runs. Returns whether the note sounds.
+    /// Sounds a note for its gate, if audio runs and the transport is stopped
+    /// (a note played by hand also sounds during playback). Returns whether
+    /// the note sounds.
     pub(crate) fn audition(&mut self, req: AuditionReq) -> bool {
-        if self.playing || self.engine_rate().is_none() {
+        let held_back = self.playing && !req.live;
+        if held_back || self.engine_rate().is_none() {
             return false;
         }
         let Some(track) = self.edited_track().map(|t| t.slot.0) else {
@@ -315,6 +317,7 @@ impl App {
                 }
                 a.off_at_ms = next_off_at_ms(a, &req, now_ms);
                 a.held = !req.retrigger;
+                a.live = req.live;
             }
             None => {
                 self.outbox.push(Command::NoteOn { track, pitch, vel });
@@ -323,6 +326,7 @@ impl App {
                     track,
                     off_at_ms: now_ms + u64::from(first_gate_ms(&req)),
                     held: !req.retrigger,
+                    live: req.live,
                 });
             }
         }
@@ -515,6 +519,7 @@ impl App {
             CommandLine::New { force } => self.new_song_command(force),
             CommandLine::Bars(bars) => self.set_pattern_bars(bars),
             CommandLine::Gate(ms) => self.set_gate(ms),
+            CommandLine::Octave(octave) => self.set_octave(octave),
             CommandLine::Track => self.new_track(),
             CommandLine::NewPattern(bars) => self.new_pattern(bars),
             CommandLine::ClonePattern => self.clone_pattern(),
