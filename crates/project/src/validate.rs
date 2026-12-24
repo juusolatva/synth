@@ -546,8 +546,10 @@ fn check_channel_fields(owner: &str, strip: &StripModel, problems: &mut Vec<Stri
             strip.inserts.iter().any(|i| i.sidechain.is_some()),
         ),
     ];
-    for (name, _) in unused.iter().filter(|(_, set)| *set) {
-        problems.push(format!("{owner}: a channel cannot set {name}"));
+    for (name, set) in unused {
+        if set {
+            problems.push(format!("{owner}: a channel cannot set {name}"));
+        }
     }
 }
 

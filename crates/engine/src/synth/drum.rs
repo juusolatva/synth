@@ -114,6 +114,9 @@ impl Pad {
     }
 }
 
+/// `DrumKit::split` has a bit for every pad.
+const _: () = assert!(MAX_PADS <= u16::BITS as usize);
+
 #[derive(Debug)]
 pub struct DrumKit {
     pads: Box<[Pad]>,
