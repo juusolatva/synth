@@ -1,11 +1,12 @@
 //! Autosave: when a recovery file is written, what it holds and when it goes.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use project::recovery::Place;
+use project::recovery::{LockState, Place, lock_current};
 use project::{Project, load_project};
 
 use super::pointer::{down, drag, up};
@@ -131,6 +132,191 @@ fn until_released() -> (Sender<()>, Hook) {
     (release, hook)
 }
 
+/// Signals that the writer is at `at`, then goes on as `then` says.
+fn arriving(at: Step, mut then: Hook) -> (Receiver<()>, Hook) {
+    let (arrived, seen) = mpsc::channel();
+    let hook = Hook(Box::new(move |step, cancel: &AtomicBool| {
+        if step == at {
+            let _ = arrived.send(());
+        }
+        (then.0)(step, cancel);
+    }));
+    (seen, hook)
+}
+
+/// Holds the writer after the rename, until the sender sends or is dropped.
+fn written_until_released() -> (Receiver<()>, Sender<()>, Hook) {
+    let (release, held) = mpsc::channel::<()>();
+    let hold = Hook(Box::new(move |step, _: &AtomicBool| {
+        if step == Step::Written {
+            let _ = held.recv_timeout(PLENTY);
+        }
+    }));
+    let (arrived, hook) = arriving(Step::Written, hold);
+    (arrived, release, hook)
+}
+
+/// A desk whose song is a symlink, to move where its recovery files go.
+#[derive(Debug)]
+struct Link;
+
+impl Link {
+    fn point(desk: &Desk, target: &str) {
+        let target = desk.file(target);
+        std::fs::copy(&desk.song, &target).unwrap();
+        std::fs::remove_file(&desk.song).unwrap();
+        std::os::unix::fs::symlink(target, &desk.song).unwrap();
+    }
+
+    fn desk(name: &str) -> Desk {
+        let desk = Desk::named(name);
+        Self::point(&desk, "a.song.ron");
+        desk
+    }
+
+    /// The recovery files of any target.
+    fn files(desk: &Desk) -> Vec<String> {
+        std::fs::read_dir(desk.song.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.contains(".autosave-"))
+            .collect()
+    }
+}
+
+#[test]
+fn a_song_that_resolves_elsewhere_leaves_no_older_copy() {
+    let mut desk = Link::desk("link-tick");
+    desk.edit(90);
+    desk.autosave();
+    Link::point(&desk, "b.song.ron");
+    desk.edit(91);
+    desk.autosave();
+    let files = Link::files(&desk);
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(files[0].starts_with("b.song.ron"), "{files:?}");
+}
+
+#[test]
+fn a_save_that_joins_a_moved_write_leaves_no_older_copy() {
+    let mut desk = Link::desk("link-save");
+    desk.edit(90);
+    desk.autosave();
+    Link::point(&desk, "b.song.ron");
+    desk.edit(91);
+    let (arrived, hook) = arriving(Step::Written, until_cancelled(Step::Written));
+    desk.app.hold_next_autosave(hook);
+    desk.after(DELAY);
+    arrived.recv_timeout(PLENTY).unwrap();
+    desk.command("w");
+    assert_eq!(Link::files(&desk), Vec::<String>::new());
+}
+
+#[test]
+fn a_last_write_that_moved_leaves_no_older_copy() {
+    let mut desk = Link::desk("link-leave");
+    desk.edit(90);
+    let (arrived, release, hook) = written_until_released();
+    desk.app.hold_next_autosave(hook);
+    desk.after(DELAY);
+    arrived.recv_timeout(PLENTY).unwrap();
+    Link::point(&desk, "b.song.ron");
+    desk.edit(91);
+    press(&mut desk.app, "ctrl-c");
+    release.send(()).unwrap();
+    assert_eq!(desk.app.finish_autosave(PLENTY), None);
+    let files = Link::files(&desk);
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(files[0].starts_with("b.song.ron"), "{files:?}");
+}
+
+#[test]
+fn the_older_file_stays_locked_until_the_last_write_is_in_place() {
+    let mut desk = Desk::named("two-writes");
+    desk.edit(90);
+    let (release, hook) = until_released();
+    desk.app.hold_next_autosave(hook);
+    desk.after(DELAY);
+    desk.edit(91);
+    // Looks at the file from the thread of the second write, on both sides
+    // of its rename.
+    let (tell, seen) = mpsc::channel();
+    let place = Place::beside(&desk.song).unwrap();
+    desk.app
+        .hold_next_autosave(Hook(Box::new(move |step, _: &AtomicBool| {
+            let locked: Vec<bool> = listed(place.clone())
+                .iter()
+                .map(|file| matches!(lock_current(file), Ok(LockState::InUse)))
+                .collect();
+            let _ = tell.send((step, locked));
+        })));
+    press(&mut desk.app, "ctrl-c");
+    release.send(()).unwrap();
+    assert_eq!(desk.app.finish_autosave(PLENTY), None);
+    let seen: Vec<_> = seen.try_iter().collect();
+    assert_eq!(
+        seen,
+        [(Step::Start, vec![true]), (Step::Written, vec![true])]
+    );
+}
+
+#[test]
+fn a_signal_during_a_drag_writes_where_the_pointer_is() {
+    let mut desk = Desk::untitled("leave-drag");
+    press(&mut desk.app, "3");
+    down(&mut desk.app, 10);
+    drag(&mut desk.app, 50);
+    desk.app.terminate();
+    assert_eq!(desk.app.finish_autosave(PLENTY), None);
+    assert_eq!(desk.recovered().timing.tempo[0].bpm, 150.0);
+}
+
+#[test]
+fn a_completed_write_is_not_repeated_on_the_way_out() {
+    let mut desk = Desk::named("not-twice");
+    desk.edit(90);
+    desk.autosave();
+    let file = desk.files().remove(0);
+    let inode = std::fs::metadata(&file).unwrap().ino();
+    press(&mut desk.app, "ctrl-c");
+    assert_eq!(desk.app.finish_autosave(PLENTY), None);
+    assert_eq!(std::fs::metadata(&file).unwrap().ino(), inode);
+}
+
+#[test]
+fn turning_autosave_on_with_unsaved_changes_keeps_them_on_ctrl_c() {
+    let mut desk = Desk::untitled("late-init");
+    desk.app = App::new();
+    desk.edit(90);
+    desk.app
+        .init_autosave(config(Some(desk.song.with_file_name("state"))));
+    press(&mut desk.app, "ctrl-c");
+    assert_eq!(desk.app.finish_autosave(PLENTY), None);
+    desk.assert_recovery_is_current();
+}
+
+#[test]
+fn a_last_write_that_fails_is_returned() {
+    // With and without the same failure already on the status line.
+    for before in [false, true] {
+        let mut desk = Desk::untitled(&format!("last-fails-{before}"));
+        std::fs::write(desk.file("state"), "in the way").unwrap();
+        desk.edit(90);
+        if before {
+            desk.autosave();
+        }
+        press(&mut desk.app, "ctrl-c");
+        let why = desk.app.finish_autosave(PLENTY).expect("a failure");
+        assert!(why.contains("Autosave failed: "), "{why}");
+    }
+    let mut desk = Desk::untitled("last-no-dir");
+    desk.app.init_autosave(config(None));
+    desk.edit(90);
+    press(&mut desk.app, "ctrl-c");
+    let why = desk.app.finish_autosave(PLENTY).expect("nowhere to go");
+    assert!(why.contains("no state directory"), "{why}");
+}
+
 #[test]
 fn nothing_is_written_until_autosave_is_on() {
     let song = temp_path("autosave-off");
@@ -139,7 +325,7 @@ fn nothing_is_written_until_autosave_is_on() {
     type_command(&mut app, "bpm 90");
     app.tick(10 * DELAY);
     app.terminate();
-    app.finish_autosave(PLENTY);
+    assert_eq!(app.finish_autosave(PLENTY), None);
     let dir = song.parent().unwrap();
     assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1);
     cleanup(&song);
@@ -428,8 +614,9 @@ fn a_write_that_never_ends_does_not_hold_up_the_exit() {
     desk.app.hold_next_autosave(hook);
     press(&mut desk.app, "ctrl-c");
     let start = Instant::now();
-    desk.app.finish_autosave(Duration::from_millis(20));
+    let why = desk.app.finish_autosave(Duration::from_millis(20));
     assert!(start.elapsed() < PLENTY / 2);
+    assert!(why.is_some_and(|why| why.ends_with("in time")));
     assert_eq!(desk.recovered(), older);
     // Let the thread end before the directory goes.
     release.send(()).unwrap();
@@ -463,7 +650,7 @@ fn a_take_that_runs_at_the_exit_is_in_the_recovery_file_unless_thrown_away() {
             _ => s.command(quit),
         }
         assert!(s.app().should_quit(), "{quit}");
-        s.app().finish_autosave(PLENTY);
+        assert_eq!(s.app().finish_autosave(PLENTY), None, "{quit}");
         let files = listed(Place::untitled(&state));
         if quit == "q!" {
             assert_eq!(files, Vec::<PathBuf>::new());

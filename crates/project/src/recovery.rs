@@ -271,7 +271,13 @@ fn lock_current_with(
                 "not a regular file",
             ));
         }
-        let file = File::open(path)?;
+        // For writing where the mode allows it: over NFS an exclusive lock
+        // needs that.
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .open(path)
+            .or_else(|_| File::open(path))?;
         let locked = match try_lock(&file) {
             Ok(()) => true,
             Err(TryLockError::WouldBlock) => return Ok(LockState::InUse),

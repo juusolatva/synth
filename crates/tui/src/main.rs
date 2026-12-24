@@ -13,7 +13,7 @@ mod signals;
 mod terminal;
 mod ui;
 
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::time::{Duration, Instant};
 
 use app_core::{App, AudioBackend, Fallback, Screen};
@@ -56,8 +56,14 @@ fn main() -> std::io::Result<()> {
     app.init_mouse(mouse);
     let mut term = terminal::TerminalGuard::new(mouse)?;
     let result = run(&mut app, &mut io, &mut term, &stop);
+    // The last write is waited for before the terminal is given back.
+    let lost = app.finish_autosave(autosave::LAST_WRITE_TIMEOUT);
     // A cancelled export is waited for with the terminal already given back.
     drop(term);
+    if let Some(why) = lost {
+        // Not `eprintln!`, which panics when the terminal is gone.
+        let _ = writeln!(std::io::stderr(), "synth: {why}");
+    }
     app.join_export();
     result
 }
@@ -172,7 +178,6 @@ fn run(
     if stop.is_set() || result.is_err() {
         app.terminate();
     }
-    app.finish_autosave(autosave::LAST_WRITE_TIMEOUT);
     result
 }
 

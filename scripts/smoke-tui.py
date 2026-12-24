@@ -31,6 +31,7 @@ import smoke_mouse  # noqa: E402
 import smoke_midi  # noqa: E402
 import smoke_piano  # noqa: E402
 import smoke_record  # noqa: E402
+import smoke_recover  # noqa: E402
 from smoke_common import (  # noqa: E402
     ENTER_ALT, LEAVE_ALT, READY, Capture, check, expect_on_screen,
     finish, quit_cleanly, raw, sgr, shown, spawn, start_ui, wait_or_kill,
@@ -578,6 +579,8 @@ run_piano_panic("piano-panic")
 smoke_midi.run_midi("midi")
 smoke_record.run_record("record")
 smoke_record.run_export("export")
+smoke_recover.run_lost_write("lost-write")
+smoke_recover.run_loop_error("loop-error")
 smoke_mouse.run_mouse_capture("mouse-capture")
 smoke_mouse.run_no_mouse("no-mouse")
 smoke_mouse.run_mouse_mixer("mouse-mixer")

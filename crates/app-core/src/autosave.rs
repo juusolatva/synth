@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::thread;
 use std::time::Duration;
 
@@ -145,10 +145,21 @@ impl Work {
             Some((_, owned)) => {
                 self.held = Some(owned.path().to_path_buf());
                 // `owned` keeps its lock until the new file is in place.
-                self.write()
+                let new = self.write()?;
+                remove_superseded(owned, &new);
+                Ok(new)
             }
             None => self.write(),
         }
+    }
+}
+
+/// Removes `old` if the newer copy went elsewhere: the song's path resolves
+/// to another place than before. Under the same name it was replaced already.
+fn remove_superseded(old: Owned, new: &Owned) {
+    if old.path() != new.path() {
+        // A leftover does no harm.
+        let _ = old.remove();
     }
 }
 
@@ -199,15 +210,10 @@ impl Autosave {
     ) -> Option<String> {
         match result {
             Ok(new) => {
-                let moved = self.file.replace(new).filter(|old| {
-                    self.file
-                        .as_ref()
-                        .is_some_and(|new| new.path() != old.path())
-                });
-                if let Some(old) = moved {
-                    // The newer copy is elsewhere. A leftover does no harm.
-                    let _ = old.remove();
+                if let Some(old) = self.file.take() {
+                    remove_superseded(old, &new);
                 }
+                self.file = Some(new);
                 self.written = revision;
                 self.retry_at = None;
                 self.reported = None;
@@ -243,7 +249,12 @@ impl App {
         self.autosave = Some(Box::new(Autosave {
             config,
             changed_at: self.dirty.then_some(self.now_ms),
-            written: self.revision,
+            // Unsaved changes are in no recovery file yet.
+            written: if self.dirty {
+                self.revision.wrapping_sub(1)
+            } else {
+                self.revision
+            },
             file: None,
             job: None,
             retry_at: None,
@@ -362,13 +373,34 @@ impl App {
 
     /// Waits up to `timeout` for a running write. A frontend calls this before
     /// it ends; after the timeout the older recovery file is what remains.
-    pub fn finish_autosave(&mut self, timeout: Duration) {
-        let Some(job) = self.autosave.as_ref().and_then(|a| a.job.as_ref()) else {
-            return;
-        };
-        if let Ok(result) = job.done.recv_timeout(timeout) {
-            self.autosave_finished(result);
+    /// Returns why the newest unsaved changes may be in no recovery file, to
+    /// be shown where it can still be read.
+    pub fn finish_autosave(&mut self, timeout: Duration) -> Option<String> {
+        if let Some(job) = self.autosave.as_ref().and_then(|a| a.job.as_ref()) {
+            match job.done.recv_timeout(timeout) {
+                Ok(result) => self.autosave_finished(result),
+                Err(RecvTimeoutError::Disconnected) => self.autosave_finished(Err(lost_thread())),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
         }
+        self.unrecoverable()
+    }
+
+    fn unrecoverable(&self) -> Option<String> {
+        let auto = self.autosave.as_ref()?;
+        if !self.dirty || auto.written == self.revision {
+            return None;
+        }
+        let why = if auto.job.is_some() {
+            "the last write did not finish in time"
+        } else if self.song_path.is_none() && auto.config.state_dir.is_none() {
+            "no state directory for a song without a file name"
+        } else {
+            auto.reported.as_deref()?
+        };
+        Some(format!(
+            "the newest changes may not be in a recovery file: {why}"
+        ))
     }
 
     /// The work is safe or knowingly thrown away: stops a running write and
@@ -380,8 +412,11 @@ impl App {
         // Waited for: its rename could land after the removal.
         if let Some(job) = auto.job.take() {
             job.cancel.store(true, Ordering::Relaxed);
-            if let Ok(Ok(file)) = job.done.recv() {
-                auto.file = Some(file);
+            if let Ok(Ok(new)) = job.done.recv() {
+                if let Some(old) = auto.file.take() {
+                    remove_superseded(old, &new);
+                }
+                auto.file = Some(new);
             }
         }
         auto.changed_at = None;

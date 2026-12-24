@@ -326,6 +326,25 @@ fn a_file_replaced_every_time_counts_as_in_use() {
 }
 
 #[test]
+fn a_file_is_opened_for_writing_where_its_mode_allows() {
+    let dir = Dir::new("open-mode");
+    let place = Place::untitled(&dir.0);
+    let path = place.new_file();
+    drop(put(&place, &path, 90.0));
+    for (mode, writable) in [(0o600, true), (0o400, false)] {
+        std::fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
+        let mut could_write = false;
+        let seen = lock_current_with(&path, |file| {
+            // Writes nothing, but fails on a handle that is read only.
+            could_write = (&*file).write(&[]).is_ok();
+            file.try_lock()
+        });
+        assert!(matches!(seen.unwrap(), LockState::Free(_)), "{mode:o}");
+        assert!(could_write || !writable, "{mode:o}");
+    }
+}
+
+#[test]
 fn without_locks_the_file_can_be_read_but_is_not_owned() {
     let dir = Dir::new("unknown");
     let place = Place::untitled(&dir.0);
