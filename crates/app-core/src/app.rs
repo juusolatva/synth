@@ -14,6 +14,7 @@ use project::routing::{MASTER_INDEX, RETURN_BASE, STRIP_COUNT, TRACK_BASE};
 
 use crate::action::{Action, ActionKind};
 use crate::audio_supervisor::{Rebuilt, Recovery, RecoveryPolicy, Watchdog};
+use crate::export::ExportJob;
 use crate::key::{Key, KeyChord};
 use crate::keymap::{Keymap, Mode, Scope};
 use crate::meter_state::{LiveSlots, MeterState};
@@ -149,6 +150,7 @@ pub struct App {
     pub(crate) piano: Piano,
     pub(crate) midi: MidiState,
     pub(crate) rec: Recording,
+    pub(crate) export: Option<ExportJob>,
     /// How long `a` on the Instrument screen sounds, in ms.
     pub(crate) gate_ms: u32,
     pub(crate) policy: RecoveryPolicy,
@@ -201,6 +203,7 @@ impl App {
             piano: Piano::default(),
             midi: MidiState::default(),
             rec: Recording::default(),
+            export: None,
             gate_ms: DEFAULT_GATE_MS,
             policy: RecoveryPolicy::default(),
             restart_requested: false,
@@ -462,13 +465,20 @@ impl App {
     }
 
     /// `q` and, with `force`, `:q!`. A take in progress is part of what the
-    /// unsaved-changes check sees.
+    /// unsaved-changes check sees. `q` waits for a running export; `:q!`
+    /// cancels it.
     fn quit(&mut self, force: bool) {
+        self.poll_export();
+        if self.export_running() && !force {
+            self.set_error("Export running (:export-cancel, or :q! to quit)");
+            return;
+        }
         self.finish_take();
         if self.dirty && !force {
             self.set_error("Unsaved changes: :w to save, :q! to quit without saving");
             return;
         }
+        self.abandon_export();
         self.end_keys_on(|_| true);
         self.outbox.push(Command::Panic);
         self.should_quit = true;
@@ -602,6 +612,7 @@ impl App {
         self.end_keys_if_not_taken();
         self.follow_playhead();
         self.follow_engine();
+        self.poll_export();
         if let AudioState::Running(a) = &mut self.audio {
             a.handle.collect_garbage(); // frees what the audio thread retired
             let shared = &a.handle.shared;

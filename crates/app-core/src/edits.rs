@@ -545,6 +545,8 @@ impl App {
             CommandLine::Mouse(on) => self.mouse_command(on),
             CommandLine::Midi(on) => self.midi_command(on),
             CommandLine::Record(command) => self.record_command(command),
+            CommandLine::Export(request) => self.export_command(request),
+            CommandLine::ExportCancel => self.cancel_export(),
             CommandLine::Bpm(bpm) => self.set_bpm(bpm),
         }
     }

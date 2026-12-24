@@ -4,7 +4,8 @@
 //!       [--rate N] [--depth f32|16|24] [--range song|loop] [--tail-s S]
 //!
 //! Without a song it renders the embedded demo; the default output is
-//! `demo.wav` in the current directory. Repeated renders are bit-identical.
+//! `demo.wav` in the current directory. Repeated renders are bit-identical. An
+//! existing file is replaced only by a complete render.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -101,6 +102,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         args.opts.sample_rate,
         stats.peak_dbfs(),
     );
+    if stats.tail_capped {
+        println!("the tail was cut at {} s", args.opts.max_tail_s);
+    }
     println!(
         "rendered in {elapsed:.2} s ({:.0}x real time); non-finite samples {}, limiter overshoots {}, dropped notes {}",
         seconds / elapsed.max(1e-9),

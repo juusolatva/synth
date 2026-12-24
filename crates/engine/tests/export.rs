@@ -1,0 +1,241 @@
+//! WAV export to a file: what an existing file goes through when a render
+//! fails or cannot work, and how the tail ends.
+
+mod common;
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use common::{BAR, SR, clip, note, pattern, project, track};
+use engine::offline::{
+    BitDepth, ExportWatch, RenderError, RenderOptions, RenderRange, RenderStats, VecSink,
+    check_wav_export, render_project, render_project_to_wav, write_wav,
+};
+use project::model::{EffectKind, InsertModel, Project};
+
+/// Frames of the fade at the end of a tail that is cut.
+const FADE: usize = SR as usize / 20;
+
+fn opts() -> RenderOptions {
+    RenderOptions {
+        sample_rate: SR,
+        ..RenderOptions::default()
+    }
+}
+
+/// An eighth note at the start of one bar (2 s).
+fn blip() -> Project {
+    project(
+        &[(0, 120.0)],
+        vec![pattern(1, BAR, 0.0, vec![note(0, BAR / 8, 69, 100)])],
+        vec![track(1, 0, vec![clip(1, 0, BAR, 0)])],
+        None,
+    )
+}
+
+/// [`blip`] through a delay.
+fn echoed(time_ms: f32, feedback: f32) -> Project {
+    let mut p = blip();
+    p.tracks[0].strip.inserts.push(InsertModel {
+        kind: EffectKind::Delay,
+        params: [
+            ("time_ms".to_owned(), time_ms),
+            ("feedback".to_owned(), feedback),
+            ("mix".to_owned(), 0.5),
+        ]
+        .into(),
+        ..InsertModel::default()
+    });
+    p
+}
+
+fn render_vec(p: &Project, o: &RenderOptions) -> (Vec<f32>, RenderStats) {
+    let mut sink = VecSink::default();
+    let stats = render_project(p, o, &mut sink, None).expect("render");
+    (sink.samples, stats)
+}
+
+/// A directory of this test's own, removed with it.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("synth-export-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        Self(dir)
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    /// The names in it, sorted: a temporary file left behind shows.
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&self.0)
+            .expect("the dir")
+            .map(|e| e.expect("an entry").file_name().display().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Exports [`blip`] to `target`, failing the check of number `fail_at`
+/// (from 1). Returns the result and how often it was asked.
+fn export_failing(target: &Path, fail_at: usize) -> (Result<RenderStats, RenderError>, usize) {
+    let mut asked = 0;
+    let watch = ExportWatch {
+        progress: None,
+        check: &mut || {
+            asked += 1;
+            if asked == fail_at {
+                Err(io::ErrorKind::Interrupted.into())
+            } else {
+                Ok(())
+            }
+        },
+    };
+    let result = write_wav(&blip(), &opts(), target, watch);
+    (result, asked)
+}
+
+#[test]
+fn a_failure_at_any_step_leaves_the_old_file_and_nothing_else() {
+    let dir = Dir::new("failure");
+    let out = dir.file("old.wav");
+    let (ok, steps) = export_failing(&dir.file("new.wav"), 0);
+    ok.expect("an export that is left alone");
+    assert!(steps > 10, "{steps} steps");
+    std::fs::remove_file(dir.file("new.wav")).unwrap();
+    std::fs::write(&out, b"the old file").unwrap();
+    // The first and a middle write, then before the file is finalized and
+    // before it replaces the old one.
+    for fail_at in [1, steps / 2, steps - 1, steps] {
+        let (result, asked) = export_failing(&out, fail_at);
+        assert!(
+            matches!(&result, Err(RenderError::Io(e)) if e.kind() == io::ErrorKind::Interrupted),
+            "step {fail_at}: {result:?}"
+        );
+        assert_eq!(asked, fail_at, "nothing more is asked after a failure");
+        assert_eq!(std::fs::read(&out).unwrap(), b"the old file");
+        assert_eq!(dir.names(), ["old.wav"], "step {fail_at}");
+    }
+}
+
+#[test]
+fn options_that_cannot_work_create_nothing() {
+    let dir = Dir::new("options");
+    let out = dir.file("old.wav");
+    std::fs::write(&out, b"the old file").unwrap();
+    let no_loop = RenderOptions {
+        range: RenderRange::Loop,
+        ..opts()
+    };
+    let err = render_project_to_wav(&blip(), &no_loop, &out, None).unwrap_err();
+    assert!(matches!(err, RenderError::NoLoop), "{err}");
+    // Four hours at 24 bits is more than 4 GiB.
+    let mut long = blip();
+    long.tracks[0].clips[0].start = 7500 * BAR;
+    let wide = RenderOptions {
+        depth: BitDepth::I24,
+        ..opts()
+    };
+    let err = render_project_to_wav(&long, &wide, &out, None).unwrap_err();
+    assert!(matches!(err, RenderError::TooLong), "{err}");
+    let narrow = RenderOptions {
+        depth: BitDepth::I16,
+        ..opts()
+    };
+    check_wav_export(&long, &narrow).expect("16 bits fit");
+    assert_eq!(std::fs::read(&out).unwrap(), b"the old file");
+    assert_eq!(dir.names(), ["old.wav"]);
+}
+
+#[test]
+fn an_export_follows_a_symlink_and_keeps_the_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("links");
+    let real = dir.file("real.wav");
+    std::fs::write(&real, b"old").unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let link = dir.file("link.wav");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    render_project_to_wav(&blip(), &opts(), &link, None).expect("export");
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    let written = std::fs::metadata(&real).unwrap();
+    assert!(written.len() > 1000);
+    assert_eq!(written.permissions().mode() & 0o777, 0o640);
+
+    let dangling = dir.file("dangling.wav");
+    std::os::unix::fs::symlink(dir.file("gone.wav"), &dangling).unwrap();
+    render_project_to_wav(&blip(), &opts(), &dangling, None).unwrap_err();
+    std::fs::create_dir(dir.file("folder.wav")).unwrap();
+    let err = render_project_to_wav(&blip(), &opts(), &dir.file("folder.wav"), None).unwrap_err();
+    assert!(matches!(err, RenderError::BadOptions(_)), "{err}");
+    assert_eq!(
+        dir.names(),
+        ["dangling.wav", "folder.wav", "link.wav", "real.wav"]
+    );
+}
+
+/// The peak of 200 ms from `from_s` seconds on.
+fn peak_at(samples: &[f32], from_s: f64) -> f32 {
+    let at = |s: f64| (s * f64::from(SR)) as usize * 2;
+    samples
+        .get(at(from_s)..at(from_s + 0.2))
+        .map_or(0.0, |w| w.iter().fold(0.0, |m, x| m.max(x.abs())))
+}
+
+#[test]
+fn a_tail_waits_for_the_echoes_of_a_slow_delay() {
+    // Echoes 1.5 s apart, after a range of 2 s.
+    let (samples, stats) = render_vec(&echoed(1500.0, 0.2), &opts());
+    assert!(peak_at(&samples, 2.2) < 1e-4, "a gap longer than 0.5 s");
+    for echo_s in [3.0, 4.5] {
+        assert!(peak_at(&samples, echo_s) > 1e-3, "the echo at {echo_s} s");
+    }
+    assert!(!stats.tail_capped);
+    let quiet = (f64::from(SR) * 1.5 * 1.1) as usize;
+    assert!(
+        samples[samples.len() - quiet * 2..]
+            .iter()
+            .all(|x| x.abs() < 1e-4),
+        "it ends after a quiet longer than the delay"
+    );
+}
+
+#[test]
+fn a_tail_cut_at_its_maximum_is_faded_out() {
+    // Echoes that are still loud long after the longer of the two maxima.
+    let song = echoed(300.0, 0.98);
+    let max = |max_tail_s| RenderOptions {
+        max_tail_s,
+        ..opts()
+    };
+    let (cut, stats) = render_vec(&song, &max(1.0));
+    let (longer, _) = render_vec(&song, &max(2.0));
+    assert!(stats.tail_capped);
+    assert_eq!(stats.tail_frames, u64::from(SR));
+    let frames = cut.len() / 2;
+    let faded = frames - FADE;
+    assert!(cut[..faded * 2] == longer[..faded * 2]);
+    for i in 0..FADE {
+        let gain = ((FADE - 1 - i) as f64 / FADE as f64) as f32;
+        let at = (faded + i) * 2;
+        assert_eq!(cut[at], longer[at] * gain, "left, frame {i} of the fade");
+        assert_eq!(cut[at + 1], longer[at + 1] * gain, "right, frame {i}");
+    }
+    assert!(longer[faded * 2..frames * 2].iter().any(|x| x.abs() > 1e-3));
+    assert_eq!(cut[cut.len() - 2..], [0.0, 0.0]);
+}

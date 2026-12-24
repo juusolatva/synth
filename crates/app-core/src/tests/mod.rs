@@ -16,6 +16,7 @@ mod drum_grid;
 mod drum_grid_edges;
 mod drum_song;
 mod editing;
+mod export;
 mod fake_backend;
 mod file_ops;
 mod gaps;

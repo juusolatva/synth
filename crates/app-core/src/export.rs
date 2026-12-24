@@ -1,0 +1,409 @@
+//! `:export`: the song as a WAV file, rendered on its own thread from a copy of
+//! the project by the engine's offline renderer. It hears nothing of the live
+//! engine, so no metronome and no played keys. The file replaces its target
+//! only when the render is complete ([`engine::offline::write_wav`]).
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::thread::{self, JoinHandle};
+
+use engine::offline::{
+    BitDepth, ExportWatch, RenderError, RenderOptions, RenderRange, RenderStats, check_wav_export,
+    write_wav,
+};
+use project::Project;
+
+use crate::app::App;
+use crate::file_ops::same_file;
+
+/// What `:export[!] [loop] [16|24|32] [44100|48000] [PATH]` asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ExportRequest {
+    /// `:export!`: replace an existing file.
+    pub(crate) force: bool,
+    pub(crate) options: RenderOptions,
+    /// `None`: the song file's name with `.wav`.
+    pub(crate) path: Option<String>,
+}
+
+/// The whole song as 24-bit at 48 kHz, unless the command says otherwise.
+fn default_options() -> RenderOptions {
+    RenderOptions {
+        depth: BitDepth::I24,
+        ..RenderOptions::default()
+    }
+}
+
+/// The argument of `:export`. The options come first, each at most once; the
+/// rest of the line is the path.
+pub(crate) fn parse_request(force: bool, arg: &str) -> ExportRequest {
+    let mut options = default_options();
+    let mut given = [false; 3];
+    let mut rest = arg;
+    loop {
+        let (word, tail) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let kind = match word {
+            "loop" => 0,
+            "16" | "24" | "32" => 1,
+            "44100" | "48000" => 2,
+            _ => break,
+        };
+        if std::mem::replace(&mut given[kind], true) {
+            break;
+        }
+        match word {
+            "loop" => options.range = RenderRange::Loop,
+            "16" => options.depth = BitDepth::I16,
+            "24" => options.depth = BitDepth::I24,
+            "32" => options.depth = BitDepth::F32,
+            "44100" => options.sample_rate = 44_100,
+            _ => options.sample_rate = 48_000,
+        }
+        rest = tail.trim_start();
+    }
+    ExportRequest {
+        force,
+        options,
+        path: (!rest.is_empty()).then(|| rest.to_owned()),
+    }
+}
+
+/// `song.song.ron` gives `song.wav`, next to the song.
+fn default_path(song: &Path) -> PathBuf {
+    let stem = song
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_suffix(".song.ron"));
+    match stem {
+        Some(stem) => song.with_file_name(format!("{stem}.wav")),
+        None => song.with_extension("wav"),
+    }
+}
+
+/// Where the export goes and under which name it is reported.
+struct Destination {
+    named: PathBuf,
+    /// `named` with symlinks resolved: the file that is written.
+    target: PathBuf,
+}
+
+/// What the render thread is given.
+struct Work {
+    project: Project,
+    options: RenderOptions,
+    target: PathBuf,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<AtomicU32>,
+}
+
+impl Work {
+    fn run(self) -> Result<RenderStats, RenderError> {
+        let watch = ExportWatch {
+            progress: Some(&self.progress),
+            check: &mut || {
+                if self.cancel.load(Ordering::Relaxed) {
+                    Err(io::ErrorKind::Interrupted.into())
+                } else {
+                    Ok(())
+                }
+            },
+        };
+        write_wav(&self.project, &self.options, &self.target, watch)
+    }
+}
+
+/// The export that is running. Dropping it asks the thread to stop.
+#[derive(Debug)]
+pub(crate) struct ExportJob {
+    thread: Option<JoinHandle<Result<RenderStats, RenderError>>>,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<AtomicU32>,
+    named: PathBuf,
+    options: RenderOptions,
+    /// Something was soloed when it started.
+    soloed: bool,
+}
+
+impl ExportJob {
+    fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    fn is_finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// Waits for the thread. A panic in it aborts the app, so a failed join
+    /// is only there for completeness.
+    fn join(&mut self) -> Result<RenderStats, RenderError> {
+        self.thread
+            .take()
+            .and_then(|t| t.join().ok())
+            .unwrap_or_else(|| Err(io::Error::other("the export thread failed").into()))
+    }
+
+    /// `Exporting 42%`, then `Finishing` while the tail renders and the file
+    /// is put in place.
+    fn progress_text(&self) -> String {
+        match self.progress.load(Ordering::Relaxed) {
+            done @ ..1000 => format!("Exporting {}%", done / 10),
+            _ => "Finishing".to_owned(),
+        }
+    }
+
+    /// `Exported song.wav (3:12, peak -1.2 dB)`, with what else there is to know.
+    fn report(&self, stats: &RenderStats) -> String {
+        let seconds = stats.frames / u64::from(self.options.sample_rate.max(1));
+        let peak = if stats.peak > 0.0 {
+            format!("peak {:.1} dB", stats.peak_dbfs())
+        } else {
+            "silent".to_owned()
+        };
+        let mut notes = format!("{}:{:02}, {peak}", seconds / 60, seconds % 60);
+        if stats.tail_capped {
+            notes.push_str(&format!(", tail cut at {} s", self.options.max_tail_s));
+        }
+        if self.soloed {
+            notes.push_str(", solo on");
+        }
+        format!("Exported {} ({notes})", self.named.display())
+    }
+}
+
+impl Drop for ExportJob {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+impl App {
+    /// `:export`: checks everything, then starts the render thread.
+    pub(crate) fn export_command(&mut self, request: ExportRequest) {
+        self.poll_export();
+        if self.export.is_some() {
+            self.set_error("An export is already running (:export-cancel)");
+            return;
+        }
+        match self.start_export(request) {
+            Ok(job) => {
+                // The progress shows where a message would.
+                self.ui.status = None;
+                self.export = Some(job);
+            }
+            Err(message) => self.set_error(message),
+        }
+    }
+
+    fn start_export(&self, request: ExportRequest) -> Result<ExportJob, String> {
+        let destination = self.export_destination(&request)?;
+        check_wav_export(&self.project, &request.options).map_err(failure)?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicU32::new(0));
+        let work = Work {
+            project: self.project.clone(),
+            options: request.options,
+            target: destination.target,
+            cancel: Arc::clone(&cancel),
+            progress: Arc::clone(&progress),
+        };
+        let thread = thread::Builder::new()
+            .name("export".to_owned())
+            .spawn(move || work.run())
+            .map_err(|e| format!("Export failed: {e}"))?;
+        Ok(ExportJob {
+            thread: Some(thread),
+            cancel,
+            progress,
+            named: destination.named,
+            options: request.options,
+            soloed: self.anything_soloed(),
+        })
+    }
+
+    /// The file of `request`, refused if it is not a `.wav`, is the song or
+    /// exists without `!`. The path is resolved once, as `:w` does.
+    fn export_destination(&self, request: &ExportRequest) -> Result<Destination, String> {
+        let named = match (&request.path, &self.song_path) {
+            (Some(path), _) => PathBuf::from(path),
+            (None, Some(song)) => default_path(song),
+            (None, None) => return Err("No file name (use :export PATH)".to_owned()),
+        };
+        let target =
+            project::resolve_save_target(&named).map_err(|e| format!("Export failed: {e}"))?;
+        if self
+            .song_path
+            .as_deref()
+            .is_some_and(|song| same_file(song, &target))
+        {
+            return Err("That is the song file (export to another path)".to_owned());
+        }
+        if !target
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+        {
+            return Err("Export needs a path ending in .wav".to_owned());
+        }
+        if target.exists() && !request.force {
+            return Err("File exists (use :export! PATH to overwrite)".to_owned());
+        }
+        Ok(Destination { named, target })
+    }
+
+    fn anything_soloed(&self) -> bool {
+        let tracks = self.project.tracks.iter().map(|t| &t.strip);
+        let returns = self.project.mixer.returns.iter().map(|r| &r.strip);
+        tracks.chain(returns).any(|strip| strip.solo)
+    }
+
+    /// `:export-cancel`. The thread stops at its next write and reports.
+    pub(crate) fn cancel_export(&mut self) {
+        match &self.export {
+            Some(job) => job.cancel(),
+            None => self.set_error("No export is running"),
+        }
+    }
+
+    /// Reports an export whose thread is done.
+    pub(crate) fn poll_export(&mut self) {
+        if !self.export.as_ref().is_some_and(ExportJob::is_finished) {
+            return;
+        }
+        let Some(mut job) = self.export.take() else {
+            return;
+        };
+        // A cancel that came after the file was in place changed nothing.
+        match job.join() {
+            Ok(stats) => self.set_status(job.report(&stats)),
+            Err(_) if job.cancel.load(Ordering::Relaxed) => self.set_status("Export cancelled"),
+            Err(e) => self.set_error(failure(e)),
+        }
+    }
+
+    /// Whether an export has not been reported yet.
+    pub(crate) fn export_running(&self) -> bool {
+        self.export.is_some()
+    }
+
+    /// What the status line says while an export runs.
+    pub(crate) fn export_progress(&self) -> Option<String> {
+        self.export.as_ref().map(ExportJob::progress_text)
+    }
+
+    /// Asks a running export to stop, without waiting.
+    pub(crate) fn abandon_export(&self) {
+        if let Some(job) = &self.export {
+            job.cancel();
+        }
+    }
+
+    /// Stops a running export and waits for its thread, so that it removes its
+    /// temporary file. A frontend calls this after it has given the terminal
+    /// back, before the process ends.
+    pub fn join_export(&mut self) {
+        if let Some(mut job) = self.export.take() {
+            job.cancel();
+            // The app is closing: there is nobody to tell.
+            let _ = job.join();
+        }
+    }
+}
+
+fn failure(error: RenderError) -> String {
+    format!("Export failed: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(arg: &str) -> (RenderOptions, Option<String>) {
+        let parsed = parse_request(false, arg);
+        (parsed.options, parsed.path)
+    }
+
+    #[test]
+    fn the_options_come_first_and_the_rest_is_the_path() {
+        let plain = default_options();
+        assert_eq!(request(""), (plain, None));
+        assert_eq!(
+            (
+                plain.depth,
+                plain.sample_rate,
+                plain.range,
+                plain.max_tail_s
+            ),
+            (BitDepth::I24, 48_000, RenderRange::Song, 10.0)
+        );
+        let all = RenderOptions {
+            range: RenderRange::Loop,
+            depth: BitDepth::F32,
+            sample_rate: 44_100,
+            ..plain
+        };
+        for arg in ["loop 32 44100 a b.wav", "44100  32 loop   a b.wav"] {
+            assert_eq!(request(arg), (all, Some("a b.wav".to_owned())), "{arg}");
+        }
+        assert_eq!(request("loop 32 44100"), (all, None));
+        let short = RenderOptions {
+            depth: BitDepth::I16,
+            ..plain
+        };
+        assert_eq!(request("16 24.wav"), (short, Some("24.wav".to_owned())));
+        assert_eq!(request("24 48000"), (plain, None));
+        // A second depth is not an option any more.
+        assert_eq!(request("16 24"), (short, Some("24".to_owned())));
+        assert!(parse_request(true, "x.wav").force);
+    }
+
+    #[test]
+    fn the_default_path_is_the_song_name_with_wav() {
+        for (song, out) in [
+            ("song.song.ron", "song.wav"),
+            ("/a/b/My Tune.song.ron", "/a/b/My Tune.wav"),
+            ("x.ron", "x.wav"),
+            ("noext", "noext.wav"),
+        ] {
+            assert_eq!(default_path(Path::new(song)), Path::new(out), "{song}");
+        }
+    }
+
+    fn job(done: u32) -> ExportJob {
+        ExportJob {
+            thread: None,
+            cancel: Arc::default(),
+            progress: Arc::new(AtomicU32::new(done)),
+            named: PathBuf::from("song.wav"),
+            options: default_options(),
+            soloed: false,
+        }
+    }
+
+    #[test]
+    fn progress_is_a_percentage_and_then_finishing() {
+        assert_eq!(job(0).progress_text(), "Exporting 0%");
+        assert_eq!(job(429).progress_text(), "Exporting 42%");
+        assert_eq!(job(999).progress_text(), "Exporting 99%");
+        assert_eq!(job(1000).progress_text(), "Finishing");
+    }
+
+    #[test]
+    fn the_report_gives_the_length_and_the_peak() {
+        let stats = RenderStats {
+            frames: 48_000 * 192 + 47_999,
+            tail_frames: 0,
+            tail_capped: false,
+            peak: 0.871,
+            non_finite_samples: 0,
+            limiter_overshoots: 0,
+            dropped_notes: 0,
+        };
+        assert_eq!(
+            job(0).report(&stats),
+            "Exported song.wav (3:12, peak -1.2 dB)"
+        );
+        let silent = RenderStats { peak: 0.0, ..stats };
+        assert_eq!(job(0).report(&silent), "Exported song.wav (3:12, silent)");
+    }
+}

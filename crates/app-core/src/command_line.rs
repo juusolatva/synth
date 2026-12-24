@@ -2,6 +2,7 @@
 
 use project::model::PanLaw;
 
+use crate::export::{self, ExportRequest};
 use crate::mixer_sends::parse_pan_law;
 use crate::piano::MAX_OCTAVE;
 use crate::record_settings::{self, MetronomeMode};
@@ -56,6 +57,10 @@ pub enum CommandLine {
     Midi(Option<bool>),
     /// The settings of recording.
     Record(RecordCommand),
+    /// `:export[!] [loop] [16|24|32] [44100|48000] [PATH]`.
+    Export(ExportRequest),
+    /// `:export-cancel`.
+    ExportCancel,
 }
 
 /// A recording setting; `None` shows it.
@@ -109,6 +114,11 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
             parse_song_command(name, arg)
         }
         "return" | "delreturn" | "returnname" | "panlaw" => parse_mixer_command(name, arg),
+        "export" | "export!" => Ok(Some(CommandLine::Export(export::parse_request(
+            name.ends_with('!'),
+            arg,
+        )))),
+        "export-cancel" => no_arg(CommandLine::ExportCancel),
         "audio-restart" | "ar" => no_arg(CommandLine::AudioRestart),
         "mouse" => parse_switch(arg)
             .map(|on| Some(CommandLine::Mouse(on)))

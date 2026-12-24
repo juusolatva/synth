@@ -146,7 +146,7 @@ fn show(path: &Path) -> String {
 /// Whether two paths name the same file, whatever their spelling (`./a`,
 /// symlinks). Falls back to comparing the paths when either cannot be
 /// resolved (for example a file that does not exist yet).
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,

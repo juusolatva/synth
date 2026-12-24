@@ -26,7 +26,8 @@ impl App {
             .status
             .as_ref()
             .filter(|(_, expires)| *expires > self.now_ms)
-            .map(|(m, _)| m.clone());
+            .map(|(m, _)| m.clone())
+            .or_else(|| self.export_progress());
         let roll = self.roll_view();
         let arrangement = (self.ui.screen == Screen::Arrangement).then(|| self.arrangement_view());
         ViewSnapshot {

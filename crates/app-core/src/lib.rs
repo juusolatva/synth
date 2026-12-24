@@ -22,6 +22,7 @@ mod command_line;
 mod drag;
 mod drum_roll;
 mod edits;
+mod export;
 mod fader;
 mod file_ops;
 mod geom;

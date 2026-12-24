@@ -170,10 +170,7 @@ static TMP_COUNTER: AtomicU32 = AtomicU32::new(0);
 /// fixed `<path>.tmp` could belong to something else and can exceed the file
 /// name limit). Returns the open file and its path.
 fn create_tmp(target: &Path) -> std::io::Result<(std::fs::File, PathBuf)> {
-    let dir = target
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let dir = dir_of(target);
     let mut last = None;
     for _ in 0..16 {
         let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -191,23 +188,73 @@ fn create_tmp(target: &Path) -> std::io::Result<(std::fs::File, PathBuf)> {
     Err(last.unwrap_or_else(|| std::io::Error::other("no free temporary file name")))
 }
 
-/// Writes `bytes` to a fresh temporary file that gets the permissions of the
-/// existing `target` (if there is one), and renames it over `target`.
-/// Removes the temporary file when anything fails.
-fn replace_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let (mut f, tmp) = create_tmp(target)?;
-    let result = (|| {
-        f.write_all(bytes)?;
-        if let Ok(meta) = std::fs::metadata(target) {
-            f.set_permissions(meta.permissions())?;
-        }
-        f.sync_all()?;
-        std::fs::rename(&tmp, target)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+/// A new file that replaces `target` only when [`TempTarget::commit`] is
+/// called: it is written under a temporary name next to the target, which is
+/// removed when the value is dropped uncommitted. `target` is used as it is,
+/// so resolve symlinks first ([`resolve_save_target`]).
+#[derive(Debug)]
+pub struct TempTarget {
+    file: std::fs::File,
+    tmp: PathBuf,
+    target: PathBuf,
+    committed: bool,
+}
+
+impl TempTarget {
+    /// Creates the empty temporary file for `target`.
+    pub fn create(target: &Path) -> std::io::Result<Self> {
+        let (file, tmp) = create_tmp(target)?;
+        Ok(Self {
+            file,
+            tmp,
+            target: target.to_path_buf(),
+            committed: false,
+        })
     }
-    result
+
+    /// The file to write into.
+    #[must_use]
+    pub fn file(&self) -> &std::fs::File {
+        &self.file
+    }
+
+    /// Gives the file the permissions of the existing target (if there is
+    /// one), fsyncs it, renames it over the target and fsyncs the directory
+    /// (best effort). Everything written must have been flushed to the file.
+    pub fn commit(mut self) -> std::io::Result<()> {
+        if let Ok(meta) = std::fs::metadata(&self.target) {
+            self.file.set_permissions(meta.permissions())?;
+        }
+        self.file.sync_all()?;
+        std::fs::rename(&self.tmp, &self.target)?;
+        self.committed = true;
+        if let Ok(d) = std::fs::File::open(dir_of(&self.target)) {
+            let _ = d.sync_all();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TempTarget {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = std::fs::remove_file(&self.tmp);
+        }
+    }
+}
+
+/// The directory `path` is in (`.` for a bare file name).
+fn dir_of(path: &Path) -> &Path {
+    path.parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+/// Replaces `target` with `bytes` through a [`TempTarget`].
+fn replace_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = TempTarget::create(target)?;
+    tmp.file().write_all(bytes)?;
+    tmp.commit()
 }
 
 /// The file a save writes: `path` with symlinks resolved, or `path` itself when
@@ -255,15 +302,7 @@ pub fn save_project_resolved(target: &Path, project: &Project) -> std::io::Resul
             "project is larger than the 64 MiB load limit",
         ));
     }
-    replace_file(target, text.as_bytes())?;
-    let dir = target
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    if let Ok(d) = std::fs::File::open(dir) {
-        let _ = d.sync_all();
-    }
-    Ok(())
+    replace_file(target, text.as_bytes())
 }
 
 /// Largest project file [`load_project`] reads.
