@@ -49,6 +49,25 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
+/// Single steps, and now and then a change that is written, lost in a crash
+/// and recovered, with what then lets go of the file. By single steps a run
+/// rarely gets there.
+fn steps() -> impl Strategy<Value = Vec<Step>> {
+    let then = prop::sample::select(vec![
+        Step::Save,
+        Step::SaveAs(true),
+        Step::Reload,
+        Step::New,
+    ]);
+    let recovered = (prop::sample::select(vec![90, 150]), then)
+        .prop_map(|(bpm, then)| vec![Step::Bpm(bpm), Step::Tick(DELAY), Step::Crash, then]);
+    let run = prop_oneof![
+        12 => step().prop_map(|step| vec![step]),
+        1 => recovered,
+    ];
+    prop::collection::vec(run, 1..25).prop_map(|runs| runs.concat())
+}
+
 /// A desk, and what its one recovery file should hold.
 struct Session {
     desk: Desk,
@@ -176,7 +195,7 @@ proptest! {
     #[test]
     fn a_crash_loses_only_what_was_not_written_and_a_clean_end_leaves_nothing(
         named in any::<bool>(),
-        steps in prop::collection::vec(step(), 1..30),
+        steps in steps(),
     ) {
         let mut session = Session::new(named);
         for step in steps {

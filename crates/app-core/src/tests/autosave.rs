@@ -420,6 +420,36 @@ fn an_open_drag_is_not_written_and_a_cancelled_one_is_written_over() {
 }
 
 #[test]
+fn an_undo_or_redo_after_a_write_is_written_again() {
+    let mut desk = Desk::named("undone");
+    desk.edit(90);
+    desk.autosave();
+    for key in ["u", "ctrl-r"] {
+        let before = desk.app.project.clone();
+        press(&mut desk.app, key);
+        assert_ne!(desk.app.project, before, "{key}");
+        desk.autosave();
+        desk.assert_recovery_is_current();
+    }
+}
+
+#[test]
+fn a_clean_song_is_not_written_after_a_cancelled_drag() {
+    let mut desk = Desk::named("clean-drag");
+    press(&mut desk.app, "3");
+    let saved = desk.app.project.clone();
+    down(&mut desk.app, 10);
+    drag(&mut desk.app, 50);
+    desk.after(0);
+    assert_ne!(desk.app.project, saved);
+    press(&mut desk.app, "esc");
+    assert!(!desk.app.is_dirty() && desk.app.project == saved);
+    desk.after(DELAY);
+    assert!(!desk.app.autosave_running());
+    assert_eq!(desk.files(), Vec::<PathBuf>::new());
+}
+
+#[test]
 fn a_failure_is_shown_once_and_tried_again_after_a_minute() {
     let mut desk = Desk::untitled("failure");
     let state = desk.file("state");
