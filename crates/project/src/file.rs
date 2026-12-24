@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -168,16 +169,20 @@ static TMP_COUNTER: AtomicU32 = AtomicU32::new(0);
 
 /// Creates a new, uniquely named, short temporary file next to `target` (a
 /// fixed `<path>.tmp` could belong to something else and can exceed the file
-/// name limit). Returns the open file and its path.
-fn create_tmp(target: &Path) -> std::io::Result<(std::fs::File, PathBuf)> {
+/// name limit). Returns the open file and its path. `mode` is the Unix mode it
+/// is created with, before the umask.
+fn create_tmp(target: &Path, mode: u32) -> std::io::Result<(std::fs::File, PathBuf)> {
     let dir = dir_of(target);
     let mut last = None;
     for _ in 0..16 {
         let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let tmp = dir.join(format!(".synth-save-{}-{n}.tmp", std::process::id()));
         match std::fs::OpenOptions::new()
+            // A recovery file is read back through the handle that wrote it.
+            .read(true)
             .write(true)
             .create_new(true)
+            .mode(mode)
             .open(&tmp)
         {
             Ok(f) => return Ok((f, tmp)),
@@ -203,7 +208,17 @@ pub struct TempTarget {
 impl TempTarget {
     /// Creates the empty temporary file for `target`.
     pub fn create(target: &Path) -> std::io::Result<Self> {
-        let (file, tmp) = create_tmp(target)?;
+        Self::create_with_mode(target, 0o666)
+    }
+
+    /// [`TempTarget::create`] for a file that only its owner may read from the
+    /// start.
+    pub(crate) fn create_private(target: &Path) -> std::io::Result<Self> {
+        Self::create_with_mode(target, 0o600)
+    }
+
+    fn create_with_mode(target: &Path, mode: u32) -> std::io::Result<Self> {
+        let (file, tmp) = create_tmp(target, mode)?;
         Ok(Self {
             file,
             tmp,
@@ -228,10 +243,25 @@ impl TempTarget {
     /// [`TempTarget::commit`], asking `check` between the fsync and the rename:
     /// an error leaves the target as it is. The fsync can take long, so this
     /// is where to stop a save that was cancelled meanwhile.
-    pub fn commit_if(mut self, check: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+    pub fn commit_if(self, check: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
         if let Ok(meta) = std::fs::metadata(&self.target) {
             self.file.set_permissions(meta.permissions())?;
         }
+        self.finish(check)
+    }
+
+    /// [`TempTarget::commit_if`] with the permissions given, whatever the
+    /// target has.
+    pub(crate) fn commit_as(
+        self,
+        permissions: std::fs::Permissions,
+        check: impl FnOnce() -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        self.file.set_permissions(permissions)?;
+        self.finish(check)
+    }
+
+    fn finish(mut self, check: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
         self.file.sync_all()?;
         check()?;
         std::fs::rename(&self.tmp, &self.target)?;
@@ -252,7 +282,7 @@ impl Drop for TempTarget {
 }
 
 /// The directory `path` is in (`.` for a bare file name).
-fn dir_of(path: &Path) -> &Path {
+pub(crate) fn dir_of(path: &Path) -> &Path {
     path.parent()
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
@@ -277,10 +307,12 @@ pub fn resolve_save_target(path: &Path) -> std::io::Result<PathBuf> {
         return Err(err);
     }
     match std::fs::symlink_metadata(path) {
-        Ok(_) => Err(std::io::Error::new(
+        Ok(meta) if meta.is_symlink() => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "path is a dangling symlink",
         )),
+        // Another save created it since the first look.
+        Ok(_) => Ok(path.to_path_buf()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(path.to_path_buf()),
         Err(e) => Err(e),
     }
@@ -303,6 +335,11 @@ pub fn save_project(path: &Path, project: &Project) -> std::io::Result<()> {
 /// (for example against overwriting another file) saves to exactly the file it
 /// checked, even if a symlink is swapped in between.
 pub fn save_project_resolved(target: &Path, project: &Project) -> std::io::Result<()> {
+    replace_file(target, loadable_text(project)?.as_bytes())
+}
+
+/// The file text of `project`, refused if [`load_project`] could not reopen it.
+pub(crate) fn loadable_text(project: &Project) -> std::io::Result<String> {
     let text = project_to_ron(project);
     if text.len() as u64 > MAX_PROJECT_FILE_BYTES {
         return Err(std::io::Error::new(
@@ -310,7 +347,7 @@ pub fn save_project_resolved(target: &Path, project: &Project) -> std::io::Resul
             "project is larger than the 64 MiB load limit",
         ));
     }
-    replace_file(target, text.as_bytes())
+    Ok(text)
 }
 
 /// Largest project file [`load_project`] reads.
@@ -327,7 +364,11 @@ pub fn load_project(path: &Path) -> Result<Project, ProjectError> {
     if !std::fs::metadata(path).map_err(ProjectError::Io)?.is_file() {
         return Err(invalid_input("not a regular file"));
     }
-    let file = std::fs::File::open(path).map_err(ProjectError::Io)?;
+    read_project(std::fs::File::open(path).map_err(ProjectError::Io)?)
+}
+
+/// [`load_project`] for an open file, read from where it stands.
+pub(crate) fn read_project(file: impl Read) -> Result<Project, ProjectError> {
     let mut bytes = Vec::new();
     file.take(MAX_PROJECT_FILE_BYTES + 1)
         .read_to_end(&mut bytes)

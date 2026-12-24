@@ -17,6 +17,7 @@ pub mod ids;
 pub mod model;
 pub mod patch;
 pub mod patch_param;
+pub mod recovery;
 pub mod routing;
 mod sidechain;
 pub mod timing;

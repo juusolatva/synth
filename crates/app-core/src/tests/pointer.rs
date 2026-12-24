@@ -15,15 +15,15 @@ fn at(kind: PointerKind, col: u16) -> Pointer {
     }
 }
 
-fn down(app: &mut App, col: u16) {
+pub(super) fn down(app: &mut App, col: u16) {
     app.dispatch_pointer(at(PointerKind::Down(Button::Left), col));
 }
 
-fn drag(app: &mut App, col: u16) {
+pub(super) fn drag(app: &mut App, col: u16) {
     app.dispatch_pointer(at(PointerKind::Drag(Button::Left), col));
 }
 
-fn up(app: &mut App, col: u16) {
+pub(super) fn up(app: &mut App, col: u16) {
     app.dispatch_pointer(at(PointerKind::Up(Button::Left), col));
 }
 

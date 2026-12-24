@@ -2,6 +2,7 @@
 
 mod args;
 mod audio;
+mod autosave;
 mod devices;
 mod input;
 mod midi;
@@ -12,7 +13,8 @@ mod signals;
 mod terminal;
 mod ui;
 
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use app_core::{App, AudioBackend, Fallback, Screen};
@@ -49,13 +51,22 @@ fn main() -> std::io::Result<()> {
         midi: midi::TuiMidi::default(),
     };
     let mut app = build_app(&args, io.audio.as_mut());
+    app.init_autosave(autosave::config());
     app.init_midi(!args.no_midi);
     let mouse = !args.no_mouse;
     app.init_mouse(mouse);
+    // Last: the messages above would hide one of its own.
+    app.check_recovery();
     let mut term = terminal::TerminalGuard::new(mouse)?;
     let result = run(&mut app, &mut io, &mut term, &stop);
+    // The last write is waited for before the terminal is given back.
+    let lost = app.finish_autosave(autosave::LAST_WRITE_TIMEOUT);
     // A cancelled export is waited for with the terminal already given back.
     drop(term);
+    if let Some(why) = lost {
+        // Not `eprintln!`, which panics when the terminal is gone.
+        let _ = writeln!(std::io::stderr(), "synth: {why}");
+    }
     app.join_export();
     result
 }
@@ -72,10 +83,7 @@ fn build_app(args: &args::RunArgs, backend: &mut dyn AudioBackend) -> App {
     let song = match &args.song {
         Some(path) => match app_core::load_song(path) {
             Ok(song) => song,
-            Err(e) => {
-                eprintln!("synth: {}: {e}", path.display());
-                std::process::exit(1);
-            }
+            Err(e) => fail_to_load(path, &e),
         },
         None => app_core::default_song(),
     };
@@ -92,6 +100,16 @@ fn build_app(args: &args::RunArgs, backend: &mut dyn AudioBackend) -> App {
         app.pin_output();
     }
     app
+}
+
+/// Exits 1 saying why the song cannot be loaded, and where unsaved changes of
+/// it are.
+fn fail_to_load(path: &Path, why: &str) -> ! {
+    eprintln!("synth: {}: {why}", path.display());
+    if let Some(file) = app_core::newest_recovery(path) {
+        eprintln!("synth: its newest recovery file is {}", file.display());
+    }
+    std::process::exit(1);
 }
 
 /// Exits 1 with a message unless stdin and stdout are terminals. Runs before
@@ -156,8 +174,9 @@ fn smoke_panic_mode() -> Option<String> {
     }
 }
 
-/// Runs until quit or a termination signal. A signal takes the `:q!` path, so
-/// the engine gets its Panic before the guards and the backend drop.
+/// Runs until quit or a termination signal. A signal, or a loop that failed,
+/// takes the `Ctrl-c` path: unsaved changes go to the recovery file, and the
+/// engine gets its Panic before the guards and the backend drop.
 fn run(
     app: &mut App,
     io: &mut Devices,
@@ -165,7 +184,8 @@ fn run(
     stop: &signals::StopFlag,
 ) -> std::io::Result<()> {
     let result = run_loop(app, io, term, stop);
-    if stop.is_set() {
+    // A closed terminal often fails the loop before the signal is seen.
+    if stop.is_set() || result.is_err() {
         app.terminate();
     }
     result

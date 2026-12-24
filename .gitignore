@@ -1,5 +1,5 @@
 /target
-*.autosave
+*.autosave-*
 
 # Coverage report from cargo llvm-cov (CI SonarQube job)
 lcov.info

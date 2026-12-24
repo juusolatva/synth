@@ -289,6 +289,7 @@ impl App {
         }
         match self.history.rollback_gesture(&mut self.project) {
             Ok(Some(dirty)) => {
+                self.note_change();
                 self.revalidate_ui();
                 self.translate(&dirty);
             }

@@ -3,8 +3,8 @@
 # enter, esc, tab, backtab, backspace, delete, left, right, up, down, home, end,
 # pageup, pagedown, f1..f12) and the modifiers ctrl-, alt- (and shift- for
 # named keys; shifted characters are written as the character).
-# Lookup: an open overlay (picker, help) uses only its own scope; otherwise
-# the current screen's scope, then global.
+# Lookup: an open overlay (picker, help, recover) uses only its own scope;
+# otherwise the current screen's scope, then global.
 
 [normal.global]
 "q" = "quit"
@@ -286,6 +286,15 @@
 "enter" = "picker.confirm"
 "esc" = "picker.cancel"
 "q" = "picker.cancel"
+"ctrl-c" = "quit.force"
+
+# The question about unsaved changes. While the terminal is too small to show
+# it, only the global quit keys work.
+[normal.recover]
+"enter" = "recover.accept"
+"D" = "recover.delete"
+"esc" = "recover.later"
+"q" = "recover.later"
 "ctrl-c" = "quit.force"
 
 [normal.help]

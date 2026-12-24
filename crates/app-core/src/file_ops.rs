@@ -39,6 +39,7 @@ impl App {
         self.reset_cursor();
         self.song_path = path;
         self.dirty = false;
+        self.reset_autosave();
         self.sync_track_to_row();
         // Stop alone returns to the old play start; Seek(0) resets both.
         self.sync_engine_after(vec![
@@ -65,21 +66,31 @@ impl App {
                 return false;
             }
         };
-        if !force && self.would_overwrite_other(path.is_some(), &resolved) {
-            self.set_error("File exists (use :w! PATH to overwrite)");
-            return false;
-        }
-        if self.export_will_replace(&resolved) {
-            self.set_error("That file is being exported (:export-cancel, or another path)");
+        if let Some(why) = self.save_refused(&resolved, path.is_some() && !force) {
+            self.set_error(why);
             return false;
         }
         self.save_to(&resolved, target)
     }
 
-    /// `:w PATH` names an existing file that is not the song's own.
-    fn would_overwrite_other(&self, named: bool, target: &Path) -> bool {
-        named
-            && target.exists()
+    /// Why `target` may not be saved to. With `careful`, an existing file that
+    /// is not the song's own is one reason.
+    fn save_refused(&self, target: &Path, careful: bool) -> Option<&'static str> {
+        // The session that owns it would replace or remove what is saved.
+        if self.is_own_recovery(target) || project::recovery::is_in_use(target) {
+            Some("That is a recovery file in use (choose another path)")
+        } else if careful && self.would_overwrite_other(target) {
+            Some("File exists (use :w! PATH to overwrite)")
+        } else if self.export_will_replace(target) {
+            Some("That file is being exported (:export-cancel, or another path)")
+        } else {
+            None
+        }
+    }
+
+    /// Whether `target` is an existing file that is not the song's own.
+    fn would_overwrite_other(&self, target: &Path) -> bool {
+        target.exists()
             && !self
                 .song_path
                 .as_deref()
@@ -94,6 +105,8 @@ impl App {
                 self.set_status(format!("Saved {}", named.display()));
                 self.song_path = Some(named);
                 self.dirty = false;
+                // Only now: the song file is complete.
+                self.discard_recovery();
                 true
             }
             Err(e) => {
@@ -110,8 +123,9 @@ impl App {
         }
     }
 
-    /// `:e [PATH]`: loads a song file over the session. A bad file leaves
-    /// the project and the terminal untouched.
+    /// `:e [PATH]`: loads a song file over the session and asks about its
+    /// recovery files. A bad file leaves the project and the terminal
+    /// untouched.
     pub(crate) fn edit_file(&mut self, path: Option<PathBuf>, force: bool) {
         self.finish_take();
         if self.dirty && !force {
@@ -122,10 +136,17 @@ impl App {
             self.set_error("No file name");
             return;
         };
+        // It goes with the song it belongs to, which is the one loaded.
+        if self.is_own_recovery(&path) {
+            self.set_error("That is this song's recovery file (:w PATH to keep the changes)");
+            return;
+        }
         match project::load_project(&path) {
             Ok(project) => {
+                self.discard_recovery();
                 self.load_project(project, Some(path.clone()));
                 self.set_status(format!("Loaded {}", show(&path)));
+                self.check_recovery();
             }
             Err(e) => self.set_error(format!("Load failed: {e}")),
         }
@@ -138,6 +159,7 @@ impl App {
             self.set_error("Unsaved changes: :w to save, :new! to discard");
             return;
         }
+        self.discard_recovery();
         self.load_project(default_song(), None);
         self.set_status("New song");
     }

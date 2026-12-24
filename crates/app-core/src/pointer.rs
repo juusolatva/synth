@@ -116,8 +116,7 @@ impl App {
     fn pointer_active(&self) -> bool {
         self.ui.mouse
             && !self.ui.viewport.too_small
-            && self.ui.picker.is_none()
-            && !self.ui.help
+            && !self.ui.overlay_open()
             && matches!(self.ui.mode, Mode::Normal | Mode::Visual)
     }
 

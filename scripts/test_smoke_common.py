@@ -80,5 +80,18 @@ class RawMatchTest(unittest.TestCase):
         self.assertTrue(cap.screen.mode_on(1000))
 
 
+class StateEnvTest(unittest.TestCase):
+    def test_every_call_gets_its_own_empty_state_directory(self):
+        first = smoke_common.state_env({"A": "1"})
+        second = smoke_common.state_env()
+        self.assertEqual(first["A"], "1")
+        self.assertNotEqual(first["XDG_STATE_HOME"], second["XDG_STATE_HOME"])
+        self.assertEqual(os.listdir(first["XDG_STATE_HOME"]), [])
+
+    def test_a_given_state_directory_is_kept(self):
+        env = smoke_common.state_env({"XDG_STATE_HOME": "/x"})
+        self.assertEqual(env, {"XDG_STATE_HOME": "/x"})
+
+
 if __name__ == "__main__":
     unittest.main()
