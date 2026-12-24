@@ -13,7 +13,7 @@ use super::midi::Inputs;
 use super::mirror::{check, mirror, settle, start_app};
 use super::piano::key;
 use super::{note, press, type_command};
-use crate::{App, KeyPhase};
+use crate::{Action, App, KeyPhase, Mode};
 
 /// Every layout key, all released at the end: chords such as `u` play too.
 const KEYS: [char; 20] = [
@@ -80,6 +80,8 @@ fn step() -> impl Strategy<Value = Step> {
         "v",
         "{",
         "}",
+        ",",
+        ".",
         "?",
         "ctrl-l",
         "T",
@@ -99,13 +101,15 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
-/// Two patterns with notes on the pitches the keys play, long and short.
+/// Two patterns with notes on the pitches the keys play, long and short, half
+/// of them off the grid for `Q` to move.
 fn song() -> Project {
     let mut app = start_app();
     let patterns: Vec<_> = app.project.patterns.iter().map(|p| p.id).collect();
     for pattern in patterns {
         for (i, pitch) in (0..).zip([60, 36, 64, 76, 38, 60, 42, 64]) {
-            let note = note(app.project.alloc_session_id(), i * 480, 240 + i * 60, pitch);
+            let start = i * 480 + (i % 2) * 70;
+            let note = note(app.project.alloc_session_id(), start, 240 + i * 60, pitch);
             assert!(app.edit("Add note", Edit::AddNote { pattern, note }, None));
         }
     }
@@ -128,6 +132,7 @@ impl Session {
         let live = mirror(&mut app).handle.take_live().expect("the first take");
         midi.router.attach(live);
         app.supervise_midi(&mut midi);
+        press(&mut app, "ctrl-k");
         Self {
             app,
             midi,
@@ -147,24 +152,46 @@ impl Session {
         loudest
     }
 
+    /// Closes whatever has the keys, and leaves piano or Insert mode on: an
+    /// `esc` more would end it and release every key.
+    fn close_overlays(&mut self) {
+        let open = |app: &App| {
+            app.ui.help
+                || app.ui.picker.is_some()
+                || app.ui.entry.is_some()
+                || app.ui.mode == Mode::Command
+        };
+        while open(&self.app) {
+            press(&mut self.app, "esc");
+        }
+    }
+
     fn command(&mut self, text: &str) {
-        press(&mut self.app, "esc");
-        press(&mut self.app, "esc");
+        self.close_overlays();
         type_command(&mut self.app, text);
     }
 
     fn swap(&mut self, entry: usize) {
-        for chord in ["esc", "esc", "2", "p"] {
-            press(&mut self.app, chord);
-        }
+        self.close_overlays();
+        press(&mut self.app, "3");
+        // As a click does: `p` is a note key in piano mode.
+        self.app.dispatch(Action::PickerOpen);
         for _ in 0..entry {
             press(&mut self.app, "j");
         }
         press(&mut self.app, "enter");
     }
 
+    /// A release arrives only while the app has the terminal report it.
+    fn release(&mut self, c: char) {
+        if self.app.wants_key_releases() && self.app.key_releases() == Some(true) {
+            key(&mut self.app, c, KeyPhase::Release);
+        }
+    }
+
     fn run(&mut self, step: Step) {
         match step {
+            Step::Key(c, KeyPhase::Release) => self.release(c),
             Step::Key(c, phase) => key(&mut self.app, c, phase),
             Step::Chord(chord) => press(&mut self.app, chord),
             Step::Command(text) => self.command(text),
@@ -189,7 +216,7 @@ impl Session {
     /// Lifts every key and lets the gates run out.
     fn lift_keys(&mut self) {
         for c in KEYS {
-            key(&mut self.app, c, KeyPhase::Release);
+            self.release(c);
         }
         for pitch in PITCHES {
             self.midi.router.feed(&[0x80, pitch, 0]);
@@ -227,12 +254,18 @@ proptest! {
 
     #[test]
     fn no_live_note_outlives_its_keys(
-        releases in any::<bool>(),
+        releases in prop::bool::weighted(0.8),
+        lift_while_typing in prop::bool::weighted(0.25),
         steps in prop::collection::vec(step(), 1..60),
     ) {
         let mut session = Session::new(releases);
         for step in steps {
             session.run(step);
+        }
+        if lift_while_typing {
+            // The terminal then reports none of the releases.
+            session.close_overlays();
+            press(&mut session.app, ":");
         }
         session.lift_keys();
         for slot in 0..MAX_TRACKS {

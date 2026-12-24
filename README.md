@@ -122,7 +122,7 @@ The wheel's scrolling also has keys: `Ctrl-y` and `Ctrl-e` scroll up and down, `
 
 **MIDI.** A connected MIDI keyboard plays the edited track, on any channel, with its velocity; plugging in and out is noticed, and the audio line says `MIDI`. `:midi` lists the devices, `:midi off` and `on` switch input for the session, and `--no-midi` starts without it. Only notes and "all notes off" are read: no sustain pedal, pitch bend or knobs. It needs the ALSA sequencer (`/dev/snd/seq`), which WSL2 does not have; `:midi` then says why. It has not yet been tried with real hardware.
 
-**Terminal limits.** Holding a note needs key releases, which only kitty and other terminals with the kitty keyboard protocol report. Elsewhere (and often under tmux or screen) each press plays for the `:gate` length, key repeat extends it, and the app says so. In kitty, while piano mode is on, characters typed with AltGr (`[ ] { } @` and the like on a Nordic layout) do not arrive, and Caps Lock is not supported; the command line, help and pickers are not affected.
+**Terminal limits.** Holding a note needs key releases, which only kitty and other terminals with the kitty keyboard protocol report. Elsewhere (and often under tmux or screen) a synth key plays for the `:gate` length (at least 0.7 s on the first press) and key repeat extends it, a drum key is one short hit per press or repeat, and the app says so. In kitty, while piano mode is on, characters typed with AltGr (`[ ] { } @` and the like on a Nordic layout) do not arrive, and Caps Lock is not supported; the command line, help and pickers are not affected.
 
 ### Make a drum loop
 
