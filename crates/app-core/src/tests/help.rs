@@ -2,6 +2,7 @@
 //! title and the wheel.
 
 use super::press;
+use crate::commands::COMMANDS;
 use crate::{
     App, Button, CellRect, HelpGroup, HelpView, Modifiers, Pointer, PointerKind, Scope, Viewport,
     Wheel,
@@ -135,6 +136,20 @@ fn a_page_of_one_table_lists_it_whole_with_its_own_texts() {
     let global = open(&app).groups;
     // The Pattern screen is behind, which "here" filters by.
     assert!(global[0].entries.iter().any(|e| e.chords == "esc"));
+}
+
+#[test]
+fn the_commands_page_lists_every_command() {
+    let mut app = help_app(26);
+    turn_to(&mut app, "commands");
+    let groups = open(&app).groups;
+    let listed: Vec<_> = groups
+        .iter()
+        .flat_map(|g| g.entries.iter())
+        .map(|e| (e.chords.as_str(), e.description))
+        .collect();
+    let commands: Vec<_> = COMMANDS.iter().map(|c| (c.usage, c.description)).collect();
+    assert_eq!(listed, commands);
 }
 
 #[test]

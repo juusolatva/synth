@@ -1,10 +1,10 @@
 //! The help overlay: layout at the minimum size, gutters, cut descriptions,
 //! scrolling, and every binding on some page.
 
-use super::overlay::{fit, help_lines, short_chord};
+use super::overlay::{fit, help_lines, help_rows, short_chord};
 use super::tests::{render_buffer, render_view, rows};
 use super::{MIN_HEIGHT, MIN_WIDTH, viewport};
-use app_core::{Action, App, DEFAULT_KEYMAP_TOML, HelpGroup, HelpView, Keymap, Mode, Scope};
+use app_core::{Action, App, DEFAULT_KEYMAP_TOML, HelpGroup, HelpView, Keymap, Scope};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
@@ -65,9 +65,9 @@ fn the_mixer_help_lists_its_entries_at_the_minimum_size() {
 fn help_columns_are_separated_by_a_blank_gutter() {
     for screen in SCREENS {
         let (_, buffer) = help_of(screen, MIN_WIDTH, MIN_HEIGHT);
-        // The overlay is 8 narrower and 4 shorter than the screen, with a border.
-        let (left, top) = (5, 3);
-        let (inner_w, inner_h) = (MIN_WIDTH - 8 - 2, MIN_HEIGHT - 4 - 2);
+        // The overlay is 8 narrower and 2 shorter than the screen, with a border.
+        let (left, top) = (5, 2);
+        let (inner_w, inner_h) = (MIN_WIDTH - 8 - 2, MIN_HEIGHT - 2 - 2);
         let slot = inner_w / 3;
         let cells = (0..3).flat_map(|column| {
             (top..top + inner_h).flat_map(move |y| {
@@ -126,100 +126,201 @@ fn screen(app: &App) -> String {
     render_view(&app.view(), MIN_WIDTH, MIN_HEIGHT)
 }
 
-/// Every screenful of the open page, from the top to the end.
-fn scrolled_through(app: &mut App) -> String {
-    let mut out = screen(app);
+/// Every row inside the overlay, from the top of the open page to its end.
+fn scrolled_through(app: &mut App) -> Vec<String> {
+    let area = Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT);
+    let rows = help_rows(area);
+    let (left, top) = (5, (MIN_HEIGHT - rows) / 2);
+    let inside = |app: &App| {
+        let buffer = render_buffer(&app.view(), MIN_WIDTH, MIN_HEIGHT);
+        (top..top + rows)
+            .map(|y| {
+                (left..MIN_WIDTH - left)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect()
+            })
+            .collect::<Vec<String>>()
+    };
+    let mut out = inside(app);
     loop {
         let first = open(app).first;
         press(app, "j");
         if open(app).first == first {
             return out;
         }
-        out.push('\n');
-        out.push_str(&screen(app));
+        out.extend(inside(app).pop());
     }
 }
 
-/// The groups of each page after the first, and all that the page draws.
-fn named_pages() -> Vec<(Vec<HelpGroup>, String)> {
+/// A page after the first: what it lists and what it draws.
+struct Page {
+    name: &'static str,
+    groups: Vec<HelpGroup>,
+    rows: Vec<String>,
+}
+
+impl Page {
+    /// Whether the rows under the heading `title` have one of `chords` and the
+    /// whole `description`, and nothing else.
+    fn draws(&self, title: &str, chords: &str, description: &str) -> bool {
+        self.rows
+            .iter()
+            .skip_while(|row| row.trim_end() != title)
+            .skip(1)
+            // An entry is indented; the next heading is not.
+            .take_while(|row| row.starts_with(' '))
+            .any(|row| {
+                row.trim()
+                    .strip_prefix(chords)
+                    .is_some_and(|rest| rest.starts_with(' ') && rest.trim_start() == description)
+            })
+    }
+
+    /// Fails unless every entry the page lists is drawn under its heading.
+    fn assert_draws_its_entries(&self) {
+        for group in &self.groups {
+            for entry in &group.entries {
+                let chords = short_chord(&entry.chords);
+                assert!(
+                    self.draws(&group.title(), &chords, entry.description),
+                    "{}: {chords} {}\n{:#?}",
+                    group.title(),
+                    entry.description,
+                    self.rows
+                );
+            }
+        }
+    }
+}
+
+/// Every page after the first.
+fn named_pages() -> Vec<Page> {
     let mut app = help_app();
     (1..open(&app).pages)
         .map(|_| {
             press(&mut app, "tab");
-            (open(&app).groups, scrolled_through(&mut app))
+            let view = open(&app);
+            Page {
+                name: view.page,
+                groups: view.groups,
+                rows: scrolled_through(&mut app),
+            }
         })
         .collect()
 }
 
-/// The keymap's tables, as the default keymap file has them.
-const TABLES: [(Mode, Scope); 13] = [
-    (Mode::Normal, Scope::Global),
-    (Mode::Normal, Scope::Arrangement),
-    (Mode::Normal, Scope::Pattern),
-    (Mode::Normal, Scope::Lane),
-    (Mode::Visual, Scope::Pattern),
-    (Mode::Normal, Scope::Instrument),
-    (Mode::Normal, Scope::Channel),
-    (Mode::Normal, Scope::Mixer),
-    (Mode::Normal, Scope::MixerEditor),
-    (Mode::Normal, Scope::ChannelEditor),
-    (Mode::Normal, Scope::Picker),
-    (Mode::Normal, Scope::Help),
-    (Mode::Normal, Scope::Recover),
-];
+/// The pages whose groups are not keymap tables, though they have the same
+/// headings.
+const TEXT_PAGES: [&str; 3] = ["piano and insert", "commands", "mouse"];
 
-#[test]
-fn every_binding_of_the_keymap_is_on_a_page_at_100x30() {
-    let keymap = Keymap::default_keymap();
-    let pages = named_pages();
-    let mut found = 0;
-    for (mode, scope) in TABLES {
-        let (groups, drawn) = pages
-            .iter()
-            .find(|(groups, _)| groups.iter().any(|g| (g.mode, g.scope) == (mode, scope)))
-            .unwrap_or_else(|| panic!("no page for {mode:?} {scope:?}"));
-        let group = groups.iter().find(|g| (g.mode, g.scope) == (mode, scope));
-        for (chord, action) in keymap.bindings(mode, scope) {
-            let chord = chord.to_string();
-            let entry = group
-                .and_then(|g| g.entries.iter().find(|e| e.action == action))
-                .unwrap_or_else(|| panic!("{action} is not listed for {scope:?}"));
-            assert!(entry.chords.split('/').any(|c| c == chord), "{chord}");
-            if scope != Scope::Channel {
-                assert_eq!(entry.description, action.description());
-            }
-            let chords = format!(" {} ", short_chord(&entry.chords));
-            assert!(
-                drawn
-                    .lines()
-                    .any(|row| row.contains(&chords) && row.contains(entry.description)),
-                "{scope:?}: {chords:?} {}\n{drawn}",
-                entry.description
-            );
-            found += 1;
-        }
-    }
-    let written = DEFAULT_KEYMAP_TOML
+/// The page and group that list the keymap table `name`, as `mode.scope`.
+fn table_page<'a>(pages: &'a [Page], name: &str) -> Option<(&'a Page, &'a HelpGroup)> {
+    pages
+        .iter()
+        .filter(|page| !TEXT_PAGES.contains(&page.name))
+        .flat_map(|page| page.groups.iter().map(move |group| (page, group)))
+        .find(|(_, group)| format!("{}.{}", group.mode.name(), group.scope.name()) == name)
+}
+
+/// The names of the tables of a keymap file.
+fn tables(keymap: &str) -> impl Iterator<Item = &str> {
+    keymap
         .lines()
-        .filter(|line| line.starts_with('"'))
-        .count();
-    assert_eq!(found, written, "a table is missing from the list");
+        .filter_map(|line| line.strip_prefix('[')?.split(']').next())
+}
+
+/// The tables of `keymap` that no page lists.
+fn unshown_tables<'a>(keymap: &'a str, pages: &[Page]) -> Vec<&'a str> {
+    tables(keymap)
+        .filter(|name| table_page(pages, name).is_none())
+        .collect()
+}
+
+/// Fails unless the page draws the chord and description of every binding in
+/// `group`'s table; returns how many it has.
+fn assert_draws_bindings(page: &Page, group: &HelpGroup) -> usize {
+    let bindings = Keymap::default_keymap().bindings(group.mode, group.scope);
+    for (chord, action) in &bindings {
+        let chord = chord.to_string();
+        let entry = group
+            .entries
+            .iter()
+            .find(|e| e.action == *action && e.chords.split('/').any(|c| c == chord))
+            .unwrap_or_else(|| panic!("{chord} {action} is not listed for {:?}", group.scope));
+        // The Channel page has its own texts for the keys it shares.
+        if group.scope != Scope::Channel {
+            assert_eq!(entry.description, action.description());
+        }
+        let chords = short_chord(&entry.chords);
+        assert!(
+            chords.split('/').any(|c| c == short_chord(&chord))
+                && page.draws(&group.title(), &chords, entry.description),
+            "{:?}: {chords} {}\n{:#?}",
+            group.scope,
+            entry.description,
+            page.rows
+        );
+    }
+    bindings.len()
 }
 
 #[test]
-fn the_named_pages_cut_nothing_at_100x30() {
-    for (groups, drawn) in named_pages() {
-        assert!(!drawn.contains('\u{2026}'), "{drawn}");
-        for entry in groups.iter().flat_map(|g| &g.entries) {
-            let chords = short_chord(&entry.chords);
-            assert!(
-                drawn
-                    .lines()
-                    .any(|row| row.contains(&chords) && row.contains(entry.description)),
-                "{chords} {}\n{drawn}",
-                entry.description
-            );
+fn every_binding_of_the_keymap_is_on_a_page_at_100x30() {
+    let pages = named_pages();
+    assert_eq!(
+        unshown_tables(DEFAULT_KEYMAP_TOML, &pages),
+        Vec::<&str>::new()
+    );
+    let found: usize = tables(DEFAULT_KEYMAP_TOML)
+        .filter_map(|name| table_page(&pages, name))
+        .map(|(page, group)| assert_draws_bindings(page, group))
+        .sum();
+    assert!(found > 0, "no binding was looked for");
+}
+
+#[test]
+fn a_table_no_page_lists_is_found() {
+    let extra = format!("{DEFAULT_KEYMAP_TOML}\n[visual.mixer]\n\"x\" = \"noop\"\n");
+    assert_eq!(unshown_tables(&extra, &named_pages()), ["visual.mixer"]);
+}
+
+#[test]
+fn every_row_of_the_named_pages_is_drawn_whole_at_100x30() {
+    let pages = named_pages();
+    for page in &pages {
+        assert!(!page.rows.iter().any(|row| row.contains('\u{2026}')));
+        page.assert_draws_its_entries();
+    }
+    let drawn = |name: &str| {
+        let page = pages.iter().find(|p| p.name == name).expect("the page");
+        page.rows.join("\n")
+    };
+    let keys = drawn("piano and insert");
+    for needle in [
+        "a s d f g h j",
+        "w e t y u",
+        "k o l p ; '",
+        "z/x",
+        "A S D ...",
+        "bksp",
+        "arrows",
+        "esc",
+    ] {
+        assert!(keys.contains(needle), "{needle}\n{keys}");
+    }
+}
+
+#[test]
+fn every_page_scrolls_from_its_top_to_its_end() {
+    let mut app = help_app();
+    for _ in 0..open(&app).pages {
+        let view = open(&app);
+        let max = view.total.saturating_sub(view.rows);
+        for (key, first) in [("k", 0), ("G", max), ("j", max), ("g", 0)] {
+            press(&mut app, key);
+            assert_eq!(open(&app).first, first, "{} after {key}", view.page);
         }
+        press(&mut app, "tab");
     }
 }
 
@@ -270,6 +371,13 @@ fn a_resize_while_the_help_is_open_keeps_the_page_full() {
     assert!(
         out.contains(&format!("row {}-{total} of {total}", total - 35)),
         "{out}"
+    );
+    app.set_viewport(viewport(Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT)));
+    let view = open(&app);
+    assert_eq!(
+        (view.first, view.rows),
+        (total - 36, 26),
+        "the place is kept"
     );
 }
 

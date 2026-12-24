@@ -299,6 +299,36 @@ def expect_gone(app, cap, text):
     check(text not in cap.screen.text(), label, f"{text!r} still on screen; got {cap.describe()}", pid)
 
 
+def help_rows_shown(cap):
+    """(last row shown, rows of the page) from the help's title, or None."""
+    found = re.search(r"row \d+-(\d+) of (\d+)", cap.screen.text())
+    return (int(found[1]), int(found[2])) if found else None
+
+
+def run_help(label):
+    """`?` opens the help, tab turns the page, `G` scrolls to its end, `?` closes
+    it, and the app still takes keys."""
+    pid, fd, cap = start_ui(label, ())
+    app = (pid, fd, label)
+    os.write(fd, b"?")
+    expect_on_screen(app, cap, "Help: here (1/12)")
+    os.write(fd, b"\t\t")
+    expect_on_screen(app, cap, "Help: pattern (3/12)")
+    before = help_rows_shown(cap)
+    check(before is not None and before[0] < before[1], label, f"the page does not scroll; got {cap.describe()}", pid)
+    os.write(fd, b"G")
+    at_end = (before[1], before[1])
+    cap.pump(fd, lambda c: help_rows_shown(c) == at_end, 5)
+    check(help_rows_shown(cap) == at_end, label, f"not at the end; got {cap.describe()}", pid)
+    os.write(fd, b"?")
+    expect_gone(app, cap, "Help:")
+    os.write(fd, b"4")
+    expect_on_screen(app, cap, "Master")
+    os.write(fd, b"q")
+    quit_cleanly(app, cap)
+    print(f"[{label}] help paged and scrolled to its end, closed, keys still work, terminal restored")
+
+
 def run_channel(label):
     """On a drum track: `f` shows the Channel page, `i` adds a compressor to the
     pad, `Enter` and `e` open and close its editor, and a click on the selected
@@ -580,6 +610,7 @@ run_mixer_save_reload("mixer-save-reload")
 run_arrangement_mute_solo("arrangement-mute-solo")
 run_drums("drums")
 run_channel("channel")
+run_help("help")
 smoke_piano.run_piano_kitty("piano-kitty")
 smoke_piano.run_piano_plain("piano-plain")
 smoke_piano.run_piano_queued("piano-queued")

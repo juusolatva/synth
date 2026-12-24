@@ -9,7 +9,7 @@ use crate::insert;
 use crate::key::KeyChord;
 use crate::keymap::{Mode, Scope};
 use crate::piano::{self, PlayMode};
-use crate::pointer::MOUSE_HELP;
+use crate::pointer::{GESTURE_HELP, MOUSE_HELP};
 use crate::view::{HelpEntry, HelpGroup, HelpView};
 
 /// The columns of the page "here"; the others have one.
@@ -201,7 +201,7 @@ impl App {
             Body::Tables(tables) => self.table_groups(tables),
             Body::PianoInsert => vec![piano::help_group(), insert::help_group()],
             Body::Commands => vec![command_group()],
-            Body::Mouse => vec![mouse_group()],
+            Body::Mouse => mouse_page(),
         }
     }
 
@@ -405,6 +405,14 @@ fn command_group() -> HelpGroup {
 
 fn mouse_group() -> HelpGroup {
     text_group(Scope::Mouse, Mode::Normal, MOUSE_HELP.iter().copied())
+}
+
+/// The mouse's switches and wheel, then the gestures of each screen.
+fn mouse_page() -> Vec<HelpGroup> {
+    let screens = GESTURE_HELP
+        .iter()
+        .map(|&(scope, rows)| text_group(scope, Mode::Normal, rows.iter().copied()));
+    std::iter::once(mouse_group()).chain(screens).collect()
 }
 
 /// What a key of the Channel page does there.

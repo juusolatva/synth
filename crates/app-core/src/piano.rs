@@ -409,3 +409,21 @@ impl App {
 pub(crate) fn help_group() -> HelpGroup {
     text_group(Scope::Piano, Mode::Normal, HELP)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_help_names_every_key_of_the_layout() {
+        let named: Vec<&str> = HELP
+            .iter()
+            .flat_map(|(keys, _)| keys.split_whitespace())
+            .collect();
+        for (key, _) in LAYOUT {
+            // `ö` `ä` are the keys of `;` `'` on a Nordic layout.
+            let listed = named.contains(&key.to_string().as_str());
+            assert!(listed || !key.is_ascii(), "{key} is not in the help");
+        }
+    }
+}

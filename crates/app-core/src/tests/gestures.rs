@@ -15,8 +15,8 @@ use super::pointer_roll::{cell as roll_cell, click as roll_click, roll_app};
 use crate::drag::DragKind;
 use crate::pointer_inst::{Knob, KnobDrag};
 use crate::{
-    App, ArrGeom, ChannelRow, KeyChord, LoopEnd, Modifiers, Pointer, PointerKind, RowPart, Target,
-    Wheel,
+    App, ArrGeom, ChannelRow, KeyChord, LoopEnd, Modifiers, Pointer, PointerKind, RowPart, Scope,
+    Target, Wheel,
 };
 
 /// One row of the spec's gesture tables.
@@ -213,6 +213,72 @@ const GESTURES: &[(Gesture, &str)] = &[
     (Gesture::HelpScroll, "j / k"),
     (Gesture::Probe, "(test gesture)"),
 ];
+
+/// The row of the help's mouse page that tells of each gesture.
+const HELP_ROWS: &[(Gesture, Scope, &str)] = &[
+    (Gesture::MixerSelectStrip, Scope::Mixer, "click a name"),
+    (Gesture::MixerFader, Scope::Mixer, "drag a fader"),
+    (Gesture::MixerPan, Scope::Mixer, "drag the pan"),
+    (Gesture::ArrCursor, Scope::Arrangement, "click a lane"),
+    (Gesture::ArrSelectTrack, Scope::Arrangement, "click a track"),
+    (Gesture::ArrClipMove, Scope::Arrangement, "drag a clip"),
+    (Gesture::ArrClipResize, Scope::Arrangement, "drag its end"),
+    (Gesture::ArrRulerSeek, Scope::Arrangement, "click the ruler"),
+    (
+        Gesture::ArrLoopMarker,
+        Scope::Arrangement,
+        "drag a loop mark",
+    ),
+    (Gesture::RollCursor, Scope::Pattern, "click"),
+    (Gesture::RollAddNote, Scope::Pattern, "double-click"),
+    (Gesture::RollDeleteNote, Scope::Pattern, "right-click"),
+    (Gesture::RollNoteMove, Scope::Pattern, "drag a note"),
+    (Gesture::RollNoteResize, Scope::Pattern, "drag its end"),
+    (Gesture::RollRectSelect, Scope::Pattern, "drag empty grid"),
+    (Gesture::RollStepToggle, Scope::Pattern, "click a drum step"),
+    (Gesture::InstSelectRow, Scope::Instrument, "click a row"),
+    (Gesture::InstParamBar, Scope::Instrument, "drag a bar"),
+    (
+        Gesture::InstPageName,
+        Scope::Instrument,
+        "click a page name",
+    ),
+    (Gesture::InstPadArrow, Scope::Instrument, "click < >"),
+    (Gesture::InstChannelRow, Scope::Channel, "click a row"),
+    (Gesture::InstAddRow, Scope::Channel, "click + add"),
+    (Gesture::InstOpenEditor, Scope::Channel, "click it again"),
+    (Gesture::InstRemove, Scope::Channel, "click x"),
+    (Gesture::InstBypass, Scope::Channel, "click on/bypassed"),
+    (Gesture::InstSendTap, Scope::Channel, "click pre/post"),
+    (Gesture::InstMute, Scope::Channel, "click it again"),
+    (Gesture::InstChannelBar, Scope::Channel, "drag a bar"),
+    (Gesture::InstEditorSelect, Scope::Channel, "editor: click"),
+    (Gesture::InstEditorClose, Scope::Channel, "editor: click"),
+    (Gesture::InstEditorBar, Scope::Channel, "editor: drag"),
+    (Gesture::HelpScroll, Scope::Help, "wheel"),
+];
+
+#[test]
+fn every_gesture_is_on_the_mouse_page_of_the_help() {
+    let mut app = App::new();
+    super::press(&mut app, "?");
+    super::press(&mut app, "shift-tab");
+    let view = app.view().help.expect("the help is open");
+    assert_eq!(view.page, "mouse");
+    for gesture in Gesture::ALL {
+        if gesture == Gesture::Probe {
+            continue;
+        }
+        let row = HELP_ROWS.iter().find(|(g, ..)| *g == gesture);
+        let &(_, scope, chords) = row.unwrap_or_else(|| panic!("{gesture:?} has no help row"));
+        let listed = view
+            .groups
+            .iter()
+            .filter(|group| group.scope == scope)
+            .any(|group| group.entries.iter().any(|e| e.chords == chords));
+        assert!(listed, "{gesture:?}: no {chords:?} under {scope:?}");
+    }
+}
 
 /// The gesture a drag kind is. No wildcard: see the module docs.
 fn gesture_of(kind: &DragKind) -> Gesture {
