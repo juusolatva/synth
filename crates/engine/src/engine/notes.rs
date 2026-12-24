@@ -46,16 +46,19 @@ impl Engine {
         }
     }
 
-    /// Releases everything on every track, held keys included.
+    /// Releases everything on every track, and forgets the held keys and the
+    /// song's sounding notes: a key pressed later releases itself.
     pub(super) fn all_off(&mut self) {
         self.held = [0; MAX_TRACKS];
+        self.sequencer.release_all();
         self.push_event(ALL, NoteEvent::AllOff);
     }
 
-    /// Forgets the held keys of `track`: its instrument is going away.
-    pub(super) fn forget_held(&mut self, track: u8) {
+    /// Like [`Engine::all_off`], for one track whose instrument is going away.
+    pub(super) fn forget_notes(&mut self, track: u8) {
         if let Some(held) = self.held.get_mut(usize::from(track)) {
             *held = 0;
+            self.sequencer.release_slot(usize::from(track));
         }
     }
 }

@@ -664,3 +664,24 @@ fn retired_patches_come_back_once_each() {
     assert_eq!(h.collect_garbage(), 5);
     assert_eq!(h.shared.leaked_garbage(), 0);
 }
+
+/// The most a command drain can leave in the list still has room for a full
+/// block of live notes. One thread cannot queue that many commands, so the
+/// count is set by hand.
+#[test]
+fn live_notes_fit_after_the_largest_command_drain() {
+    let (mut e, mut h) = engine();
+    let mut live = h.take_live().unwrap();
+    let most = MAX_COMMANDS_PER_BLOCK + COMMAND_QUEUE_CAPACITY;
+    e.live_count = most;
+    for _ in 0..MAX_LIVE_PER_BLOCK {
+        let note = LiveNote {
+            track: 0,
+            pitch: 60,
+            vel: 100,
+        };
+        live.push(note).unwrap();
+    }
+    e.drain_live();
+    assert_eq!(e.live_count, most + MAX_LIVE_PER_BLOCK);
+}

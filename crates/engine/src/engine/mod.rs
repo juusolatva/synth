@@ -416,11 +416,10 @@ impl Engine {
     }
 
     /// Stops advancing: releases every instrument (at frame 0, in order with
-    /// the live events) and forgets the active notes of every track.
+    /// the live events) and forgets the notes of every track.
     fn halt(&mut self) {
         self.playing = false;
         self.all_off();
-        self.sequencer.release_all();
         self.emit(Event::TransportStopped);
     }
 }

@@ -53,7 +53,7 @@ impl Engine {
             && let Some(instrument) = swap.instrument.take()
         {
             take_track_events(&mut self.live, &mut self.live_count, swap.track, |_| {});
-            self.forget_held(swap.track);
+            self.forget_notes(swap.track);
             self.retire_subs(swap.track);
             let new = InstrumentSlot {
                 instrument,
@@ -97,7 +97,7 @@ impl Engine {
         if let StripRef::Track(t) = target {
             self.retire_subs(t);
             self.retire_instrument(t);
-            self.forget_held(t);
+            self.forget_notes(t);
         }
     }
 

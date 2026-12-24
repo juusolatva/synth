@@ -76,11 +76,11 @@ impl Rig {
     }
 
     fn key(&mut self, pitch: u8, vel: u8) {
-        let note = LiveNote {
-            track: 0,
-            pitch,
-            vel,
-        };
+        self.key_on(0, pitch, vel);
+    }
+
+    fn key_on(&mut self, track: u8, pitch: u8, vel: u8) {
+        let note = LiveNote { track, pitch, vel };
         self.live.push(note).unwrap();
     }
 
@@ -205,7 +205,8 @@ fn all_off_forgets_the_held_keys() {
         rig.run(64);
         rig.send(stop);
         rig.run(64);
-        rig.transport(TransportCmd::Seek(0));
+        // Does nothing after a panic or a seek, which leave the song playing:
+        // only the stop itself may have cleared the keys.
         rig.transport(TransportCmd::Play);
         rig.run(64);
         rig.seen();
@@ -230,6 +231,64 @@ fn a_new_instrument_or_a_removed_strip_forgets_the_held_keys() {
         rig.run(3 * BEAT_FRAMES);
         assert_eq!(rig.seen(), [on(PITCH), off(PITCH)], "remove: {remove}");
     }
+}
+
+#[test]
+fn a_panic_or_a_new_instrument_forgets_the_song_notes() {
+    for panic in [true, false] {
+        let mut rig = Rig::playing_song();
+        rig.run(BEAT_FRAMES + 640);
+        if panic {
+            rig.send(Command::Panic);
+        } else {
+            rig.send(recorder(&rig.log));
+        }
+        rig.run(64);
+        rig.seen();
+        // The song note is no longer sounding, so the key releases itself.
+        rig.key(PITCH, 100);
+        rig.run(64);
+        rig.key(PITCH, 0);
+        rig.run(64);
+        assert_eq!(rig.seen(), [on(PITCH), off(PITCH)], "panic: {panic}");
+    }
+}
+
+#[test]
+fn held_keys_and_song_notes_are_kept_apart_by_track_and_pitch() {
+    let mut rig = Rig::new();
+    let other = Arc::default();
+    rig.send(strip_cmd(StripRef::Track(1), &neutral()));
+    rig.send(instrument_cmd(
+        1,
+        RecordingInstrument {
+            log: Arc::clone(&other),
+        },
+    ));
+    let seen_on_other = || std::mem::take(&mut *other.lock().unwrap());
+    let note = |pitch| vec![ev(BEAT, pitch, 100, BEAT as u32)];
+    let tracks = vec![(0, note(PITCH)), (1, note(PITCH + 1))];
+    rig.send(Command::SetScore(raw_score(tracks, None, 1)));
+    rig.transport(TransportCmd::Play);
+    rig.run(BEAT_FRAMES + 640);
+    rig.seen();
+    seen_on_other();
+
+    // The song sounds `PITCH` on track 0 only, and nothing on another pitch.
+    rig.key_on(1, PITCH, 100);
+    rig.key_on(1, PITCH, 0);
+    rig.key(PITCH + 5, 100);
+    rig.key(PITCH + 5, 0);
+    rig.run(64);
+    assert_eq!(rig.seen(), [on(PITCH + 5), off(PITCH + 5)]);
+    assert_eq!(seen_on_other(), [on(PITCH), off(PITCH)]);
+
+    // Keys held on track 1 filter that track's song offs and no other's.
+    rig.key_on(1, PITCH, 100);
+    rig.key_on(1, PITCH + 1, 100);
+    rig.run(2 * BEAT_FRAMES);
+    assert_eq!(rig.seen(), [off(PITCH)]);
+    assert_eq!(seen_on_other(), [on(PITCH), on(PITCH + 1)]);
 }
 
 #[test]
