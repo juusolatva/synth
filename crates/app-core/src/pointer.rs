@@ -67,7 +67,7 @@ pub const MOUSE_HELP: &[(&str, &str)] = &[
 
 /// The clicks and drags of each screen, for the help's mouse page: it has the
 /// width for them, "here" does not.
-pub(crate) const GESTURE_HELP: [(Scope, &[(&str, &str)]); 6] = [
+pub(crate) const GESTURE_HELP: [(Scope, &[(&str, &str)]); 7] = [
     (
         Scope::Pattern,
         &[
@@ -120,6 +120,14 @@ pub(crate) const GESTURE_HELP: [(Scope, &[(&str, &str)]); 6] = [
             ("click a name", "select the strip (h l)"),
             ("drag a fader", "set the level (j k)"),
             ("drag the pan", "set the pan (H L)"),
+        ],
+    ),
+    (
+        Scope::Picker,
+        &[
+            ("click an item", "choose it (enter)"),
+            ("click outside", "close the list (esc)"),
+            ("wheel", "move the selection (j k)"),
         ],
     ),
     (Scope::Help, &[("wheel", "scroll the page (j k)")]),
@@ -180,22 +188,13 @@ impl App {
             && matches!(self.ui.mode, Mode::Normal | Mode::Visual)
     }
 
-    /// Whether the open help has the pointer: the only overlay that does.
-    fn help_takes_pointer(&self) -> bool {
-        self.ui.mouse && !self.ui.viewport.too_small && self.ui.overlay_scope() == Some(Scope::Help)
-    }
-
-    /// Handles a pointer event. The open help takes the wheel; otherwise it is
-    /// ignored while [`App::pointer_active`] is false. Both cancel an open
-    /// drag. Drags only store their position; see the module docs.
+    /// Handles a pointer event. An open picker or help takes it; otherwise it
+    /// is ignored while [`App::pointer_active`] is false. All of these cancel
+    /// an open drag. Drags only store their position; see the module docs.
     pub fn dispatch_pointer(&mut self, pointer: Pointer) {
-        if self.help_takes_pointer() {
-            self.drag_cancel();
-            self.help_wheel(pointer);
-            return;
-        }
         if !self.pointer_active() {
             self.drag_cancel();
+            self.overlay_pointer(pointer);
             return;
         }
         match pointer.kind {
@@ -204,17 +203,40 @@ impl App {
                 return;
             }
             PointerKind::Wheel(wheel) => self.pointer_wheel(pointer, wheel),
-            PointerKind::Down(button) => {
-                self.drag_cancel();
-                let double = button == Button::Left && self.note_click(pointer);
-                self.pointer_down(pointer, button, double);
-            }
+            PointerKind::Down(button) => self.screen_press(pointer, button),
             PointerKind::Up(_) => {
                 self.apply_pending_drag();
                 self.drag_end();
             }
         }
         self.flush();
+    }
+
+    /// A pointer event while the screen does not take it. The question about
+    /// unsaved changes takes only keys.
+    fn overlay_pointer(&mut self, pointer: Pointer) {
+        if !self.ui.mouse || self.ui.viewport.too_small {
+            return;
+        }
+        match self.ui.overlay_scope() {
+            Some(Scope::Picker) => self.picker_pointer(pointer),
+            Some(Scope::Help) => self.help_wheel(pointer),
+            _ => {}
+        }
+    }
+
+    /// A press on the screen. A stray second press of a double click does
+    /// nothing.
+    fn screen_press(&mut self, pointer: Pointer, button: Button) {
+        self.drag_cancel();
+        let double = match button {
+            Button::Left => self.left_press(pointer),
+            _ => Some(false),
+        };
+        if let Some(double) = double {
+            self.pointer_down(pointer, button, double);
+            self.ui.click_switched = self.ui.picker.is_some();
+        }
     }
 
     /// Records a left press and tells whether it completes a double click

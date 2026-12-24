@@ -2,7 +2,7 @@
 //! of text (colours only where text cannot tell, such as the playhead).
 
 use super::*;
-use app_core::{Action, App, AudioView};
+use app_core::{Action, App, AudioView, Button, Modifiers, Pointer, PointerKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
@@ -181,6 +181,37 @@ fn long_picker_keeps_the_selected_row_visible() {
             out.contains(&format!("> Source {selected}")),
             "selected {selected} must be drawn"
         );
+    }
+}
+
+#[test]
+fn a_click_on_a_drawn_picker_item_chooses_it() {
+    for (w, h) in [(100, 30), (121, 37), (190, 40)] {
+        let mut app = App::new();
+        app.set_viewport(viewport(Rect::new(0, 0, w, h)));
+        app.dispatch(Action::PickerOpen);
+        let drawn = rows(&render_buffer(&app.view(), w, h));
+        let (row, col) = drawn
+            .iter()
+            .enumerate()
+            .find_map(|(y, line)| {
+                let at = line.find("  Warm Pad")?;
+                Some((y, line[..at].chars().count() + 2))
+            })
+            .expect("the item is drawn");
+        app.dispatch_pointer(Pointer {
+            kind: PointerKind::Down(Button::Left),
+            col: u16::try_from(col).unwrap(),
+            row: u16::try_from(row).unwrap(),
+            mods: Modifiers {
+                ctrl: false,
+                alt: false,
+                shift: false,
+            },
+        });
+        assert_eq!(app.view().picker, None);
+        let out = render_view(&app.view(), w, h);
+        assert_shows(&out, &["Warm Pad"]);
     }
 }
 

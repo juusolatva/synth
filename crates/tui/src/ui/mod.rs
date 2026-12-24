@@ -105,6 +105,7 @@ pub fn viewport(area: Rect) -> Viewport {
         arr_tracks,
         mixer: MixerViewport::fit(body),
         inst_rows: InstGeom::new(body).rows(),
+        area: cell_rect(area),
         body,
         too_small: too_small(area),
         help_rows: help.height,

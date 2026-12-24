@@ -1,6 +1,7 @@
 //! Overlays: the patch picker, the help screen and the recovery question.
 
-use app_core::{HELP_GUTTER, HelpEntry, HelpGroup, HelpView, PickerView, RecoveryView};
+use super::{cell_rect, rect_of};
+use app_core::{HELP_GUTTER, HelpEntry, HelpGroup, HelpView, PickerGeom, PickerView, RecoveryView};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -26,19 +27,14 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
 }
 
 pub fn picker(frame: &mut Frame, area: Rect, picker: &PickerView) {
-    let height = u16::try_from(picker.items.len())
-        .unwrap_or(u16::MAX)
-        .saturating_add(2);
-    let rect = centered(area, 36, height);
-    // Show the window of rows that keeps the selected one in view.
-    let visible = usize::from(rect.height.saturating_sub(2)).max(1);
-    let offset = picker.selected.saturating_sub(visible - 1);
+    let geom = PickerGeom::new(cell_rect(area), picker.items.len(), picker.selected);
+    let rect = rect_of(geom.rect);
     let lines: Vec<Line> = picker
         .items
         .iter()
         .enumerate()
-        .skip(offset)
-        .take(visible)
+        .take(geom.shown().end)
+        .skip(geom.first)
         .map(|(i, name)| {
             if i == picker.selected {
                 Line::styled(

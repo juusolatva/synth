@@ -57,6 +57,9 @@ pub struct Viewport {
     pub help_rows: u16,
     /// Cells across the help overlay's page.
     pub help_cols: u16,
+    /// The whole terminal, which the picker is centred on. Zero-sized until
+    /// the frontend reports it.
+    pub area: CellRect,
     /// The screen body in absolute terminal cells (the block of the current
     /// screen, border included), for the pointer's geometry. Zero-sized
     /// until the frontend reports it.
@@ -115,6 +118,7 @@ impl Default for Viewport {
             inst_rows: DEFAULT_INST_ROWS,
             help_rows: DEFAULT_HELP_ROWS,
             help_cols: DEFAULT_HELP_COLS,
+            area: CellRect::default(),
             body: CellRect::default(),
             too_small: false,
         }

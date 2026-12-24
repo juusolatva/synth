@@ -53,7 +53,7 @@ With any saved song that has drums, for example the one from R.
 ## T Other terminals
 
 1. [ ] **T1 GNOME Terminal, notes.** Turn on piano mode → a message says that held notes need a kitty-capable terminal. A tapped note ends by itself after about 0.7 seconds, and a held one goes on until shortly after you let go. `:gate 1500` makes tapped notes longer.
-2. [ ] **T2 GNOME Terminal, mouse.** On the Channel page of a drum pad, do with the mouse what you did in kitty: switch pages and pads, add an effect and a send, bypass and remove them, open and close the effect editor, and drag a bar of each kind → all works as in kitty, one undo takes back a whole drag, and no text gets selected.
+2. [ ] **T2 GNOME Terminal, mouse.** On the Channel page of a drum pad, do with the mouse what you did in kitty: switch pages and pads, add an effect and a send (the lists now take clicks and the wheel too), bypass and remove them, open and close the effect editor, and drag a bar of each kind → all works as in kitty, one undo takes back a whole drag, and no text gets selected.
 3. [ ] **T3 tmux inside kitty.** Tap and hold notes in piano mode → as in T1. If notes last exactly as long as you hold them and no message appears, that is fine too: **write it down**.
 
 ## K MIDI keyboard

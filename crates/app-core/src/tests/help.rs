@@ -353,12 +353,3 @@ fn the_help_ignores_every_other_pointer_input() {
     wheel(&mut app, Wheel::Down, PLAIN);
     assert_eq!(open(&app).first, 0, "the mouse is off");
 }
-
-#[test]
-fn the_picker_ignores_the_wheel() {
-    let mut picker = App::new();
-    press(&mut picker, "p");
-    let before = picker.view();
-    wheel(&mut picker, Wheel::Down, PLAIN);
-    assert_eq!(picker.view(), before);
-}
