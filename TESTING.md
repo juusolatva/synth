@@ -111,6 +111,8 @@ Go on from H3, scrolled to the end.
 
 ## A Autosave and recovery
 
+Passed on 2026-12-24.
+
 Use plain kitty windows. Under tmux, closing the window does not end the program.
 
 `ls` is typed in the shell, not in the program: it lists files. The autosave of a song with a name lies next to the song, here in the repository folder; that of a song without one lies in `~/.local/state/synth`.
