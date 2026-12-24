@@ -154,11 +154,14 @@ fn the_commands_page_lists_every_command() {
 
 #[test]
 fn here_flows_over_three_columns_and_ends_in_the_mouse() {
-    let app = help_app(26);
+    let mut app = help_app(10);
     let view = open(&app);
     assert_eq!(view.columns, 3);
     let lines: usize = view.groups.iter().map(|g| 1 + g.entries.len()).sum();
-    assert_eq!(view.total, lines.div_ceil(3));
+    assert_eq!(view.total, lines.div_ceil(3), "longer than its box");
+    // A page that fits fills its first column to the foot of the box.
+    app.set_viewport(sized(26));
+    assert_eq!(open(&app).total, lines.min(26));
     assert_eq!(view.groups.last().unwrap().scope, Scope::Mouse);
 }
 

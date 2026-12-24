@@ -289,7 +289,7 @@ pub struct HelpView {
     pub first: usize,
     /// Rows the frontend shows.
     pub rows: usize,
-    /// Rows of the whole page: its lines over its columns.
+    /// Rows of the whole page: those of its tallest column.
     pub total: usize,
     /// The keys of the overlay, for its title.
     pub keys: String,

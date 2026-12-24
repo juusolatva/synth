@@ -126,29 +126,31 @@ fn screen(app: &App) -> String {
     render_view(&app.view(), MIN_WIDTH, MIN_HEIGHT)
 }
 
+/// The rows inside the overlay on a terminal of `area`.
+fn inside(app: &App, area: Rect) -> Vec<String> {
+    let rows = help_rows(area);
+    let (left, top) = (5, (area.height - rows) / 2);
+    let buffer = render_buffer(&app.view(), area.width, area.height);
+    (top..top + rows)
+        .map(|y| {
+            (left..area.width - left)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect()
+        })
+        .collect()
+}
+
 /// Every row inside the overlay, from the top of the open page to its end.
 fn scrolled_through(app: &mut App) -> Vec<String> {
     let area = Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT);
-    let rows = help_rows(area);
-    let (left, top) = (5, (MIN_HEIGHT - rows) / 2);
-    let inside = |app: &App| {
-        let buffer = render_buffer(&app.view(), MIN_WIDTH, MIN_HEIGHT);
-        (top..top + rows)
-            .map(|y| {
-                (left..MIN_WIDTH - left)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect()
-            })
-            .collect::<Vec<String>>()
-    };
-    let mut out = inside(app);
+    let mut out = inside(app, area);
     loop {
         let first = open(app).first;
         press(app, "j");
         if open(app).first == first {
             return out;
         }
-        out.extend(inside(app).pop());
+        out.extend(inside(app, area).pop());
     }
 }
 
@@ -372,6 +374,25 @@ fn the_title_names_the_page_and_its_keys() {
     let out = screen(&app);
     assert!(out.contains("Help: pattern (3/12)  row 1-26 of "), "{out}");
     assert!(out.contains("tab:page j/k:scroll esc:close"), "{out}");
+}
+
+#[test]
+fn the_title_of_a_page_that_fits_counts_the_rows_drawn() {
+    for height in [MIN_HEIGHT, 40] {
+        let area = Rect::new(0, 0, MIN_WIDTH, height);
+        let mut app = App::new();
+        app.set_viewport(viewport(area));
+        press(&mut app, "?");
+        let view = open(&app);
+        assert!(view.total <= view.rows, "here fits at {height} rows");
+        let drawn = inside(&app, area)
+            .iter()
+            .rposition(|row| !row.trim().is_empty())
+            .map_or(0, |last| last + 1);
+        let title = format!("row 1-{drawn} of {drawn} ");
+        let out = render_view(&app.view(), area.width, area.height);
+        assert!(out.contains(&title), "{title}\n{out}");
+    }
 }
 
 #[test]

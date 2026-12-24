@@ -98,10 +98,16 @@ struct Extent {
 impl Extent {
     fn of(groups: &[HelpGroup], columns: usize, visible: u16) -> Self {
         let lines: usize = groups.iter().map(|g| 1 + g.entries.len()).sum();
-        Self {
-            total: lines.div_ceil(columns),
-            visible: usize::from(visible),
-        }
+        let visible = usize::from(visible);
+        // A page that fits fills one column after the other, so its first
+        // column is the tallest; a longer one is shared out evenly.
+        let even = lines.div_ceil(columns);
+        let total = if even <= visible {
+            lines.min(visible)
+        } else {
+            even
+        };
+        Self { total, visible }
     }
 
     fn max_scroll(self) -> usize {
