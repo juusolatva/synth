@@ -1,15 +1,16 @@
-//! The Mixer's sends and returns (M12 2.7): adding, levels, pre/post and
-//! removal of a track's sends; new and deleted returns, their names and the
-//! pan law. Every change is an existing `Edit`.
+//! Sends and returns (M12 2.7): adding, levels, pre/post and removal of the
+//! sends of the chain cursor's strip; new and deleted returns, their names and
+//! the pan law. Every change is an existing `Edit`.
 
 use std::collections::BTreeMap;
 
 use project::edit::Edit;
-use project::ids::{ReturnId, StripId, TrackId};
+use project::ids::{ReturnId, StripId};
 use project::model::{EffectKind, InsertModel, PanLaw, ReturnModel, SendModel, StripModel};
 use project::validate::{FADER_MAX_DB, FADER_MIN_DB};
 
 use crate::app::App;
+use crate::chain::takes_sends;
 use crate::coalesce::send_level_key;
 use crate::fader::fader_step;
 use crate::names::first_unused_name;
@@ -35,10 +36,10 @@ pub(crate) const SEND_ROW: ParamRow = ParamRow {
     choices: &[],
 };
 
-/// A send: the track and the return it goes to.
+/// A send: the strip (a track or channel) and the return it goes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SendRef {
-    pub track: TrackId,
+    pub strip: StripId,
     pub to: ReturnId,
 }
 
@@ -69,21 +70,22 @@ fn pan_law_text(law: PanLaw) -> &'static str {
 impl App {
     // ---- sends -------------------------------------------------------------
 
-    /// The track's sends and the one selected.
+    /// The selected send of the cursor strip.
     fn selected_send(&mut self) -> Option<(SendRef, SendModel)> {
-        let strip = self.ui.mixer.cursor;
-        let StripId::Track(track) = strip else {
+        let cursor = self.chain_cursor();
+        let strip = cursor.strip;
+        if !takes_sends(strip) {
             return None;
-        };
-        let send = self.strip_sends(strip).get(usize::from(self.ui.mixer.send));
+        }
+        let send = self.strip_sends(strip).get(usize::from(cursor.send));
         let Some(send) = send.copied() else {
             self.set_status(NO_SEND);
             return None;
         };
-        Some((SendRef { track, to: send.to }, send))
+        Some((SendRef { strip, to: send.to }, send))
     }
 
-    /// The returns the track has no send to yet.
+    /// The returns the strip has no send to yet.
     fn free_returns(&self, strip: StripId) -> Vec<(ReturnId, String)> {
         let used: Vec<ReturnId> = self.strip_sends(strip).iter().map(|s| s.to).collect();
         let returns = self.project.mixer.returns.iter();
@@ -95,7 +97,7 @@ impl App {
 
     /// `a` in the sends: the picker of the return to send to.
     pub(crate) fn mixer_open_send_picker(&mut self) {
-        let strip = self.ui.mixer.cursor;
+        let strip = self.chain_cursor().strip;
         let free = self.free_returns(strip);
         if free.is_empty() {
             return self.set_status("no return to send to");
@@ -116,9 +118,9 @@ impl App {
 
     /// Appends a send to the chosen return (-12 dB, post-fader) and selects it.
     pub(crate) fn mixer_send_picked(&mut self, strip: StripId, chosen: usize) {
-        let StripId::Track(_) = strip else {
+        if !takes_sends(strip) {
             return;
-        };
+        }
         let Some((to, _)) = self.free_returns(strip).into_iter().nth(chosen) else {
             return;
         };
@@ -128,18 +130,13 @@ impl App {
             level_db: NEW_SEND_DB,
             pre_fader: false,
         };
-        if self.edit(
-            "Add send",
-            Edit::AddSend {
-                target: strip,
-                index,
-                send,
-            },
-            None,
-        ) && self.ui.mixer.cursor == strip
-        {
-            self.ui.mixer.send = u8::try_from(index).unwrap_or(0);
-            self.revalidate_mixer();
+        let edit = Edit::AddSend {
+            target: strip,
+            index,
+            send,
+        };
+        if self.edit("Add send", edit, None) {
+            self.chain_select_send(strip, index);
         }
     }
 
@@ -148,9 +145,9 @@ impl App {
         let Some((at, _)) = self.selected_send() else {
             return;
         };
-        let index = usize::from(self.ui.mixer.send);
+        let index = usize::from(self.chain_cursor().send);
         let edit = Edit::RemoveSend {
-            target: StripId::Track(at.track),
+            target: at.strip,
             index,
         };
         self.edit("Remove send", edit, None);
@@ -175,6 +172,12 @@ impl App {
     /// held key one undo step.
     pub(crate) fn mixer_set_send_level(&mut self, at: SendRef, db: f32, coalesce: bool) {
         let level_db = (SEND_ROW.clamp(db) * 10.0).round() / 10.0;
+        self.mixer_put_send_level(at, level_db, coalesce);
+    }
+
+    /// Writes a send's level as given, when it differs from the stored one
+    /// (the gesture's restore of an unrounded stored value).
+    pub(crate) fn mixer_put_send_level(&mut self, at: SendRef, level_db: f32, coalesce: bool) {
         let Some((index, send)) = self.send_of(at) else {
             return;
         };
@@ -182,17 +185,17 @@ impl App {
             return;
         }
         let edit = Edit::SetSend {
-            target: StripId::Track(at.track),
+            target: at.strip,
             index,
             send: SendModel { level_db, ..send },
         };
-        let key = send_level_key(StripId::Track(at.track), at.to);
+        let key = send_level_key(at.strip, at.to);
         self.edit("Send level", edit, coalesce.then_some(key));
     }
 
     /// The index and model of a send.
     fn send_of(&self, at: SendRef) -> Option<(usize, SendModel)> {
-        let sends = self.strip_sends(StripId::Track(at.track));
+        let sends = self.strip_sends(at.strip);
         let index = sends.iter().position(|s| s.to == at.to)?;
         Some((index, sends[index]))
     }
@@ -204,8 +207,8 @@ impl App {
         };
         let pre_fader = !send.pre_fader;
         let edit = Edit::SetSend {
-            target: StripId::Track(at.track),
-            index: usize::from(self.ui.mixer.send),
+            target: at.strip,
+            index: usize::from(self.chain_cursor().send),
             send: SendModel { pre_fader, ..send },
         };
         self.edit(if pre_fader { "Send pre" } else { "Send post" }, edit, None);
@@ -215,7 +218,7 @@ impl App {
     pub(crate) fn mixer_type_send(&mut self) {
         if let Some((at, _)) = self.selected_send() {
             self.entry_start(EntryTarget::SendLevel {
-                strip: StripId::Track(at.track),
+                strip: at.strip,
                 to: at.to,
             });
         }
@@ -223,11 +226,11 @@ impl App {
 
     /// Sets the typed send level, or leaves it and says why not.
     pub(crate) fn send_entry_commit(&mut self, strip: StripId, to: ReturnId, text: &str) {
-        let StripId::Track(track) = strip else {
+        if !takes_sends(strip) {
             return;
-        };
+        }
         match parse_entry(&SEND_ROW, text) {
-            Ok(db) => self.mixer_set_send_level(SendRef { track, to }, db, false),
+            Ok(db) => self.mixer_set_send_level(SendRef { strip, to }, db, false),
             Err(message) => self.set_status(format!("Send: {message}")),
         }
     }
@@ -248,6 +251,7 @@ impl App {
             ..InsertModel::default()
         };
         let id = ReturnId(self.project.alloc_id());
+        let added = format!("New return {name}");
         let ret = ReturnModel {
             id,
             name,
@@ -260,6 +264,10 @@ impl App {
         let index = self.project.mixer.returns.len();
         if self.edit("New return", Edit::AddReturn { index, ret }, None) {
             self.mixer_set_cursor(StripId::Return(id));
+            // The Mixer shows its new strip; the Channel page has to say so.
+            if self.channel_patch().is_some() {
+                self.set_status(added);
+            }
         }
     }
 

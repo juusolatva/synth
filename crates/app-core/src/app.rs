@@ -315,6 +315,8 @@ impl App {
             vec![Scope::Lane, Scope::Pattern, Scope::Global]
         } else if self.ui.screen == Screen::Mixer && self.ui.mixer.editor.is_some() {
             vec![Scope::MixerEditor, Scope::Global]
+        } else if self.channel_patch().is_some() {
+            self.channel_scopes()
         } else {
             vec![self.ui.screen.scope(), Scope::Global]
         }
@@ -378,9 +380,13 @@ impl App {
             ActionKind::Instrument => self.dispatch_instrument(action),
             ActionKind::Pattern => self.dispatch_pattern(action),
             ActionKind::Arrangement => self.dispatch_arrangement(action),
+            ActionKind::Mixer if self.channel_patch().is_some() => {
+                self.dispatch_channel_mixer(action);
+            }
             ActionKind::Mixer => self.dispatch_mixer(action),
             ActionKind::Global => self.dispatch_global(action),
         }
+        self.revalidate_channel();
         self.flush();
     }
 
@@ -451,6 +457,7 @@ impl App {
             self.mixer_enter_screen();
         }
         self.sync_track_to_row();
+        self.revalidate_channel();
     }
 
     fn cycle(&self, step: usize) -> Screen {

@@ -32,6 +32,8 @@ pub struct RollRow {
     pub pitch: u8,
     /// The text of the key column.
     pub label: String,
+    /// A drum pad that its channel mutes.
+    pub muted: bool,
 }
 
 /// What the drum grid of a drum track adds to the roll. Its rows are the
@@ -180,6 +182,7 @@ impl App {
             .map(|pitch| RollRow {
                 pitch,
                 label: self.row_label(pitch),
+                muted: self.row_is_muted(pitch),
             })
             .collect()
     }

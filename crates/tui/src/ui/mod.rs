@@ -19,6 +19,8 @@ mod tests;
 #[cfg(test)]
 mod tests_arrangement;
 #[cfg(test)]
+mod tests_channel;
+#[cfg(test)]
 mod tests_drums;
 #[cfg(test)]
 mod tests_help;
@@ -30,6 +32,8 @@ mod tests_mixer;
 mod tests_pattern;
 #[cfg(test)]
 mod tests_pointer_arr;
+#[cfg(test)]
+mod tests_pointer_channel;
 #[cfg(test)]
 mod tests_pointer_common;
 #[cfg(test)]

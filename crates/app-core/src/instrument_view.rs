@@ -255,6 +255,10 @@ impl App {
                 wave: Curve::default(),
                 shared_by_tracks: 0,
                 pad: None,
+                marks: Vec::new(),
+                channel_changed: false,
+                channel: None,
+                editor: None,
             };
         };
         let (rows, selected) = param_rows(self.edited_rows(), patch, ui.row);
@@ -267,13 +271,19 @@ impl App {
             .zip(current)
             .map(|(e, row)| format!("{}{}", prompt(row), e.text));
         let (env_amp, env_filter) = env_curves(&patch.amp_env, &patch.filter_env);
+        let channel = self.channel_patch().map(|id| self.channel_view(id));
+        // The Channel page replaces the parameter list.
+        let (rows, selected, first) = match channel {
+            Some(_) => (Vec::new(), 0, 0),
+            None => (rows, selected, ui.first),
+        };
         InstrumentView {
             patch_name: patch.name.clone(),
             track_name: track_name.unwrap_or_default(),
             rows,
             selected,
-            first: ui.first,
-            entry,
+            first,
+            entry: entry.or_else(|| self.channel_entry_text()),
             audition: self.sounding_audition(),
             gate_ms: self.gate_ms,
             env_amp,
@@ -282,6 +292,10 @@ impl App {
             wave: wave_curve(patch, current.and_then(|r| r.osc)),
             shared_by_tracks: self.tracks_using(patch.id),
             pad: self.pad_header(),
+            marks: self.channel_marks(patch.id),
+            channel_changed: self.project.channels.contains_key(&patch.id),
+            editor: channel.as_ref().and_then(|_| self.insert_editor_view()),
+            channel,
         }
     }
 

@@ -8,11 +8,13 @@
 use super::drum_grid::{cell as step_cell, drum_app};
 use super::pointer_arr::{BAR, COL, LOOP_BAR_COLS, arr_app, cell, clip, loop_app, marker_cell};
 use super::pointer_arr::{down as arr_down, drag as arr_drag, up as arr_up};
+use super::pointer_channel::{bare_snare, cell_at, editing, part, snare};
 use super::pointer_instrument::{BAR_X, inst_app, list_cell};
 use super::pointer_mixer::{Geo, default_app, down as mix_down, drag as mix_drag, up as mix_up};
 use super::pointer_roll::{cell as roll_cell, click as roll_click, roll_app};
 use crate::drag::DragKind;
-use crate::{App, ArrGeom, KeyChord, LoopEnd};
+use crate::pointer_inst::{Knob, KnobDrag};
+use crate::{App, ArrGeom, ChannelRow, KeyChord, LoopEnd, RowPart, Target};
 
 /// One row of the spec's gesture tables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,12 +37,25 @@ enum Gesture {
     RollStepToggle,
     InstSelectRow,
     InstParamBar,
+    InstPageName,
+    InstPadArrow,
+    InstChannelRow,
+    InstAddRow,
+    InstOpenEditor,
+    InstRemove,
+    InstBypass,
+    InstSendTap,
+    InstMute,
+    InstChannelBar,
+    InstEditorSelect,
+    InstEditorClose,
+    InstEditorBar,
     #[cfg(test)]
     Probe,
 }
 
 impl Gesture {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 32] = [
         Self::MixerSelectStrip,
         Self::MixerFader,
         Self::MixerPan,
@@ -59,6 +74,19 @@ impl Gesture {
         Self::RollStepToggle,
         Self::InstSelectRow,
         Self::InstParamBar,
+        Self::InstPageName,
+        Self::InstPadArrow,
+        Self::InstChannelRow,
+        Self::InstAddRow,
+        Self::InstOpenEditor,
+        Self::InstRemove,
+        Self::InstBypass,
+        Self::InstSendTap,
+        Self::InstMute,
+        Self::InstChannelBar,
+        Self::InstEditorSelect,
+        Self::InstEditorClose,
+        Self::InstEditorBar,
         Self::Probe,
     ];
 
@@ -84,8 +112,21 @@ impl Gesture {
             Self::RollStepToggle => 15,
             Self::InstSelectRow => 16,
             Self::InstParamBar => 17,
+            Self::InstPageName => 18,
+            Self::InstPadArrow => 19,
+            Self::InstChannelRow => 20,
+            Self::InstAddRow => 21,
+            Self::InstOpenEditor => 22,
+            Self::InstRemove => 23,
+            Self::InstBypass => 24,
+            Self::InstSendTap => 25,
+            Self::InstMute => 26,
+            Self::InstChannelBar => 27,
+            Self::InstEditorSelect => 28,
+            Self::InstEditorClose => 29,
+            Self::InstEditorBar => 30,
             #[cfg(test)]
-            Self::Probe => 18,
+            Self::Probe => 31,
         }
     }
 
@@ -100,6 +141,13 @@ impl Gesture {
                 | Self::RollCursor
                 | Self::RollRectSelect
                 | Self::InstSelectRow
+                | Self::InstPageName
+                | Self::InstPadArrow
+                | Self::InstChannelRow
+                | Self::InstAddRow
+                | Self::InstOpenEditor
+                | Self::InstEditorSelect
+                | Self::InstEditorClose
         )
     }
 
@@ -107,7 +155,13 @@ impl Gesture {
     fn click_edit(self) -> bool {
         matches!(
             self,
-            Self::RollAddNote | Self::RollDeleteNote | Self::RollStepToggle
+            Self::RollAddNote
+                | Self::RollDeleteNote
+                | Self::RollStepToggle
+                | Self::InstRemove
+                | Self::InstBypass
+                | Self::InstSendTap
+                | Self::InstMute
         )
     }
 }
@@ -135,6 +189,19 @@ const GESTURES: &[(Gesture, &str)] = &[
     (Gesture::RollStepToggle, "enter"),
     (Gesture::InstSelectRow, "j / k"),
     (Gesture::InstParamBar, "h l H L"),
+    (Gesture::InstPageName, "f"),
+    (Gesture::InstPadArrow, "K J"),
+    (Gesture::InstChannelRow, "j / k"),
+    (Gesture::InstAddRow, "i / S / R"),
+    (Gesture::InstOpenEditor, "enter / e"),
+    (Gesture::InstRemove, "x"),
+    (Gesture::InstBypass, "b"),
+    (Gesture::InstSendTap, "p"),
+    (Gesture::InstMute, "m"),
+    (Gesture::InstChannelBar, "h l H L"),
+    (Gesture::InstEditorSelect, "j / k"),
+    (Gesture::InstEditorClose, "e / esc"),
+    (Gesture::InstEditorBar, "h l H L"),
     (Gesture::Probe, "(test gesture)"),
 ];
 
@@ -150,6 +217,11 @@ fn gesture_of(kind: &DragKind) -> Gesture {
         DragKind::NoteResize(_) => Gesture::RollNoteResize,
         DragKind::Rect(_) => Gesture::RollRectSelect,
         DragKind::ParamBar(_) => Gesture::InstParamBar,
+        DragKind::Knob(KnobDrag {
+            knob: Knob::Param { .. },
+            ..
+        }) => Gesture::InstEditorBar,
+        DragKind::Knob(_) => Gesture::InstChannelBar,
         DragKind::Probe => Gesture::Probe,
     }
 }
@@ -257,6 +329,49 @@ fn perform_inst(gesture: Gesture) -> (Option<Gesture>, usize) {
     (opened, app.history.undo_len())
 }
 
+/// The Channel page's gestures and the chrome around it: where to press, on
+/// which app, and what is selected first.
+fn channel_setup(gesture: Gesture) -> (App, Target) {
+    let insert = |p| part(ChannelRow::Insert(0), p);
+    match gesture {
+        Gesture::InstPageName => (snare(), Target::PageName { channel: false }),
+        Gesture::InstPadArrow => (snare(), Target::PadArrow { next: true }),
+        Gesture::InstChannelRow => (snare(), part(ChannelRow::Pan, RowPart::Body)),
+        Gesture::InstAddRow => (bare_snare(), part(ChannelRow::AddInsert, RowPart::Body)),
+        Gesture::InstOpenEditor => {
+            let mut app = snare();
+            // Selected, so that the press is the second click.
+            app.ui.instrument.channel.row = ChannelRow::Insert(0);
+            (app, insert(RowPart::Body))
+        }
+        Gesture::InstRemove => (snare(), insert(RowPart::Remove)),
+        Gesture::InstBypass => (snare(), insert(RowPart::Bypass)),
+        Gesture::InstSendTap => (snare(), part(ChannelRow::Send(0), RowPart::Tap)),
+        Gesture::InstMute => {
+            let mut app = snare();
+            app.ui.instrument.channel.row = ChannelRow::Mute;
+            (app, part(ChannelRow::Mute, RowPart::Body))
+        }
+        Gesture::InstChannelBar => (snare(), part(ChannelRow::Level, RowPart::Bar(1))),
+        Gesture::InstEditorSelect => (editing(), Target::EditorRow { index: 1 }),
+        Gesture::InstEditorClose => (editing(), Target::EditorClose),
+        Gesture::InstEditorBar => (editing(), Target::EditorBar { index: 0, cell: 1 }),
+        other => unreachable!("{other:?} is not a Channel page gesture"),
+    }
+}
+
+/// A press on the target, dragged two cells on when it opens a drag.
+fn perform_channel(gesture: Gesture) -> (Option<Gesture>, usize) {
+    let (mut app, target) = channel_setup(gesture);
+    let at = cell_at(&app, target);
+    super::pointer_arr::down(&mut app, at);
+    let opened = app.ui.drag.as_ref().map(|d| gesture_of(&d.kind));
+    let to = (at.0 + u16::from(opened.is_some()) * 2, at.1);
+    super::pointer_arr::drag(&mut app, to);
+    super::pointer_arr::up(&mut app, to);
+    (opened, app.history.undo_len())
+}
+
 /// Presses, drags and releases; returns the gesture the press opened (`None`
 /// for a click that opens no drag) and the history depth afterwards.
 fn perform(gesture: Gesture) -> (Option<Gesture>, usize) {
@@ -265,6 +380,9 @@ fn perform(gesture: Gesture) -> (Option<Gesture>, usize) {
     }
     if matches!(gesture, Gesture::InstSelectRow | Gesture::InstParamBar) {
         return perform_inst(gesture);
+    }
+    if gesture.index() > Gesture::InstParamBar.index() {
+        return perform_channel(gesture);
     }
     if matches!(
         gesture,
@@ -310,7 +428,7 @@ fn gestures_table_exhaustive() {
     }
     assert_eq!(GESTURES.len(), Gesture::ALL.len());
     let selecting: Vec<_> = Gesture::ALL.iter().filter(|g| g.selects_only()).collect();
-    assert_eq!(selecting.len(), 7);
+    assert_eq!(selecting.len(), 14);
 }
 
 #[test]
@@ -320,7 +438,8 @@ fn every_gesture_row_matches_a_real_press_and_its_history_depth() {
             continue;
         }
         let (opened, depth) = perform(gesture);
-        if gesture == Gesture::InstSelectRow {
+        // The Instrument's selecting gestures open no drag at all.
+        if gesture.selects_only() && gesture.index() >= Gesture::InstSelectRow.index() {
             assert_eq!((opened, depth), (None, 0), "{gesture:?} is a click");
         } else if gesture == Gesture::RollRectSelect {
             assert_eq!(opened, Some(gesture), "{gesture:?} opens its own drag");

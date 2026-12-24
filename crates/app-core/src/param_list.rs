@@ -445,6 +445,8 @@ pub(crate) enum EntryTarget {
         param: u16,
     },
     Fader(StripId),
+    /// The pan of a channel.
+    Pan(StripId),
     SendLevel {
         strip: StripId,
         to: ReturnId,
@@ -499,6 +501,7 @@ impl App {
         match target {
             EntryTarget::PatchParam => self.selected_param().map(|sel| sel.row),
             EntryTarget::Fader(_) => Some(crate::mixer_edit::FADER_ROW),
+            EntryTarget::Pan(_) => Some(crate::channel_page::PAN_ROW),
             EntryTarget::InsertParam {
                 strip,
                 index,
@@ -539,6 +542,7 @@ impl App {
         match entry.target {
             EntryTarget::PatchParam => self.patch_entry_commit(&entry.text),
             EntryTarget::Fader(strip) => self.fader_entry_commit(strip, &entry.text),
+            EntryTarget::Pan(strip) => self.pan_entry_commit(strip, &entry.text),
             EntryTarget::InsertParam {
                 strip,
                 index,

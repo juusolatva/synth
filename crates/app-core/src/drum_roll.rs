@@ -130,8 +130,22 @@ impl App {
     /// The cursor's row as the status line names it.
     pub(crate) fn cursor_row_name(&self) -> String {
         let pitch = self.ui.roll.cursor_pitch;
-        self.pad_name(pitch)
-            .map_or_else(|| note_name(pitch), str::to_owned)
+        let name = self
+            .pad_name(pitch)
+            .map_or_else(|| note_name(pitch), str::to_owned);
+        if self.row_is_muted(pitch) {
+            format!("{name} (muted)")
+        } else {
+            name
+        }
+    }
+
+    /// Whether the row of `pitch` is a drum pad that its channel mutes.
+    pub(crate) fn row_is_muted(&self, pitch: u8) -> bool {
+        let pad = self
+            .edited_kit()
+            .and_then(|kit| kit.pads.iter().find(|p| p.note == pitch));
+        pad.is_some_and(|p| self.pad_is_muted(p.patch()))
     }
 
     /// What the grid's title warns about, on a drum track.

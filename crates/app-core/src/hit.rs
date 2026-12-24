@@ -5,6 +5,7 @@
 use project::ids::{ClipId, NoteId, StripId};
 use project::timing::Tick;
 
+use crate::channel_page::ChannelRow;
 use crate::mixer_layout::MixerHit;
 
 /// The part of a clip under the pointer.
@@ -29,6 +30,20 @@ pub enum NotePart {
 pub enum LoopEnd {
     Start,
     End,
+}
+
+/// The part of a Channel page row under the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowPart {
+    Body,
+    /// A cell of the value bar (0 is the first of its cells).
+    Bar(u8),
+    /// The `x` of an effect or send.
+    Remove,
+    /// The `on` / `bypassed` of an effect.
+    Bypass,
+    /// The `pre` / `post` of a send.
+    Tap,
 }
 
 /// What a cell is over.
@@ -77,6 +92,32 @@ pub enum Target {
     },
     /// A cell of a parameter's value bar (0 is the first of its cells).
     ParamBar {
+        index: usize,
+        cell: u8,
+    },
+    /// `Sound` or `Channel` in the Instrument list's border.
+    PageName {
+        channel: bool,
+    },
+    /// `<` or `>` in the header of a drum track.
+    PadArrow {
+        next: bool,
+    },
+    /// A selectable row of the Channel page.
+    ChannelRow {
+        row: ChannelRow,
+        part: RowPart,
+    },
+    /// The effect editor's `[x]`.
+    EditorClose,
+    /// The effect editor's `state` line.
+    EditorState,
+    /// A parameter row of the effect editor outside its value bar.
+    EditorRow {
+        index: usize,
+    },
+    /// A cell of the value bar of an editor parameter.
+    EditorBar {
         index: usize,
         cell: u8,
     },

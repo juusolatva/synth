@@ -86,22 +86,46 @@ const LANE: &[Hint] = &[
     (&[Action::LaneExit], "back"),
 ];
 const INSTRUMENT: &[Hint] = &[
+    (&[Action::InstrumentPage], "channel"),
     (&[Action::ParamNext, Action::ParamPrev], "row"),
     (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
     (&[Action::ParamEnterValue], "type value"),
-    (&[Action::ParamDefault], "default"),
     (&[Action::InstrumentAudition], "play note"),
-    (&[Action::PickerOpen], "patch"),
 ];
 /// The Instrument screen of a drum track.
 const KIT_INSTRUMENT: &[Hint] = &[
+    (&[Action::InstrumentPage], "channel"),
     (&[Action::CursorOctaveUp, Action::CursorOctaveDown], "pad"),
     (&[Action::ParamNext, Action::ParamPrev], "row"),
     (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
-    (&[Action::ParamEnterValue], "type value"),
-    (&[Action::ParamDefault], "default"),
     (&[Action::InstrumentAudition], "audition"),
     (&[Action::PickerOpen], "sound"),
+];
+/// The Channel page of a drum pad and of a synth sound.
+const KIT_CHANNEL: &[Hint] = &[
+    (&[Action::InstrumentPage], "sound"),
+    (&[Action::CursorOctaveUp, Action::CursorOctaveDown], "pad"),
+    (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
+    (&[Action::ChannelAddEffect], "add effect"),
+    (&[Action::InstrumentAudition], "audition"),
+    (&[Action::MixerMute], "mute"),
+];
+const CHANNEL: &[Hint] = &[
+    (&[Action::InstrumentPage], "sound"),
+    (&[Action::ChannelAddEffect], "add effect"),
+    (&[Action::ParamEnterValue], "edit"),
+    (&[Action::MixerBypass], "bypass"),
+    (&[Action::InstrumentAudition], "play note"),
+];
+const CHANNEL_EDITOR: &[Hint] = &[
+    (&[Action::MixerEditorDown, Action::MixerEditorUp], "row"),
+    (
+        &[Action::MixerEditorCoarseDown, Action::MixerEditorCoarseUp],
+        "change",
+    ),
+    (&[Action::MixerBypass], "bypass"),
+    (&[Action::InstrumentAudition], "audition"),
+    (&[Action::MixerEditorClose], "close"),
 ];
 const MIXER_EDITOR: &[Hint] = &[
     (&[Action::MixerEditorDown, Action::MixerEditorUp], "row"),
@@ -191,8 +215,7 @@ impl App {
             (_, Mode::Text | Mode::Command) => Vec::new(),
             (Screen::Arrangement, _) => ARRANGEMENT.to_vec(),
             (Screen::Pattern, _) => self.pattern_hints().to_vec(),
-            (Screen::Instrument, _) if self.edited_kit().is_some() => KIT_INSTRUMENT.to_vec(),
-            (Screen::Instrument, _) => INSTRUMENT.to_vec(),
+            (Screen::Instrument, _) => self.instrument_hints().to_vec(),
             (Screen::Mixer, _) if self.ui.mixer.editor.is_some() => MIXER_EDITOR.to_vec(),
             (Screen::Mixer, _) => self.mixer_hints(),
         }
@@ -206,6 +229,20 @@ impl App {
             _ if self.ui.roll.lane_focus => LANE,
             _ if drums => DRUMS,
             _ => PATTERN,
+        }
+    }
+
+    fn instrument_hints(&self) -> &'static [Hint] {
+        let kit = self.edited_kit().is_some();
+        if self.channel_patch().is_none() {
+            return if kit { KIT_INSTRUMENT } else { INSTRUMENT };
+        }
+        if self.ui.instrument.channel.editor.is_some() {
+            CHANNEL_EDITOR
+        } else if kit {
+            KIT_CHANNEL
+        } else {
+            CHANNEL
         }
     }
 

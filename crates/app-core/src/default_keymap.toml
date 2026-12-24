@@ -171,11 +171,30 @@
 "0" = "param.default"
 "enter" = "param.enter_value"
 "a" = "instrument.audition"
+"f" = "instrument.page"
 "p" = "picker.open"
 "{" = "pattern.prev"
 "}" = "pattern.next"
 "K" = "cursor.octave_up"
 "J" = "cursor.octave_down"
+
+# The Instrument screen's Channel page (`f`): the pad's or synth sound's
+# effects, and a pad's level, pan, mute and sends. Chords not bound here fall
+# back to [normal.instrument]: j k move, h l H L 0 and enter act on the row,
+# a K J { } f are as on the Sound page.
+[normal.channel]
+"i" = "channel.add_effect"
+"S" = "channel.add_send"
+"e" = "mixer.edit"
+"x" = "mixer.remove"
+"backspace" = "mixer.remove"
+"delete" = "mixer.remove"
+"b" = "mixer.bypass"
+"<" = "mixer.move_earlier"
+">" = "mixer.move_later"
+"m" = "mixer.mute"
+"p" = "mixer.alt"
+"R" = "mixer.add_return"
 
 # Mixer screen (PLAN.md 6.5, as built M12). The keys act on the cursor strip
 # and on the focused area: J/K cycle Level, Inserts and Sends, so j/k stay the
@@ -227,7 +246,8 @@
 "C" = "mixer.clear_all_clips"
 
 # The Mixer's insert editor, while it is open: these replace [normal.mixer].
-# j/k pick the parameter, h/l step it (H/L finely), 0 is the default.
+# j/k pick the parameter, h/l step it (H/L finely), 0 is the default. The
+# Channel page's editor uses the same table and [normal.channel_editor].
 [normal.mixer_editor]
 "j" = "mixer.editor_down"
 "down" = "mixer.editor_down"
@@ -245,6 +265,10 @@
 "S" = "mixer.sidechain"
 "e" = "mixer.editor_close"
 "esc" = "mixer.editor_close"
+
+# The Channel page's editor only: hear the effect while tuning it.
+[normal.channel_editor]
+"a" = "instrument.audition"
 
 [normal.picker]
 "j" = "picker.down"

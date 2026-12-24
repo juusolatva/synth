@@ -197,6 +197,7 @@ pub(super) fn assert_mixers_equal(got: &MixerState, want: &MixerState) {
     assert_eq!(got.pan_law, want.pan_law, "pan law");
     assert_eq!(got.routing, want.routing, "routing and keys");
     assert_eq!(got.instruments, want.instruments, "instruments");
+    assert_eq!(got.subs, want.subs, "channel strips");
 }
 
 pub(super) fn render_song(p: &Project) -> Vec<f32> {

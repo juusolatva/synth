@@ -14,6 +14,9 @@ mod arr_transport;
 mod arrangement;
 mod audio_backend;
 mod audio_supervisor;
+mod chain;
+mod channel_page;
+mod channel_view;
 mod coalesce;
 mod command_line;
 mod drag;
@@ -82,15 +85,18 @@ pub use app::{App, FADER_MAX_DB, FADER_MIN_DB};
 pub use arr_state::ArrUi;
 pub use audio_backend::{AudioBackend, Fallback, OpenedAudio};
 pub use audio_supervisor::{LossReason, RecoveryPolicy, Resume};
+pub use channel_page::ChannelRow;
+pub use channel_view::{ChannelRowView, ChannelView};
 pub use engine::StreamErrorCode;
 pub use geom::{CellPos, CellRect};
 pub use geom_arr::{ArrGeom, LaneCell, TRACK_ROWS};
 pub use geom_inst::{
-    BAR_CELLS, InstGeom, LABEL_CHARS, LAST_BAR_CELL, LIST_WIDTH, VALUE_CHARS, scroll_offset,
+    BAR_CELLS, CLOSE_MARK, EditorGeom, InstGeom, LABEL_CHARS, LAST_BAR_CELL, LIST_WIDTH,
+    PAD_ARROWS, VALUE_CHARS, page_title, scroll_offset,
 };
 pub use geom_roll::{BORDER_COLS, CHROME_ROWS, KEY_WIDTH, LANE_ROWS, RollGeom};
 pub use grid::{DEFAULT_PITCH, STEP_TICKS};
-pub use hit::{ClipPart, LoopEnd, NotePart, Target};
+pub use hit::{ClipPart, LoopEnd, NotePart, RowPart, Target};
 pub use hit_arr::{LoopMarkers, hit_arr, loop_marker_cols};
 pub use hit_inst::hit_inst;
 pub use hit_mixer::hit_mixer;
@@ -106,6 +112,7 @@ pub use mixer_layout::{
 pub use mixer_pan::PanThumb;
 pub use mixer_ui::Area;
 pub use mixer_view::{InsertSlotView, MeterView, MixerView, SendView, StripKind, StripView};
+pub use names::one_cell_name;
 pub use outbox::{CommandSink, Outbox};
 pub use pointer::{Button, MOUSE_HELP, Pointer, PointerKind, Wheel};
 pub use project::patch_param::Section as ParamSection;

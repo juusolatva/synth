@@ -1,15 +1,15 @@
-//! The Mixer's inserts (M12 2.7): the kind picker, remove, move, bypass, the
-//! sidechain key picker and the parameter editor. Every change is an
-//! existing `Edit`, so undo and the engine need nothing new.
+//! Inserts (M12 2.7): the kind picker, remove, move, bypass, the sidechain
+//! key picker and the parameter editor, on the chain cursor's strip. Every
+//! change is an existing `Edit`, so undo and the engine need nothing new.
 
 use engine::effects::{ParamDesc, param_descs};
 use project::edit::Edit;
-use project::ids::{MAX_INSERTS, StripId};
+use project::ids::StripId;
 use project::model::{EffectKind, InsertModel, SidechainModel, Tap};
 
 use crate::app::App;
+use crate::chain::{InsertEditor, insert_cap};
 use crate::coalesce::insert_param_key;
-use crate::mixer_ui::InsertEditor;
 use crate::mixer_view::kind_name;
 use crate::param_list::{
     EntryTarget, ParamRow, StepSize, format_value, parse_entry, stepped_value,
@@ -70,14 +70,14 @@ impl App {
 
     /// The selected insert of the cursor strip, or the refusal in the status line.
     fn selected_insert(&mut self) -> Option<InsertAt> {
-        let strip = self.ui.mixer.cursor;
-        if self.insert_count(strip) == 0 {
+        let cursor = self.chain_cursor();
+        if self.insert_count(cursor.strip) == 0 {
             self.set_status(NO_INSERT);
             return None;
         }
         Some(InsertAt {
-            strip,
-            index: self.ui.mixer.insert,
+            strip: cursor.strip,
+            index: cursor.insert,
         })
     }
 
@@ -85,9 +85,13 @@ impl App {
 
     /// `a` outside the sends: the picker of the new insert's kind.
     pub(crate) fn mixer_open_insert_picker(&mut self) {
-        let strip = self.ui.mixer.cursor;
-        if self.insert_count(strip) >= MAX_INSERTS {
-            return self.set_status(format!("strip has {MAX_INSERTS} inserts"));
+        let strip = self.chain_cursor().strip;
+        let cap = insert_cap(strip);
+        if self.insert_count(strip) >= cap {
+            return self.set_status(match strip {
+                StripId::Channel(_) => format!("{cap} effects is the limit"),
+                _ => format!("strip has {cap} inserts"),
+            });
         }
         let items = INSERT_KINDS
             .iter()
@@ -118,11 +122,8 @@ impl App {
             index,
             insert,
         };
-        if self.edit(&format!("Add {}", kind_name(kind)), edit, None)
-            && self.ui.mixer.cursor == strip
-        {
-            self.ui.mixer.insert = u8::try_from(index).unwrap_or(0);
-            self.revalidate_mixer();
+        if self.edit(&format!("Add {}", kind_name(kind)), edit, None) {
+            self.chain_select_insert(strip, index);
         }
     }
 
@@ -157,8 +158,7 @@ impl App {
             to,
         };
         if self.edit("Move insert", edit, None) {
-            self.ui.mixer.insert = u8::try_from(to).unwrap_or(0);
-            self.revalidate_mixer();
+            self.chain_select_insert(at.strip, to);
         }
     }
 
@@ -179,11 +179,15 @@ impl App {
     // ---- sidechain ---------------------------------------------------------
 
     /// The key choices of an insert on `strip`: none, then every other track
-    /// before and after its fader.
-    fn sidechain_choices(&self, strip: StripId) -> Vec<(String, Option<SidechainModel>)> {
+    /// before and after its fader. A channel takes no key, so it has none.
+    pub(crate) fn sidechain_choices(
+        &self,
+        strip: StripId,
+    ) -> Vec<(String, Option<SidechainModel>)> {
         let own = match strip {
             StripId::Track(t) => Some(t),
-            _ => None,
+            StripId::Channel(_) => return Vec::new(),
+            StripId::Return(_) | StripId::Master => None,
         };
         let sources = self.project.tracks.iter().filter(|t| Some(t.id) != own);
         let mut choices = vec![("None".to_owned(), None)];
@@ -201,6 +205,9 @@ impl App {
 
     /// `S`: the key source picker of the selected compressor.
     pub(crate) fn mixer_open_sidechain_picker(&mut self) {
+        if matches!(self.chain_cursor().strip, StripId::Channel(_)) {
+            return;
+        }
         let Some(at) = self.selected_insert() else {
             return;
         };
@@ -264,24 +271,17 @@ impl App {
         let Some(at) = self.selected_insert() else {
             return;
         };
-        self.ui.mixer.area = crate::mixer_ui::Area::Inserts;
-        self.ui.mixer.editor = Some(InsertEditor {
-            strip: at.strip,
-            index: at.index,
-            row: 0,
-        });
-        // The panel takes strip columns: keep the cursor strip in view.
-        self.revalidate_mixer();
+        self.chain_open_editor(at);
     }
 
     /// The editor's insert and selected parameter.
     fn editor_target(&self) -> Option<ParamTarget> {
-        self.ui.mixer.editor.map(ParamTarget::from)
+        self.chain_cursor().editor.map(ParamTarget::from)
     }
 
     /// `j` / `k` in the editor: the parameter `delta` rows on.
     pub(crate) fn mixer_editor_row(&mut self, delta: isize) {
-        let Some(editor) = self.ui.mixer.editor else {
+        let Some(editor) = self.chain_cursor().editor else {
             return;
         };
         let at = InsertAt {
@@ -292,7 +292,7 @@ impl App {
             .insert_model(at)
             .map_or(0, |i| param_descs(i.kind).len());
         let row = editor.row.saturating_add_signed(delta);
-        if let Some(editor) = self.ui.mixer.editor.as_mut() {
+        if let Some(editor) = self.chain_editor_mut() {
             editor.row = row.min(rows.saturating_sub(1));
         }
     }

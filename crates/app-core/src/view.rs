@@ -5,7 +5,9 @@ use engine::StreamErrorCode;
 use project::timing::{PPQ, Tick};
 
 use crate::action::Action;
+use crate::channel_view::ChannelView;
 use crate::keymap::{Mode, Scope};
+use crate::mixer_editor_view::InsertEditorView;
 use crate::mixer_view::MixerView;
 use crate::view_arr::ArrangementView;
 use crate::view_roll::RollView;
@@ -215,6 +217,15 @@ pub struct InstrumentView {
     pub shared_by_tracks: usize,
     /// On a drum track, the pad the rows belong to (`patch_name` is its name).
     pub pad: Option<PadHeader>,
+    /// `muted` and the number of effects of the sound's channel, shown after
+    /// its name on both pages.
+    pub marks: Vec<String>,
+    /// The sound's channel differs from the default.
+    pub channel_changed: bool,
+    /// The Channel page, while it is shown; `rows` is then empty.
+    pub channel: Option<ChannelView>,
+    /// The open effect editor of the Channel page, drawn over the plots.
+    pub editor: Option<InsertEditorView>,
 }
 
 /// The drum pad the Instrument screen edits.

@@ -206,18 +206,22 @@ fn a_drum_loop_plays_through_the_mixer_and_survives_swap_save_and_reload() {
     save_and_reload(&mut r);
 }
 
+/// The keys of the README's "Make a drum loop", pressed after `:track`.
+pub(super) fn readme_loop_keys() -> [String; 4] {
+    [
+        format!("p {} enter", times("j", 9)),
+        format!("enter {} enter", times("l", 8)),
+        format!("k H {} enter {} enter", times("l", 4), times("l", 8)),
+        format!("k H {}", ["enter l l"; 8].join(" ")),
+    ]
+}
+
 /// The "make a drum loop" keys of the README, from a new song.
 #[test]
 fn the_readme_drum_loop_keys_make_a_loop() {
     let mut r = Rig::new();
     type_command(&mut r.app, "track");
-    let keys = [
-        format!("p {} enter", times("j", 9)),
-        format!("enter {} enter", times("l", 8)),
-        format!("k H {} enter {} enter", times("l", 4), times("l", 8)),
-        format!("k H {}", ["enter l l"; 8].join(" ")),
-    ];
-    for script in &keys {
+    for script in &readme_loop_keys() {
         press_keys(&mut r.app, script);
     }
     assert!(!r.app.status_is_error());

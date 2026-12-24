@@ -104,6 +104,11 @@ fn key_cell(row: &RollRow, black: bool, on_cursor_row: bool) -> Span<'static> {
     let used = Span::raw(row.label.as_str()).width();
     let pad = " ".repeat(usize::from(KEY_WIDTH).saturating_sub(used));
     let text = format!("{}{pad}", row.label);
+    let style = if row.muted {
+        style.add_modifier(Modifier::DIM)
+    } else {
+        style
+    };
     Span::styled(text, style)
 }
 
