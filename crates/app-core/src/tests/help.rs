@@ -148,8 +148,7 @@ fn the_commands_page_lists_every_command() {
         .flat_map(|g| g.entries.iter())
         .map(|e| (e.chords.as_str(), e.description))
         .collect();
-    let commands: Vec<_> = COMMANDS.iter().map(|c| (c.usage, c.description)).collect();
-    assert_eq!(listed, commands);
+    assert_eq!(listed, COMMANDS);
 }
 
 #[test]

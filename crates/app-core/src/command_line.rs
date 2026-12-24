@@ -2,7 +2,7 @@
 
 use project::model::PanLaw;
 
-use crate::commands::COMMANDS;
+use crate::commands::{COMMANDS, names};
 use crate::export::{self, ExportRequest};
 use crate::mixer_sends::parse_pan_law;
 use crate::piano::MAX_OCTAVE;
@@ -101,7 +101,8 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
             Err(format!("{name} takes no argument"))
         }
     };
-    if !name.is_empty() && !COMMANDS.iter().any(|c| c.names.contains(&name)) {
+    let known = |&(usage, _): &(&str, _)| names(usage).any(|n| n == name);
+    if !name.is_empty() && !COMMANDS.iter().any(known) {
         return Err(format!("Unknown command: {name}"));
     }
     match name {
@@ -390,25 +391,38 @@ mod tests {
     }
 
     #[test]
+    fn long_names_do_what_the_short_ones_do() {
+        for (short, long) in [
+            ("q", "quit"),
+            ("q!", "quit!"),
+            ("w a", "write a"),
+            ("w! a", "write! a"),
+            ("e a", "edit a"),
+            ("e! a", "edit! a"),
+            ("wq", "x"),
+            ("ar", "audio-restart"),
+        ] {
+            assert!(matches!(parse(short), Ok(Some(_))), "{short}");
+            assert_eq!(parse(long), parse(short), "{long}");
+        }
+    }
+
+    #[test]
     fn every_listed_name_and_alias_is_parsed() {
-        let mut names: Vec<&str> = Vec::new();
-        for command in COMMANDS {
-            assert!(!command.description.is_empty(), "{}", command.usage);
-            for name in command.names {
+        let mut listed: Vec<&str> = Vec::new();
+        for (usage, description) in COMMANDS {
+            assert!(!description.is_empty(), "{usage}");
+            assert!(usage.starts_with(':'), "{usage}");
+            for name in names(usage) {
                 let unknown = Err(format!("Unknown command: {name}"));
                 assert_ne!(parse(name), unknown, "{name} is listed");
-                let shown = format!(":{name}");
-                assert!(
-                    command.usage.split_whitespace().any(|w| w == shown),
-                    "{name}"
-                );
-                names.push(name);
+                listed.push(name);
             }
         }
-        let listed = names.len();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), listed, "a name is listed once");
+        let count = listed.len();
+        listed.sort_unstable();
+        listed.dedup();
+        assert_eq!(listed.len(), count, "a name is listed once");
     }
 
     #[test]

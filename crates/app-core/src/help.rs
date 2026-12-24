@@ -405,8 +405,7 @@ pub(crate) fn text_group(
 }
 
 fn command_group() -> HelpGroup {
-    let rows = COMMANDS.iter().map(|c| (c.usage, c.description));
-    text_group(Scope::Commands, Mode::Normal, rows)
+    text_group(Scope::Commands, Mode::Normal, COMMANDS.iter().copied())
 }
 
 fn mouse_group() -> HelpGroup {
