@@ -153,9 +153,7 @@ impl App {
 
     /// The paging and scrolling actions; nothing while the help is closed.
     pub(crate) fn help_action(&mut self, action: Action) {
-        let half = isize::try_from(self.ui.viewport.help_rows / 2)
-            .unwrap_or(1)
-            .max(1);
+        let half = ((self.ui.viewport.help_rows / 2) as isize).max(1);
         match action {
             Action::HelpNextPage => self.turn_help_page(1),
             Action::HelpPrevPage => self.turn_help_page(PAGES.len() - 1),
@@ -220,10 +218,12 @@ impl App {
                 scope,
                 mode,
                 entries: entries(self.keymap.bindings(mode, scope), |action| {
-                    (scope == Scope::Channel)
-                        .then(|| channel_description(action))
-                        .flatten()
-                        .unwrap_or_else(|| action.description())
+                    if scope == Scope::Channel
+                        && let Some(text) = channel_description(action)
+                    {
+                        return text;
+                    }
+                    action.description()
                 }),
             })
             .collect()
