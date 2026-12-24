@@ -14,6 +14,7 @@ use project::routing::{MASTER_INDEX, RETURN_BASE, STRIP_COUNT, TRACK_BASE};
 
 use crate::action::{Action, ActionKind};
 use crate::audio_supervisor::{Rebuilt, Recovery, RecoveryPolicy, Watchdog};
+use crate::autosave::Autosave;
 use crate::export::ExportJob;
 use crate::key::{Key, KeyChord};
 use crate::keymap::{Keymap, Mode, Scope};
@@ -136,6 +137,10 @@ pub struct App {
     pub(crate) song_path: Option<PathBuf>,
     /// Changed since load or save.
     pub(crate) dirty: bool,
+    /// Counts the changes of the project, for autosave.
+    pub(crate) revision: u64,
+    /// `None`: autosave is off.
+    pub(crate) autosave: Option<Box<Autosave>>,
     pub(crate) should_quit: bool,
     /// The latest monotonic time seen, in ms (from `tick` or `set_now_ms`;
     /// the model has no clock). Used for input times and expiry.
@@ -194,6 +199,8 @@ impl App {
             ui: UiModel::new(),
             song_path: path,
             dirty: false,
+            revision: 0,
+            autosave: None,
             should_quit: false,
             now_ms: 0,
             last_tick_ms: 0,
@@ -420,7 +427,7 @@ impl App {
     fn dispatch_global(&mut self, action: Action) {
         match action {
             Action::Quit => self.quit(false),
-            Action::QuitForce => self.quit(true),
+            Action::QuitForce => self.quit_keeping(),
             Action::Save => {
                 self.write(None, false);
             }
@@ -462,26 +469,6 @@ impl App {
             // Pattern and Instrument actions go to their own handlers.
             _ => {}
         }
-    }
-
-    /// `q` and, with `force`, `:q!`. A take in progress is part of what the
-    /// unsaved-changes check sees. `q` refuses while an export runs; `:q!`
-    /// cancels it.
-    fn quit(&mut self, force: bool) {
-        self.poll_export();
-        if self.export_running() && !force {
-            self.set_error("Export running (:export-cancel, or :q! to quit)");
-            return;
-        }
-        self.finish_take();
-        if self.dirty && !force {
-            self.set_error("Unsaved changes: :w to save, :q! to quit without saving");
-            return;
-        }
-        self.abandon_export();
-        self.end_keys_on(|_| true);
-        self.outbox.push(Command::Panic);
-        self.should_quit = true;
     }
 
     /// Shows `screen`; a selection does not outlive the Pattern screen.
@@ -613,6 +600,7 @@ impl App {
         self.follow_playhead();
         self.follow_engine();
         self.poll_export();
+        self.autosave_tick();
         if let AudioState::Running(a) = &mut self.audio {
             a.handle.collect_garbage(); // frees what the audio thread retired
             let shared = &a.handle.shared;
@@ -685,18 +673,6 @@ impl App {
             }
             _ => self.outbox.discard(),
         }
-    }
-
-    /// A termination signal (SIGTERM, SIGHUP, SIGINT): quits like `:q!`, even
-    /// with unsaved changes, so the engine gets its `Panic` and fades out
-    /// before the audio backend is dropped.
-    pub fn terminate(&mut self) {
-        self.dispatch(Action::QuitForce);
-    }
-
-    #[must_use]
-    pub fn should_quit(&self) -> bool {
-        self.should_quit
     }
 
     // ---- status ----------------------------------------------------------

@@ -2,6 +2,7 @@
 
 mod args;
 mod audio;
+mod autosave;
 mod devices;
 mod input;
 mod midi;
@@ -49,6 +50,7 @@ fn main() -> std::io::Result<()> {
         midi: midi::TuiMidi::default(),
     };
     let mut app = build_app(&args, io.audio.as_mut());
+    app.init_autosave(autosave::config());
     app.init_midi(!args.no_midi);
     let mouse = !args.no_mouse;
     app.init_mouse(mouse);
@@ -156,8 +158,9 @@ fn smoke_panic_mode() -> Option<String> {
     }
 }
 
-/// Runs until quit or a termination signal. A signal takes the `:q!` path, so
-/// the engine gets its Panic before the guards and the backend drop.
+/// Runs until quit or a termination signal. A signal, or a loop that failed,
+/// takes the `Ctrl-c` path: unsaved changes go to the recovery file, and the
+/// engine gets its Panic before the guards and the backend drop.
 fn run(
     app: &mut App,
     io: &mut Devices,
@@ -165,9 +168,11 @@ fn run(
     stop: &signals::StopFlag,
 ) -> std::io::Result<()> {
     let result = run_loop(app, io, term, stop);
-    if stop.is_set() {
+    // A closed terminal often fails the loop before the signal is seen.
+    if stop.is_set() || result.is_err() {
         app.terminate();
     }
+    app.finish_autosave(autosave::LAST_WRITE_TIMEOUT);
     result
 }
 

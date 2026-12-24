@@ -2,12 +2,15 @@
 
 smoke-tui.py (hyphenated, so not importable) and smoke_mouse.py use them.
 Tests: scripts/test_smoke_common.py."""
+import atexit
 import fcntl
 import os
 import pty
 import select
+import shutil
 import struct
 import sys
+import tempfile
 import termios
 import time
 
@@ -105,12 +108,26 @@ def wait_or_kill(pid, label, timeout=5):
     sys.exit(f"[{label}] app did not exit within {timeout}s")
 
 
+def state_env(env=None):
+    """`env` with a new, empty XDG_STATE_HOME unless it names one, so that no run
+    leaves a recovery file in the user's home or meets another run's. The
+    directory is removed when the script ends."""
+    env = dict(env or {})
+    if "XDG_STATE_HOME" not in env:
+        state = tempfile.mkdtemp(prefix="synth-smoke-state-")
+        atexit.register(shutil.rmtree, state, ignore_errors=True)
+        env["XDG_STATE_HOME"] = state
+    return env
+
+
 def spawn(env=None, extra_args=(), app_args=None, size=DEFAULT_SIZE):
-    """Starts the app in a fresh pty of `size` (rows, cols) and returns (pid, fd)."""
+    """Starts the app in a fresh pty of `size` (rows, cols) and returns (pid, fd).
+    The environment is that of `state_env`."""
+    env = state_env(env)
     pid, fd = pty.fork()
     if pid == 0:
         try:
-            os.environ.update(env or {})
+            os.environ.update(env)
             # A fresh pty is 0x0 cells; give it a real size (rows, cols).
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", size[0], size[1], 0, 0))
             os.environ["TERM"] = "xterm-256color"

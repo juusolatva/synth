@@ -496,6 +496,7 @@ def run_not_a_tty(label):
     done = subprocess.run(  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
         [smoke_common.BIN, *smoke_common.APP_ARGS],
         stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False,
+        env={**os.environ, **smoke_common.state_env()},
     )
     ok = done.returncode == 1 and done.stderr.startswith(b"synth:") and b"panicked" not in done.stderr
     check(ok, label, f"expected exit 1 with a 'synth:' message; got {done.returncode}, {done.stderr!r}")

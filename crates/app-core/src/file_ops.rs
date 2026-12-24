@@ -39,6 +39,7 @@ impl App {
         self.reset_cursor();
         self.song_path = path;
         self.dirty = false;
+        self.reset_autosave();
         self.sync_track_to_row();
         // Stop alone returns to the old play start; Seek(0) resets both.
         self.sync_engine_after(vec![
@@ -94,6 +95,8 @@ impl App {
                 self.set_status(format!("Saved {}", named.display()));
                 self.song_path = Some(named);
                 self.dirty = false;
+                // Only now: the song file is complete.
+                self.discard_recovery();
                 true
             }
             Err(e) => {
@@ -124,6 +127,7 @@ impl App {
         };
         match project::load_project(&path) {
             Ok(project) => {
+                self.discard_recovery();
                 self.load_project(project, Some(path.clone()));
                 self.set_status(format!("Loaded {}", show(&path)));
             }
@@ -138,6 +142,7 @@ impl App {
             self.set_error("Unsaved changes: :w to save, :new! to discard");
             return;
         }
+        self.discard_recovery();
         self.load_project(default_song(), None);
         self.set_status("New song");
     }

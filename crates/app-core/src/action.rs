@@ -231,7 +231,7 @@ const TABLE: [(Action, &str, &str); 112] = [
     (
         Action::QuitForce,
         "quit.force",
-        "Quit at once, losing unsaved changes",
+        "Quit at once (unsaved changes can be recovered)",
     ),
     (Action::Save, "save", "Save the song"),
     (Action::ScreenNext, "screen.next", "Next screen"),

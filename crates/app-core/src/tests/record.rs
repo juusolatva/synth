@@ -71,7 +71,7 @@ impl Studio {
     }
 
     /// Runs until the playhead is at `tick` (in this pass or the next).
-    fn play_to(&mut self, tick: Tick) {
+    pub(super) fn play_to(&mut self, tick: Tick) {
         for _ in 0..10_000 {
             let now = self.playhead();
             if self.rig.shared().count_in_ticks() == 0 && (tick..tick + SLACK).contains(&now) {
@@ -82,7 +82,7 @@ impl Studio {
         panic!("the playhead never reached {tick}");
     }
 
-    fn down(&mut self, pitch: u8) {
+    pub(super) fn down(&mut self, pitch: u8) {
         self.midi.router.feed(&[0x90, pitch, self.velocity]);
         self.run(1);
     }

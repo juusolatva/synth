@@ -5,6 +5,7 @@ mod arr_clips;
 mod arrangement;
 mod audio;
 mod audition;
+mod autosave;
 mod chain;
 mod channel_audio;
 mod channel_page;

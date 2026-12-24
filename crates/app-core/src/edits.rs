@@ -287,6 +287,7 @@ impl App {
 
     fn project_changed(&mut self, dirty: &Dirty) {
         self.dirty = true;
+        self.note_change();
         self.revalidate_ui();
         self.translate(dirty);
     }
@@ -515,13 +516,8 @@ impl App {
 
     fn run_command(&mut self, cmd: CommandLine) {
         match cmd {
-            CommandLine::Quit { force } => {
-                self.dispatch(if force {
-                    crate::Action::QuitForce
-                } else {
-                    crate::Action::Quit
-                });
-            }
+            CommandLine::Quit { force: true } => self.quit(true),
+            CommandLine::Quit { force: false } => self.dispatch(crate::Action::Quit),
             CommandLine::Write { path, force } => {
                 self.write(path.map(PathBuf::from), force);
             }
