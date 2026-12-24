@@ -307,10 +307,12 @@ pub fn resolve_save_target(path: &Path) -> std::io::Result<PathBuf> {
         return Err(err);
     }
     match std::fs::symlink_metadata(path) {
-        Ok(_) => Err(std::io::Error::new(
+        Ok(meta) if meta.is_symlink() => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "path is a dangling symlink",
         )),
+        // Another save created it since the first look.
+        Ok(_) => Ok(path.to_path_buf()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(path.to_path_buf()),
         Err(e) => Err(e),
     }

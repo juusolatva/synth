@@ -3,9 +3,11 @@
 //! outer struct name.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use project::{
-    Project, ProjectError, load_project, project_from_ron, project_to_ron, save_project,
+    Project, ProjectError, load_project, project_from_ron, project_to_ron, resolve_save_target,
+    save_project,
 };
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -91,6 +93,26 @@ fn concurrent_saves_to_one_path_do_not_corrupt_it() {
             .starts_with("writer ")
     );
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no tmp left");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A file that appears between the two looks at the path is no symlink.
+#[test]
+fn a_file_created_while_its_path_is_resolved_is_no_dangling_symlink() {
+    let dir = temp_dir("appearing");
+    let path = dir.join("a.song.ron");
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                std::fs::write(&path, "").unwrap();
+                std::fs::remove_file(&path).unwrap();
+            }
+        });
+        let wrong = (0..50_000).find_map(|_| resolve_save_target(&path).err());
+        stop.store(true, Ordering::Relaxed);
+        assert!(wrong.is_none(), "{wrong:?}");
+    });
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
