@@ -129,6 +129,8 @@ pub(crate) struct UiModel {
     pub pending_drag: Option<Pointer>,
     /// The last left press: column, row and time (ms), for double clicks.
     pub last_click: Option<(u16, u16, u64)>,
+    /// The last left press opened or closed a picker.
+    pub click_switched: bool,
     /// A wheel scrolled the view: edits and playback leave it alone until
     /// the next key or a resize.
     pub view_pinned: bool,
@@ -161,6 +163,7 @@ impl UiModel {
             drag: None,
             pending_drag: None,
             last_click: None,
+            click_switched: false,
             view_pinned: false,
             next_gesture: 1,
         };

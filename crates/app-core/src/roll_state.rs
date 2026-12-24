@@ -22,6 +22,7 @@ const DEFAULT_ARR_TRACKS: u16 = 8;
 const DEFAULT_INST_ROWS: u16 = 22;
 /// As a 100x30 terminal shows.
 const DEFAULT_HELP_ROWS: u16 = 26;
+const DEFAULT_HELP_COLS: u16 = 90;
 
 /// One note of the roll's clipboard, relative to the selection's top-left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +55,11 @@ pub struct Viewport {
     pub inst_rows: u16,
     /// Rows of the help overlay's page.
     pub help_rows: u16,
+    /// Cells across the help overlay's page.
+    pub help_cols: u16,
+    /// The whole terminal, which the picker is centred on. Zero-sized until
+    /// the frontend reports it.
+    pub area: CellRect,
     /// The screen body in absolute terminal cells (the block of the current
     /// screen, border included), for the pointer's geometry. Zero-sized
     /// until the frontend reports it.
@@ -111,6 +117,8 @@ impl Default for Viewport {
             mixer: MixerViewport::default(),
             inst_rows: DEFAULT_INST_ROWS,
             help_rows: DEFAULT_HELP_ROWS,
+            help_cols: DEFAULT_HELP_COLS,
+            area: CellRect::default(),
             body: CellRect::default(),
             too_small: false,
         }

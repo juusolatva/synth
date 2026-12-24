@@ -1,6 +1,7 @@
 //! Overlays: the patch picker, the help screen and the recovery question.
 
-use app_core::{HelpGroup, HelpView, PickerView, RecoveryView};
+use super::{cell_rect, rect_of};
+use app_core::{HELP_GUTTER, HelpEntry, HelpGroup, HelpView, PickerGeom, PickerView, RecoveryView};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -26,19 +27,14 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
 }
 
 pub fn picker(frame: &mut Frame, area: Rect, picker: &PickerView) {
-    let height = u16::try_from(picker.items.len())
-        .unwrap_or(u16::MAX)
-        .saturating_add(2);
-    let rect = centered(area, 36, height);
-    // Show the window of rows that keeps the selected one in view.
-    let visible = usize::from(rect.height.saturating_sub(2)).max(1);
-    let offset = picker.selected.saturating_sub(visible - 1);
+    let geom = PickerGeom::new(cell_rect(area), picker.items.len(), picker.selected);
+    let rect = rect_of(geom.rect);
     let lines: Vec<Line> = picker
         .items
         .iter()
         .enumerate()
-        .skip(offset)
-        .take(visible)
+        .take(geom.shown().end)
+        .skip(geom.first)
         .map(|(i, name)| {
             if i == picker.selected {
                 Line::styled(
@@ -132,10 +128,8 @@ pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-/// The longest chord column of a help page of several columns.
+/// The longest chord column of a help page that has to cut its lines.
 const MAX_CHORD_WIDTH: usize = 14;
-/// Blank cells at the right of each help column.
-const GUTTER: u16 = 2;
 /// Shown in place of a description that does not fit.
 const ELLIPSIS: char = '\u{2026}';
 
@@ -148,12 +142,12 @@ fn help_rect(area: Rect) -> Rect {
     )
 }
 
-/// The rows of the help page a terminal of `area` shows.
-pub fn help_rows(area: Rect) -> u16 {
-    Block::bordered().inner(help_rect(area)).height
+/// Where a terminal of `area` shows the help page: inside the overlay's border.
+pub fn help_page(area: Rect) -> Rect {
+    Block::bordered().inner(help_rect(area))
 }
 
-/// The help overlay: the open page's lines, flowing over its columns, from
+/// The help overlay: the open page's lines, shared out over its columns, from
 /// the row it is scrolled to.
 pub fn help(frame: &mut Frame, area: Rect, help: &HelpView) {
     let rect = help_rect(area);
@@ -162,38 +156,18 @@ pub fn help(frame: &mut Frame, area: Rect, help: &HelpView) {
     frame.render_widget(Clear, rect);
     frame.render_widget(block, rect);
 
-    let columns = u16::try_from(help.columns).unwrap_or(1).max(1);
-    let slot = inner.width / columns;
-    let lines = help_lines(help, usize::from(slot.saturating_sub(GUTTER)));
-    let areas = Layout::horizontal(vec![
-        Constraint::Ratio(1, u32::from(columns));
-        usize::from(columns)
-    ])
-    .split(inner);
-    // A page that fits fills one column after the other.
-    let height = usize::from(inner.height);
-    let column_length = help.total.max(height).max(1);
-    for (column, area) in lines.chunks(column_length).zip(areas.iter()) {
+    let areas = Layout::horizontal(help.columns.iter().map(|_| Constraint::Fill(1))).split(inner);
+    let slot = areas.iter().map(|area| area.width).min().unwrap_or(0);
+    let mut lines = help_lines(help, usize::from(slot.saturating_sub(HELP_GUTTER))).into_iter();
+    for (&count, &area) in help.columns.iter().zip(areas.iter()) {
+        let column: Vec<Line> = lines.by_ref().take(count).collect();
         let shown: Vec<Line> = column
-            .iter()
+            .into_iter()
             .skip(help.first)
-            .take(height)
-            .cloned()
+            .take(usize::from(inner.height))
             .collect();
-        frame.render_widget(Paragraph::new(shown), *area);
+        frame.render_widget(Paragraph::new(shown), area);
     }
-}
-
-/// `shift-left` as `S-\u{2190}` and `backspace` as `bksp`: the long names would
-/// squeeze the descriptions of the whole group.
-pub(super) fn short_chord(chord: &str) -> String {
-    chord
-        .replace("shift-left", "S-\u{2190}")
-        .replace("shift-right", "S-\u{2192}")
-        .replace("shift-up", "S-\u{2191}")
-        .replace("shift-down", "S-\u{2193}")
-        .replace("backspace", "bksp")
-        .replace("delete", "del")
 }
 
 /// `text` cut to `width` chars; a cut one ends in an ellipsis, after the last
@@ -217,11 +191,7 @@ pub(super) fn fit(text: &str, width: usize) -> String {
 
 /// A group heading and its rows in a column `column.width` cells wide.
 fn group_lines(group: &HelpGroup, column: Column) -> Vec<Line<'static>> {
-    let chords: Vec<String> = group
-        .entries
-        .iter()
-        .map(|e| short_chord(&e.chords))
-        .collect();
+    let chords: Vec<String> = group.entries.iter().map(HelpEntry::short_chords).collect();
     let chord_width = chords
         .iter()
         .map(|chord| chord.chars().count())
@@ -254,16 +224,13 @@ struct Column {
     max_chord: usize,
 }
 
-/// The lines of the open page: a heading per group, then its entries. A page
-/// of one column has room for every chord.
+/// The lines of the open page: a heading per group, then its entries. The
+/// chords give way to the descriptions only on a page that has to cut lines.
 pub(super) fn help_lines(help: &HelpView, column_width: usize) -> Vec<Line<'static>> {
+    let uncut = help.columns.len() == 1 || help.groups.iter().all(|g| g.width() <= column_width);
     let column = Column {
         width: column_width,
-        max_chord: if help.columns == 1 {
-            column_width
-        } else {
-            MAX_CHORD_WIDTH
-        },
+        max_chord: if uncut { column_width } else { MAX_CHORD_WIDTH },
     };
     help.groups
         .iter()

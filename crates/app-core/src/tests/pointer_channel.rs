@@ -16,7 +16,7 @@ use crate::{
 /// The bar's last cell.
 const LAST: u8 = LAST_BAR_CELL;
 
-fn keys(app: &mut App, chords: &str) {
+pub(super) fn keys(app: &mut App, chords: &str) {
     for chord in chords.split_whitespace() {
         press(app, chord);
     }

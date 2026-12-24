@@ -255,6 +255,22 @@ pub struct HelpEntry {
     pub description: &'static str,
 }
 
+impl HelpEntry {
+    /// The chords as they are drawn, `shift-left` as `S-\u{2190}` and
+    /// `backspace` as `bksp`: the long names would squeeze the descriptions of
+    /// the whole group.
+    #[must_use]
+    pub fn short_chords(&self) -> String {
+        self.chords
+            .replace("shift-left", "S-\u{2190}")
+            .replace("shift-right", "S-\u{2192}")
+            .replace("shift-up", "S-\u{2191}")
+            .replace("shift-down", "S-\u{2193}")
+            .replace("backspace", "bksp")
+            .replace("delete", "del")
+    }
+}
+
 /// The help overlay's bindings of one scope in one mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelpGroup {
@@ -274,6 +290,23 @@ impl HelpGroup {
             mode => format!("{scope} ({})", mode.name()),
         }
     }
+
+    /// The cells the group's longest line takes uncut: a space, the chords
+    /// padded to the longest, a space and the description.
+    #[must_use]
+    pub fn width(&self) -> usize {
+        let chords = widest(self.entries.iter().map(HelpEntry::short_chords));
+        let descriptions = widest(self.entries.iter().map(|e| e.description));
+        (chords + descriptions + 2).max(self.title().chars().count())
+    }
+}
+
+/// The length of the longest of `texts`.
+fn widest(texts: impl Iterator<Item = impl AsRef<str>>) -> usize {
+    texts
+        .map(|text| text.as_ref().chars().count())
+        .max()
+        .unwrap_or(0)
 }
 
 /// The open page of the help overlay.
@@ -284,8 +317,8 @@ pub struct HelpView {
     /// Which page it is, counted from 1.
     pub number: usize,
     pub pages: usize,
-    /// How many columns the lines flow over.
-    pub columns: usize,
+    /// The lines in each column the page flows over, from the left.
+    pub columns: Vec<usize>,
     /// Rows scrolled past, at most `total - rows`.
     pub first: usize,
     /// Rows the frontend shows.

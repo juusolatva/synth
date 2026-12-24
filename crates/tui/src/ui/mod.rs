@@ -99,14 +99,17 @@ fn rect_of(cells: CellRect) -> Rect {
 pub fn viewport(area: Rect) -> Viewport {
     let body = cell_rect(areas(area).body);
     let (arr_cols, arr_tracks) = ArrGeom::new(body).viewport_counts();
+    let help = overlay::help_page(area);
     Viewport {
         arr_cols,
         arr_tracks,
         mixer: MixerViewport::fit(body),
         inst_rows: InstGeom::new(body).rows(),
+        area: cell_rect(area),
         body,
         too_small: too_small(area),
-        help_rows: overlay::help_rows(area),
+        help_rows: help.height,
+        help_cols: help.width,
         ..piano_roll::viewport(rect_of(body))
     }
 }

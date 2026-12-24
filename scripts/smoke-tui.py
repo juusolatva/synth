@@ -306,14 +306,16 @@ def help_rows_shown(cap):
 
 
 def run_help(label):
-    """`?` opens the help, tab turns the page, `G` scrolls to its end, `?` closes
-    it, and the app still takes keys."""
+    """`?` opens the help, tab and shift-tab turn the page, `G` scrolls the long
+    last one to its end, `?` closes it, and the app still takes keys."""
     pid, fd, cap = start_ui(label, ())
     app = (pid, fd, label)
     os.write(fd, b"?")
     expect_on_screen(app, cap, "Help: here (1/12)")
     os.write(fd, b"\t\t")
     expect_on_screen(app, cap, "Help: pattern (3/12)")
+    os.write(fd, b"\x1b[Z" * 3)
+    expect_on_screen(app, cap, "Help: mouse (12/12)")
     before = help_rows_shown(cap)
     check(before is not None and before[0] < before[1], label, f"the page does not scroll; got {cap.describe()}", pid)
     os.write(fd, b"G")
@@ -332,7 +334,8 @@ def run_help(label):
 def run_channel(label):
     """On a drum track: `f` shows the Channel page, `i` adds a compressor to the
     pad, `Enter` and `e` open and close its editor, and a click on the selected
-    effect opens it again."""
+    effect opens it again. Then the same by mouse: a click on `+ add effect`
+    opens the list and one on `Drive` adds it."""
     pid, fd, cap = start_ui(label, ())
     app = (pid, fd, label)
     os.write(fd, b"p")
@@ -353,9 +356,17 @@ def run_channel(label):
     check(effect is not None, label, f"no effect row; got {cap.describe()}", pid)
     os.write(fd, sgr(0, effect) + sgr(0, effect, press=False))
     expect_on_screen(app, cap, "Threshold")
+    os.write(fd, b"e")
+    expect_gone(app, cap, "Threshold")
+    for text, then in (("+ add effect", "enter:choose"), ("Drive", "2 Drive")):
+        at = smoke_mouse.find_glyph(cap, text)
+        check(at is not None, label, f"no {text!r} to click; got {cap.describe()}", pid)
+        os.write(fd, sgr(0, at) + sgr(0, at, press=False))
+        expect_on_screen(app, cap, then)
+    expect_gone(app, cap, "enter:choose")
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
-    print(f"[{label}] a compressor added to a pad, its editor opened by Enter and by a click, terminal restored")
+    print(f"[{label}] a compressor added to a pad, its editor opened by Enter and by a click, a drive added by mouse, terminal restored")
 
 
 def run_save_reload(label, first, reopen, summary):

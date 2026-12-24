@@ -15,8 +15,8 @@ use super::pointer_roll::{cell as roll_cell, click as roll_click, roll_app};
 use crate::drag::DragKind;
 use crate::pointer_inst::{Knob, KnobDrag};
 use crate::{
-    App, ArrGeom, ChannelRow, KeyChord, LoopEnd, Modifiers, Pointer, PointerKind, RowPart, Scope,
-    Target, Wheel,
+    App, ArrGeom, Button, ChannelRow, KeyChord, LoopEnd, Modifiers, Pointer, PointerKind, RowPart,
+    Scope, Target, Wheel,
 };
 
 /// One row of the spec's gesture tables.
@@ -54,12 +54,15 @@ enum Gesture {
     InstEditorClose,
     InstEditorBar,
     HelpScroll,
+    PickerChoose,
+    PickerClose,
+    PickerScroll,
     #[cfg(test)]
     Probe,
 }
 
 impl Gesture {
-    const ALL: [Self; 33] = [
+    const ALL: [Self; 36] = [
         Self::MixerSelectStrip,
         Self::MixerFader,
         Self::MixerPan,
@@ -92,6 +95,9 @@ impl Gesture {
         Self::InstEditorClose,
         Self::InstEditorBar,
         Self::HelpScroll,
+        Self::PickerChoose,
+        Self::PickerClose,
+        Self::PickerScroll,
         Self::Probe,
     ];
 
@@ -131,8 +137,11 @@ impl Gesture {
             Self::InstEditorClose => 29,
             Self::InstEditorBar => 30,
             Self::HelpScroll => 31,
+            Self::PickerChoose => 32,
+            Self::PickerClose => 33,
+            Self::PickerScroll => 34,
             #[cfg(test)]
-            Self::Probe => 32,
+            Self::Probe => 35,
         }
     }
 
@@ -142,6 +151,8 @@ impl Gesture {
             self,
             Self::MixerSelectStrip
                 | Self::HelpScroll
+                | Self::PickerClose
+                | Self::PickerScroll
                 | Self::ArrCursor
                 | Self::ArrSelectTrack
                 | Self::ArrRulerSeek
@@ -162,7 +173,8 @@ impl Gesture {
     fn click_edit(self) -> bool {
         matches!(
             self,
-            Self::RollAddNote
+            Self::PickerChoose
+                | Self::RollAddNote
                 | Self::RollDeleteNote
                 | Self::RollStepToggle
                 | Self::InstRemove
@@ -210,6 +222,9 @@ const GESTURES: &[(Gesture, &str)] = &[
     (Gesture::InstEditorClose, "e / esc"),
     (Gesture::InstEditorBar, "h l H L"),
     (Gesture::HelpScroll, "j / k"),
+    (Gesture::PickerChoose, "enter"),
+    (Gesture::PickerClose, "esc / q"),
+    (Gesture::PickerScroll, "j / k"),
     (Gesture::Probe, "(test gesture)"),
 ];
 
@@ -255,6 +270,9 @@ const HELP_ROWS: &[(Gesture, Scope, &str)] = &[
     (Gesture::InstEditorClose, Scope::Channel, "editor: click"),
     (Gesture::InstEditorBar, Scope::Channel, "editor: drag"),
     (Gesture::HelpScroll, Scope::Help, "wheel"),
+    (Gesture::PickerChoose, Scope::Picker, "click an item"),
+    (Gesture::PickerClose, Scope::Picker, "click outside"),
+    (Gesture::PickerScroll, Scope::Picker, "wheel"),
 ];
 
 #[test]
@@ -486,11 +504,22 @@ fn perform_help() -> (Option<Gesture>, usize) {
     (None, wheeled.history.undo_len())
 }
 
+/// A pointer event over the effect list, `row` rows below its first item.
+fn perform_picker(kind: PointerKind, row: i16) -> (Option<Gesture>, usize) {
+    let mut app = super::pointer_picker::effect_list();
+    let before = app.history.undo_len();
+    super::pointer_picker::at_row(&mut app, kind, row);
+    (None, app.history.undo_len() - before)
+}
+
 /// Presses, drags and releases; returns the gesture the press opened (`None`
 /// for a click that opens no drag) and the history depth afterwards.
 fn perform(gesture: Gesture) -> (Option<Gesture>, usize) {
     match gesture {
         Gesture::HelpScroll => return perform_help(),
+        Gesture::PickerChoose => return perform_picker(PointerKind::Down(Button::Left), 2),
+        Gesture::PickerClose => return perform_picker(PointerKind::Down(Button::Left), -5),
+        Gesture::PickerScroll => return perform_picker(PointerKind::Wheel(Wheel::Down), 0),
         Gesture::RollStepToggle => return perform_step(),
         _ => {}
     }
@@ -544,7 +573,7 @@ fn gestures_table_exhaustive() {
     }
     assert_eq!(GESTURES.len(), Gesture::ALL.len());
     let selecting: Vec<_> = Gesture::ALL.iter().filter(|g| g.selects_only()).collect();
-    assert_eq!(selecting.len(), 15);
+    assert_eq!(selecting.len(), 17);
 }
 
 #[test]

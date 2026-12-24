@@ -30,6 +30,7 @@ mod file_ops;
 mod geom;
 mod geom_arr;
 mod geom_inst;
+mod geom_picker;
 mod geom_roll;
 mod grid;
 mod help;
@@ -68,6 +69,7 @@ mod pointer;
 mod pointer_arr;
 mod pointer_inst;
 mod pointer_mixer;
+mod pointer_picker;
 mod pointer_roll;
 mod quantize;
 mod quit;
@@ -110,8 +112,10 @@ pub use geom_inst::{
     BAR_CELLS, CLOSE_MARK, EditorGeom, InstGeom, LABEL_CHARS, LAST_BAR_CELL, LIST_WIDTH,
     PAD_ARROWS, VALUE_CHARS, page_title, scroll_offset,
 };
+pub use geom_picker::PickerGeom;
 pub use geom_roll::{BORDER_COLS, CHROME_ROWS, KEY_WIDTH, LANE_ROWS, RollGeom};
 pub use grid::{DEFAULT_PITCH, STEP_TICKS};
+pub use help::HELP_GUTTER;
 pub use hit::{ClipPart, LoopEnd, NotePart, RowPart, Target};
 pub use hit_arr::{LoopMarkers, hit_arr, loop_marker_cols};
 pub use hit_inst::hit_inst;

@@ -13,7 +13,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 to M13 are done, and M13b (instrument effects) passes its automated proofs with its manual checklist still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. M15 (autosave and recovery, and the help pages) is built and passes its automated proofs; its manual checklists are open. [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
+M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -101,7 +101,7 @@ The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar patter
 
 **Mouse.** The TUI captures the mouse by default (a hint at startup says so), which is why the terminal's own text selection does not work. `:mouse off` (or starting with `--no-mouse`) gives it back, `:mouse on` captures again, and `:mouse` alone shows the state. With capture off, some terminals (GNOME Terminal, kitty) turn the wheel on the alternate screen into Up and Down arrow keys, which then move the cursor or, on the Mixer, a fader. That is the terminal's doing, not the app's. Under tmux, `set -g mouse on` is needed for the mouse to reach the app. If a crash leaves capture on in your terminal, `reset` fixes it.
 
-Every mouse action has a keyboard equivalent and the same undo step: a drag is one undo step (`u` returns it whole), a drag that ends where it began leaves no step, and `Esc` during a drag cancels it. Drags snap to the grid. The wheel and Ctrl-wheel do not move the cursor; the next key shows the cursor again. The mouse is ignored below 100x30, in the command line, in text entry and while a picker or the recovery question is open; in the help only the wheel works, and scrolls it.
+Every mouse action has a keyboard equivalent and the same undo step: a drag is one undo step (`u` returns it whole), a drag that ends where it began leaves no step, and `Esc` during a drag cancels it. Drags snap to the grid. The wheel and Ctrl-wheel do not move the cursor; the next key shows the cursor again. The mouse is ignored below 100x30, in the command line, in text entry and while the recovery question is open; in the help only the wheel works, and scrolls it.
 
 | Screen | Mouse |
 |---|---|
@@ -109,6 +109,7 @@ Every mouse action has a keyboard equivalent and the same undo step: a drag is o
 | Arrangement | click a lane: cursor and track; click a track header: select it; click the ruler: seek (like `g`); drag a clip: move it (also to another track); drag a clip's last cell: resize; drag a loop marker: set the loop edge (like `[` `]`); wheel: scroll tracks, Alt-wheel: scroll time, Ctrl-wheel: zoom |
 | Instrument | click a row: select it; press or drag on a value bar: set the value (the bar is 8 cells, so use `h l` or `Enter` for exact values); wheel: scroll the list; click `Sound` or `Channel` in the list's border: that page; on a drum track click `<` `>` in the header: previous / next pad |
 | Channel page | click a row: select it; click a `+ add` row: pick one; click the selected effect: open its editor, the selected mute row: mute; click `x`: remove, `on` / `bypassed`: bypass, `pre` / `post`: change the tap; press or drag on a bar: set the value; in the editor click a row to select it, `state` to bypass, `[x]` to close |
+| Lists (sounds, effects, sends, key sources) | click an item: choose it; click outside: close the list; wheel: move the selection |
 | Mixer | click a strip name: select it; drag a fader or the pan slider: set it (pressing the current position changes nothing); wheel: scroll the strips |
 
 In the drum step grid a click adds or removes a hit (a double click counts once), a right click deletes it, and there is no dragging.
