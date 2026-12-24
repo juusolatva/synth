@@ -75,11 +75,35 @@ def run_piano_kitty(label):
     os.write(fd, b"?")
     expect_raw(app, cap, lambda c: c.raw.count(PUSH) == 2, "the flags were not pushed again")
     check(cap.raw.count(QUERY) == 1, label, "the terminal was queried twice", pid)
+    # Both keys in one write, so within one frame: the flags follow every key,
+    # not the state at the end of the frame.
+    pops, pushes = cap.raw.count(POP), cap.raw.count(PUSH)
+    os.write(fd, b"??")
+    expect_raw(
+        app, cap, lambda c: c.raw.count(POP) == pops + 1 and c.raw.count(PUSH) == pushes + 1,
+        "the flags did not follow each key of one write",
+    )
     os.write(fd, KITTY_CTRL_C)
     quit_cleanly(app, cap)
     check(cap.raw.count(POP) == cap.raw.count(PUSH), label, "a push without its pop")
     check(cap.raw.rindex(POP) < cap.raw.index(LEAVE_ALT), label, "flags not popped before leaving the alternate screen")
     print(f"[{label}] flags pushed and popped, a held note sustained and its release ended it")
+
+
+def run_piano_queued(label):
+    """A key already waiting when the keyboard is queried is played for the
+    gate: its release was never going to come."""
+    spawn_args = {"env": NULL_AUDIO, "app_args": []}
+    pid, fd, cap = start_ui(label, (), spawn_args)
+    app = (pid, fd, label)
+    os.write(fd, CTRL_K + b"a")
+    expect_raw(app, cap, raw(QUERY), "no keyboard query on entering piano mode")
+    os.write(fd, KITTY_REPLY)
+    expect_meter(app, cap, True, "no level after the queued key")
+    expect_meter(app, cap, False, "the queued key stuck")
+    os.write(fd, KITTY_CTRL_C)
+    quit_cleanly(app, cap)
+    print(f"[{label}] a key queued before the keyboard query was gated")
 
 
 def run_piano_plain(label):

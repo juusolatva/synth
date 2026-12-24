@@ -9,9 +9,13 @@ use project::patch_param::PatchParamId;
 
 use super::drum_grid::drum_app;
 use super::fake_backend::Rig;
+use super::pointer_arr::{arr_app, clip, down as press_at, ruler_cell, up as release_at};
+use super::pointer_channel::{bare_snare, click as click_target, part};
 use super::pointer_roll::{click, roll_app_sized};
 use super::{press, sent, status, type_command};
-use crate::{Action, App, KeyChord, KeyInput, KeyPhase, Mode, Scope, default_song};
+use crate::{
+    Action, App, ChannelRow, KeyChord, KeyInput, KeyPhase, Mode, RowPart, Scope, default_song,
+};
 
 /// A recording app in piano mode on a terminal that reports releases.
 pub(super) fn piano_app() -> App {
@@ -26,6 +30,11 @@ pub(super) fn key(app: &mut App, c: char, phase: KeyPhase) {
         chord: KeyChord::char(c),
         phase,
     });
+}
+
+fn click_cell(app: &mut App, at: (u16, u16)) {
+    press_at(app, at);
+    release_at(app, at);
 }
 
 fn down(app: &mut App, c: char) {
@@ -320,7 +329,8 @@ fn focus_loss_and_quit_release_the_notes() {
 fn a_new_song_forgets_the_held_keys() {
     let mut app = piano_app();
     down(&mut app, 'a');
-    type_command(&mut app, "new!");
+    // Not through `:new`, whose command line releases the key first.
+    app.load_project(default_song(), None);
     assert!(sent(&app).contains(&Command::Panic));
     forget_sent(&mut app);
     up(&mut app, 'a');
@@ -358,9 +368,10 @@ fn a_device_rebuild_forgets_the_held_keys_without_a_note_off() {
     rig.app.set_key_releases(true);
     rig.press("ctrl-k");
     down(&mut rig.app, 'a');
-    type_command(&mut rig.app, "ar");
-    rig.run(50);
-    assert!(rig.is_running());
+    // No command line or overlay: those would release the key first.
+    rig.run(10);
+    rig.unplug();
+    rig.run_until(5_000, |r| r.fake.opens() == 2 && r.is_running());
     // The rebuild's engine never heard the key, so its release says nothing.
     rig.app.recorder = Some(crate::outbox::Recorder::unlimited());
     up(&mut rig.app, 'a');
@@ -377,6 +388,57 @@ fn the_mouse_still_works_in_piano_mode() {
     click(&mut app, crate::Button::Left, cell); // a double click adds
     assert_eq!(app.edited_pattern().unwrap().notes.len(), 1);
     assert!(app.wants_key_releases());
+}
+
+#[test]
+fn a_click_that_opens_a_picker_releases_the_notes() {
+    let mut app = bare_snare();
+    app.set_key_releases(true);
+    press(&mut app, "ctrl-k");
+    forget_sent(&mut app);
+    down(&mut app, 'a');
+    click_target(&mut app, part(ChannelRow::AddInsert, RowPart::Body));
+    assert!(app.ui.picker.is_some());
+    assert_eq!(notes(&app), [(true, 36), (false, 36)]);
+}
+
+#[test]
+fn without_releases_a_tap_sounds_after_a_stop_or_seek_cut_the_note() {
+    // Each of these makes the engine release every voice during playback.
+    // `g` is a note here, so a click on the ruler is the way to seek to the
+    // arrangement cursor.
+    let cuts: [fn(&mut App); 4] = [
+        |app| press(app, "space"),
+        |app| press(app, "P"),
+        |app| press(app, "home"),
+        |app| {
+            let at = ruler_cell(app, 0);
+            click_cell(app, at);
+        },
+    ];
+    for (i, cut) in cuts.iter().enumerate() {
+        let mut app = arr_app(vec![clip(1, 0, 3840)], 0);
+        app.set_key_releases(false);
+        press(&mut app, "ctrl-k");
+        type_command(&mut app, "gate 5000");
+        press(&mut app, "space");
+        down(&mut app, 'a');
+        cut(&mut app);
+        app.tick(1_000);
+        forget_sent(&mut app);
+        down(&mut app, 'a');
+        assert_eq!(notes(&app), [(true, 60)], "{i}");
+    }
+}
+
+#[test]
+fn without_releases_a_seek_while_stopped_keeps_the_gated_note() {
+    let mut app = App::recording(default_song());
+    app.set_key_releases(false);
+    press(&mut app, "ctrl-k");
+    down(&mut app, 'a');
+    press(&mut app, "home");
+    assert_eq!(notes(&app), [(true, 60)]);
 }
 
 #[test]

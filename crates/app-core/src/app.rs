@@ -490,6 +490,7 @@ impl App {
         if self.engine_rate().is_none() {
             self.set_error("Audio is not running: nothing to play");
         } else if self.playing {
+            self.end_live_auditions_before_all_off();
             self.playing = false;
             self.outbox.push(Command::Transport(TransportCmd::Stop));
         } else {
@@ -505,6 +506,15 @@ impl App {
         self.playing = true;
         self.loops_wrapped = 0;
         self.end_auditions_where(|a| !a.live);
+    }
+
+    /// A Stop or Seek during playback releases every voice in the engine, so
+    /// the gated notes played by hand are over: forgetting them lets the next
+    /// tap of the same key start a note instead of extending a silent one.
+    pub(crate) fn end_live_auditions_before_all_off(&mut self) {
+        if self.playing {
+            self.end_auditions_where(|a| a.live);
+        }
     }
 
     /// Sends the note-off of every audition due at `now` and forgets it.
@@ -532,6 +542,7 @@ impl App {
         let Some(tick) = self.play_cursor_tick() else {
             return;
         };
+        self.end_live_auditions_before_all_off();
         let mut cmds = vec![Command::Transport(TransportCmd::Seek(tick))];
         if !self.playing {
             self.start_playing();
@@ -548,6 +559,7 @@ impl App {
             self.set_error("Audio is not running: nothing to seek");
         } else {
             self.resume_from_start();
+            self.end_live_auditions_before_all_off();
             self.outbox.push(Command::Transport(TransportCmd::Seek(0)));
         }
     }
