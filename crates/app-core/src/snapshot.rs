@@ -170,6 +170,9 @@ impl App {
             .map_or(120.0, |p| p.bpm);
         TransportView {
             playing: self.playing,
+            recording: self.recording_now(),
+            count_in: self.count_in_beats(),
+            click: self.click_always(),
             playhead_tick: tick,
             position_ms: frame_of(tick, &segs),
             bpm,

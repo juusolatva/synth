@@ -17,6 +17,7 @@ impl App {
     /// cursors, selection, mode, overlays) start over; the song is clean. The
     /// screen, follow and the reported viewport stay.
     pub fn load_project(&mut self, project: Project, path: Option<PathBuf>) {
+        self.drop_take();
         self.end_auditions_where(|_| true);
         self.forget_keys();
         self.outbox.discard();
@@ -50,6 +51,7 @@ impl App {
 
     /// `:w [PATH]`, `:w! PATH` and `Ctrl-s`. Returns whether the song was saved.
     pub(crate) fn write(&mut self, path: Option<PathBuf>, force: bool) -> bool {
+        self.finish_take();
         let Some(target) = path.clone().or_else(|| self.song_path.clone()) else {
             self.set_error("No file name (use :w PATH)");
             return false;
@@ -107,6 +109,7 @@ impl App {
     /// `:e [PATH]`: loads a song file over the session. A bad file leaves
     /// the project and the terminal untouched.
     pub(crate) fn edit_file(&mut self, path: Option<PathBuf>, force: bool) {
+        self.finish_take();
         if self.dirty && !force {
             self.set_error("Unsaved changes: :w to save, :e! PATH to discard");
             return;
@@ -126,6 +129,7 @@ impl App {
 
     /// `:new`: the default song without a file name.
     pub(crate) fn new_song_command(&mut self, force: bool) {
+        self.finish_take();
         if self.dirty && !force {
             self.set_error("Unsaved changes: :w to save, :new! to discard");
             return;

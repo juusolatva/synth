@@ -79,7 +79,7 @@ impl App {
     }
 
     /// Frontends call this once per frame, after `supervise_audio`: it hands
-    /// the inputs a new engine's queue and the edited track, and reports
+    /// the inputs a new engine's queue and the edited (or recorded) track, and reports
     /// devices that came or went.
     pub fn supervise_midi(&mut self, inputs: &mut dyn MidiInputs) {
         if let Some(live) = self.midi.live.take() {
@@ -87,7 +87,7 @@ impl App {
         }
         let enabled = self.midi.enabled;
         inputs.set_enabled(enabled);
-        let track = self.edited_track().map(|t| t.slot.0);
+        let track = self.play_track().map(|t| t.slot.0);
         inputs.set_target(track.filter(|_| enabled));
         if std::mem::replace(&mut self.midi.running, enabled) && !enabled {
             inputs.release_all();

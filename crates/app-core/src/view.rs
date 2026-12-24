@@ -109,6 +109,12 @@ pub fn bar_beat_tick(tick: Tick, sig: (u8, u8)) -> (i64, i64, i64) {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TransportView {
     pub playing: bool,
+    /// A take is running, count-in included.
+    pub recording: bool,
+    /// Beats left of the count-in, if one is running.
+    pub count_in: Option<i64>,
+    /// The metronome clicks whenever the transport runs.
+    pub click: bool,
     pub playhead_tick: Tick,
     /// Position in milliseconds at the song's tempo map.
     pub position_ms: i64,
@@ -307,6 +313,9 @@ mod tests {
     fn transport(tick: Tick, ms: i64) -> TransportView {
         TransportView {
             playing: false,
+            recording: false,
+            count_in: None,
+            click: false,
             playhead_tick: tick,
             position_ms: ms,
             bpm: 120.0,

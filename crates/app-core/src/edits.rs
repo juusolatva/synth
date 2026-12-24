@@ -301,7 +301,7 @@ impl App {
         if held_back || self.engine_rate().is_none() {
             return false;
         }
-        let Some(track) = self.edited_track().map(|t| t.slot.0) else {
+        let Some(track) = self.audition_slot(req.live) else {
             return false;
         };
         let (pitch, vel) = (req.pitch, req.vel);
@@ -331,6 +331,17 @@ impl App {
             }
         }
         true
+    }
+
+    /// The track slot an audition sounds on: a note played by hand stays on
+    /// the recorded track.
+    fn audition_slot(&self, live: bool) -> Option<u8> {
+        let track = if live {
+            self.play_track()
+        } else {
+            self.edited_track()
+        };
+        track.map(|t| t.slot.0)
     }
 
     // ---- loop and pattern length -----------------------------------------
@@ -533,6 +544,7 @@ impl App {
             CommandLine::AudioRestart => self.dispatch(crate::Action::AudioRestart),
             CommandLine::Mouse(on) => self.mouse_command(on),
             CommandLine::Midi(on) => self.midi_command(on),
+            CommandLine::Record(command) => self.record_command(command),
             CommandLine::Bpm(bpm) => self.set_bpm(bpm),
         }
     }

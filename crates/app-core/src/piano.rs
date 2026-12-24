@@ -6,9 +6,10 @@
 //! Without them a press is an audition with a gate that repeats extend.
 
 use engine::Command;
+use project::model::{InstrumentRef, KitSpec, Track};
 
 use crate::action::Action;
-use crate::app::{AUDITION_MS, App, AuditionReq};
+use crate::app::{AUDITION_MS, App, Audition, AuditionReq};
 use crate::key::{Key, KeyChord, KeyInput, KeyPhase};
 use crate::keymap::{Mode, Scope};
 use crate::view::{HelpEntry, HelpGroup};
@@ -137,8 +138,18 @@ impl App {
             KeyPhase::Release => self.key_released(input.chord),
             // A held note key repeats; its note is already sounding.
             KeyPhase::Repeat if self.holds_notes(input.chord) => {}
+            // Nor does a held `r` start and stop recording over and over.
+            KeyPhase::Repeat if self.records(input.chord) => {}
             KeyPhase::Press | KeyPhase::Repeat => self.dispatch_key(input.chord),
         }
+    }
+
+    /// Whether `chord` is bound to recording here.
+    fn records(&self, chord: KeyChord) -> bool {
+        let scopes = self.key_scopes();
+        self.keymap
+            .lookup_with_fallback(self.ui.mode, &scopes, chord)
+            == Some(Action::TransportRecord)
     }
 
     /// Whether the frontend should report key releases now: piano mode is on
@@ -284,11 +295,18 @@ impl App {
         true
     }
 
+    fn kit_of(&self, track: &Track) -> Option<&KitSpec> {
+        match track.instrument {
+            InstrumentRef::DrumKit(id) => self.project.kit(id),
+            InstrumentRef::Synth(_) => None,
+        }
+    }
+
     /// The pitch `key` plays on the edited track: a chromatic note, or on a
     /// drum track the pad of a white key.
-    pub(crate) fn key_pitch(&self, key: char) -> Option<u8> {
+    pub(crate) fn key_pitch(&self, key: char, track: &Track) -> Option<u8> {
         let semitone = semitone(key)?;
-        match self.edited_kit() {
+        match self.kit_of(track) {
             Some(kit) => {
                 let pad = WHITE.iter().position(|w| *w == semitone)?;
                 kit.pads.get(pad).map(|p| p.note)
@@ -298,12 +316,13 @@ impl App {
     }
 
     fn press_note(&mut self, key: char) {
-        let Some(pitch) = self.key_pitch(key) else {
+        let Some(track) = self.play_track() else {
             return;
         };
-        let Some(track) = self.edited_track().map(|t| t.slot.0) else {
+        let Some(pitch) = self.key_pitch(key, track) else {
             return;
         };
+        let track = track.slot.0;
         if self.engine_rate().is_none() {
             self.set_error("No audio");
         } else if self.piano.releases == Some(true) {
@@ -331,7 +350,13 @@ impl App {
     /// Without releases: a drum hit, or a note for the gate that repeats
     /// extend.
     fn tap(&mut self, pitch: u8) {
-        let drums = self.edited_kit().is_some();
+        let drums = self.play_track().is_some_and(|t| self.kit_of(t).is_some());
+        // Only a new note can be recorded as one: a repeat extends the gate.
+        let slot = self.play_track().map(|t| t.slot.0);
+        let sounding = |a: &Audition| a.pitch == pitch && Some(a.track) == slot;
+        if drums || !self.auditions.iter().any(sounding) {
+            self.note_is_gated(pitch);
+        }
         self.audition(AuditionReq {
             pitch,
             vel: VELOCITY,

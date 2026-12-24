@@ -66,6 +66,8 @@ mod pointer_inst;
 mod pointer_mixer;
 mod pointer_roll;
 mod quantize;
+mod record;
+mod record_settings;
 pub mod roll_math;
 mod roll_select;
 mod roll_state;
@@ -73,10 +75,7 @@ mod row_map;
 mod snap;
 mod snapshot;
 mod song;
-// Recording: the app does not use these two until it is wired up.
-#[cfg_attr(not(test), expect(dead_code))]
 mod take;
-#[cfg_attr(not(test), expect(dead_code))]
 mod take_place;
 mod track_ops;
 mod translate;

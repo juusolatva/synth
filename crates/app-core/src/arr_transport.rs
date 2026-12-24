@@ -87,6 +87,7 @@ impl App {
             return;
         }
         let tick = self.ui.arr.cursor_tick;
+        self.finish_take();
         self.end_live_auditions_before_all_off();
         self.outbox
             .push(Command::Transport(TransportCmd::Seek(tick)));

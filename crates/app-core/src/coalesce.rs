@@ -80,7 +80,6 @@ pub(crate) fn loop_end_key() -> u64 {
 
 /// The coalesce key of one undo step of recording. The caller counts `step`
 /// up whenever a new undo step is to begin, and never reuses one.
-#[cfg_attr(not(test), expect(dead_code, reason = "recording is not wired up yet"))]
 pub(crate) fn take_key(step: u64) -> u64 {
     UNTIMED_KEYS | (step & !UNTIMED_KEYS)
 }

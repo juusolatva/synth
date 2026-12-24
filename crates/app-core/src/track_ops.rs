@@ -206,6 +206,10 @@ impl App {
         let Some(id) = self.placement_track() else {
             return;
         };
+        if self.play_track().is_some_and(|t| t.id == id) {
+            // Into the track before it goes.
+            self.finish_take();
+        }
         let (edit, cleared) = self.project.delete_track_edit(id);
         if self.edit("Delete track", edit, None) {
             self.ui.track = None;

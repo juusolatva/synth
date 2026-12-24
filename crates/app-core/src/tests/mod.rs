@@ -59,6 +59,8 @@ mod pointer_instrument;
 mod pointer_mixer;
 mod pointer_roll;
 mod pointer_roll_drag;
+mod record;
+mod record_sessions;
 mod recovery;
 mod recovery_resume;
 mod recovery_watchdog;

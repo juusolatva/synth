@@ -4,6 +4,7 @@ use project::model::PanLaw;
 
 use crate::mixer_sends::parse_pan_law;
 use crate::piano::MAX_OCTAVE;
+use crate::record_settings::{self, MetronomeMode};
 
 /// A parsed command line.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +54,29 @@ pub enum CommandLine {
     Octave(Option<u8>),
     /// `:midi [on|off]`: MIDI input; `None` lists the devices.
     Midi(Option<bool>),
+    /// The settings of recording.
+    Record(RecordCommand),
+}
+
+/// A recording setting; `None` shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecordCommand {
+    /// `:countin [N]`: bars of count-in.
+    CountIn(Option<u8>),
+    /// `:metronome [off|rec|on]`.
+    Metronome(Option<MetronomeMode>),
+    /// `:recq [on|off]`: snap note starts while recording.
+    Quantize(Option<bool>),
+    /// `:latency [MS|auto]`: how late keys are taken to be.
+    Latency(Option<LatencySetting>),
+}
+
+/// What `:latency` sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LatencySetting {
+    /// As the audio output reports it.
+    Auto,
+    Ms(u32),
 }
 
 /// Longest pattern `:bars` accepts.
@@ -93,6 +117,9 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
             .map(|on| Some(CommandLine::Midi(on)))
             .ok_or_else(|| "usage: midi [on|off]".to_owned()),
         "octave" => parse_octave(arg).map(|n| Some(CommandLine::Octave(n))),
+        "countin" | "metronome" | "recq" | "latency" => {
+            record_settings::parse_command(name, arg).map(|c| Some(CommandLine::Record(c)))
+        }
         "gate" if arg.is_empty() => Ok(Some(CommandLine::Gate(None))),
         "gate" => arg
             .parse::<u32>()
@@ -108,7 +135,7 @@ pub fn parse(line: &str) -> Result<Option<CommandLine>, String> {
 }
 
 /// The argument of `:mouse` and `:midi`: `on`, `off` or nothing.
-fn parse_switch(arg: &str) -> Option<Option<bool>> {
+pub(crate) fn parse_switch(arg: &str) -> Option<Option<bool>> {
     match arg {
         "" => Some(None),
         "on" => Some(Some(true)),
@@ -287,6 +314,42 @@ mod tests {
         }
         for junk in ["mouse maybe", "mouse on off", "mouse ON"] {
             assert!(parse(junk).is_err(), "{junk}");
+        }
+    }
+
+    #[test]
+    fn the_recording_commands_take_their_values_or_nothing() {
+        use RecordCommand::{CountIn, Latency, Metronome, Quantize};
+        for (text, command) in [
+            ("countin", CountIn(None)),
+            ("countin 0", CountIn(Some(0))),
+            ("countin 4", CountIn(Some(4))),
+            ("metronome", Metronome(None)),
+            ("metronome rec", Metronome(Some(MetronomeMode::Rec))),
+            ("metronome off", Metronome(Some(MetronomeMode::Off))),
+            ("metronome on", Metronome(Some(MetronomeMode::On))),
+            ("recq", Quantize(None)),
+            ("recq on", Quantize(Some(true))),
+            ("latency", Latency(None)),
+            ("latency auto", Latency(Some(LatencySetting::Auto))),
+            ("latency 25", Latency(Some(LatencySetting::Ms(25)))),
+        ] {
+            assert_eq!(
+                parse(text),
+                Ok(Some(CommandLine::Record(command))),
+                "{text}"
+            );
+        }
+        for bad in [
+            "countin 5",
+            "countin -1",
+            "metronome loud",
+            "recq maybe",
+            "latency -5",
+            "latency 1001",
+            "latency soon",
+        ] {
+            assert!(parse(bad).unwrap_err().starts_with("usage: "), "{bad}");
         }
     }
 

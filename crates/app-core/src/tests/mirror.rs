@@ -128,6 +128,19 @@ pub(super) fn fresh_state(app: &App) -> MixerState {
 
 pub(super) fn check(app: &mut App) {
     settle(app);
+    let engine = &app
+        .recorder
+        .as_ref()
+        .unwrap()
+        .mirror
+        .as_ref()
+        .unwrap()
+        .engine;
+    compare(app, engine);
+}
+
+/// Whether `engine` has what a fresh build of the app's project has.
+pub(super) fn compare(app: &App, engine: &Engine) {
     let want_mixer = fresh_state(app);
     let expected = compile_all(&app.project, 48_000);
     // Every synth's patch and every drum pad's, as `(slot, pad, patch)`.
@@ -145,7 +158,6 @@ pub(super) fn check(app: &mut App) {
             (slot, pad, compile_patch(spec))
         })
         .collect();
-    let engine = &mirror(app).engine;
     let state = engine.mixer_state();
     assert_eq!(state.tracks, want_mixer.tracks, "track strips");
     assert_eq!(state.returns, want_mixer.returns, "return strips");

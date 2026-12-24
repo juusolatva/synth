@@ -233,10 +233,18 @@ impl App {
 
     // ---- switching the instrument -----------------------------------------
 
+    /// A take's notes are written before its track changes instrument.
+    fn finish_take_of_edited_track(&mut self) {
+        if self.edited_track().map(|t| t.id) == self.play_track().map(|t| t.id) {
+            self.finish_take();
+        }
+    }
+
     /// Gives the edited track the factory kit over new copies of its presets.
     /// A track with no clips also gets a pattern and a clip to type the beat
     /// into, all in one undo step.
     fn switch_to_kit(&mut self) {
+        self.finish_take_of_edited_track();
         let Some(track) = self.edited_track().cloned() else {
             return;
         };
@@ -329,6 +337,7 @@ impl App {
 
     /// Gives the edited track a new `Init` patch.
     fn switch_to_synth(&mut self) {
+        self.finish_take_of_edited_track();
         let Some(track) = self.edited_track().cloned() else {
             return;
         };
