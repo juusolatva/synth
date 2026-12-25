@@ -11,6 +11,7 @@ use project::patch::{PatchSpec, presets};
 use project::patch_param::{PatchParamId, rows_for};
 use proptest::prelude::*;
 
+use super::lane_actions::{LaneAction, check_mirrored, lane_action, lane_edit};
 use super::mirror::{check, mirror, settle};
 use super::press;
 use crate::{App, default_song};
@@ -30,6 +31,11 @@ enum Op {
     Wait(u16),
     /// A whole preset (0 is "Init").
     Preset(usize),
+    Lane(LaneAction),
+    /// Starts or stops the song: held knobs are let go only while it plays.
+    Play,
+    /// Longer than a turned knob holds off its lane.
+    LetGo,
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -43,6 +49,9 @@ fn op() -> impl Strategy<Value = Op> {
         3 => Just(Op::Redo),
         2 => (0u16..900).prop_map(Op::Wait),
         1 => (0usize..4).prop_map(Op::Preset),
+        12 => lane_action().prop_map(Op::Lane),
+        4 => Just(Op::Play),
+        4 => Just(Op::LetGo),
     ]
 }
 
@@ -88,6 +97,7 @@ fn check_live(app: &mut App) {
         let live = mirror(app).engine.live_patch(slot);
         assert_eq!(live, Some(patch), "track slot {slot}");
     }
+    check_mirrored(app);
 }
 
 fn run(app: &mut App, op: Op, now: &mut u64) {
@@ -110,6 +120,16 @@ fn run(app: &mut App, op: Op, now: &mut u64) {
         Op::Key(k) => press(app, k),
         Op::Undo => press(app, "u"),
         Op::Redo => press(app, "ctrl-r"),
+        Op::Lane(lane) => {
+            if let Some(edit) = lane_edit(&app.project, lane) {
+                app.edit("Lane", edit, None);
+            }
+        }
+        Op::Play => press(app, "space"),
+        Op::LetGo => {
+            *now += 1_200;
+            app.tick(*now);
+        }
         Op::Wait(ms) => {
             *now += u64::from(ms);
             app.tick(*now);

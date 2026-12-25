@@ -14,13 +14,6 @@ use crate::mixer::{Mixer, StripRef};
 /// The most parameters knobs can hold at once; more are not held.
 const HELD_LEN: usize = 128;
 
-/// Whether a lane of `score` drives `id`.
-fn drives(score: &Score, id: ParamId) -> bool {
-    let track = score.tracks.get(usize::from(id.slot()));
-    let lanes = track.and_then(Option::as_deref).map(|t| &t.lanes);
-    lanes.is_some_and(|lanes| lanes.iter().any(|l| l.id == id))
-}
-
 /// The parameters a knob took over from their lanes, and what the next block
 /// has to know of the one before.
 #[derive(Debug)]
@@ -67,7 +60,7 @@ impl Automation {
         let mut kept = 0;
         for i in 0..self.held_len {
             let id = self.held[i];
-            if drives(score, id) {
+            if score.drives(id) {
                 self.held[kept] = id;
                 kept += 1;
             }
@@ -110,7 +103,7 @@ fn drive_strip(mixer: &mut Mixer, id: ParamId, value: f32) {
 impl Engine {
     /// A knob was turned: its lane, if the score has one, waits.
     pub(super) fn hold(&mut self, id: ParamId) {
-        if self.score.as_ref().is_some_and(|s| drives(s, id)) {
+        if self.score.as_ref().is_some_and(|s| s.drives(id)) {
             self.automation.hold(id);
         }
     }

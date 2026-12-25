@@ -1,0 +1,192 @@
+//! Knobs turned under an automation lane (PLAN.md 4.3). The engine holds the
+//! lane off from the `SetParam` on; the app says so, and lets the lanes drive
+//! again once the knob is let go.
+
+use std::sync::Arc;
+
+use engine::{Command, TransportCmd};
+use project::automation::compile_lane;
+use project::compile::Score;
+use project::dirty::{Dirty, MixerOp};
+use project::ids::ParamId;
+
+use crate::app::App;
+use crate::auto_names::long_name;
+use crate::translate::ops_to_commands;
+
+/// A knob is let go this long after it was last turned.
+pub(crate) const LET_GO_MS: u64 = 1000;
+
+/// The knobs that took over from their lanes, as far as the app knows.
+#[derive(Debug, Default)]
+pub(crate) struct LaneHold {
+    /// The score the engine was last sent.
+    score: Option<Arc<Score>>,
+    /// Empty while no knob is held.
+    held: Vec<ParamId>,
+    /// When one of them was last turned.
+    turned_ms: u64,
+}
+
+impl LaneHold {
+    pub(crate) fn score(&self) -> Option<Arc<Score>> {
+        self.score.clone()
+    }
+
+    /// The `SetScore` of `score`, kept as the one the engine has.
+    pub(crate) fn score_command(&mut self, score: Score) -> Command {
+        let score = Arc::new(score);
+        self.score = Some(Arc::clone(&score));
+        Command::SetScore(score)
+    }
+
+    /// A transport command to send. All but a pause end the engine's holds.
+    pub(crate) fn transport_command(&mut self, cmd: TransportCmd) -> Command {
+        if !matches!(cmd, TransportCmd::Pause) {
+            self.release();
+        }
+        Command::Transport(cmd)
+    }
+
+    /// Ends the hold: the engine was, or is about to be, told so.
+    pub(crate) fn release(&mut self) {
+        self.held.clear();
+    }
+
+    /// Whether a knob holds `id`.
+    #[cfg(test)]
+    pub(crate) fn holds(&self, id: ParamId) -> bool {
+        self.held.contains(&id)
+    }
+
+    /// Takes in the knobs turned at `now_ms`. Returns the first that was not
+    /// held yet.
+    fn turn(&mut self, ids: &[ParamId], now_ms: u64) -> Option<ParamId> {
+        let mut first = None;
+        for &id in ids {
+            self.turned_ms = now_ms;
+            if !self.held.contains(&id) {
+                self.held.push(id);
+                first = first.or(Some(id));
+            }
+        }
+        first
+    }
+
+    fn let_go(&self, now_ms: u64) -> bool {
+        !self.held.is_empty() && now_ms.saturating_sub(self.turned_ms) >= LET_GO_MS
+    }
+}
+
+/// Whether `op` is a knob turned, not something switched or rebuilt.
+fn is_knob(op: &MixerOp) -> bool {
+    matches!(
+        op,
+        MixerOp::Param { .. }
+            | MixerOp::InsertParam { .. }
+            | MixerOp::InsertBypass { .. }
+            | MixerOp::PatchParam { .. }
+            | MixerOp::SendSet {
+                level_only: true,
+                ..
+            }
+    )
+}
+
+fn has_lanes(score: &Score) -> bool {
+    score.tracks.iter().flatten().any(|t| !t.lanes.is_empty())
+}
+
+impl App {
+    /// What the batch of an edit ends with for the lanes. An edited lane is
+    /// heard, over any knob; else the knobs the edit turned are noted.
+    /// `before` is the score the engine had.
+    pub(crate) fn hold_or_follow(
+        &mut self,
+        before: Option<&Score>,
+        dirty: &Dirty,
+        sample_rate: u32,
+    ) -> Option<Command> {
+        if dirty.lanes {
+            self.lane_hold.release();
+            return Some(Command::FollowLanes);
+        }
+        if let Some(before) = before {
+            self.note_turned_knobs(before, dirty, sample_rate);
+        }
+        None
+    }
+
+    /// Notes the knobs of `dirty` that a lane drives both in `before`, the
+    /// score the engine had, and in the one it gets.
+    fn note_turned_knobs(&mut self, before: &Score, dirty: &Dirty, sample_rate: u32) {
+        let Some(now) = self.lane_hold.score.as_deref() else {
+            return;
+        };
+        if !has_lanes(before) || !has_lanes(now) {
+            return;
+        }
+        let knobs = Dirty {
+            mixer_ops: dirty
+                .mixer_ops
+                .iter()
+                .filter(|op| is_knob(op))
+                .cloned()
+                .collect(),
+            patches: dirty.patches.clone(),
+            ..Dirty::default()
+        };
+        let cmds = ops_to_commands(&self.project, sample_rate, &knobs).cmds;
+        let ids: Vec<ParamId> = cmds
+            .iter()
+            .filter_map(|cmd| match cmd {
+                Command::SetParam { id, .. } => Some(*id),
+                _ => None,
+            })
+            .filter(|&id| before.drives(id) && now.drives(id))
+            .collect();
+        if let Some(id) = self.lane_hold.turn(&ids, self.now_ms) {
+            self.say_held(id);
+        }
+    }
+
+    fn say_held(&mut self, id: ParamId) {
+        let Some(name) = self.lane_name(id) else {
+            return;
+        };
+        let when = if self.playing {
+            "you let go"
+        } else {
+            "playback starts"
+        };
+        self.set_status(format!(
+            "{name} is automated: the lane takes over when {when}"
+        ));
+    }
+
+    /// The name of the parameter whose lane drives `id`.
+    fn lane_name(&self, id: ParamId) -> Option<String> {
+        let tracks = &self.project.tracks;
+        let track = tracks.iter().find(|t| t.slot.0 == id.slot())?;
+        let (target, _) = track.lanes().find(|(target, _)| {
+            compile_lane(&self.project, track, target).is_some_and(|l| l.id == id)
+        })?;
+        long_name(&self.project, track, &target)
+    }
+
+    /// Sends one transport command, ending the holds it ends.
+    pub(crate) fn send_transport(&mut self, cmd: TransportCmd) {
+        let cmd = self.lane_hold.transport_command(cmd);
+        self.outbox.push(cmd);
+    }
+
+    /// Once per frame: while the song plays, a knob turned long enough ago
+    /// gives way to its lane again. A drag holds on to it.
+    pub(crate) fn let_go_of_knobs(&mut self) {
+        let free = self.playing && self.ui.drag.is_none();
+        if free && self.lane_hold.let_go(self.now_ms) {
+            self.lane_hold.release();
+            self.outbox.push(Command::FollowLanes);
+        }
+    }
+}

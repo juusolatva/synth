@@ -1,6 +1,6 @@
 //! Loop edges, seek and play-from-cursor (PLAN.md 6.4, 6.5).
 
-use engine::{Command, TransportCmd};
+use engine::TransportCmd;
 use project::edit::Edit;
 use project::ids::ClipId;
 use project::model::LoopRegion;
@@ -89,8 +89,7 @@ impl App {
         let tick = self.ui.arr.cursor_tick;
         self.finish_take();
         self.end_live_auditions_before_all_off();
-        self.outbox
-            .push(Command::Transport(TransportCmd::Seek(tick)));
+        self.send_transport(TransportCmd::Seek(tick));
     }
 
     /// The first clip of the edited pattern on the edited track that plays

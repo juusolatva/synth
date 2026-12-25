@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use proptest::prelude::*;
 
+use super::lane_actions::seed_lanes;
 use super::mirror::{check, mirror, start_app};
 use super::{press, type_command};
 use crate::App;
@@ -297,7 +298,9 @@ proptest! {
     fn mirror_mixer_screen_script(steps in prop::collection::vec(script_step(), 1..60)) {
         let mut app = start_app();
         type_command(&mut app, "track");
-        run(&mut app, &["4"]);
+        run(&mut app, &["4", "R", "a", "enter"]);
+        seed_lanes(&mut app);
+        check(&mut app);
         run(&mut app, &steps);
         press(&mut app, "esc");
         prop_assert!(app.outbox.is_empty());

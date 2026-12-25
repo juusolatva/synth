@@ -13,6 +13,7 @@ use project::ids::PatternId;
 use project::model::Clip;
 use proptest::prelude::*;
 
+use super::lane_actions::{check_driven, lane_action, seed_lanes};
 use super::mixer_actions::{MixerAction, action, resolve, resolve_group};
 use super::{press, type_command};
 use crate::outbox::MirrorEngine;
@@ -26,6 +27,8 @@ enum Op {
     Bars(u8),
     /// Time passes (ms): lets velocity edits coalesce or not.
     Wait(u16),
+    /// Longer than a turned knob holds off its lane.
+    LetGo,
     /// The engine queue stops accepting commands, or accepts them again.
     Block,
     Unblock,
@@ -56,6 +59,10 @@ fn op() -> impl Strategy<Value = Op> {
         2 => (20u16..400).prop_map(Op::Bpm),
         2 => (1u8..9).prop_map(Op::Bars),
         2 => (0u16..800).prop_map(Op::Wait),
+        6 => Just(Op::LetGo),
+        // Turned knobs are let go only while the song plays.
+        4 => Just(Op::Key("space")),
+        10 => lane_action().prop_map(|a| Op::Mixer(MixerAction::Lane(a))),
         1 => Just(Op::Block),
         1 => Just(Op::Unblock),
         8 => action().prop_map(Op::Mixer),
@@ -177,6 +184,7 @@ pub(super) fn compare(app: &App, engine: &Engine) {
         same_content(got, &expected),
         "the score differs from a full compile:\n got {got:?}\n want {expected:?}"
     );
+    check_driven(app, engine, got);
     for (slot, pad, patch) in patches {
         let held = match pad {
             None => engine.live_patch(slot),
@@ -209,6 +217,10 @@ fn step(app: &mut App, op: Op, now: &mut u64) {
         }
         Op::Wait(ms) => {
             *now += u64::from(ms);
+            app.tick(*now);
+        }
+        Op::LetGo => {
+            *now += 1_200;
             app.tick(*now);
         }
         Op::Block => app.recorder.as_mut().unwrap().room = 0,
@@ -442,6 +454,8 @@ fn every_mixer_action_is_mirrored() {
     .concat();
     for a in &actions {
         let mut app = rich_app();
+        seed_lanes(&mut app);
+        check(&mut app);
         let edit = resolve(&app.project, a);
         let ok = run_action(&mut app, edit);
         assert!(

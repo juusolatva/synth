@@ -8,14 +8,17 @@
 use std::sync::Arc;
 
 use engine::{Command, Engine, EngineConfig, EngineHandle, TransportCmd};
+use project::automation::{AutoLane, AutoPoint, TrackParam};
 use project::compile::compile_all;
-use project::ids::{KitId, PatchId, PatternId, ReturnId, Slot, TrackId};
+use project::dirty::StripParam;
+use project::ids::{KitId, PatchId, PatternId, ReturnId, Slot, TrackId, synth};
 use project::model::{
     Clip, EffectKind, InsertModel, InstrumentRef, KitSpec, Note, PadSource, PadSpec, Pattern,
     Project, ReturnModel, SendModel, SidechainModel, StripModel, Tap, Track,
 };
 use project::patch::{PatchSpec, presets};
-use project::timing::bar_ticks;
+use project::patch_param::PatchParamId;
+use project::timing::{PPQ, bar_ticks};
 
 /// Bars in the one long pattern; at 120 bpm this is 128 s, far longer than a run.
 const PATTERN_BARS: i64 = 64;
@@ -281,6 +284,51 @@ pub fn reference_plus_kit_project(load: Load) -> Project {
     });
     project.patterns.push(pattern);
     project.recompute_next_id();
+    project
+}
+
+/// A lane that moves for the whole run: from `low` to `high` and back, a
+/// beat each way.
+fn swinging((low, high): (f32, f32)) -> AutoLane {
+    let beats = bar_ticks(4, 4) * PATTERN_BARS / PPQ;
+    let points = (0..=beats).map(|beat| AutoPoint {
+        tick: beat * PPQ,
+        value: if beat % 2 == 0 { low } else { high },
+        hold: false,
+    });
+    AutoLane {
+        muted: false,
+        points: points.collect(),
+    }
+}
+
+/// The reference project plus four lanes on every track (M16): the synth's
+/// cutoff and resonance, the fader and the cutoff of the first Filter insert.
+///
+/// # Panics
+/// If `load` has fewer than 2 inserts.
+#[must_use]
+pub fn reference_plus_lanes_project(load: Load) -> Project {
+    let mut project = reference_project(load);
+    let sound = |param| TrackParam::Sound {
+        pad: None,
+        param: PatchParamId(param),
+    };
+    let lanes = [
+        (sound(synth::FILTER_CUTOFF_HZ), swinging((300.0, 8000.0))),
+        (sound(synth::FILTER_RESONANCE), swinging((0.1, 0.8))),
+        (
+            TrackParam::Strip(StripParam::FaderDb),
+            swinging((-9.0, 0.0)),
+        ),
+    ];
+    for track in &mut project.tracks {
+        track.automation = lanes.clone().into();
+        let filter = &mut track.strip.inserts[1];
+        assert_eq!(filter.kind, EffectKind::Filter);
+        let lane = swinging((400.0, 6000.0));
+        filter.automation.insert("cutoff_hz".to_owned(), lane);
+    }
     project
 }
 

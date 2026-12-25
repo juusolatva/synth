@@ -208,7 +208,10 @@ impl App {
             let bars = Tick::from(self.rec.settings.count_in_bars);
             let count_in = bars * self.bar_ticks();
             self.start_playing();
-            cmds.push(Command::Transport(TransportCmd::PlayAfter(count_in)));
+            cmds.push(
+                self.lane_hold
+                    .transport_command(TransportCmd::PlayAfter(count_in)),
+            );
         }
         cmds.push(Command::SetRecording(true));
         self.rec.settled = 0;

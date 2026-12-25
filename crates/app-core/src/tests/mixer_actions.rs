@@ -12,6 +12,8 @@ use project::model::{
 };
 use proptest::prelude::*;
 
+use super::lane_actions::{LaneAction, lane_action, lane_edit};
+
 #[derive(Debug, Clone)]
 pub(super) enum MixerAction {
     Param {
@@ -100,6 +102,7 @@ pub(super) enum MixerAction {
         law: u8,
         drop_return: bool,
     },
+    Lane(LaneAction),
 }
 
 fn level() -> impl Strategy<Value = f32> {
@@ -110,6 +113,7 @@ pub(super) fn action() -> impl Strategy<Value = MixerAction> {
     use MixerAction as M;
     let idx = 0u8..8;
     prop_oneof![
+        8 => lane_action().prop_map(M::Lane),
         4 => (idx.clone(), 0u8..3, level()).prop_map(|(t, which, v)| M::Param { t, which, v }),
         2 => (idx.clone(), any::<bool>(), any::<bool>()).prop_map(|(t, solo, on)| M::Flag { t, solo, on }),
         1 => (idx.clone(), 0u8..3).prop_map(|(t, v)| M::SoloSafe { t, v }),
@@ -484,6 +488,7 @@ pub(super) fn resolve(p: &Project, a: &MixerAction) -> Option<Edit> {
         | M::Sidechain { .. } => insert_edit(p, a),
         M::AddSend { .. } | M::RemoveSend { .. } => send_edit(p, a),
         M::SetStrip { .. } | M::SetMixer { .. } => whole_edit(p, a),
+        M::Lane(lane) => lane_edit(p, lane),
         _ => structure_edit(p, a),
     }
 }

@@ -3,6 +3,7 @@
 
 use proptest::prelude::*;
 
+use super::lane_actions::seed_lanes;
 use super::mirror::{check, start_app};
 use super::press;
 
@@ -22,6 +23,7 @@ proptest! {
     #[test]
     fn clip_ops_mirror_matches_full_compile(keys in prop::collection::vec(key(), 1..80)) {
         let mut app = start_app();
+        seed_lanes(&mut app);
         press(&mut app, "1");
         for k in keys {
             press(&mut app, k);

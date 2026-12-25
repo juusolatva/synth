@@ -173,6 +173,16 @@ pub struct Score {
     pub version: u64,
 }
 
+impl Score {
+    /// Whether a lane of this score drives `id`.
+    #[must_use]
+    pub fn drives(&self, id: ParamId) -> bool {
+        let track = self.tracks.get(usize::from(id.slot()));
+        let lanes = track.and_then(Option::as_deref).map(|t| &t.lanes);
+        lanes.is_some_and(|lanes| lanes.iter().any(|l| l.id == id))
+    }
+}
+
 /// How much later than written a note at pattern position `start` plays.
 #[must_use]
 pub fn swing_shift(swing: f32, start: Tick) -> Tick {
