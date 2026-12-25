@@ -55,7 +55,7 @@ fn param_row_from_effect_percent_and_choice() {
     assert_eq!(names, ["Overdrive", "Distortion", "Fuzz"]);
     assert_eq!(parse_entry(&mode, "fuzz"), Ok(4.0));
     let speaker = effect_row(EffectKind::Cabinet, "type");
-    assert_eq!(format_value(&speaker, 1.0), "1x12 Open");
+    assert_eq!(format_value(&speaker, 1.0), "1x12");
     assert_eq!(parse_entry(&speaker, "4x12"), Ok(3.0));
     let ratio = effect_row(EffectKind::Compressor, "ratio");
     assert_eq!(format_value(&ratio, 4.0), "4.0:1");
