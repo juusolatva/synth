@@ -265,7 +265,7 @@ def pick_drum_kit(app, cap):
     the picker, which lists a "Kick" too, is gone."""
     os.write(app[1], b"p")
     expect_on_screen(app, cap, "Drum Kit")
-    os.write(app[1], b"j" * 20 + b"\r")  # the list's last entry
+    os.write(app[1], b"j" * 40 + b"\r")  # the list's last entry, where it stops
     expect_on_screen(app, cap, "drums")
     expect_gone(app, cap, PICKER_HINT)
 

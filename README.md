@@ -15,7 +15,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). M17b (pedals and amp) is in progress: the distortion modes, the amps and the cabinet are built, the voicing of the cabinet's speakers is not chosen yet, and the modulation effects and guitar presets are still to come. [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
+M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). M17b (pedals and amp) is in progress: the distortion modes, the amps and the cabinet are built, and so are the chorus, phaser and tremolo and four guitar presets that carry their effects; the last four sounds and the defaults of the modulation effects are not chosen by ear yet. [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -153,6 +153,19 @@ Both are effects like the others: on a track, a return or the master on the Mixe
 - **Cabinet** (`CB`). `Type` is the speakers, `1x8`, `1x12`, `2x12` (open-back) or `4x12` (closed). `Mic position` goes from the middle of the cone (0) to its edge (1), `Low resonance` adds to the low bump or takes from it, and there are `Mix` and `Output`. `Amp` is `None` (as a new Cabinet has it), `Clean`, `Crunch` or `Modern`: tone controls and a gently clipping output stage before the speaker, independent of `Type` (they were chosen as Clean with the 2x12, Crunch with the 1x12 and Modern with the 4x12). A pedal before an amp drives it harder than a plain synth sound does; turn the pedal's `Output` down by about 6 dB for less. All of it is made of filters and curves, not of recordings or measurements of real gear.
 
 A song with a Cabinet, or with a Drive in one of the pedal modes (also only in a lane), is saved as file version 7, which older builds refuse to open.
+
+### Chorus, phaser and tremolo
+
+Three effects that move the sound by themselves, used in the same places.
+
+- **Chorus** (`CH`) adds one to four slightly detuned copies, `Stereo` spreads them. **Phaser** (`PH`) sweeps notches through the sound around `Center`; `Stages` and `Feedback` make them more and sharper. **Tremolo** (`TR`) moves the loudness up and down, or with `Mode` at `Pan` from side to side.
+- `Rate` is the speed in Hz. With `Sync` at a note length the sweep follows the song's tempo and position instead, and the Rate row says so.
+
+A song with one of these is saved as file version 8, which older builds refuse to open.
+
+### Guitars
+
+`p` offers `Clean Guitar`, `Crunch Guitar`, `Heavy Guitar` and `Lead Guitar`. Each is a synth sound with its effects, which land on the sound's Channel page (`f`), where they can be changed like any others. Loading one replaces the effects the sound had there, in one undo step, and the status line says what happened. Loading a preset without effects takes a preset's effects away again, unless you have changed them. Play the Heavy Guitar softly for dark, muted notes; on the Lead Guitar, notes that overlap slide into each other.
 
 ### Automation
 

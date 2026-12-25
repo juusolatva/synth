@@ -214,7 +214,7 @@ pub mod presets {
     use crate::model::PadSpec;
 
     /// `(file stem, RON text)` of each factory preset, in menu order.
-    pub const FACTORY: [(&str, &str); 15] = [
+    pub const FACTORY: [(&str, &str); 19] = [
         (
             "sub-pluck-bass",
             include_str!("../../../../presets/sub-pluck-bass.ron"),
@@ -257,6 +257,22 @@ pub mod presets {
         ),
         ("crash", include_str!("../../../../presets/crash.ron")),
         ("ride", include_str!("../../../../presets/ride.ron")),
+        (
+            "clean-guitar",
+            include_str!("../../../../presets/clean-guitar.ron"),
+        ),
+        (
+            "crunch-guitar",
+            include_str!("../../../../presets/crunch-guitar.ron"),
+        ),
+        (
+            "heavy-guitar",
+            include_str!("../../../../presets/heavy-guitar.ron"),
+        ),
+        (
+            "lead-guitar",
+            include_str!("../../../../presets/lead-guitar.ron"),
+        ),
     ];
 
     /// The name of the factory drum kit.
@@ -577,12 +593,16 @@ mod tests {
             "Open Hi-hat",
             "Crash",
             "Ride",
+            "Clean Guitar",
+            "Crunch Guitar",
+            "Heavy Guitar",
+            "Lead Guitar",
         ];
-        let loaded = presets::factory();
+        let loaded = presets::with_effects();
         assert_eq!(loaded.len(), names.len());
-        for (((stem, text), patch), name) in presets::FACTORY.iter().zip(&loaded).zip(names) {
-            assert_eq!(patch.name, name);
-            assert_eq!(preset_to_ron(patch), *text, "{stem} is not canonical");
+        for (((stem, text), preset), name) in presets::FACTORY.iter().zip(&loaded).zip(names) {
+            assert_eq!(preset.patch.name, name);
+            assert_eq!(preset.to_ron(), *text, "{stem} is not canonical");
         }
     }
 

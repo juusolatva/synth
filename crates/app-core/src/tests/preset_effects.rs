@@ -1,5 +1,5 @@
-//! Loading presets with effects (PLAN.md 6.4, M17b). No factory preset has
-//! effects yet, so these offer a guitar made here.
+//! Loading presets with effects (PLAN.md 6.4, M17b). Most of these offer a
+//! guitar made here, so that they do not depend on the factory sounds.
 
 use project::dirty::{StripFlag, StripParam};
 use project::edit::Edit;
@@ -359,6 +359,34 @@ fn the_picker_offers_the_factory_presets_with_their_effects() {
         .collect();
     // After Init.
     assert_eq!(offered[1..], presets::with_effects()[..]);
+}
+
+/// The factory guitars from the picker: the pedals come with the sound, stay
+/// with it in the song's file, and one undo takes both away.
+#[test]
+fn a_factory_guitar_brings_its_pedals_and_keeps_them_in_the_file() {
+    let guitars: Vec<_> = presets::with_effects()
+        .into_iter()
+        .filter(|p| !p.effects.is_empty())
+        .collect();
+    assert_eq!(guitars.len(), 4);
+    for guitar in guitars {
+        let name = &guitar.patch.name;
+        assert!(guitar.effects.len() <= 3, "{name} leaves no slot free");
+        let mut app = App::mirrored(default_song());
+        let before = app.project.clone();
+        choose(&mut app, name);
+        assert_eq!(chain(&app), guitar.effects, "{name}");
+        mirrored(&mut app);
+        let text = project_to_ron(&app.project);
+        let again = project_from_ron(&text).expect("loads");
+        assert_eq!(again.patches, app.project.patches, "{name}");
+        assert_eq!(again.channels, app.project.channels, "{name}");
+        press(&mut app, "u");
+        assert_eq!(app.project.patches, before.patches, "{name}");
+        assert_eq!(app.project.channels, before.channels, "{name}");
+        mirrored(&mut app);
+    }
 }
 
 /// Every factory preset as the picker loads it, over a chain of the user's.

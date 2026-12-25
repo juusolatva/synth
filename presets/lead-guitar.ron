@@ -1,0 +1,96 @@
+(
+    format: "synth-patch",
+    version: 2,
+    patch: (
+        id: 0,
+        name: "Lead Guitar",
+        voices: 1,
+        legato: true,
+        glide_ms: 60.0,
+        oscs: [
+            (wave: Square, level: 0.6, semis: 0.0, cents: -4.0, pulse_width: 0.18),
+            (wave: Saw, level: 0.45, semis: 0.0, cents: 5.0, pulse_width: 0.5),
+            (wave: Sine, level: 0.0, semis: 12.0, cents: 0.0, pulse_width: 0.5),
+        ],
+        noise: (
+            kind: White,
+            level: 0.25,
+            level_env: (decay_s: 0.012),
+        ),
+        filter: (
+            mode: LowPass,
+            cutoff_hz: 2000.0,
+            resonance: 0.1,
+            keytrack: 0.8,
+            drive: 0.0,
+        ),
+        amp_env: (
+            attack_s: 0.001,
+            decay_s: 4.0,
+            sustain: 0.6,
+            release_s: 0.08,
+        ),
+        filter_env: (
+            attack_s: 0.001,
+            decay_s: 0.5,
+            sustain: 0.3,
+            release_s: 0.08,
+        ),
+        lfo: (
+            wave: Sine,
+            rate_hz: 5.3,
+            retrigger: true,
+            fade_s: 0.7,
+        ),
+        routing: (
+            filter_env_oct: 2.5,
+            lfo_to_pitch_semis: 0.2,
+            lfo_to_cutoff_oct: 0.0,
+            lfo_to_amp: 0.0,
+            lfo_to_pw: 0.0,
+            vel_to_cutoff_oct: 1.5,
+        ),
+        pan: 0.0,
+        vel_sens: 0.6,
+        trim_db: -6.5,
+        pitch_env: (
+            amount_semis: 0.14,
+            decay_s: 0.8,
+        ),
+        lfo2: (
+            wave: Triangle,
+            rate_hz: 0.9,
+            retrigger: false,
+            fade_s: 0.0,
+        ),
+        mod_env: (
+            attack_s: 1.8,
+            decay_s: 1.0,
+            sustain: 1.0,
+            release_s: 0.1,
+        ),
+        mods: [
+            (from: Lfo2, to: Lfo1Rate, amount: 0.06, via: Off),
+            (from: ModEnv, to: Osc3Level, amount: 0.5, via: Off),
+            (from: ModEnv, to: Osc1Level, amount: -0.2, via: Off),
+            (from: ModEnv, to: Osc2Level, amount: -0.1, via: Off),
+        ],
+    ),
+    effects: [
+        (
+            kind: Drive,
+            bypass: false,
+            params: {"drive_db": 23.0, "mode": 3.0, "output_db": -6.0},
+        ),
+        (
+            kind: Cabinet,
+            bypass: false,
+            params: {"amp": 2.0, "output_db": 1.0, "type": 1.0},
+        ),
+        (
+            kind: Delay,
+            bypass: false,
+            params: {"damp_hz": 3500.0, "feedback": 0.25, "mix": 0.18, "time_ms": 380.0},
+        ),
+    ],
+)

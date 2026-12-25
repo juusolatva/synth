@@ -101,6 +101,11 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
+/// Nothing audible is left below this.
+const SILENT: f32 = 1e-3;
+/// The longest that a sound of a preset rings without a key, in seconds.
+const RING_OUT_S: usize = 15;
+
 /// Two patterns with notes on the pitches the keys play, long and short, half
 /// of them off the grid for `Q` to move.
 fn song() -> Project {
@@ -244,9 +249,29 @@ impl Session {
             assert!(self.app.edit("Remove note", edit, None));
         }
         settle(&mut self.app);
-        self.render(4 * 48_000);
+        // A ride rings on after its key and through a change of the sound, and
+        // a guitar's pedals raise its quiet end.
+        for _ in 0..RING_OUT_S {
+            if self.render(48_000) < SILENT {
+                break;
+            }
+        }
         self.render(4800)
     }
+}
+
+/// The ride rings into the pedals of the guitar that takes its place.
+#[test]
+fn a_ride_under_a_guitars_pedals_dies_away() {
+    let mut session = Session::new(false);
+    session.swap(15);
+    assert_eq!(session.app.view().patch_name, "Ride");
+    session.run(Step::Midi([0x90, 36, 100]));
+    session.run(Step::Render(1));
+    session.swap(2);
+    assert_eq!(session.app.view().patch_name, "Crunch Guitar");
+    session.lift_keys();
+    assert!(session.level_without_the_song() < SILENT);
 }
 
 proptest! {
@@ -273,7 +298,7 @@ proptest! {
         }
         check(&mut session.app);
         let level = session.level_without_the_song();
-        prop_assert!(level < 1e-3, "still sounding at {}", level);
+        prop_assert!(level < SILENT, "still sounding at {}", level);
         check(&mut session.app);
         prop_assert_eq!(mirror(&mut session.app).handle.shared.leaked_garbage(), 0);
     }
