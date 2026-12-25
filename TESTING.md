@@ -67,7 +67,7 @@ The Drum Kit now has a Ride as its top row. Use a new song, because older songs 
 
 ## D Distortion and cabinet
 
-Start from a new song with a saw sound, for example Sub Pluck Bass or a lead, and a short riff in the loop, and have it playing while you change things. Put the effects on the sound's Channel page: a Drive first, then a Cabinet. The cabinet's voicing is not chosen yet, so **write down** what you would change in it rather than passing or failing it. The pedals are the sounds you chose.
+Start from a new song with a saw sound, for example Sub Pluck Bass or a lead, and a short riff in the loop, and have it playing while you change things. Put the effects on the sound's Channel page: a Drive first, then a Cabinet. The voicing of the speakers is not chosen yet, so **write down** what you would change in it rather than passing or failing it. The pedals and the amps are the sounds you chose.
 
 1. [ ] **D1 An amp.** Play single notes and two notes together, low and high, through each of Overdrive, Distortion, Fuzz and OctaveFuzz, with little, much and the most drive, with and without the Cabinet → each mode distorts in its own way, more drive distorts more (at 3.6 and 27 dB they sound like your low and high choices), and nothing crackles, drops out or keeps sounding after Stop.
 2. [ ] **D2 Changing the mode.** Hold a long note and change the Drive's mode between all six, in both directions → no click and no gap. **Write down** which modes are clearly louder or quieter than Tanh.
@@ -75,9 +75,12 @@ Start from a new song with a saw sound, for example Sub Pluck Bass or a lead, an
 4. [ ] **D4 The knobs.** Turn Drive, Tone, Output and Mix while a note sounds → smooth, without steps. **Write down** if mixing a pedal mode with the dry sound makes it hollow or thin.
 5. [ ] **D5 Cabinets.** With a note sounding, go through the four cabinet types, move the mic position from the middle to the edge, and change the low resonance → no clicks, the edge is darker than the middle, and you can tell the types apart. **Write down** which you would use, and what is missing.
 6. [ ] **D6 High notes.** Play high notes through Distortion and then through HardClip at the same drive → **write down** whether you hear false tones moving against the note in either.
-7. [ ] **D7 Keeping it.** Save, restart with the file, and `:export!` → the effects are as you left them, and the song and the WAV file sound as before you saved.
-8. [ ] **D8 A heavy song.** Put a pedal mode and a Cabinet on four tracks that play at once → **write down** the CPU figure and whether the sound breaks up, on the slow laptop in particular.
-9. [ ] **D9 Sizes.** Look at the effect list, both effect editors and the help page `insert editor` at 100x30 and at your usual size → everything is readable and nothing is cut off or overlaps.
+7. [ ] **D7 The amps.** Without a Drive, give the Cabinet each of the three amps, each with the speakers you like for it, and play low and high notes, softly and hard, then compare with no amp → Clean, Crunch and Modern sound as the ones you chose, and none is much louder or quieter than the rest. **Write down** if one is.
+8. [ ] **D8 A pedal into an amp.** Put a Distortion before the Cabinet, hold a note and go through all the amps, then turn the pedal's output down a few steps → no click and no gap when the amp changes. **Write down** whether an amp after a pedal is too saturated as it comes, and whether turning the pedal down gives the sound you chose.
+9. [ ] **D9 Keeping it.** Save, restart with the file, and `:export!` → the effects are as you left them, and the song and the WAV file sound as before you saved.
+10. [ ] **D10 The amp in a lane.** With the Cabinet on the track's strip on the Mixer, make a lane that moves its amp during the loop → it follows without clicks, and ends on the amp the lane ends on.
+11. [ ] **D11 A heavy song.** Put a pedal mode and a Cabinet with the Modern amp on four tracks that play at once → **write down** the CPU figure and whether the sound breaks up, on the slow laptop in particular.
+12. [ ] **D12 Sizes.** Look at the effect list, both effect editors and the help page `insert editor` at 100x30 and at your usual size → everything is readable and nothing is cut off or overlaps.
 
 ## P Playing live
 
