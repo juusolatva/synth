@@ -522,8 +522,8 @@ fn identical_output_for_any_callback_size_with_live_notes() {
     assert_size_invariant(0.05, render);
 }
 
-/// Every mod slot in use, LFO 2 and the mod envelope moving and pink noise,
-/// as `(parameter, value)`.
+/// Every mod slot in use, LFO 2 and the mod envelope moving, pink noise and
+/// stereo unison, as `(parameter, value)`.
 fn depth_values() -> Vec<(u16, f32)> {
     use project::ids::synth::{ModField, mod_slot};
     use project::patch::{LfoSync, ModDest, ModSource};
@@ -539,6 +539,10 @@ fn depth_values() -> Vec<(u16, f32)> {
         // LFO 1 is locked while the song plays, LFO 2 restarts with its notes.
         (synth::LFO_SYNC, LfoSync::N1_8 as u8 as f32),
         (synth::LFO2_SYNC, LfoSync::N1_16T as u8 as f32),
+        (synth::osc(0, synth::OSC_UNISON), 5.0),
+        (synth::osc(2, synth::OSC_UNISON), 8.0),
+        (synth::osc(2, synth::OSC_UNI_DETUNE), 40.0),
+        (synth::UNISON_SPREAD, 0.9),
     ];
     let dests = [
         ModDest::Pitch,
@@ -562,8 +566,8 @@ fn depth_values() -> Vec<(u16, f32)> {
     v
 }
 
-/// [`script`] with the mod slots on: some are switched off and on again and
-/// one changed while notes sound.
+/// [`script`] with the mod slots on: some are switched off and on again, one
+/// is changed and so are the unison copies while notes sound.
 fn depth_script() -> Vec<(usize, Command)> {
     use project::ids::synth::{ModField, mod_slot};
     let mut v: Vec<_> = depth_values()
@@ -579,6 +583,9 @@ fn depth_script() -> Vec<(usize, Command)> {
         ));
     }
     v.push((330, synth_param(mod_slot(0, ModField::Amount), -0.8)));
+    let copies = synth::osc(0, synth::OSC_UNISON);
+    v.push((210, synth_param(copies, 1.0)));
+    v.push((270, synth_param(copies, 7.0)));
     v.sort_by_key(|(block, _)| *block);
     v
 }

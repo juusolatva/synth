@@ -30,6 +30,8 @@
 //! under `SYNTH_FX_CPU_BUDGET` and the added load under 0.02, scaled alike.
 //! The matrix gate (`reference_plus_matrix_within_budget`) does the same with
 //! all eight mod slots in use on every track: the added load under 0.015.
+//! The unison gate (`reference_plus_unison_within_budget`) stacks both saws of
+//! every track seven high in stereo: the added load under 0.08.
 //!
 //! The timing tests share one process and one thread pool, so they would
 //! inflate each other's wall-clock figures. Every measurement therefore holds
@@ -72,6 +74,9 @@ const DEFAULT_LANE_DELTA: f64 = 0.02;
 /// The most eight mod slots on every track may add to the reference load
 /// (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
 const DEFAULT_MATRIX_DELTA: f64 = 0.015;
+/// The most two stereo stacks of seven on every track may add to the reference
+/// load (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
+const DEFAULT_UNISON_DELTA: f64 = 0.08;
 const P99_LIMIT: f64 = 0.60;
 const SOUNDING_PEAK: f32 = 0.01;
 
@@ -167,6 +172,11 @@ fn reference_plus_fx_project_sounds_and_differs_from_the_reference() {
 #[test]
 fn reference_plus_matrix_project_sounds_and_differs_from_the_reference() {
     assert_changes_the_output(2, load::reference_plus_matrix_project);
+}
+
+#[test]
+fn reference_plus_unison_project_sounds_and_differs_from_the_reference() {
+    assert_changes_the_output(2, |load| load::reference_plus_unison_project(load, 2));
 }
 
 #[test]
@@ -483,6 +493,14 @@ fn reference_plus_matrix_within_budget() {
     assert_adds_to_reference("reference+matrix/64", add, DEFAULT_MATRIX_DELTA);
 }
 
+/// The unison gate: both saws of every track seven high, in stereo.
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_plus_unison_within_budget() {
+    let add = |load| load::reference_plus_unison_project(load, 2);
+    assert_adds_to_reference("reference+unison/64", add, DEFAULT_UNISON_DELTA);
+}
+
 #[test]
 #[ignore = "reported, not gated: run with --release"]
 fn stress_8_reverb_returns_reported() {
@@ -517,4 +535,19 @@ fn tracks16_voices16_reported() {
         ..REFERENCE
     };
     report_only("16 tracks x 16 voices, no inserts", load);
+}
+
+/// Every voice with its three oscillators stacked: what unison costs at most
+/// short of eight copies.
+#[test]
+#[ignore = "reported, not gated: run with --release"]
+fn tracks16_voices16_unison_reported() {
+    let load = Load {
+        voices: 16,
+        inserts: 0,
+        ..REFERENCE
+    };
+    let run = measure_project(&load::reference_plus_unison_project(load, 3), BLOCK);
+    report("16 tracks x 16 voices, 3 x 7 stereo", &run);
+    assert!(run.finite);
 }

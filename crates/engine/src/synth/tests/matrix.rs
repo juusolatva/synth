@@ -570,6 +570,7 @@ fn deep() -> SynthPatch {
     patch.amp_env.release_s = 1.0;
     patch.routing.lfo_to_pitch_semis = 0.3;
     patch.lfo2.rate_hz = 5.0;
+    patch.oscs[1].unison_voices = 3;
     patch.mod_env = AdsrParams {
         attack_s: 0.1,
         decay_s: 0.1,
@@ -602,6 +603,9 @@ fn live_cases() -> Vec<(u16, f32)> {
         (p::NOISE_KIND, 1.0),
         (p::LFO_SYNC, LfoSync::N1_16 as u8 as f32),
         (p::LFO2_SYNC, LfoSync::N1_4 as u8 as f32),
+        (p::osc(0, p::OSC_UNISON), 5.0),
+        (p::osc(1, p::OSC_UNI_DETUNE), 60.0),
+        (p::UNISON_SPREAD, 1.0),
     ]
 }
 

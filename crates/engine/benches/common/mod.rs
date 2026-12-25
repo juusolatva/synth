@@ -361,6 +361,19 @@ pub fn reference_plus_matrix_project(load: Load) -> Project {
     project
 }
 
+/// The reference project with `oscs` of every track stacked seven high and
+/// spread all the way.
+#[must_use]
+pub fn reference_plus_unison_project(load: Load, oscs: usize) -> Project {
+    let mut project = reference_project(load);
+    let patch = &mut project.patches[0];
+    patch.unison_spread = 1.0;
+    for osc in &mut patch.oscs[..oscs] {
+        osc.unison.voices = 7;
+    }
+    project
+}
+
 /// Where the reverb of [`reference_plus_channels_project`]'s pads is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PadReverb {

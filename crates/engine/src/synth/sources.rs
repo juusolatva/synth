@@ -5,6 +5,7 @@ use dsp::adsr::{Adsr, AdsrParams, MIN_ATTACK_S, MIN_RELEASE_S, Stage};
 use dsp::noise::{Pink, WhiteNoise};
 use dsp::osc::Osc;
 use dsp::pitch::midi_to_hz;
+use dsp::unison::Unison;
 
 use super::modulation::Tuning;
 use super::noise_fm::FmState;
@@ -88,6 +89,11 @@ fn shaped(sample: f32, env_on: bool, env: f32) -> f32 {
 #[derive(Debug)]
 pub(super) struct Sources {
     oscs: [Osc; OSCS],
+    /// The copies that play in place of a stacked oscillator. On the heap, so
+    /// that a voice without unison stays as small as it was.
+    stacks: Box<[Unison; OSCS]>,
+    /// A stack may hold more than one copy.
+    stacked: bool,
     noise: WhiteNoise,
     /// Filters the noise source; the pitch noise stays white.
     pink: Pink,
@@ -104,6 +110,8 @@ impl Sources {
         noise_hold.set(levels.noise_hold_s, sample_rate);
         Self {
             oscs: std::array::from_fn(|_| Osc::new(sample_rate)),
+            stacks: Box::default(),
+            stacked: false,
             noise: WhiteNoise::new(index),
             pink: Pink::default(),
             fm_state: FmState::default(),
@@ -118,6 +126,10 @@ impl Sources {
     pub(super) fn reset(&mut self) {
         for o in &mut self.oscs {
             o.reset_phase();
+        }
+        if self.stacked {
+            self.stacks.iter_mut().for_each(Unison::reset);
+            self.stacked = false;
         }
         self.fm_state = FmState::default();
         self.pink = Pink::default();
@@ -169,6 +181,18 @@ impl Sources {
                 o.set_freq(midi_to_hz(tuning.pitch + bp.detune[k] + tuning.own[k]));
             }
         }
+        if bp.stacked || self.stacked {
+            self.follow_stacks(bp);
+        }
+    }
+
+    /// Gives each stack its settings and the frequency of its oscillator.
+    #[inline(never)]
+    fn follow_stacks(&mut self, bp: &BlockParams) {
+        for ((stack, osc), want) in self.stacks.iter_mut().zip(&mut self.oscs).zip(bp.unison) {
+            stack.follow(want, osc);
+        }
+        self.stacked = bp.stacked;
     }
 
     #[cfg(test)]
@@ -214,6 +238,63 @@ impl Sources {
         }
     }
 
+    /// This frame's white noise, one sample for the source and the pitch
+    /// noise, and the bend that the latter gives.
+    #[inline(always)]
+    fn next_noise(&mut self, bp: &BlockParams, active: &[bool; SOURCES]) -> (f32, Option<f32>) {
+        let fm_on = bp.noise_fm.is_on();
+        let white = if active[OSCS] || fm_on {
+            self.noise.next_sample()
+        } else {
+            0.0
+        };
+        (white, fm_on.then(|| self.fm_state.bend(bp.noise_fm, white)))
+    }
+
+    /// Whether a source that sounds has more than one copy and they are panned
+    /// apart.
+    pub(super) fn is_wide(&self, active: &[bool; SOURCES]) -> bool {
+        let oscs = self.stacks.iter().zip(active);
+        oscs.into_iter().any(|(stack, &on)| on && stack.is_spread())
+    }
+
+    /// [`Sources::next_sample`] for a voice with unison: the left and right
+    /// sample. The noise and an oscillator alone are in the middle.
+    #[inline]
+    pub(super) fn next_stacked(
+        &mut self,
+        bp: &BlockParams,
+        active: &[bool; SOURCES],
+        level: impl Fn(usize) -> f32,
+    ) -> [f32; 2] {
+        let envs = self.next_level_envs(bp.env_on);
+        let (white, bend) = self.next_noise(bp, active);
+        let mut sum = [0.0; 2];
+        let oscs = self.oscs.iter_mut().zip(self.stacks.iter_mut());
+        for (k, (o, stack)) in oscs.enumerate() {
+            if active[k] {
+                let sample = if stack.copies() > 1 {
+                    stack.next_sample(o, bend)
+                } else {
+                    let x = match bend {
+                        Some(bend) => o.next_bent(bend),
+                        None => o.next_sample(),
+                    };
+                    [x, x]
+                };
+                let level = level(k);
+                for (s, x) in sum.iter_mut().zip(sample) {
+                    *s += shaped(x * level, bp.env_on[k], envs[k]);
+                }
+            }
+        }
+        if active[OSCS] {
+            let noise = self.coloured(bp.pink, white) * level(OSCS);
+            sum = sum.map(|s| s + shaped(noise, bp.env_on[OSCS], envs[OSCS]));
+        }
+        sum
+    }
+
     /// The oscillators and noise of one frame, each at its `level` and under
     /// its level envelope.
     #[inline]
@@ -224,14 +305,7 @@ impl Sources {
         level: impl Fn(usize) -> f32,
     ) -> f32 {
         let envs = self.next_level_envs(bp.env_on);
-        // One noise sample per frame, for the source and the pitch noise.
-        let fm_on = bp.noise_fm.is_on();
-        let white = if active[OSCS] || fm_on {
-            self.noise.next_sample()
-        } else {
-            0.0
-        };
-        let bend = fm_on.then(|| self.fm_state.bend(bp.noise_fm, white));
+        let (white, bend) = self.next_noise(bp, active);
         let mut s = 0.0;
         for (k, o) in self.oscs.iter_mut().enumerate() {
             if active[k] {

@@ -302,7 +302,8 @@ fn a_full_garbage_queue_parks_then_leaks_and_never_frees_on_the_audio_thread() {
 }
 
 /// Mod slots wired, rewired and cleared under sounding notes, on every
-/// destination, with LFO 2, the mod envelope and pink noise.
+/// destination, with LFO 2, the mod envelope, pink noise and unison of every
+/// count.
 #[test]
 fn mod_slots_never_allocate_in_process() {
     use project::ids::synth::{ModField, mod_slot};
@@ -345,6 +346,13 @@ fn mod_slots_never_allocate_in_process() {
         for (field, value) in fields {
             send(&mut handle, mod_slot(slot, field), value);
         }
+        for (field, value) in [
+            (synth::OSC_UNISON, (1 + round / 3 % 8) as f32),
+            (synth::OSC_UNI_DETUNE, (round % 60) as f32),
+        ] {
+            send(&mut handle, synth::osc((round % 3) as u8, field), value);
+        }
+        send(&mut handle, synth::UNISON_SPREAD, (round / 13 % 2) as f32);
         // Synced and free, locked and retriggered.
         send(&mut handle, synth::LFO_SYNC, (round / 7 % 16) as f32);
         send(&mut handle, synth::LFO2_SYNC, (round / 5 % 16) as f32);

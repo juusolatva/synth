@@ -1,0 +1,197 @@
+//! Unison as a voice plays it: the copies, their two channels and what moves
+//! them.
+
+use dsp::osc::Osc;
+use dsp::svf::Svf;
+use dsp::unison::{Stack, Unison};
+use project::patch::{ModDest, ModSlot, ModSource};
+
+use super::*;
+use crate::synth::patch::MAX_CUTOFF_HZ;
+
+/// A full-level sine patch turned into a saw of `voices` copies.
+fn stacked(voices: u8, spread: f32) -> SynthPatch {
+    let mut patch = SynthPatch::sine();
+    patch.oscs[0] = OscSettings {
+        wave: Waveform::Saw,
+        level: 0.8,
+        unison_voices: voices,
+        uni_detune_cents: 25.0,
+        ..OscSettings::default()
+    };
+    patch.unison_spread = spread;
+    patch
+}
+
+/// [`stacked`] through a low, ringing filter, whose state shows.
+fn ringing(voices: u8, spread: f32) -> SynthPatch {
+    let mut patch = stacked(voices, spread);
+    patch.filter.cutoff_hz = 300.0;
+    patch.filter.resonance = 0.9;
+    patch
+}
+
+fn peak(x: &[f32]) -> f32 {
+    x.iter().fold(0.0, |m, v| m.max(v.abs()))
+}
+
+/// The largest difference, relative to the peak of `want`.
+fn difference(got: &[f32], want: &[f32]) -> f32 {
+    let worst = got
+        .iter()
+        .zip(want)
+        .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+    worst / peak(want)
+}
+
+#[test]
+fn a_voice_with_an_open_filter_plays_what_the_bank_plays() {
+    let (left, right) = run(&mut synth(stacked(7, 1.0)), &[on(69, 127)], 400);
+    let mut osc = Osc::new(SR);
+    osc.set_wave(Waveform::Saw);
+    osc.set_freq(440.0);
+    let mut bank = Unison::default();
+    let stack = Stack {
+        voices: 7,
+        detune_cents: 25.0,
+        spread: 1.0,
+    };
+    bank.follow(stack, &mut osc);
+    let mut filters = [Svf::new(SR), Svf::new(SR)];
+    filters.iter_mut().for_each(|f| f.set(MAX_CUTOFF_HZ, 0.0));
+    let want: Vec<[f32; 2]> = (0..left.len())
+        .map(|_| {
+            let sample = bank.next_sample(&osc, None);
+            std::array::from_fn(|k| filters[k].process(sample[k] * 0.8) * VOICE_GAIN)
+        })
+        .collect();
+    // Past the attack the amp envelope is at 1.
+    for i in 4800..left.len() {
+        let got = [left[i], right[i]];
+        for k in 0..2 {
+            assert!(
+                (got[k] - want[i][k]).abs() < 1e-4,
+                "frame {i}: {got:?} against {:?}",
+                want[i]
+            );
+        }
+    }
+    assert_ne!(left, right);
+}
+
+#[test]
+fn every_note_from_silence_starts_alike() {
+    let mut s = synth(stacked(7, 1.0));
+    let first = run(&mut s, &[on(57, 127)], 50);
+    run(&mut s, &[off(57)], 200);
+    assert_eq!(s.active_voices(), 0);
+    assert_eq!(run(&mut s, &[on(57, 127)], 50), first);
+}
+
+#[test]
+fn a_voice_is_in_mono_until_copies_are_spread() {
+    let narrow = run(&mut synth(stacked(7, 0.0)), &[on(57, 127)], 50);
+    assert_eq!(narrow.0, narrow.1);
+    let alone = run(&mut synth(stacked(1, 1.0)), &[on(57, 127)], 50);
+    assert_eq!(alone.0, alone.1);
+    // A second oscillator with copies does not count while it is silent.
+    let mut patch = stacked(1, 1.0);
+    patch.oscs[1].unison_voices = 7;
+    let silent = run(&mut synth(patch), &[on(57, 127)], 50);
+    assert_eq!(silent.0, silent.1);
+}
+
+#[test]
+fn a_sounding_mono_voice_turns_stereo_without_a_step() {
+    for (from, turn) in [
+        (ringing(7, 0.0), param(p::UNISON_SPREAD, 1.0)),
+        (ringing(1, 1.0), param(p::osc(0, p::OSC_UNISON), 7.0)),
+    ] {
+        let mut s = synth(from);
+        let (before, _) = run(&mut s, &[on(45, 127)], 100);
+        let (left, right) = run(&mut s, &[turn], 100);
+        assert_ne!(left, right);
+        // Both filters carry on from the state of the one before.
+        for side in [left, right] {
+            let step = (side[0] - before[before.len() - 1]).abs();
+            assert!(step < 0.1 * peak(&before), "{step}");
+        }
+    }
+}
+
+#[test]
+fn a_stereo_voice_stays_stereo_until_a_note_from_silence() {
+    for turn in [
+        param(p::UNISON_SPREAD, 0.0),
+        param(p::osc(0, p::OSC_UNISON), 1.0),
+    ] {
+        let mut s = synth(ringing(7, 1.0));
+        run(&mut s, &[on(45, 127)], 100);
+        // The two filters ring on with what each had.
+        let (left, right) = run(&mut s, &[turn], 4);
+        assert_ne!(left, right);
+        run(&mut s, &[off(45)], 400);
+        assert_eq!(s.active_voices(), 0);
+        let (left, right) = run(&mut s, &[on(45, 127)], 50);
+        assert_eq!(left, right);
+    }
+}
+
+#[test]
+fn a_new_count_on_a_held_note_does_not_jump_in_level() {
+    let mut s = synth(stacked(1, 0.0));
+    let (before, _) = run(&mut s, &[on(45, 127)], 100);
+    for voices in [7.0, 2.0, 8.0, 1.0, 7.0] {
+        let turn = param(p::osc(0, p::OSC_UNISON), voices);
+        let (after, _) = run(&mut s, &[turn], 100);
+        // All copies in step would be the square root of their number.
+        let ratio = peak(&after) / peak(&before);
+        assert!(ratio < 1.9, "{voices}: {ratio}");
+    }
+}
+
+/// What the matrix does to an oscillator it does to every copy: a slot fed by
+/// a full velocity sounds like the patch set that much higher.
+#[test]
+fn the_mod_slots_move_every_copy_alike() {
+    type Set = fn(&mut SynthPatch);
+    let cases: [(ModDest, f32, Set); 4] = [
+        (ModDest::Pitch, 0.25, |p| p.oscs[0].semis += 3.0),
+        (ModDest::Osc1Pitch, -0.25, |p| p.oscs[0].semis -= 3.0),
+        (ModDest::PulseWidth, -0.5, |p| p.oscs[0].pulse_width = 0.3),
+        (ModDest::Osc1Level, -0.5, |p| p.oscs[0].level = 0.3),
+    ];
+    let mut base = stacked(5, 1.0);
+    base.oscs[0].wave = Waveform::Square;
+    let play = |patch| run(&mut synth(patch), &[on(57, 127)], 150);
+    for (to, amount, set) in cases {
+        let mut slotted = base;
+        slotted.mods.0[0] = ModSlot {
+            from: ModSource::Velocity,
+            to,
+            amount,
+            via: ModSource::Off,
+        };
+        let mut set_so = base;
+        set(&mut set_so);
+        let (got, want) = (play(slotted), play(set_so));
+        for (got, want) in [(&got.0, &want.0), (&got.1, &want.1)] {
+            let off = difference(got, want);
+            assert!(off < 2e-3, "{to:?}: {off}");
+        }
+        assert!(difference(&play(base).0, &want.0) > 0.02, "{to:?}");
+    }
+}
+
+#[test]
+fn pitch_noise_and_a_fixed_frequency_reach_the_copies() {
+    let play = |patch| run(&mut synth(patch), &[on(57, 127)], 100).0;
+    let plain = stacked(5, 0.0);
+    let mut noisy = plain;
+    noisy.noise_fm_depth = 0.2;
+    assert!(difference(&play(noisy), &play(plain)) > 0.05);
+    let mut fixed = plain;
+    fixed.oscs[0].fixed_freq_hz = 220.0;
+    // Note 57 is 220 Hz.
+    assert!(difference(&play(fixed), &play(plain)) < 1e-4);
+}

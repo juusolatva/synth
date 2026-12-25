@@ -7,6 +7,7 @@ use dsp::adsr::{Adsr, AdsrParams};
 use dsp::osc::Waveform;
 use dsp::smoothed::Smoothed;
 use dsp::svf::{FilterMode, Svf};
+use dsp::unison::Stack;
 use dsp::{BLOCK, StereoBuf};
 
 use super::matrix::Matrix;
@@ -15,6 +16,8 @@ use super::noise_fm::NoiseFm;
 use super::patch::{FixedRouting, LfoSettings, OSCS};
 use super::sources::{LevelSettings, SOURCES, Sources};
 use crate::instrument::BeatClock;
+
+mod stacked;
 
 /// Oscillator frequencies, the glide, the LFO, the filter coefficients and the
 /// tremolo ramp update every this many frames.
@@ -97,6 +100,9 @@ pub(crate) struct BlockParams {
     pub(crate) pink: bool,
     /// Where the song is, for the synced LFOs.
     pub(crate) clock: BeatClock,
+    /// The unison of each oscillator, and whether any of them is stacked.
+    pub(crate) unison: [Stack; OSCS],
+    pub(crate) stacked: bool,
 }
 
 #[derive(Debug)]
@@ -104,6 +110,11 @@ pub(crate) struct Voice {
     sources: Sources,
     env: Adsr,
     filter: Svf,
+    /// The right channel of a stereo voice: `filter`'s coefficients and a
+    /// state of its own.
+    right: Svf,
+    /// Unison has spread the voice; it stays so until a note from silence.
+    stereo: bool,
     modulation: Modulation,
     /// The voice started from idle and has not had its first control tick.
     fresh: bool,
@@ -132,6 +143,8 @@ impl Voice {
             sources: Sources::new(index, levels, sample_rate),
             env: Adsr::new(envs[0], sample_rate),
             filter: Svf::new(sample_rate),
+            right: Svf::new(sample_rate),
+            stereo: false,
             modulation: Modulation::new(index, [envs[1], envs[2]], sample_rate),
             fresh: false,
             vel_norm: 0.0,
@@ -257,6 +270,7 @@ impl Voice {
             // Everything that carries state from the last note starts clean.
             self.sources.reset();
             self.filter.reset();
+            self.stereo = false;
             self.modulation.reset();
             self.fresh = true;
             self.vel_gain.snap(vel_gain);
@@ -380,7 +394,9 @@ impl Voice {
         self.modulation.set_waves(bp);
         self.sources.set_waves(bp);
         self.set_pulse_widths(bp, range.start);
-        if self.modulation.is_routed(bp) {
+        if bp.stacked || self.stereo {
+            self.render_stacked(bp, out, range);
+        } else if self.modulation.is_routed(bp) {
             self.render_frames::<true>(bp, out, range);
         } else {
             self.render_frames::<false>(bp, out, range);

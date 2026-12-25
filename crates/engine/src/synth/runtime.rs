@@ -3,6 +3,7 @@
 //! Also how the instruments built on it split a block at its events.
 
 use dsp::smoothed::Smoothed;
+use dsp::unison::Stack;
 use dsp::{BLOCK, StereoBuf};
 use project::patch::NoiseKind;
 
@@ -140,6 +141,12 @@ impl PatchRuntime {
             self.bp.detune[k] = o.semis + o.cents / 100.0;
             self.bp.fixed_hz[k] = o.fixed_freq_hz;
         }
+        self.bp.unison = self.patch.oscs.map(|o| Stack {
+            voices: o.unison_voices,
+            detune_cents: o.uni_detune_cents,
+            spread: self.patch.unison_spread,
+        });
+        self.bp.stacked = self.patch.oscs.iter().any(|o| o.unison_voices > 1);
         self.bp.noise_fm = NoiseFm::new(
             self.patch.noise_fm_depth,
             self.patch.noise_fm_rate_hz,
@@ -246,8 +253,9 @@ fn level_settings(patch: &SynthPatch) -> LevelSettings {
 }
 
 /// The single values that go into the block parameters.
-fn block_numbers(patch: &SynthPatch) -> [f32; 5] {
+fn block_numbers(patch: &SynthPatch) -> [f32; 6] {
     [
+        patch.unison_spread,
         patch.noise_env_decay_s,
         patch.noise_fm_depth,
         patch.noise_fm_rate_hz,
