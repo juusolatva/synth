@@ -46,7 +46,7 @@ const SAMPLE_RATES: [SampleRate; 2] = [SampleRate(44_100), SampleRate(48_000)];
 const PRESETS: [&str; 3] = ["Sub Pluck Bass", "Saw Lead", "Warm Pad"];
 
 /// Hash of every sample's bits, in the order of [`scenes`].
-const HASHES: [(&str, u64); 34] = [
+const HASHES: [(&str, u64); 36] = [
     ("Sub Pluck Bass @ 44100", 0xe3cb_856c_31e6_f449),
     ("Sub Pluck Bass @ 48000", 0x3524_697f_b2ea_0ad5),
     ("Saw Lead @ 44100", 0xc3d1_f5b0_7be0_ce95),
@@ -81,6 +81,8 @@ const HASHES: [(&str, u64); 34] = [
     ("mod slots @ 48000", 0x6ae8_b1bb_bc62_8bfa),
     ("synced LFOs @ 44100", 0xd285_dc5c_23bb_6c91),
     ("synced LFOs @ 48000", 0x5c0e_7942_66a2_7721),
+    ("unison @ 44100", 0xd99f_2944_0405_4c18),
+    ("unison @ 48000", 0xef4c_580e_402c_5d24),
 ];
 
 /// Saved songs of the file versions after the first, each looping its first
@@ -394,6 +396,8 @@ fn scenes() -> Vec<Scene> {
     scenes.extend(at_both_rates("mod slots", |sr| render_preset(&slots, sr)));
     let synced = golden::synced_lfos();
     scenes.extend(at_both_rates("synced LFOs", |sr| render_loop(&synced, sr)));
+    let unison = golden::unison();
+    scenes.extend(at_both_rates("unison", |sr| render_preset(&unison, sr)));
     for scene in &scenes {
         let peak = scene.audio.peak();
         assert!(peak > 0.05, "{} is silent: peak {peak}", scene.name);

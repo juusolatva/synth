@@ -1,6 +1,6 @@
 //! Patches and a song for the golden render, for what the factory presets do
 //! not reach: tremolo, sample and hold, mono legato, the pitch envelope, pitch
-//! noise, notes that start inside a block, the mod slots and synced LFOs.
+//! noise, notes that start inside a block, the mod slots, synced LFOs and unison.
 #![allow(dead_code)] // each test binary uses a different subset
 
 use project::automation::{AutoLane, AutoPoint, TrackParam};
@@ -8,7 +8,7 @@ use project::ids::{PatchId, synth};
 use project::model::{InstrumentRef, Project, TempoPoint};
 use project::patch::{
     AdsrSpec, FixedRouting, LfoSpec, LfoSync, LfoWave, ModDest, ModSlot, ModSource, NoiseKind,
-    NoiseSpec, OscSpec, PatchSpec, PitchEnvSpec, Wave,
+    NoiseSpec, OscSpec, PatchSpec, PitchEnvSpec, UnisonSpec, Wave,
 };
 use project::patch_param::PatchParamId;
 
@@ -231,4 +231,27 @@ pub fn synced_lfos() -> Project {
     p.patterns = vec![pattern(1, 2 * BAR, 0.0, notes.to_vec())];
     p.tracks[0].clips = vec![clip(1, 0, 2 * BAR, 0)];
     looped(p, (0, 2 * BAR))
+}
+
+/// Three stacks of saws, panned apart, through a moving filter. Pins the start
+/// phases and the spacing that were chosen by ear.
+pub fn unison() -> PatchSpec {
+    let stack = |voices, semis| OscSpec {
+        wave: Wave::Saw,
+        level: 0.3,
+        semis,
+        unison: UnisonSpec {
+            voices,
+            detune_cents: 20.0,
+        },
+        ..OscSpec::default()
+    };
+    PatchSpec {
+        oscs: vec![stack(7, 0.0), stack(4, 12.0), stack(2, -12.0)],
+        routing: FixedRouting {
+            filter_env_oct: 2.0,
+            ..FixedRouting::default()
+        },
+        ..PatchSpec::default()
+    }
 }

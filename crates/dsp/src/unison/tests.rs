@@ -116,6 +116,19 @@ fn a_note_starts_at_zero_with_every_number_of_copies() {
 /// Each copy has the same power, parted between the sides by how far out it
 /// stands, and the sides alternate from the outside in.
 #[test]
+fn a_note_starts_a_little_below_one_oscillator() {
+    for hz in [110.0, 220.0, 440.0] {
+        for voices in 2..=MAX_COPIES as u8 {
+            let mut o = osc(Waveform::Saw, hz);
+            let [left, _] = play(&mut bank(stack(voices), &mut o), &o, 960);
+            // A saw has a power of a third.
+            let db = 10.0 * (3.0 * power(&left)).log10();
+            assert!((-4.0..=-1.0).contains(&db), "{voices} at {hz}: {db} dB");
+        }
+    }
+}
+
+#[test]
 fn the_copies_are_panned_in_mirrored_pairs_that_alternate() {
     let spread = 0.6;
     for n in 2..=8usize {

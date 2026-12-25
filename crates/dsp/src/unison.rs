@@ -23,18 +23,18 @@ const SPACING: [f64; 4] = [0.0, 0.1813, 0.575, 1.0];
 /// Where the copies start, by their number: the phase of the lower copy of
 /// each mirrored pair in cycles, the outermost pair first. The upper copy
 /// starts at minus that and a centre copy at 0, so the sum starts at 0 as one
-/// oscillator does. Found by a search for a start that is neither loud nor
-/// hollow.
+/// oscillator does. Chosen by ear with seven copies, about 3 dB below the level
+/// a note settles at, and the other counts were searched to start alike.
 const START_PHASES: [[f64; MAX_COPIES / 2]; MAX_COPIES + 1] = [
     [0.0; 4],
     [0.0; 4],
-    [0.4792, 0.0, 0.0, 0.0],
-    [0.0299, 0.0, 0.0, 0.0],
-    [0.3315, 0.3351, 0.0, 0.0],
-    [0.3996, 0.4004, 0.0, 0.0],
-    [0.0677, 0.0718, 0.3566, 0.0],
-    [0.0312, 0.1372, 0.376, 0.0],
-    [0.1943, 0.3192, 0.35, 0.396],
+    [0.8619, 0.0, 0.0, 0.0],
+    [0.596, 0.0, 0.0, 0.0],
+    [0.5974, 0.7795, 0.0, 0.0],
+    [0.5751, 0.6969, 0.0, 0.0],
+    [0.7134, 0.402, 0.8073, 0.0],
+    [0.0929, 0.4824, 0.189, 0.0],
+    [0.3627, 0.8646, 0.4324, 0.7096],
 ];
 
 /// How one oscillator is stacked.
