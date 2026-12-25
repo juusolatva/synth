@@ -2,6 +2,7 @@
 //! parameters, the stepping over both, and the typed entry target.
 
 use engine::effects::param_descs;
+use project::effect_param::ParamUnit;
 use project::ids::synth;
 use project::model::EffectKind;
 use project::patch_param::{PatchParamId, desc};
@@ -11,7 +12,7 @@ use super::press;
 use crate::param_list::{
     EntryTarget, ParamRow, ScaleKind, StepSize, UnitKind, format_value, parse_entry, stepped_value,
 };
-use crate::{App, default_song};
+use crate::{App, VALUE_CHARS, default_song};
 
 fn effect_row(kind: EffectKind, key: &str) -> ParamRow {
     let d = param_descs(kind)
@@ -65,6 +66,22 @@ fn param_row_from_effect_percent_and_choice() {
         Ok(20.0),
         "effect ms are stored as ms"
     );
+}
+
+/// A parameter row cuts its value to `VALUE_CHARS`, so a longer name of a
+/// choice would be shown cut off.
+#[test]
+fn effect_choice_names_fit_the_value_column() {
+    for kind in crate::mixer_inserts::INSERT_KINDS {
+        for d in param_descs(kind) {
+            let ParamUnit::Choice(names) = d.unit else {
+                continue;
+            };
+            for name in names {
+                assert!(name.chars().count() <= VALUE_CHARS, "{kind:?}: {name}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -274,7 +274,7 @@ static DRIVE_PARAMS: [ParamDesc; 5] = [
 ];
 
 /// The cabinets of `dsp::cab`, in its order.
-const CABINET_TYPES: &[&str] = &["1x8 Open", "1x12 Open", "2x12 Open", "4x12 Closed"];
+const CABINET_TYPES: &[&str] = &["1x8 Open", "1x12 Open", "2x12 Open", "4x12 Clsd"];
 
 /// Cabinet parameter table (index == `u16` id).
 static CABINET_PARAMS: [ParamDesc; 5] = [
