@@ -126,7 +126,7 @@ A lane belongs to a track and moves one of its parameters over the song: a param
 
 A new lane has one point at the start with the knob's value, so nothing changes until it is edited. A point moves in a straight line to the next one (logarithmic for frequencies), or holds until it. The panel takes the bottom third of the Arrangement, on the same time axis as the clips; the top row of the graph is the parameter's maximum and the bottom one its minimum. An `A` beside a knob, fader, pan or send says that it has a lane (dimmed: the lane is off).
 
-Turning an automated knob is heard: the lane lets go of it and takes over again about a second after the last turn while the song plays, or when playback starts. Lanes follow the playhead also while the song is stopped. A song with lanes is saved as file version 4, which older builds refuse to open.
+Turning an automated knob is heard: the lane lets go of it and takes over again about a second after the last turn while the song plays, or when playback starts. Lanes follow the playhead also while the song is stopped. A song with lanes is saved as file version 4 or later, which older builds refuse to open.
 
 ### Autosave and recovery
 

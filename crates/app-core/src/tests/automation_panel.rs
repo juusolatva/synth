@@ -619,6 +619,10 @@ fn every_kind_of_parameter_has_a_long_and_a_short_name() {
         long_name(&app.project, &synth_track, &cutoff),
         "Pad C2 Filter cutoff"
     );
+    let rate = sound(None, synth::LFO2_RATE_HZ);
+    assert_eq!(long_name(&app.project, &synth_track, &rate), "LFO 2 rate");
+    let narrow = short_name(&app.project, &synth_track, (&rate, 9));
+    assert_eq!(narrow, "L2 rate");
 }
 
 /// The short names of `targets` on `track`: each in full and unlike the

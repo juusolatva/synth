@@ -2,7 +2,7 @@
 //! those the page does not offer yet.
 
 use project::ids::synth;
-use project::patch::{LfoSync, ModSlots, NoiseKind};
+use project::patch::{LfoSync, ModDest, ModSlots, ModSource, NoiseKind};
 use project::patch_param::{PATCH_PARAMS, PatchParamId, Section, desc};
 
 use super::instrument::{on_instrument, select_row, type_text};
@@ -34,6 +34,49 @@ fn every_choice_name_types_to_itself() {
     assert_eq!(parse_entry(&sync, "1/4"), Ok(6.0));
     assert_eq!(parse_entry(&sync, "1/4d"), Ok(5.0));
     assert!(parse_entry(&sync, "1/").is_err(), "a start of many names");
+}
+
+#[test]
+fn each_source_destination_and_colour_has_its_own_name() {
+    use ModDest as D;
+    use ModSource as S;
+    let choices = |id| row(id).choices.to_vec();
+    let slot = |field| choices(synth::mod_slot(0, field));
+    let sources = [
+        (S::Off, "-"),
+        (S::Lfo1, "LFO 1"),
+        (S::Lfo2, "LFO 2"),
+        (S::AmpEnv, "Amp env"),
+        (S::FilterEnv, "Filter env"),
+        (S::ModEnv, "Mod env"),
+        (S::Velocity, "Velocity"),
+        (S::Key, "Key"),
+    ];
+    assert_eq!(sources.map(|(source, _)| source), S::ALL);
+    assert_eq!(slot(synth::ModField::From), sources.map(|(_, name)| name));
+    assert_eq!(slot(synth::ModField::Via), sources.map(|(_, name)| name));
+    let destinations = [
+        (D::Off, "-"),
+        (D::Pitch, "Pitch"),
+        (D::Osc1Pitch, "Osc 1 pitch"),
+        (D::Osc2Pitch, "Osc 2 pitch"),
+        (D::Osc3Pitch, "Osc 3 pitch"),
+        (D::Cutoff, "Cutoff"),
+        (D::Resonance, "Resonance"),
+        (D::PulseWidth, "Pulse width"),
+        (D::Osc1Level, "Osc 1 level"),
+        (D::Osc2Level, "Osc 2 level"),
+        (D::Osc3Level, "Osc 3 level"),
+        (D::NoiseLevel, "Noise level"),
+        (D::Volume, "Volume"),
+        (D::Pan, "Pan"),
+        (D::Lfo1Rate, "LFO 1 rate"),
+        (D::Lfo2Rate, "LFO 2 rate"),
+    ];
+    assert_eq!(destinations.map(|(to, _)| to), D::ALL);
+    let shown = destinations.map(|(_, name)| name);
+    assert_eq!(slot(synth::ModField::To), shown);
+    assert_eq!(choices(synth::NOISE_KIND), ["White", "Pink"]);
 }
 
 #[test]
