@@ -315,3 +315,83 @@ fn reset_starts_again_bit_for_bit() {
         assert_eq!(run(&mut pedal), first, "{kind:?}");
     }
 }
+
+/// Half a second of a sine through `pedal`, after as long again to settle.
+fn settled(pedal: &mut Pedal, amp: f32, hz: f32, drive_gain: f32) -> Vec<PedalOut> {
+    sine(amp, hz, 48_000)
+        .map(|x| pedal.process(x, drive_gain))
+        .skip(24_000)
+        .collect()
+}
+
+fn wet_rms(out: &[PedalOut]) -> f32 {
+    (out.iter().map(|o| o.wet * o.wet).sum::<f32>() / out.len() as f32).sqrt()
+}
+
+/// The amplitude of the sine of the filter checks.
+const PROBE_AMP: f32 = 0.05;
+
+/// How loud the wet output is at `hz` compared with 1 kHz, for a sine that
+/// reaches `level` at the shaper before the voicing's filters.
+fn response(kind: PedalKind, hz: f32, level: f32) -> f32 {
+    let gain = level / (PROBE_AMP * kind.voicing().gain);
+    let at = |hz| wet_rms(&settled(&mut Pedal::new(kind, SR), PROBE_AMP, hz, gain));
+    at(hz) / at(1000.0)
+}
+
+/// Above the fuzz's gap and, for the others, about where they start to clip.
+const HOT: f32 = 1.2;
+
+#[test]
+fn drive_gain_reaches_the_shaper() {
+    for kind in PedalKind::ALL {
+        let at = |gain| wet_rms(&settled(&mut Pedal::new(kind, SR), PROBE_AMP, 1000.0, gain));
+        let (low, high) = (at(1.0), at(10.0));
+        assert!(high > 2.0 * low && high > 0.05, "{kind:?}: {low} {high}");
+    }
+}
+
+/// The dry output is what the resampler makes of the input, not the input:
+/// otherwise a mix would comb.
+#[test]
+fn dry_is_the_resampled_input() {
+    for kind in PedalKind::ALL {
+        for rate in [48_000.0, 96_000.0] {
+            let mut pedal = Pedal::new(kind, rate);
+            let mut stage = Stage::new(kind, Factor::of(rate));
+            let mut furthest = 0.0f32;
+            for (i, x) in sine(0.5, 9000.0, 4800).enumerate() {
+                let dry = pedal.process(x, 4.0).dry;
+                assert_eq!(dry, stage.process(x, f64::from).dry, "{kind:?} {i}");
+                furthest = furthest.max((dry - x).abs());
+            }
+            assert!(furthest > 0.1, "{kind:?} at {rate}: {furthest}");
+        }
+    }
+}
+
+/// Every pedal takes some of the bass away before the shaper.
+#[test]
+fn a_high_pass_stands_before_the_shaper() {
+    for kind in PedalKind::ALL {
+        let low = response(kind, 30.0, HOT);
+        assert!(low < 0.75, "{kind:?}: {low}");
+    }
+}
+
+/// The overdrive lets some of the bass past its high-pass: far more than a
+/// high-pass at several hundred Hz alone would leave.
+#[test]
+fn the_overdrive_bleeds_the_bass_past_its_high_pass() {
+    let low = response(PedalKind::Overdrive, 30.0, 0.1);
+    assert!(low > 0.1, "{low}");
+}
+
+/// Every pedal takes the top away after the shaper.
+#[test]
+fn a_low_pass_stands_after_the_shaper() {
+    for kind in PedalKind::ALL {
+        let high = response(kind, 15_000.0, HOT);
+        assert!(high < 0.6, "{kind:?}: {high}");
+    }
+}
