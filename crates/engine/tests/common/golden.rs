@@ -13,7 +13,7 @@ use project::patch::{
 };
 use project::patch_param::PatchParamId;
 
-use super::lanes::{lane as points, looped};
+use super::lanes::{held_at, lane as points, looped};
 use super::rig::drum_project;
 use super::{BAR, BEAT, clip, note, pattern};
 
@@ -313,5 +313,19 @@ pub fn drive_switch() -> Project {
     drive.automation = [("mode", points(&modes)), ("drive_db", points(&drives))]
         .map(|(k, l)| (k.to_owned(), l))
         .into();
+    held_into(drive)
+}
+
+/// A tanh Drive whose tone is open, at its default, until a lane closes it in
+/// the middle of the note: the filter starts from the state it kept following
+/// while it was skipped.
+pub fn drive_open() -> Project {
+    let mut drive = InsertModel {
+        kind: EffectKind::Drive,
+        params: [("drive_db".to_owned(), 18.0)].into(),
+        ..InsertModel::default()
+    };
+    let open_then_closed = points(&[(0, 20_000.0), (2 * BEAT, 1500.0)]);
+    drive.automation = [("tone_hz".to_owned(), held_at(open_then_closed, 0))].into();
     held_into(drive)
 }
