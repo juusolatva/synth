@@ -18,6 +18,9 @@ impl Voice {
         range: Range<usize>,
     ) {
         let active = self.active_sources(bp);
+        // A new mode or drive counts from this range on, which the right
+        // filter would otherwise learn only at the next tick.
+        self.right.follow(&self.filter);
         for i in range {
             let phase = i % CONTROL_FRAMES;
             if phase == 0 || self.fresh {

@@ -113,6 +113,28 @@ fn a_note_starts_at_zero_with_every_number_of_copies() {
     }
 }
 
+/// Each copy has the same power, parted between the sides by how far out it
+/// stands, and the sides alternate from the outside in.
+#[test]
+fn the_copies_are_panned_in_mirrored_pairs_that_alternate() {
+    let spread = 0.6;
+    for n in 2..=8usize {
+        for k in 0..n {
+            let [left, right] = gains(k, n, spread).map(|g| f64::from(g).powi(2));
+            let power = left + right;
+            assert!((power - 2.0 / n as f64).abs() < 1e-6, "{k} of {n}: {power}");
+            // The place of the copy, -1..1, and of the pair from outside.
+            let u = 2.0 * k as f64 / (n - 1) as f64 - 1.0;
+            let from_outside = k.min(n - 1 - k);
+            let lower = if from_outside % 2 == 0 { 1.0 } else { -1.0 };
+            let side = if u < 0.0 { lower } else { -lower };
+            let want = side * f64::from(spread) * u.abs();
+            let pan = (right - left) / power;
+            assert!((pan - want).abs() < 1e-6, "{k} of {n}: {pan} for {want}");
+        }
+    }
+}
+
 #[test]
 fn both_sides_have_equal_power_and_the_spread_parts_them() {
     for n in 2..=8 {
