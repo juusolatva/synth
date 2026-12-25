@@ -91,6 +91,8 @@ pub enum Action {
     /// Mod page: the column to the left.
     ModColumnPrev,
     ModColumnNext,
+    /// Mod page: empties the slot.
+    ModClear,
     /// Channel page: the picker of a new effect.
     ChannelAddEffect,
     /// Channel page: the picker of a new send.
@@ -284,7 +286,7 @@ pub(crate) enum ActionKind {
 
 /// `(action, TOML name, description for the help overlay)`, in declaration
 /// order. The Mixer actions are in `action_mixer::MIXER_TABLE`, which follows.
-const TABLE: [(Action, &str, &str); 152] = [
+const TABLE: [(Action, &str, &str); 153] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -454,6 +456,7 @@ const TABLE: [(Action, &str, &str); 152] = [
         "mod.column_next",
         "Mod page: next column",
     ),
+    (Action::ModClear, "mod.clear", "Mod page: clear the slot"),
     (
         Action::ChannelAddEffect,
         "channel.add_effect",
@@ -765,7 +768,8 @@ impl Action {
             Self::ChannelAddEffect
             | Self::ChannelAddSend
             | Self::ModColumnPrev
-            | Self::ModColumnNext => ActionKind::Instrument,
+            | Self::ModColumnNext
+            | Self::ModClear => ActionKind::Instrument,
             Self::CursorLeft
             | Self::CursorRight
             | Self::CursorUp

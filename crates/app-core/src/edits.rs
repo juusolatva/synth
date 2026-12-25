@@ -505,6 +505,7 @@ impl App {
                     self.auto_picked(track, target);
                 }
             }
+            PickerPurpose::ModName(_) => self.mod_name_picked(picker.selected),
         }
     }
 

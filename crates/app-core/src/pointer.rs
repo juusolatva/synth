@@ -67,7 +67,7 @@ pub const MOUSE_HELP: &[(&str, &str)] = &[
 
 /// The clicks and drags of each screen, for the help's mouse page: it has the
 /// width for them, "here" does not.
-pub(crate) const GESTURE_HELP: [(Scope, &[(&str, &str)]); 8] = [
+pub(crate) const GESTURE_HELP: [(Scope, &[(&str, &str)]); 9] = [
     (
         Scope::Pattern,
         &[
@@ -108,6 +108,14 @@ pub(crate) const GESTURE_HELP: [(Scope, &[(&str, &str)]); 8] = [
             ("drag a bar", "set the value (h l H L)"),
             ("click a page name", "Sound, Mod or Channel (m f)"),
             ("click < >", "drum track: previous / next pad"),
+        ],
+    ),
+    (
+        Scope::Matrix,
+        &[
+            ("click a cell", "select it (j k [ ])"),
+            ("click it again", "selected name: choose (enter)"),
+            ("drag a bar", "set the amount (h l H L)"),
         ],
     ),
     (

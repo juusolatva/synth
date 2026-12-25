@@ -14,11 +14,12 @@ use super::pointer_instrument::{BAR_X, inst_app, list_cell};
 use super::pointer_mixer::{Geo, default_app, down as mix_down, drag as mix_drag, up as mix_up};
 use super::pointer_roll::{cell as roll_cell, click as roll_click, roll_app};
 use crate::drag::DragKind;
-use crate::pointer_inst::{Knob, KnobDrag};
+use crate::pointer_inst::{BarOf, Knob, KnobDrag, ParamBarDrag};
 use crate::{
     App, ArrGeom, Button, ChannelRow, InstPage, KeyChord, LoopEnd, Modifiers, Pointer, PointerKind,
     RowPart, Scope, Target, Wheel,
 };
+use project::ids::synth::ModField;
 
 /// One row of the spec's gesture tables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,12 +64,15 @@ enum Gesture {
     AutoAddPoint,
     AutoDragPoint,
     AutoDeletePoint,
+    ModSelectCell,
+    ModOpenPicker,
+    ModAmountBar,
     #[cfg(test)]
     Probe,
 }
 
 impl Gesture {
-    const ALL: [Self; 41] = [
+    const ALL: [Self; 44] = [
         Self::MixerSelectStrip,
         Self::MixerFader,
         Self::MixerPan,
@@ -109,6 +113,9 @@ impl Gesture {
         Self::AutoAddPoint,
         Self::AutoDragPoint,
         Self::AutoDeletePoint,
+        Self::ModSelectCell,
+        Self::ModOpenPicker,
+        Self::ModAmountBar,
         Self::Probe,
     ];
 
@@ -156,8 +163,11 @@ impl Gesture {
             Self::AutoAddPoint => 37,
             Self::AutoDragPoint => 38,
             Self::AutoDeletePoint => 39,
+            Self::ModSelectCell => 40,
+            Self::ModOpenPicker => 41,
+            Self::ModAmountBar => 42,
             #[cfg(test)]
-            Self::Probe => 40,
+            Self::Probe => 43,
         }
     }
 
@@ -184,6 +194,8 @@ impl Gesture {
                 | Self::InstEditorClose
                 | Self::AutoCursor
                 | Self::AutoSelectLane
+                | Self::ModSelectCell
+                | Self::ModOpenPicker
         )
     }
 
@@ -250,6 +262,9 @@ const GESTURES: &[(Gesture, &str)] = &[
     (Gesture::AutoAddPoint, "n k j"),
     (Gesture::AutoDragPoint, "< > k j"),
     (Gesture::AutoDeletePoint, "x"),
+    (Gesture::ModSelectCell, "j / k [ / ]"),
+    (Gesture::ModOpenPicker, "enter"),
+    (Gesture::ModAmountBar, "h l H L"),
     (Gesture::Probe, "(test gesture)"),
 ];
 
@@ -303,6 +318,9 @@ const HELP_ROWS: &[(Gesture, Scope, &str)] = &[
     (Gesture::AutoAddPoint, Scope::Automation, "double-click"),
     (Gesture::AutoDragPoint, Scope::Automation, "drag a point"),
     (Gesture::AutoDeletePoint, Scope::Automation, "right-click"),
+    (Gesture::ModSelectCell, Scope::Matrix, "click a cell"),
+    (Gesture::ModOpenPicker, Scope::Matrix, "click it again"),
+    (Gesture::ModAmountBar, Scope::Matrix, "drag a bar"),
 ];
 
 #[test]
@@ -348,6 +366,10 @@ fn gesture_of(kind: &DragKind) -> Gesture {
         DragKind::NoteMove(_) => Gesture::RollNoteMove,
         DragKind::NoteResize(_) => Gesture::RollNoteResize,
         DragKind::Rect(_) => Gesture::RollRectSelect,
+        DragKind::ParamBar(ParamBarDrag {
+            of: BarOf::Amount(_),
+            ..
+        }) => Gesture::ModAmountBar,
         DragKind::ParamBar(_) => Gesture::InstParamBar,
         DragKind::Knob(KnobDrag {
             knob: Knob::Param { .. },
@@ -574,6 +596,24 @@ fn perform_auto(gesture: Gesture) -> (Option<Gesture>, usize) {
     (opened, app.history.undo_len())
 }
 
+/// The Mod page's gestures, on the first slot; returns the drag the press
+/// opened and the history depth.
+fn perform_mod(gesture: Gesture) -> (Option<Gesture>, usize) {
+    let mut app = super::pointer_matrix::mod_app();
+    let at = match gesture {
+        Gesture::ModAmountBar => super::pointer_matrix::bar_cell(&app, 0, 6),
+        _ => super::pointer_matrix::name_cell(&app, 0, ModField::To),
+    };
+    if gesture == Gesture::ModOpenPicker {
+        super::pointer_matrix::click(&mut app, at);
+    }
+    super::pointer_arr::down(&mut app, at);
+    let opened = app.ui.drag.as_ref().map(|d| gesture_of(&d.kind));
+    super::pointer_arr::up(&mut app, at);
+    assert_eq!(app.ui.picker.is_some(), gesture == Gesture::ModOpenPicker);
+    (opened, app.history.undo_len())
+}
+
 /// Presses, drags and releases; returns the gesture the press opened (`None`
 /// for a click that opens no drag) and the history depth afterwards.
 fn perform(gesture: Gesture) -> (Option<Gesture>, usize) {
@@ -583,6 +623,9 @@ fn perform(gesture: Gesture) -> (Option<Gesture>, usize) {
         Gesture::PickerClose => return perform_picker(PointerKind::Down(Button::Left), -5),
         Gesture::PickerScroll => return perform_picker(PointerKind::Wheel(Wheel::Down), 0),
         Gesture::RollStepToggle => return perform_step(),
+        Gesture::ModSelectCell | Gesture::ModOpenPicker | Gesture::ModAmountBar => {
+            return perform_mod(gesture);
+        }
         _ => {}
     }
     if gesture.index() >= Gesture::AutoCursor.index() {
@@ -644,7 +687,7 @@ fn gestures_table_exhaustive() {
     }
     assert_eq!(GESTURES.len(), Gesture::ALL.len());
     let selecting: Vec<_> = Gesture::ALL.iter().filter(|g| g.selects_only()).collect();
-    assert_eq!(selecting.len(), 19);
+    assert_eq!(selecting.len(), 21);
 }
 
 #[test]

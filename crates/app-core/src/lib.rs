@@ -50,6 +50,7 @@ mod hit;
 mod hit_arr;
 mod hit_auto;
 mod hit_inst;
+mod hit_matrix;
 mod hit_mixer;
 mod hit_roll;
 mod insert;

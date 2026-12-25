@@ -177,7 +177,7 @@ fn every_page_fits_its_hints_on_100_columns() {
     keys(&mut app, "m");
     check(
         &mut app,
-        "m:sound  j/k:slot  [/]:column  h/l:change  enter:type value",
+        "m:sound  j/k:slot  [/]:column  h/l:change  enter:pick/type  x:clear",
     );
     keys(&mut app, "m");
     keys(&mut app, "f");

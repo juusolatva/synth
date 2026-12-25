@@ -3,6 +3,7 @@
 
 use project::edit::Edit;
 use project::ids::PatchId;
+use project::ids::synth::ModField;
 use project::patch_param::{PatchParamDesc, PatchParamId};
 
 use crate::action::Action;
@@ -53,6 +54,7 @@ impl App {
             Action::InstrumentModPage => self.toggle_mod_page(),
             Action::ModColumnPrev => self.mod_column_move(-1),
             Action::ModColumnNext => self.mod_column_move(1),
+            Action::ModClear => self.mod_clear(),
             _ => {}
         }
     }
@@ -192,11 +194,15 @@ impl App {
     }
 
     fn entry_open(&mut self) {
-        if self.selected_param().is_none() {
+        let Some(sel) = self.selected_param() else {
             self.set_error("The track has no patch");
             return;
+        };
+        // A slot's names are picked from a list: some cannot be typed.
+        match sel.row_id().mod_slot() {
+            Some((_, field)) if field != ModField::Amount => self.mod_picker_open(field, &sel),
+            _ => self.entry_start(EntryTarget::PatchParam),
         }
-        self.entry_start(EntryTarget::PatchParam);
     }
 
     /// Sets the typed value of the selected parameter, or leaves it and says

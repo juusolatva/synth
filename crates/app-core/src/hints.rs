@@ -175,7 +175,8 @@ const MATRIX: &[Hint] = &[
     (&[Action::ParamNext, Action::ParamPrev], "slot"),
     (&[Action::ModColumnPrev, Action::ModColumnNext], "column"),
     (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
-    (&[Action::ParamEnterValue], "type value"),
+    (&[Action::ParamEnterValue], "pick/type"),
+    (&[Action::ModClear], "clear"),
 ];
 const KIT_MATRIX: &[Hint] = &[
     (&[Action::InstrumentModPage], "sound"),
@@ -184,6 +185,7 @@ const KIT_MATRIX: &[Hint] = &[
     (&[Action::ModColumnPrev, Action::ModColumnNext], "column"),
     (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
     (&[Action::InstrumentAudition], "audition"),
+    (&[Action::ModClear], "clear"),
 ];
 /// The Channel page of a drum pad and of a synth sound.
 const KIT_CHANNEL: &[Hint] = &[

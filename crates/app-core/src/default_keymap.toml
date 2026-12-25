@@ -245,10 +245,14 @@
 
 # The Instrument screen's Mod page (`m`): a table of the mod slots. Chords not
 # bound here fall back to [normal.instrument]: j k pick the slot, h l H L 0 and
-# enter act on the cell, a p { } K J f A are as on the Sound page.
+# enter act on the cell (on a name, enter picks from a list), x empties the
+# slot, a p { } K J f A are as on the Sound page.
 [normal.matrix]
 "[" = "mod.column_prev"
 "]" = "mod.column_next"
+"x" = "mod.clear"
+"backspace" = "mod.clear"
+"delete" = "mod.clear"
 
 # The Instrument screen's Channel page (`f`): the pad's or synth sound's
 # effects, and a pad's level, pan, mute and sends. Chords not bound here fall

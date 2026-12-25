@@ -46,7 +46,7 @@ fn reach(to: ModDest, amount: f32) -> String {
 fn sentence(number: u8, slot: ModSlot, automated: bool) -> String {
     match (slot.from, slot.to) {
         (ModSource::Off, ModDest::Off) => format!(
-            "Slot {number} is empty: choose a source under From and a destination under To (left/right)."
+            "Slot {number} is empty: choose a source under From and a destination under To (enter or left/right)."
         ),
         (_, ModDest::Off) => {
             format!("Slot {number} does nothing until it has a destination under To.")

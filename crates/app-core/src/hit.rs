@@ -7,7 +7,7 @@ use project::timing::Tick;
 
 use crate::channel_page::ChannelRow;
 use crate::mixer_layout::MixerHit;
-use crate::view::InstPage;
+use crate::view::{InstPage, ModCell};
 
 /// The part of a clip under the pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +109,15 @@ pub enum Target {
     /// A cell of a parameter's value bar (0 is the first of its cells).
     ParamBar {
         index: usize,
+        cell: u8,
+    },
+    /// A cell of the Mod page's table outside the amounts' bars.
+    ModCell {
+        cell: ModCell,
+    },
+    /// A cell of the value bar of a mod slot's amount.
+    ModBar {
+        slot: u8,
         cell: u8,
     },
     /// A page name in the Instrument screen's top border.

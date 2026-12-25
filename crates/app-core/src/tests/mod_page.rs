@@ -452,3 +452,80 @@ fn another_sound_or_song_shows_its_own_slots() {
     assert_eq!(cells(&app, 0)[0], "LFO 1", "{}", status(&app));
     cleanup(&path);
 }
+
+/// The open picker's title, names and cursor.
+fn picker(app: &App) -> (&'static str, Vec<String>, usize) {
+    let picker = app.view().picker.expect("a picker");
+    (picker.title, picker.items, picker.selected)
+}
+
+#[test]
+fn enter_on_a_name_picks_it_from_a_list() {
+    let mut app = on_mod_page();
+    press(&mut app, "enter");
+    let (title, items, at) = picker(&app);
+    assert_eq!((title, at), ("From", 0));
+    assert_eq!(items[..3], ["-", "LFO 1", "LFO 2"]);
+    keys(&mut app, "j j enter");
+    assert!(app.view().picker.is_none());
+    assert_eq!(cells(&app, 0)[0], "LFO 2");
+    assert_eq!(app.history.undo_label(), Some("Mod 1 from LFO 2"));
+    keys(&mut app, "j ] enter");
+    let (title, items, _) = picker(&app);
+    assert_eq!((title, items[2].as_str()), ("To", "Osc 1 pitch"));
+    keys(&mut app, "j j enter ] ] enter j enter");
+    assert_eq!(cells(&app, 1), ["-", "Osc 1 pitch", "0.0 %", "LFO 1"]);
+    // The list opens on what the cell holds, and closing it changes nothing.
+    press(&mut app, "enter");
+    assert_eq!((picker(&app).0, picker(&app).2), ("Via", 1));
+    let before = app.project.clone();
+    keys(&mut app, "j esc");
+    assert!(app.view().picker.is_none());
+    assert_eq!(app.project, before);
+    keys(&mut app, "u u u");
+    assert_eq!(cells(&app, 0)[0], "-");
+    assert_eq!(cells(&app, 1), ["-", "-", "0.0 %", "-"]);
+}
+
+#[test]
+fn x_backspace_and_delete_empty_the_slot_in_one_step() {
+    let full = ModSlot {
+        via: ModSource::Velocity,
+        ..wired(ModDest::Cutoff, 0.5)
+    };
+    for chord in ["x", "backspace", "delete"] {
+        let mut app = on_mod_page();
+        keys(&mut app, "j");
+        app.project.patches[0].mods.0[0] = full;
+        app.project.patches[0].mods.0[1] = full;
+        let before = app.project.clone();
+        press(&mut app, chord);
+        assert_eq!(app.project.patches[0].mods.0[1], ModSlot::default());
+        assert_eq!(app.project.patches[0].mods.0[0], full, "the others stay");
+        assert_eq!(app.history.undo_label(), Some("Clear mod slot 2"));
+        assert!(!sent(&app).is_empty(), "the engine hears it");
+        let steps = app.history.undo_len();
+        press(&mut app, chord);
+        assert_eq!(app.history.undo_len(), steps, "an empty slot makes no step");
+        press(&mut app, "u");
+        assert_eq!(app.project, before);
+    }
+}
+
+#[test]
+fn clearing_keeps_the_lane_of_the_amount() {
+    let mut app = on_mod_page();
+    keys(&mut app, "l ] ] A 3 x");
+    assert_eq!(cells(&app, 0)[0], "-");
+    assert!(app.project.tracks[0].has_lanes());
+    assert_eq!(page(&app).slots[0].mark, Some(AutoMark::On));
+}
+
+#[test]
+fn in_piano_mode_x_shifts_the_octave_and_backspace_clears() {
+    let mut app = on_mod_page();
+    keys(&mut app, "l ctrl-k x");
+    assert_eq!(cells(&app, 0)[0], "LFO 1");
+    press(&mut app, "backspace");
+    assert_eq!(cells(&app, 0)[0], "-");
+}

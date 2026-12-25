@@ -154,7 +154,12 @@ fn the_page_names_are_hit_and_the_table_is_not_a_list() {
             slot: 2,
             field: ModField::From,
         });
-        assert_eq!(hit_inst(&geom, &view, (cell.x, cell.y)), None);
+        let at = ModCell {
+            slot: 2,
+            field: ModField::From,
+        };
+        let hit = hit_inst(&geom, &view, (cell.x, cell.y));
+        assert_eq!(hit, Some(Target::ModCell { cell: at }));
         let line: String = (0..cell.w)
             .map(|dx| buffer[(cell.x + dx, cell.y)].symbol())
             .collect();

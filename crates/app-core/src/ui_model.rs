@@ -2,6 +2,7 @@
 
 use crate::recover::Offers;
 use project::automation::LaneTarget;
+use project::ids::synth::ModField;
 use project::ids::{PatternId, StripId, TrackId};
 use project::patch::PatchSpec;
 
@@ -52,6 +53,9 @@ pub(crate) enum PickerPurpose {
         track: TrackId,
         targets: Vec<LaneTarget>,
     },
+    /// The source or destination of the Mod page's cell, in this column; one
+    /// name per item.
+    ModName(ModField),
 }
 
 impl PickerPurpose {
@@ -66,6 +70,10 @@ impl PickerPurpose {
             Self::SendTarget(_) => "Send to",
             Self::Sidechain { .. } => "Key",
             Self::Automation { .. } => "Param",
+            Self::ModName(ModField::From) => "From",
+            Self::ModName(ModField::To) => "To",
+            // Short, so that the keys beside it fit.
+            Self::ModName(_) => "Via",
         }
     }
 }

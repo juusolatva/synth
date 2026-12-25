@@ -99,6 +99,12 @@ impl MatrixGeom {
         self.line(x, w, SLOTS_Y + u16::from(cell.slot))
     }
 
+    /// The value bar of the amount of slot `slot`.
+    #[must_use]
+    pub fn bar(&self, slot: u8) -> CellRect {
+        self.line(BAR_X, BAR_CELLS as u16, SLOTS_Y + u16::from(slot))
+    }
+
     /// The `A` of an automated amount.
     #[must_use]
     pub fn mark(&self, slot: u8) -> CellRect {

@@ -69,6 +69,7 @@ mod pointer_arr;
 mod pointer_auto;
 mod pointer_channel;
 mod pointer_instrument;
+mod pointer_matrix;
 mod pointer_mixer;
 mod pointer_picker;
 mod pointer_roll;
