@@ -296,6 +296,27 @@ def run_drums(label):
     print(f"[{label}] drum kit picked, a hit by Enter and one by a click, both undone, terminal restored")
 
 
+def run_ride(label):
+    """The kit's top pad is the ride: its sound page offers what acts on it, and
+    its Mod page says that slots do nothing."""
+    pid, fd, cap = start_ui(label, ())
+    app = (pid, fd, label)
+    os.write(fd, b"p")
+    expect_on_screen(app, cap, "Drum Kit")
+    os.write(fd, b"j" * 10 + b"\r")  # the list's last entry
+    expect_on_screen(app, cap, "drums")
+    expect_gone(app, cap, "enter:choose")
+    os.write(fd, b"K3")
+    for text in ("pad Ride", "Velocity sens", "Trim"):
+        expect_on_screen(app, cap, text)
+    expect_gone(app, cap, "Cutoff")
+    os.write(fd, b"m")
+    expect_on_screen(app, cap, "Mod slots do nothing on this sound")
+    os.write(fd, b"\x03")
+    quit_cleanly(app, cap)
+    print(f"[{label}] the ride pad shows its three rows and says that slots do nothing, terminal restored")
+
+
 def expect_gone(app, cap, text):
     """Reads until `text` is off the rendered screen; fails (and kills the app) otherwise."""
     pid, fd, label = app
@@ -630,6 +651,7 @@ run_mixer_panic("mixer-panic")
 run_mixer_save_reload("mixer-save-reload")
 run_arrangement_mute_solo("arrangement-mute-solo")
 run_drums("drums")
+run_ride("ride")
 run_channel("channel")
 run_help("help")
 smoke_piano.run_piano_kitty("piano-kitty")
