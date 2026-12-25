@@ -95,6 +95,7 @@ mod tests {
             sidechain: None,
             bpm: 120.0,
             playing: false,
+            clock: Default::default(),
         }
     }
 

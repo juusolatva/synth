@@ -591,10 +591,11 @@ pub trait Effect: Send {
 }
 pub struct ProcessCtx<'a> {
     pub sidechain: Option<&'a StereoBuf>,   // key signal for this insert, if routed (section 5.8)
-    pub bpm: f32, pub playing: bool,        // for tempo-synced effects later
+    pub bpm: f32, pub playing: bool,
+    pub clock: BeatClock,                   // song position of this block, for tempo-synced effects
 }
 ```
-The trait is **frozen for v1**, and sidechain is part of it from M8 (section 5.8) so no effect needs to change later. Plugin hosting is permanently out of scope. `EffectKind` (in `project`) is an enum, and `engine::create(kind, sr) -> Box<dyn Effect>` is the single constructor. Every effect declares `ParamDesc`s (name, unit, range, scale, step), so **both UIs render generic parameter controls with no per-effect UI code**. Every `ParamDesc` also has a **stable string key** (`threshold_db`, `ratio`). Saved state is `{kind, bypass, params: {key: value}, sidechain}`, with `params` a `BTreeMap<String, f32>` so the order written is deterministic (alphabetical). Files stay readable and survive reordering of parameter indexes. Unknown keys are ignored and missing ones take defaults. Keys are mapped to `u16` indexes on load, on the UI thread, so the audio path never sees strings. Bypass is a ramped crossfade, disabled for effects with latency.
+The trait is **frozen for v1**, and sidechain is part of it from M8 (section 5.8) so no effect needs to change later. The context grew one field in M17b: `clock` (`BeatClock`, the one instruments already get, section 3.6), because a synced sweep needs the song position and `bpm` does not give it. No trait method changed. Plugin hosting is permanently out of scope. `EffectKind` (in `project`) is an enum, and `engine::create(kind, sr) -> Box<dyn Effect>` is the single constructor. Every effect declares `ParamDesc`s (name, unit, range, scale, step), so **both UIs render generic parameter controls with no per-effect UI code**. Every `ParamDesc` also has a **stable string key** (`threshold_db`, `ratio`). Saved state is `{kind, bypass, params: {key: value}, sidechain}`, with `params` a `BTreeMap<String, f32>` so the order written is deterministic (alphabetical). Files stay readable and survive reordering of parameter indexes. Unknown keys are ignored and missing ones take defaults. Keys are mapped to `u16` indexes on load, on the UI thread, so the audio path never sees strings. Bypass is a ramped crossfade, disabled for effects with latency.
 
 **As built (M16).** `ParamDesc` and the tables are in `project::effect_param`, which `compile` and the edit checks need; `engine::effects` re-exports them. Their order is still the wire id. A track's inserts can carry automation lanes (4.1).
 

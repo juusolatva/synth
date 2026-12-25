@@ -9,6 +9,7 @@ pub(super) fn ctx() -> ProcessCtx<'static> {
         sidechain: None,
         bpm: 120.0,
         playing: false,
+        clock: Default::default(),
     }
 }
 

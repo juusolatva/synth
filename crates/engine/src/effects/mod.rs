@@ -9,6 +9,8 @@ use dsp::StereoBuf;
 use dsp::smoothed::Smoothed;
 use project::model::EffectKind;
 
+use crate::instrument::BeatClock;
+
 mod cabinet;
 mod compressor;
 mod delay;
@@ -35,6 +37,8 @@ pub struct ProcessCtx<'a> {
     pub sidechain: Option<&'a StereoBuf>,
     pub bpm: f32,
     pub playing: bool,
+    /// Where the song is in this block, for what is locked to it.
+    pub clock: BeatClock,
 }
 
 /// An insert effect. `Send` only; it lives on the audio thread.
@@ -230,6 +234,7 @@ mod tests {
             sidechain: None,
             bpm: 120.0,
             playing: false,
+            clock: BeatClock::default(),
         };
         let mut bits = Vec::new();
         for block in 0..4 {
@@ -293,6 +298,7 @@ mod tests {
             sidechain: None,
             bpm: 120.0,
             playing: false,
+            clock: BeatClock::default(),
         };
         for kind in ALL {
             assert!(is_implemented(kind), "{kind:?}");
@@ -328,6 +334,7 @@ mod tests {
             sidechain: None,
             bpm: 120.0,
             playing: false,
+            clock: BeatClock::default(),
         };
         let mut impulse = StereoBuf::SILENT;
         impulse.l[0] = 1.0;
