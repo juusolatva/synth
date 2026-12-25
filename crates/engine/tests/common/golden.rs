@@ -40,6 +40,15 @@ pub fn tremolo() -> PatchSpec {
     )
 }
 
+/// The same tremolo on one voice, so every later note meets a used LFO, fade
+/// and ramp. The release is short enough for a note to start from silence on it.
+pub fn tremolo_on_one_voice() -> PatchSpec {
+    let mut patch = tremolo();
+    patch.voices = 1;
+    patch.amp_env.release_s = 0.02;
+    patch
+}
+
 /// A free-running sample and hold on pitch, cutoff and pulse width.
 pub fn sample_and_hold() -> PatchSpec {
     let mut patch = lfo_patch(

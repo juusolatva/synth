@@ -46,7 +46,7 @@ const SAMPLE_RATES: [SampleRate; 2] = [SampleRate(44_100), SampleRate(48_000)];
 const PRESETS: [&str; 3] = ["Sub Pluck Bass", "Saw Lead", "Warm Pad"];
 
 /// Hash of every sample's bits, in the order of [`scenes`].
-const HASHES: [(&str, u64); 28] = [
+const HASHES: [(&str, u64); 30] = [
     ("Sub Pluck Bass @ 44100", 0xe3cb_856c_31e6_f449),
     ("Sub Pluck Bass @ 48000", 0x3524_697f_b2ea_0ad5),
     ("Saw Lead @ 44100", 0xc3d1_f5b0_7be0_ce95),
@@ -75,6 +75,8 @@ const HASHES: [(&str, u64); 28] = [
     ("pitch noise @ 48000", 0x83d4_666a_058e_cbbd),
     ("events inside blocks @ 44100", 0x545a_b778_c615_7d25),
     ("events inside blocks @ 48000", 0x88dd_493c_4c09_6a89),
+    ("tremolo on one voice @ 44100", 0xcd37_6c13_8b72_bfb9),
+    ("tremolo on one voice @ 48000", 0xc119_66eb_05a3_c8e5),
 ];
 
 /// Saved songs of the file versions after the first, each looping its first
@@ -379,6 +381,10 @@ fn scenes() -> Vec<Scene> {
     let split = golden::events_inside_blocks();
     scenes.extend(at_both_rates("events inside blocks", |sr| {
         render_loop(&split, sr)
+    }));
+    let one_voice = golden::tremolo_on_one_voice();
+    scenes.extend(at_both_rates("tremolo on one voice", |sr| {
+        render_preset(&one_voice, sr)
     }));
     for scene in &scenes {
         let peak = scene.audio.peak();
