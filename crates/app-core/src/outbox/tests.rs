@@ -533,6 +533,7 @@ fn every_structural_mixer_command_is_a_barrier() {
             strip: None,
         })),
         Command::RemoveStrip(strip),
+        Command::FollowLanes,
         Command::InsertEffect(Box::new(InsertSwap {
             strip,
             slot: 0,

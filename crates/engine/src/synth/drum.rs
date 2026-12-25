@@ -6,6 +6,7 @@ use project::ids::synth::{INDEX_MASK, PAD_SHIFT};
 use project::ids::{NO_INSERT, ParamId, ParamKind};
 use project::model::MAX_PADS;
 
+use super::layer::Layered;
 use super::patch::SynthPatch;
 use super::runtime::{BlockRender, PatchRuntime, render_block};
 use super::voice::Voice;
@@ -31,6 +32,8 @@ pub struct PadConfig {
 #[derive(Debug)]
 struct Pad {
     runtime: PatchRuntime,
+    /// The knobs' patch and the automation over it; `runtime` plays both.
+    layer: Layered,
     voices: [Voice; PAD_VOICES],
     tune: u8,
     choke: u8,
@@ -43,6 +46,7 @@ impl Pad {
         let seed = index * PAD_VOICES as u32;
         Self {
             voices: std::array::from_fn(|v| runtime.voice(seed + v as u32)),
+            layer: Layered::new(runtime.patch),
             runtime,
             tune: config.tune.min(127),
             choke: config.choke,
@@ -99,6 +103,23 @@ impl Pad {
         self.runtime.apply(patch, &mut self.voices);
         if self.sustains() {
             self.release_lifted();
+        }
+    }
+
+    /// Plays the knobs' patch with the automation over it.
+    fn refresh(&mut self) {
+        self.apply(self.layer.played());
+    }
+
+    /// Takes this pad's part of the kit's automated parameters.
+    fn set_lanes(&mut self, lanes: impl Iterator<Item = (u16, f32)>) {
+        if !self.layer.set_lanes(lanes) {
+            return;
+        }
+        self.refresh();
+        // With nothing sounding there is nothing to glide from.
+        if self.voices.iter().all(Voice::is_idle) {
+            self.runtime.snap_gains();
         }
     }
 
@@ -233,20 +254,34 @@ impl Instrument for DrumKit {
         let Some(pad) = self.pads.get_mut(usize::from(id.param() >> PAD_SHIFT)) else {
             return;
         };
-        let mut next = pad.runtime.patch;
-        if next.set(id.param() & INDEX_MASK, value) {
-            pad.apply(next.sanitized());
+        if pad.layer.set(id.param() & INDEX_MASK, value) {
+            pad.refresh();
         }
     }
 
     fn set_pad_patch(&mut self, pad: u8, patch: &SynthPatch) {
         if let Some(pad) = self.pads.get_mut(usize::from(pad)) {
-            pad.apply(patch.sanitized());
+            pad.layer.replace(patch.sanitized());
+            pad.refresh();
         }
     }
 
     fn live_pad_patch(&self, pad: u8) -> Option<SynthPatch> {
-        self.pads.get(usize::from(pad)).map(|p| p.runtime.patch)
+        self.pads.get(usize::from(pad)).map(|p| p.layer.base())
+    }
+
+    fn set_lanes(&mut self, lanes: &[(u16, f32)]) {
+        for (i, pad) in self.pads.iter_mut().enumerate() {
+            let own = lanes
+                .iter()
+                .filter(|(id, _)| usize::from(id >> PAD_SHIFT) == i);
+            pad.set_lanes(own.map(|&(id, value)| (id & INDEX_MASK, value)));
+        }
+    }
+
+    fn lane_value(&self, param: u16) -> Option<f32> {
+        let pad = self.pads.get(usize::from(param >> PAD_SHIFT))?;
+        pad.layer.lane_value(param & INDEX_MASK)
     }
 
     fn render(&mut self, events: &[TimedEvent], out: &mut StereoBuf) {

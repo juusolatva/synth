@@ -45,6 +45,17 @@ pub trait Instrument: Send + std::fmt::Debug {
     fn pad_output(&self, _pad: u8) -> Option<&StereoBuf> {
         None
     }
+    /// Gives the full list of parameters that automation lanes drive now,
+    /// `(synth parameter index, value)`, with the pad bits for a drum kit. It
+    /// is played over the patch, which `set_param` and the patch swaps still
+    /// change and `live_patch` still reports: a parameter that is not listed
+    /// is back at its knob. The audio thread calls it once per block, before
+    /// [`render`](Self::render). Default: ignored.
+    fn set_lanes(&mut self, _lanes: &[(u16, f32)]) {}
+    /// The lane value over parameter `param`. For tests and diagnostics.
+    fn lane_value(&self, _param: u16) -> Option<f32> {
+        None
+    }
     /// Releases every note quickly (no click) and forgets held keys.
     fn all_notes_off(&mut self);
 }

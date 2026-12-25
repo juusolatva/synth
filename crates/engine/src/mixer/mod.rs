@@ -15,6 +15,7 @@ use project::routing::{MASTER_INDEX, RETURN_BASE, RoutingTable, STRIP_COUNT};
 use crate::effects::ProcessCtx;
 use crate::meter::{MeterBank, MeterSlot};
 
+mod lane_slots;
 pub mod level;
 mod strip;
 mod subs;
@@ -288,6 +289,19 @@ impl Mixer {
             s.snap_mute(audible(any_solo, s.mute, s.solo, s.solo_safe));
         }
         self.subs.settle();
+    }
+
+    /// Ends a block of automation: every track strip and insert lets go of
+    /// what no lane drove since the last call. `settle` also puts the ramps of
+    /// the driven ones straight onto their lane values.
+    pub(crate) fn sweep_lanes(&mut self, settle: bool) {
+        let law = self::dsp_law(self.pan_law);
+        for s in self.tracks.iter_mut().flatten() {
+            s.sweep_lanes();
+            if settle {
+                s.settle_lanes(law);
+            }
+        }
     }
 
     /// Publishes the meter totals a strip collected since the last callback

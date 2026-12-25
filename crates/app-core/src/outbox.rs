@@ -286,7 +286,8 @@ fn same_slot(a: &Command, b: &Command) -> bool {
 /// addressed by position and strips by slot; extend this when new ones are
 /// added). `SetPatch` replaces a whole synth patch, so a knob value merged
 /// into a `SetParam` queued before it would be overwritten by the older
-/// patch. `SetPadPatch` does the same for one drum pad.
+/// patch. `SetPadPatch` does the same for one drum pad. A `SetParam` holds an
+/// automated parameter until `FollowLanes`, so a later one must stay behind it.
 fn is_structural(cmd: &Command) -> bool {
     matches!(
         cmd,
@@ -299,6 +300,7 @@ fn is_structural(cmd: &Command) -> bool {
             | Command::AddStrip(_)
             | Command::RemoveStrip(_)
             | Command::SetInstrument(_)
+            | Command::FollowLanes
     )
 }
 

@@ -43,6 +43,7 @@ impl Engine {
         }
         let old = self.score.replace(score);
         if let Some(score) = &self.score {
+            self.automation.keep_driven(score);
             self.sequencer.rederive(score);
         }
         if let Some(old) = old {
@@ -80,12 +81,16 @@ impl Engine {
             Command::BatchBegin | Command::BatchEnd => {}
             Command::SetParam { id, value } => self.set_param(id, value),
             Command::SetRouting(table) => self.set_routing(table),
+            Command::FollowLanes => self.automation.follow_all(),
             cmd => self.apply_mixer(cmd),
         }
     }
 
     /// The strip, insert, instrument, solo and mute commands.
     fn apply_mixer(&mut self, cmd: Command) {
+        if renumbers(&cmd) {
+            self.automation.follow_all();
+        }
         match cmd {
             Command::SetInstrument(swap) => self.set_instrument(swap),
             Command::AddStrip(swap) => self.add_strip(swap),
@@ -100,6 +105,7 @@ impl Engine {
             Command::SettleMixer => {
                 self.mixer.settle();
                 self.master.snap_fader();
+                self.automation.settle_next_block();
             }
             _ => {}
         }
@@ -116,15 +122,21 @@ impl Engine {
             Some(ParamKind::Synth) if id.param() == synth::VOICES => self.set_voices(id, value),
             Some(ParamKind::Synth) if usize::from(id.slot()) < MAX_TRACKS => {
                 self.push_track_event(id.slot(), NoteEvent::Param { id, value });
+                self.hold(id);
             }
             Some(ParamKind::TrackStrip) => {
-                self.set_strip_param(StripRef::Track(id.slot()), id, value);
+                // A value sent again, as with a pre/post switch, holds nothing.
+                if self.set_strip_param(StripRef::Track(id.slot()), id, value) {
+                    self.hold(id);
+                }
             }
             Some(ParamKind::ReturnStrip) => {
                 self.set_strip_param(StripRef::Return(id.slot()), id, value);
             }
             Some(ParamKind::Master) if id.insert() == NO_INSERT => self.set_master_param(id, value),
-            Some(ParamKind::Master) => self.set_strip_param(StripRef::Master, id, value),
+            Some(ParamKind::Master) => {
+                self.set_strip_param(StripRef::Master, id, value);
+            }
             Some(ParamKind::SubStrip) => {
                 let target = StripRef::Sub {
                     track: id.slot(),
@@ -151,6 +163,20 @@ impl Engine {
         self.garbage
             .retire(Garbage::Routing(Retire::new(old)), &self.shared);
     }
+}
+
+/// Whether `cmd` changes what a slot or a position addresses, so that a held
+/// id could name something else.
+fn renumbers(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::SetInstrument(_)
+            | Command::AddStrip(_)
+            | Command::RemoveStrip(_)
+            | Command::InsertEffect(_)
+            | Command::RemoveInsert { .. }
+            | Command::MoveInsert { .. }
+    )
 }
 
 #[cfg(test)]
