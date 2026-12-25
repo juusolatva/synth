@@ -198,16 +198,26 @@ impl App {
         Some(view)
     }
 
-    /// The names of the lanes in `rows` rows, scrolled the least that shows
-    /// the selected one.
-    fn lane_list(&self, track: &Track, rows: u16) -> Vec<AutoLaneView> {
+    /// The lane in the top row of a list of `rows` rows: the one kept from
+    /// the last pick, moved as little as shows the selected lane and leaves no
+    /// row empty.
+    pub(crate) fn lane_list_top(&self, track: &Track, rows: u16) -> usize {
         let selected = self.selected_lane(track);
         let rows = usize::from(rows);
+        let kept = self.ui.auto.list_top.filter(|(id, _)| *id == track.id);
+        let full = track.lane_count().saturating_sub(rows);
+        let top = kept.map_or(0, |(_, top)| top).min(full);
+        top.max((selected + 1).saturating_sub(rows)).min(selected)
+    }
+
+    /// The names of the lanes in `rows` rows, the selected one among them.
+    fn lane_list(&self, track: &Track, rows: u16) -> Vec<AutoLaneView> {
+        let selected = self.selected_lane(track);
         track
             .lanes()
             .enumerate()
-            .skip((selected + 1).saturating_sub(rows))
-            .take(rows)
+            .skip(self.lane_list_top(track, rows))
+            .take(usize::from(rows))
             .map(|(at, (target, lane))| AutoLaneView {
                 index: at,
                 name: short_name(&self.project, track, (&target, NAME_CELLS)),

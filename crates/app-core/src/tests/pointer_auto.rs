@@ -1,7 +1,7 @@
 //! Pointer gestures of the automation panel: the cursor, adding, moving and
 //! deleting points, selecting a lane, undo and Esc, and the wheel.
 
-use project::automation::{AutoPoint, LaneTarget};
+use project::automation::{AutoLane, AutoPoint, LaneTarget};
 use project::dirty::StripParam;
 
 use super::automation_panel::{add_lanes, app_of, cursor, lane, panel, point, strip};
@@ -147,13 +147,30 @@ fn a_scrolled_lane_list_selects_the_lane_that_is_shown() {
     add_lanes(&mut app, &lanes);
     press(&mut app, "A");
     press(&mut app, "{");
-    let shown = panel(&app).lanes;
-    assert_eq!(shown.len(), 7);
-    assert!(shown[0].index > 0, "scrolled");
+    let (top, selected) = listed(&app);
+    assert_eq!(panel(&app).lanes.len(), 7);
+    assert!(top > 0, "scrolled");
+    assert_eq!(selected, top + 6, "the last lane, in the last row");
     let at = name_cell(&app, 0);
     click(&mut app, at);
-    let selected = panel(&app).lanes.into_iter().find(|l| l.selected);
-    assert_eq!(selected.map(|l| l.index), Some(shown[0].index));
+    assert_eq!(listed(&app), (top, top), "the name stays on its row");
+    click(&mut app, at);
+    assert_eq!(listed(&app), (top, top), "also on a second click");
+    // The keys move the list only as far as they must.
+    press(&mut app, "}");
+    assert_eq!(listed(&app), (top, top + 1));
+    press(&mut app, "{");
+    press(&mut app, "{");
+    assert_eq!(listed(&app), (top - 1, top - 1));
+    press(&mut app, "}");
+    assert_eq!(listed(&app), (top - 1, top));
+}
+
+/// Where the first shown lane and the selected one are among the lanes.
+fn listed(app: &App) -> (usize, usize) {
+    let lanes = panel(app).lanes;
+    let selected = lanes.iter().find(|l| l.selected).expect("shown");
+    (lanes[0].index, selected.index)
 }
 
 #[test]
@@ -192,6 +209,14 @@ fn a_double_click_over_a_points_tick_adds_nothing() {
 fn dragging_a_point_moves_it_in_time_and_value_as_one_step() {
     for size in SIZES {
         let mut app = auto_app(size);
+        let mut held = fader(&app);
+        held[1].hold = true;
+        let target = strip(StripParam::FaderDb);
+        let held = AutoLane {
+            muted: false,
+            points: held,
+        };
+        add_lanes(&mut app, &[(target, held)]);
         let (col, row) = point_cell(&app, 1);
         let top = geom(&app).graph().y;
         gesture(&mut app, (col, row), &[(col + 3, row), (col + 8, top)]);
@@ -201,6 +226,7 @@ fn dragging_a_point_moves_it_in_time_and_value_as_one_step() {
             [(0, 0.0), (moved, 6.0), (BAR, -6.0)],
             "{size:?}"
         );
+        assert!(fader(&app)[1].hold, "a held point stays held");
         assert_eq!(cursor(&app), moved);
         assert!(app.auto_focused());
         assert_eq!(app.history.undo_len(), 1);

@@ -99,9 +99,7 @@ impl App {
             let (target, _) = track.lanes().nth(index)?;
             Some((track.id, target))
         });
-        if found.is_some() {
-            self.ui.auto.selected = found;
-        }
+        self.auto_pick_lane(found);
     }
 
     /// The double click: a point at the cursor with the value of graph row

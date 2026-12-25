@@ -39,6 +39,9 @@ pub(crate) struct AutoUi {
     /// The lane last picked and its track. Where the track has no such lane,
     /// the first one is selected.
     pub selected: Option<(TrackId, LaneTarget)>,
+    /// The lane in the top row of the list when a lane was last picked, and
+    /// its track: the list scrolls from there.
+    pub list_top: Option<(TrackId, usize)>,
     /// Index into [`crate::SNAPS`], the panel's own snap.
     pub snap_index: usize,
     /// Moves that go on from where the last ended are one undo step.
@@ -52,6 +55,7 @@ impl Default for AutoUi {
         Self {
             panel: AutoPanel::Closed,
             selected: None,
+            list_top: None,
             snap_index: DEFAULT_SNAP_INDEX,
             moved: None,
             typing: None,
