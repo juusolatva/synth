@@ -17,7 +17,7 @@ use crate::mixer_sends::{SEND_FINE_DB, SEND_STEP_DB};
 use crate::param_list::{
     EntryTarget, ParamRow, ScaleKind, StepSize, UnitKind, parse_entry, stepped_value,
 };
-use crate::view::Screen;
+use crate::view::InstPage;
 
 /// The status and row text when there is no return to send to.
 pub(crate) const NO_RETURN: &str = "no return: R makes one with a reverb";
@@ -56,8 +56,6 @@ pub enum ChannelRow {
 /// The Channel page's UI state (never saved).
 #[derive(Debug, Default)]
 pub(crate) struct ChannelUi {
-    /// The Channel page is shown instead of the Sound page.
-    pub open: bool,
     /// The selection, kept across pads; [`App::channel_row`] fits it to the
     /// rows there are.
     pub row: ChannelRow,
@@ -124,7 +122,7 @@ impl App {
     /// The patch whose channel the keys act on: the Channel page's, while the
     /// Instrument screen shows it.
     pub(crate) fn channel_patch(&self) -> Option<PatchId> {
-        let shown = self.ui.screen == Screen::Instrument && self.ui.instrument.channel.open;
+        let shown = self.shows_page(InstPage::Channel);
         shown.then(|| self.edited_patch_spec().map(|p| p.id))?
     }
 
@@ -204,11 +202,13 @@ impl App {
         }
     }
 
-    /// `f`: the other page of the Instrument screen.
+    /// `f`: to the Channel page, and from there back to Sound.
     fn channel_toggle_page(&mut self) {
-        let channel = &mut self.ui.instrument.channel;
-        channel.open = !channel.open;
-        channel.editor = None;
+        let to = match self.ui.instrument.page {
+            InstPage::Channel => InstPage::Sound,
+            InstPage::Sound | InstPage::Mod => InstPage::Channel,
+        };
+        self.show_page(to);
     }
 
     /// The Instrument screen's actions that have a meaning of their own on the

@@ -1,5 +1,5 @@
-//! The rows of unison, the noise colour and LFO sync on the Sound page, and
-//! those the page does not offer yet.
+//! The rows of unison, the noise colour, LFO sync, LFO 2 and the mod envelope
+//! on the Sound page, and what the lanes offer of them.
 
 use project::ids::synth;
 use project::patch::{LfoSync, ModDest, ModSlot, ModSlots, ModSource, NoiseKind};
@@ -104,17 +104,70 @@ fn unison_noise_colour_and_sync_are_set_from_the_list() {
 }
 
 #[test]
-fn what_only_the_mod_slots_use_is_not_offered_yet() {
-    let app = on_instrument();
+fn the_list_offers_every_row_but_the_slots_and_the_lanes_their_amounts() {
+    let mut app = on_instrument();
     let offered: Vec<_> = app.edited_rows().collect();
+    assert!(offered.iter().all(|d| d.section != Section::Matrix));
+    assert_eq!(offered.len(), PATCH_PARAMS.len() - 32);
+    for id in [synth::LFO2_RATE_HZ, synth::MOD_ATTACK_S] {
+        assert!(offered.iter().any(|d| d.id.0 == id), "{id:#x}");
+    }
+    for chord in ["1", "A", "a"] {
+        press(&mut app, chord);
+    }
+    let picker = app.view().picker.expect("the lane picker");
+    let names: Vec<_> = picker.items.iter().map(|item| item.trim()).collect();
+    let amounts: Vec<_> = (1..=8).map(|n| format!("Mod {n} amount")).collect();
+    assert_eq!(names[names.len() - 8..], amounts);
+    let slot_names = [" from", " to", " via"];
     assert!(
-        offered
-            .iter()
-            .all(|d| !matches!(d.section, Section::Lfo2 | Section::Matrix))
+        !names.iter().any(
+            |name| name.starts_with("Mod ") && slot_names.iter().any(|end| name.ends_with(end))
+        )
     );
-    assert!(offered.iter().all(|d| !d.name.starts_with("Mod ")));
-    // All the rest is: LFO 2, the mod envelope and eight slots are missing.
-    assert_eq!(offered.len(), PATCH_PARAMS.len() - 5 - 4 - 32);
+}
+
+/// Moves the cursor to the row `label` under the header of `section`.
+fn select_in(app: &mut App, section: Section, label: &str) {
+    app.ui.instrument.row = 0;
+    for _ in 0..PATCH_PARAMS.len() {
+        let inst = app.view().instrument.expect("the Instrument screen");
+        let row = &inst.rows[inst.selected];
+        if row.section == section && row.label == label {
+            return;
+        }
+        press(app, "j");
+    }
+    panic!("no row {label}");
+}
+
+#[test]
+fn the_rate_row_of_the_second_lfo_says_synced_on_its_own() {
+    let mut app = on_instrument();
+    select_in(&mut app, Section::Lfo2, "Sync");
+    press(&mut app, "enter");
+    type_text(&mut app, "1/8");
+    press(&mut app, "enter");
+    assert_eq!(app.project.patches[0].lfo2.sync, LfoSync::N1_8);
+    select_in(&mut app, Section::Lfo2, "Rate");
+    assert_eq!(shown_value(&app), "synced");
+    select_in(&mut app, Section::Lfo, "Rate");
+    assert!(shown_value(&app).ends_with("Hz"), "the first LFO is free");
+}
+
+#[test]
+fn the_mod_envelope_is_drawn_while_one_of_its_rows_is_selected() {
+    let mut app = on_instrument();
+    let drawn = |app: &App| {
+        let inst = app.view().instrument.expect("the Instrument screen");
+        !inst.env_mod.points.is_empty()
+    };
+    for label in ["Mod attack", "Mod decay", "Mod sustain", "Mod release"] {
+        select_row(&mut app, label);
+        assert!(drawn(&app), "{label}");
+    }
+    select_row(&mut app, "Cutoff");
+    assert!(!drawn(&app));
 }
 
 #[test]

@@ -5,8 +5,9 @@
 //! it, so the two cannot drift.
 
 use crate::geom::CellRect;
+use crate::geom_matrix::MatrixGeom;
 use crate::mixer_editor_view::InsertEditorView;
-use crate::view::InstrumentView;
+use crate::view::{InstPage, InstrumentView};
 
 /// Width of the list column, borders included.
 pub const LIST_WIDTH: u16 = 46;
@@ -28,25 +29,35 @@ pub(crate) const SEND_NAME_CHARS: usize = 14;
 pub const PAD_ARROWS: &str = " < >  ";
 /// The offsets of `<` and `>` in [`PAD_ARROWS`].
 const ARROW_X: (u16, u16) = (1, 3);
-/// The offset from the list's left edge and the width of `Sound` and of
-/// `Channel` in the title of [`page_title`], brackets and `*` included.
+/// The offset from the list's left edge and the width of each name in the
+/// title of [`page_title`], brackets and `*` included.
 const SOUND_NAME: (u16, u16) = (2, 7);
-const CHANNEL_NAME: (u16, u16) = (10, 10);
+const MOD_NAME: (u16, u16) = (10, 5);
+const CHANNEL_NAME: (u16, u16) = (16, 10);
 /// The mark that closes the effect editor.
 pub const CLOSE_MARK: &str = "[x]";
 /// The bar's last cell (cells count from 0).
 pub const LAST_BAR_CELL: u8 = (BAR_CELLS - 1) as u8;
 
-/// The list's title: the two pages, the shown one in brackets, `Channel*`
+/// The list's title: the three pages, the shown one in brackets, `Channel*`
 /// when the channel is not at its default.
 #[must_use]
 pub fn page_title(view: &InstrumentView) -> String {
     let star = if view.channel_changed { "*" } else { "" };
-    if view.channel.is_some() {
-        format!("  Sound  [Channel{star}] ")
-    } else {
-        format!(" [Sound]  Channel{star} ")
-    }
+    let name = |page, name: &str| {
+        if view.page == page {
+            format!("[{name}]")
+        } else {
+            format!(" {name} ")
+        }
+    };
+    // Each name has a cell for its bracket, so that none moves.
+    format!(
+        " {} {} {} ",
+        name(InstPage::Sound, "Sound"),
+        name(InstPage::Mod, "Mod"),
+        name(InstPage::Channel, &format!("Channel{star}")),
+    )
 }
 
 /// The first visible list row so that `selected` is in view, centred when it
@@ -89,11 +100,16 @@ impl InstGeom {
         )
     }
 
-    /// Where the page name `Channel` (or `Sound`) is in the list's border.
+    /// Where the name of `page` is in the top border of the list, or of the
+    /// Mod page's table.
     #[must_use]
-    pub fn page_name(&self, channel: bool) -> CellRect {
+    pub fn page_name(&self, page: InstPage) -> CellRect {
         let list = self.list();
-        let (x, w) = if channel { CHANNEL_NAME } else { SOUND_NAME };
+        let (x, w) = match page {
+            InstPage::Sound => SOUND_NAME,
+            InstPage::Mod => MOD_NAME,
+            InstPage::Channel => CHANNEL_NAME,
+        };
         CellRect::new(list.x + x, list.y, w, 1.min(list.h))
     }
 
@@ -116,6 +132,13 @@ impl InstGeom {
     pub fn plots(&self) -> CellRect {
         let (b, l) = (self.body, self.list());
         CellRect::new(b.x + l.w, l.y, b.w - l.w, l.h)
+    }
+
+    /// The Mod page's table, over the whole width below the header.
+    #[must_use]
+    pub fn matrix(&self) -> MatrixGeom {
+        let (b, l) = (self.body, self.list());
+        MatrixGeom::new(CellRect::new(b.x, l.y, b.w, l.h))
     }
 
     /// The list's interior: one parameter or header row per line.

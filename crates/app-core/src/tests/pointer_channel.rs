@@ -9,8 +9,8 @@ use super::pointer_arr::{down, drag, up};
 use super::pointer_instrument::set_inst_body;
 use super::{press, status};
 use crate::{
-    App, ChannelRow, InstGeom, LAST_BAR_CELL, Pointer, PointerKind, RowPart, Target, Wheel,
-    default_song, hit_inst,
+    App, ChannelRow, InstGeom, InstPage, LAST_BAR_CELL, Pointer, PointerKind, RowPart, Target,
+    Wheel, default_song, hit_inst,
 };
 
 /// The bar's last cell.
@@ -171,16 +171,15 @@ fn an_add_row_opens_its_picker_or_makes_the_first_return() {
 
 #[test]
 fn the_page_names_switch_pages() {
-    let name = |channel| Target::PageName { channel };
+    use InstPage::{Channel, Mod, Sound};
     let mut app = snare();
-    click(&mut app, name(true));
-    assert!(app.ui.instrument.channel.open, "the shown page stays");
-    click(&mut app, name(false));
-    assert!(!app.ui.instrument.channel.open);
-    click(&mut app, name(false));
-    assert!(!app.ui.instrument.channel.open);
-    click(&mut app, name(true));
-    assert!(app.ui.instrument.channel.open);
+    // The shown page stays; each other name goes to its page.
+    for page in [
+        Channel, Channel, Sound, Sound, Mod, Mod, Channel, Mod, Sound, Channel,
+    ] {
+        click(&mut app, Target::PageName { page });
+        assert_eq!(app.ui.instrument.page, page);
+    }
 }
 
 #[test]
@@ -206,7 +205,12 @@ fn a_synth_has_no_arrows_but_has_page_names() {
     let arrow = geom.pad_arrow(false);
     let view = app.view().instrument.unwrap();
     assert_eq!(hit_inst(&geom, &view, (arrow.x, arrow.y)), None);
-    click(&mut app, Target::PageName { channel: true });
+    click(
+        &mut app,
+        Target::PageName {
+            page: InstPage::Channel,
+        },
+    );
     click(&mut app, part(ChannelRow::AddInsert, RowPart::Body));
     assert!(app.ui.picker.is_some());
 }
@@ -229,13 +233,18 @@ fn the_editor_takes_clicks_and_the_list_under_it_does_not() {
     assert_eq!(editor_row(&app), Some(0));
     click(&mut app, Target::EditorClose);
     assert_eq!(editor_row(&app), None);
-    assert!(app.ui.instrument.channel.open);
+    assert_eq!(app.ui.instrument.page, InstPage::Channel);
 }
 
 #[test]
 fn leaving_by_mouse_closes_the_editor() {
     for target in [
-        Target::PageName { channel: false },
+        Target::PageName {
+            page: InstPage::Sound,
+        },
+        Target::PageName {
+            page: InstPage::Mod,
+        },
         Target::PadArrow { next: true },
     ] {
         let mut app = editing();

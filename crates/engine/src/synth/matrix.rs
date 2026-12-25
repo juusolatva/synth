@@ -7,11 +7,10 @@ use super::modulation::Tick;
 use super::patch::OSCS;
 use super::sources::SOURCES;
 
-/// Full scale of each destination, at an amount of 1.
-const PITCH_SEMIS: f32 = 12.0;
-const CUTOFF_OCT: f32 = 5.0;
-const PULSE_WIDTH: f32 = 0.4;
-const RATE_OCT: f32 = 4.0;
+const PITCH_SEMIS: f32 = ModDest::Pitch.full_scale();
+const CUTOFF_OCT: f32 = ModDest::Cutoff.full_scale();
+const PULSE_WIDTH: f32 = ModDest::PulseWidth.full_scale();
+const RATE_OCT: f32 = ModDest::Lfo1Rate.full_scale();
 
 /// The slots that are wired up, packed to the front.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -24,10 +23,19 @@ pub(crate) struct Matrix {
 
 impl Matrix {
     /// A slot is in use when it has a source and a destination, whatever its
-    /// amount: a lane on the amount may start at 0.
-    pub(super) fn new(mods: &ModSlots) -> Self {
+    /// amount: a lane on the amount may start at 0. One that moves the level of
+    /// an oscillator past the sound's `osc_count` does nothing: it would bring
+    /// in a wave that cannot be seen or edited.
+    ///
+    /// Kept apart from its caller: inlined there, it made every voice 1 to 2 %
+    /// slower, although it only runs when a patch changes.
+    #[inline(never)]
+    pub(super) fn new(mods: &ModSlots, osc_count: u8) -> Self {
         let mut matrix = Self::default();
-        let wired = |s: &&ModSlot| s.from != ModSource::Off && s.to != ModDest::Off;
+        let missing =
+            |to| level_of(to).is_some_and(|k| (usize::from(osc_count)..OSCS).contains(&k));
+        let wired =
+            |s: &&ModSlot| s.from != ModSource::Off && s.to != ModDest::Off && !missing(s.to);
         for slot in mods.0.iter().filter(wired) {
             matrix.slots[matrix.len] = *slot;
             matrix.len += 1;

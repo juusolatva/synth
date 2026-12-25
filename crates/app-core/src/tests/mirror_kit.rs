@@ -58,8 +58,8 @@ fn op() -> impl Strategy<Value = Op> {
         3 => (0usize..2, 0usize..16).prop_map(|(track, patch)| Op::ToSynth { track, patch }),
         5 => (0usize..16, 0..PATCH_PARAMS.len(), 0.0f32..1.0)
             .prop_map(|(patch, row, at)| Op::Knob { patch, row, at }),
-        2 => (0usize..16, 0usize..8).prop_map(|(patch, preset)| Op::Preset { patch, preset }),
-        1 => (0usize..2, 0usize..8)
+        2 => (0usize..16, 0..=presets::FACTORY.len()).prop_map(|(patch, preset)| Op::Preset { patch, preset }),
+        1 => (0usize..2, 0..=presets::FACTORY.len())
             .prop_map(|(track, preset)| Op::SwapAndPreset { track, preset }),
         1 => Just(Op::ThirdTrack),
         10 => lane_action().prop_map(Op::Lane),

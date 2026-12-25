@@ -2,7 +2,7 @@
 
 A small music-making app written in Rust:
 
-- **Synthesizer**: sine, square, saw and triangle oscillators with unison, white or pink noise, a state-variable filter, envelopes and an LFO that can follow the tempo, used to build instrument patches (bass, lead, pad, drums).
+- **Synthesizer**: sine, square, saw and triangle oscillators with unison, white or pink noise, a state-variable filter, envelopes, two LFOs that can follow the tempo and 8 mod slots, used to build instrument patches (bass, lead, pad, drums).
 - **Drum kits**: synthesized kick, snare, closed and open hi-hat and crash (the hats choke each other), a step grid to program them, and every pad's sound editable like any patch.
 - **Sequencer**: a horizontal arrangement timeline of clips on tracks, with a piano-roll / step pattern editor, looping, undo and WAV export.
 - **Live playing and recording**: the computer keyboard as a piano, MIDI keyboards, step-by-step note entry, and recording into clips with a count-in and a metronome.
@@ -14,7 +14,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). Of M17 (synth depth), unison, tempo sync for the LFO and pink noise are built; the screen for its mod slots is still to come, and its manual checks are open. [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
+M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync and pink noise); its ride cymbal is still to come. [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -35,7 +35,7 @@ M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b
 - M14: piano mode (`Ctrl-k`), MIDI keyboards, Insert mode (`i`), quantize (`Q`), recording with count-in and metronome (`r`), and `:export`.
 - M15: autosave and recovery of unsaved changes, and a help overlay in scrolling pages that lists every key, `:` command and mouse gesture.
 - M16: automation lanes, their panel on the Arrangement (keys and mouse), and `A` on a parameter of another screen.
-- M17 (first part): unison, a tempo-synced LFO and pink noise on the Instrument screen.
+- M17: unison, tempo-synced LFOs, pink noise, a second LFO, a mod envelope and 8 mod slots on the Instrument screen's Mod page, and six presets that use them (two leads, two basses, two pads).
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
@@ -85,7 +85,8 @@ The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar patter
 |---|---|
 | Live | `Ctrl-k` piano mode on / off; on the Pattern screen `i` Insert mode and `Q` quantize (see Playing live below); `r` record / end the take, `Ctrl-t` metronome off / rec / on (see Recording below) |
 | Pattern | `h j k l` cursor, `H L` one bar, `K J` octave, `Enter` toggle a note, `x` delete, `[ ]` velocity, `< >` shorter / longer, `, .` snap, `z Z` zoom, `Shift`+arrows move the note, `v` select (then `y` yank, `x` delete), `Ctrl-p` paste, `t` velocity lane |
-| Instrument | `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `a` audition, `p` patch picker, `{ }` pattern, `K J` audition octave, `f` Sound / Channel page |
+| Instrument | `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `a` audition, `p` patch picker, `{ }` pattern, `K J` audition octave, `m` Sound / Mod page, `f` Sound / Channel page |
+| Mod page | the 8 mod slots: `j k` slot, `[ ]` column, `h l` `H L` change the cell, `0` default, `Enter` pick a name or type an amount, `x` clear the slot, `A` automate an amount, `m` back to Sound (see Mod slots below) |
 | Channel page | the effects of the pad or synth sound, and a pad's level, pan, mute and sends: `j k` row, `h l` `H L` level, pan or send level, `0` 0 dB or centre, `Enter` type a value, open an effect, add one or toggle mute, `i` add effect, `e` edit effect, `x` remove, `b` bypass, `<` `>` move, `m` mute, `S` add send, `p` pre/post, `R` new return with a reverb, `a` audition, `K J` pad, `f` back. In the effect editor `j k` row, `h l` `H L` step, `0` default, `Enter` type a value, `b` bypass, `a` audition, `e` or `Esc` close |
 | `Space` | play / stop (stop returns to the play start); `P` plays from the cursor; `Home` to the start (bar 1) |
 | `Ctrl-l` | loop on / off |
@@ -112,7 +113,8 @@ Every mouse action has a keyboard equivalent and the same undo step: a drag is o
 | Pattern | click: cursor (and leaves Visual); double click on an empty cell: add a note (like `Enter`); click on a note: cursor on it; right click on a note: delete (like `x`); drag a note: move it in time and pitch (the whole selection in Visual); drag from its last cell: resize (like `<` `>`); drag from an empty cell: rectangle select (Visual), or, inside the rectangle, move the selected notes; wheel: scroll pitch, Alt-wheel: scroll time, Ctrl-wheel: zoom at the pointer |
 | Arrangement | click a lane: cursor and track; click a track header: select it; click the ruler: seek (like `g`); drag a clip: move it (also to another track); drag a clip's last cell: resize; drag a loop marker: set the loop edge (like `[` `]`); wheel: scroll tracks, Alt-wheel: scroll time, Ctrl-wheel: zoom |
 | Automation panel | click the graph: put the cursor there (on a point if one is in that row, in that column or one beside it); double click: add a point with the value of that height; drag a point: move it in time and value (one undo step, `Esc` takes it back; without a change of row the value stays exactly); right click on a point: delete it (the last one takes the lane); click a lane's name: select the lane; the wheel scrolls and zooms as over the clips |
-| Instrument | click a row: select it; press or drag on a value bar: set the value (the bar is 8 cells, so use `h l` or `Enter` for exact values); wheel: scroll the list; click `Sound` or `Channel` in the list's border: that page; on a drum track click `<` `>` in the header: previous / next pad |
+| Instrument | click a row: select it; press or drag on a value bar: set the value (the bar is 8 cells, so use `h l` or `Enter` for exact values); wheel: scroll the list; click `Sound`, `Mod` or `Channel` in the list's border: that page; on a drum track click `<` `>` in the header: previous / next pad |
+| Mod page | click a cell: select it; click a selected name again: pick from the list; press or drag on an amount's bar: set it |
 | Channel page | click a row: select it; click a `+ add` row: pick one; click the selected effect: open its editor, the selected mute row: mute; click `x`: remove, `on` / `bypassed`: bypass, `pre` / `post`: change the tap; press or drag on a bar: set the value; in the editor click a row to select it, `state` to bypass, `[x]` to close |
 | Lists (sounds, effects, sends, key sources) | click an item: choose it; click outside: close the list; wheel: move the selection |
 | Mixer | click a strip name: select it; drag a fader or the pan slider: set it (pressing the current position changes nothing); wheel: scroll the strips |
@@ -126,11 +128,21 @@ The wheel's scrolling also has keys: `Ctrl-y` and `Ctrl-e` scroll up and down, `
 These are rows of the Instrument screen's Sound list, on synth sounds and drum pads alike. They can be automated like other rows.
 
 - **Unison.** `Unison` (1 to 8) under each oscillator plays that many copies of it, and `Uni detune` (0 to 100 cents, 15 unless set) says how far apart in pitch they are. `Uni spread` (0 to 1, 0.5 unless set), one for the whole sound, places the copies from left to right; at 0 they stay in the middle. Detune and spread do nothing with one copy.
-- **Unison costs CPU**, most with spread and with big chords: many tracks of long chords with every oscillator at 7 or 8 copies can be more than a slow computer can play. The CPU figure in the transport line shows how close you are.
-- **Tempo sync.** `Sync` in the LFO section gives the LFO's cycle a note length: `4/1` (four whole notes) down to `1/32T`, where `D` is dotted and `T` a triplet. The rate then follows `:bpm` and the `Rate` row says `synced`; the rate you set is kept for `Sync` `Off`. With `Retrigger` on, every note starts the cycle afresh. With it off, the LFO is locked to the song while it plays (count-in included), so it is on the beat wherever you start from, and runs on at the tempo while stopped. A loop that is not a whole number of cycles jumps where it wraps, and seeking or a new tempo can move the LFO under a sounding note.
+- **Unison costs CPU**, since more voices are more work, most with spread and with big chords: many tracks of long chords with every oscillator at 7 or 8 copies can be more than a slow computer can play. The CPU figure in the transport line shows how close you are.
+- **Tempo sync.** `Sync` in the LFO and LFO 2 sections gives that LFO's cycle a note length: `4/1` (four whole notes) down to `1/32T`, where `D` is dotted and `T` a triplet. The rate then follows `:bpm` and the `Rate` row says `synced`; the rate you set is kept for `Sync` `Off`. With `Retrigger` on, every note starts the cycle afresh. With it off, the LFO is locked to the song while it plays (count-in included), so it is on the beat wherever you start from, and runs on at the tempo while stopped. A loop that is not a whole number of cycles jumps where it wraps, and seeking or a new tempo can move the LFO under a sounding note.
 - **Pink noise.** `Noise colour` `Pink` is darker than `White`, at about the same level.
 
-A song whose sounds use any of these, or whose lanes move one, is saved as file version 5, which older builds refuse to open. Other songs are saved as before.
+### Mod slots
+
+`m` on the Instrument screen shows the Mod page: 8 slots, each of which lets a source move a destination by an amount (-100 to 100 %), optionally scaled by a second source. `f` still goes to the Channel page. Drum pads have the slots too.
+
+- **Sources:** `LFO 1`, `LFO 2`, `Amp env`, `Filter env`, `Mod env`, `Velocity` and `Key` (the note played). LFO 2 and the mod envelope act only through the slots; their rows are the `LFO 2` section and the `Mod attack` to `Mod release` rows of the Sound page.
+- **Destinations, and what 100 % is:** pitch and each oscillator's pitch 12 semitones, cutoff 5 octaves, LFO rates 4 octaves, pulse width 40 %, resonance, levels, volume and pan the whole range.
+- **Keys.** `j k` pick the slot and `[ ]` the column, `h l` `H L` change the cell, `0` sets its default, `Enter` picks a name from a list or takes a typed percent, and `x`, `Backspace` or `Delete` empties the slot in one undo step. In piano mode the letters play notes: up and down pick the slot and `[ ]` the column, left and right change the cell, and `Backspace` empties the slot.
+- **What it says.** Below the table a sentence says what the selected slot does, another line says why it is not heard if it is not, and the fixed routings of the Sound page's `MOD` section are listed under "Always on".
+- **Lanes.** Only amounts can be automated (`A`). Clearing a slot keeps its lane.
+
+A song whose sounds use any of unison, the slots, LFO 2, the mod envelope, tempo sync or pink noise, or whose lanes move one, is saved as file version 5, which older builds refuse to open. Other songs are saved as before.
 
 ### Automation
 

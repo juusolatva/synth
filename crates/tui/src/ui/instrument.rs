@@ -12,7 +12,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
 use super::braille::Plot;
-use super::{cell_rect, mixer_editor, rect_of};
+use super::{cell_rect, matrix, mixer_editor, rect_of};
 
 #[cfg(test)]
 pub(super) use app_core::LIST_WIDTH;
@@ -26,6 +26,9 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
         header_line(inst, view.roll.cursor.pitch),
         rect_of(geom.header()),
     );
+    if let Some(page) = &inst.matrix {
+        return matrix::draw(frame, geom.matrix(), inst, page);
+    }
     draw_list(frame, rect_of(geom.list()), inst);
     draw_plots(frame, rect_of(geom.plots()), inst);
     if let Some(editor) = &inst.editor {

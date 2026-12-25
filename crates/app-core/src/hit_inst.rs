@@ -5,15 +5,19 @@ use crate::channel_page::ChannelRow;
 use crate::channel_view::{ChannelRowView, ChannelView};
 use crate::geom_inst::{EditorGeom, InstGeom, LABEL_CHARS, REMOVE_X, SEND_NAME_CHARS, VALUE_CHARS};
 use crate::hit::{RowPart, Target};
-use crate::view::InstrumentView;
+use crate::hit_matrix::hit_matrix;
+use crate::view::{InstPage, InstrumentView};
 
 /// What the absolute cell is over: a pad arrow, a page name, a part of the
-/// effect editor or of a list row. `None` elsewhere: on section headers,
-/// blank and note lines, the borders and the plots.
+/// Mod page's table, of the effect editor or of a list row. `None` elsewhere:
+/// on section headers, blank and note lines, the borders and the plots.
 #[must_use]
 pub fn hit_inst(geom: &InstGeom, view: &InstrumentView, cell: (u16, u16)) -> Option<Target> {
     if let Some(target) = hit_chrome(geom, view, cell) {
         return Some(target);
+    }
+    if view.matrix.is_some() {
+        return hit_matrix(&geom.matrix(), cell);
     }
     if let Some(editor) = &view.editor {
         let editor = geom.editor(editor);
@@ -36,10 +40,10 @@ fn hit_chrome(geom: &InstGeom, view: &InstrumentView, (col, row): (u16, u16)) ->
         .find(|&next| geom.pad_arrow(next).contains(col, row))
         .map(|next| Target::PadArrow { next });
     arrow.or_else(|| {
-        [false, true]
+        InstPage::ALL
             .into_iter()
-            .find(|&channel| geom.page_name(channel).contains(col, row))
-            .map(|channel| Target::PageName { channel })
+            .find(|&page| geom.page_name(page).contains(col, row))
+            .map(|page| Target::PageName { page })
     })
 }
 

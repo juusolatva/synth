@@ -7,6 +7,7 @@ use project::timing::Tick;
 
 use crate::channel_page::ChannelRow;
 use crate::mixer_layout::MixerHit;
+use crate::view::{InstPage, ModCell};
 
 /// The part of a clip under the pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,9 +111,18 @@ pub enum Target {
         index: usize,
         cell: u8,
     },
-    /// `Sound` or `Channel` in the Instrument list's border.
+    /// A cell of the Mod page's table outside the amounts' bars.
+    ModCell {
+        cell: ModCell,
+    },
+    /// A cell of the value bar of a mod slot's amount.
+    ModBar {
+        slot: u8,
+        cell: u8,
+    },
+    /// A page name in the Instrument screen's top border.
     PageName {
-        channel: bool,
+        page: InstPage,
     },
     /// `<` or `>` in the header of a drum track.
     PadArrow {

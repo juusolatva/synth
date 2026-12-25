@@ -161,7 +161,7 @@ impl PatchRuntime {
         self.bp.lfo = self.patch.lfo;
         self.bp.lfo2 = self.patch.lfo2;
         self.bp.routing = self.patch.routing;
-        self.bp.matrix = Matrix::new(&self.patch.mods);
+        self.bp.matrix = Matrix::new(&self.patch.mods, self.patch.osc_count);
         self.bp.pink = self.patch.noise_kind == NoiseKind::Pink;
     }
 
@@ -272,7 +272,7 @@ fn block_params_changed(new: &SynthPatch, old: &SynthPatch) -> bool {
         || new.lfo != old.lfo
         || new.lfo2 != old.lfo2
         || new.routing != old.routing
-        || new.mods != old.mods
+        || (&new.mods, new.osc_count) != (&old.mods, old.osc_count)
         || new.noise_kind != old.noise_kind
         || block_numbers(new) != block_numbers(old)
 }

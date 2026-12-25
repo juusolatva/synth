@@ -2,7 +2,9 @@
 //! parameter row selects it (section headers are inert), a press or drag on
 //! the 8-cell value bar sets the value, and the wheel scrolls the list
 //! without moving the selection (`wheel.rs`). On the Channel page and in its
-//! effect editor every click does what a key does.
+//! effect editor every click does what a key does. On the Mod page a click
+//! selects a cell, a second one on a name opens its picker, and an amount's
+//! bar drags as a row's does.
 //!
 //! The bar is coarse: its first cell is the minimum and its last the maximum.
 //! A press on the cell that already holds the stored value changes nothing
@@ -10,6 +12,7 @@
 //! gesture makes a whole drag one undo step; `h l H L` and typed entry stay
 //! the precise ways in.
 
+use project::ids::synth::ModField;
 use project::ids::{PatchId, StripId};
 
 use crate::action::Action;
@@ -25,12 +28,31 @@ use crate::mixer_layout::{SCALE_MAX_DB, SCALE_MIN_DB, scale_fill};
 use crate::mixer_sends::SendRef;
 use crate::param_list::{ParamRow, fill, value_at_fill};
 use crate::pointer::Pointer;
+use crate::view::{InstPage, ModCell};
 
-/// A value-bar drag on the Sound page, frozen at the press.
+/// Which patch parameter a bar belongs to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum BarOf {
+    /// A row of the Sound page, counted without headers.
+    Row(usize),
+    /// The amount of a slot of the Mod page.
+    Amount(u8),
+}
+
+impl BarOf {
+    /// The Mod page's cell of the amount of `slot`.
+    fn amount(slot: u8) -> ModCell {
+        ModCell {
+            slot,
+            field: ModField::Amount,
+        }
+    }
+}
+
+/// A value-bar drag on the Sound or Mod page, frozen at the press.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ParamBarDrag {
-    /// The parameter, counted without headers.
-    index: usize,
+    pub of: BarOf,
     bar: Grab,
 }
 
@@ -136,11 +158,20 @@ impl App {
         match self.inst_target(pointer)? {
             Target::ParamRow { index } => self.ui.instrument.row = index,
             Target::ParamBar { index, cell } => {
-                return self.param_bar_press(index, BarPress { pointer, cell });
+                return self.param_bar_press(BarOf::Row(index), BarPress { pointer, cell });
             }
-            // The shown page's name does nothing; the other one is `f`.
-            Target::PageName { channel } if channel != self.ui.instrument.channel.open => {
-                self.dispatch(Action::InstrumentPage);
+            Target::ModCell { cell } => self.mod_cell_click(cell),
+            Target::ModBar { slot, cell } => {
+                return self.param_bar_press(BarOf::Amount(slot), BarPress { pointer, cell });
+            }
+            // The shown page's name does nothing; another is `m` or `f`.
+            Target::PageName { page } if page != self.ui.instrument.page => {
+                let from_mod = self.ui.instrument.page == InstPage::Mod;
+                self.dispatch(match page {
+                    InstPage::Mod => Action::InstrumentModPage,
+                    InstPage::Sound if from_mod => Action::InstrumentModPage,
+                    InstPage::Sound | InstPage::Channel => Action::InstrumentPage,
+                });
             }
             Target::PadArrow { next: true } => self.dispatch(Action::CursorOctaveUp),
             Target::PadArrow { next: false } => self.dispatch(Action::CursorOctaveDown),
@@ -161,18 +192,35 @@ impl App {
         None
     }
 
-    fn param_bar_press(&mut self, index: usize, press: BarPress) -> Option<DragKind> {
-        self.ui.instrument.row = index;
+    /// A click on a cell selects it; a second one on a name picks from its
+    /// list. An amount is set on its bar.
+    fn mod_cell_click(&mut self, cell: ModCell) {
+        let was_selected = self.ui.instrument.cell == cell;
+        self.ui.instrument.cell = cell;
+        if was_selected && cell.field != ModField::Amount {
+            self.dispatch(Action::ParamEnterValue);
+        }
+    }
+
+    fn param_bar_press(&mut self, of: BarOf, press: BarPress) -> Option<DragKind> {
+        match of {
+            BarOf::Row(index) => self.ui.instrument.row = index,
+            BarOf::Amount(slot) => self.ui.instrument.cell = BarOf::amount(slot),
+        }
         let sel = self.selected_param()?;
         let filled = fill(&sel.row, sel.value);
         Some(DragKind::ParamBar(ParamBarDrag {
-            index,
+            of,
             bar: Grab::new(press, sel.value, filled),
         }))
     }
 
     pub(crate) fn param_bar_update(&mut self, drag: ParamBarDrag, pointer: Pointer) {
-        if self.ui.instrument.row != drag.index {
+        let cursor_there = match drag.of {
+            BarOf::Row(index) => self.ui.instrument.row == index,
+            BarOf::Amount(slot) => self.ui.instrument.cell == BarOf::amount(slot),
+        };
+        if !cursor_there {
             return;
         }
         if let Some(sel) = self.selected_param() {

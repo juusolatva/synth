@@ -48,7 +48,7 @@ fn op() -> impl Strategy<Value = Op> {
         3 => Just(Op::Undo),
         3 => Just(Op::Redo),
         2 => (0u16..900).prop_map(Op::Wait),
-        1 => (0usize..4).prop_map(Op::Preset),
+        2 => (0..=presets::FACTORY.len()).prop_map(Op::Preset),
         12 => lane_action().prop_map(Op::Lane),
         4 => Just(Op::Play),
         4 => Just(Op::LetGo),

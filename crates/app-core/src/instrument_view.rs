@@ -6,8 +6,6 @@
 //! times), dB, semitones, cents, octaves. The curves are in model units; the
 //! frontend draws them.
 
-use std::ops::RangeInclusive;
-
 use dsp::adsr::{self, AdsrParams};
 use dsp::svf::{self, MagnitudeQuery};
 use project::ids::synth as ids;
@@ -17,7 +15,7 @@ use project::patch_param::{PatchParamDesc, PatchParamId, Section as ParamSection
 use crate::app::App;
 use crate::auto_marks::AutoMark;
 use crate::param_list::{self, EntryTarget, ParamRow, fill, format_value, is_default};
-use crate::view::{Curve, InstrumentView, ParamRowView};
+use crate::view::{Curve, InstPage, InstrumentView, ParamRowView};
 
 /// Sample rate of the filter curve while no engine runs. Display-only
 /// preview; never used for audio.
@@ -71,14 +69,6 @@ fn list_label(row: &PatchParamDesc) -> String {
     }
 }
 
-/// LFO 2, the mod envelope and the mod slots act only through the slots,
-/// which no screen can set yet, so these rows are not offered.
-const WITHOUT_MOD_PAGE: [RangeInclusive<u16>; 3] = [
-    ids::MOD_ATTACK_S..=ids::MOD_RELEASE_S,
-    ids::LFO2_WAVE..=ids::LFO2_SYNC,
-    ids::MOD_SLOT_BASE..=ids::mod_slot(ids::MOD_SLOTS - 1, ids::ModField::Via),
-];
-
 /// The typed-entry prompt of a patch row, e.g. `Cutoff (Hz)> `.
 pub(crate) fn prompt(row: &PatchParamDesc) -> String {
     param_list::prompt(&row_label(row), &ParamRow::from_patch(row))
@@ -91,10 +81,7 @@ pub(crate) fn shown_rows(
     pad: bool,
 ) -> impl Iterator<Item = &'static PatchParamDesc> {
     const NOT_ON_PADS: [u16; 3] = [ids::VOICES, ids::LEGATO, ids::GLIDE_S];
-    rows_for(patch).filter(move |d| {
-        let hidden = WITHOUT_MOD_PAGE.iter().any(|r| r.contains(&d.id.0));
-        !(hidden || pad && NOT_ON_PADS.contains(&d.id.0))
-    })
+    rows_for(patch).filter(move |d| !(pad && NOT_ON_PADS.contains(&d.id.0)))
 }
 
 /// The parameters of the Sound page's list: the mod slots are not in it.
@@ -318,6 +305,8 @@ impl App {
         let track_name = self.edited_track().map(|t| t.name.clone());
         let Some(patch) = self.edited_patch_spec() else {
             return InstrumentView {
+                page: ui.page,
+                matrix: None,
                 patch_name: String::new(),
                 track_name: track_name.unwrap_or_default(),
                 rows: Vec::new(),
@@ -341,7 +330,7 @@ impl App {
         };
         let mark = |id| self.sound_mark(id);
         let (rows, selected) = param_rows(self.edited_rows(), patch, (ui.row, &mark));
-        let current = self.edited_rows().nth(ui.row);
+        let current = self.cursor_desc();
         let entry = self
             .ui
             .entry
@@ -352,12 +341,14 @@ impl App {
         let mod_env = shows_mod_env(patch, current.map(|r| r.id)).then_some(&patch.mod_env);
         let (env_amp, env_filter, env_mod) = env_curves(&patch.amp_env, &patch.filter_env, mod_env);
         let channel = self.channel_patch().map(|id| self.channel_view(id));
-        // The Channel page replaces the parameter list.
-        let (rows, selected, first) = match channel {
-            Some(_) => (Vec::new(), 0, 0),
-            None => (rows, selected, ui.first),
+        // The other pages replace the parameter list.
+        let (rows, selected, first) = match ui.page {
+            InstPage::Sound => (rows, selected, ui.first),
+            InstPage::Mod | InstPage::Channel => (Vec::new(), 0, 0),
         };
         InstrumentView {
+            page: ui.page,
+            matrix: (ui.page == InstPage::Mod).then(|| self.matrix_view(patch)),
             patch_name: patch.name.clone(),
             track_name: track_name.unwrap_or_default(),
             rows,

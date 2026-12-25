@@ -12,6 +12,7 @@ use crate::key::KeyChord;
 use crate::keymap::{Mode, Scope};
 use crate::mixer_ui::Area;
 use crate::piano::PlayMode;
+use crate::view::InstPage;
 use crate::view::Screen;
 
 /// The hints that end the status line while no overlay has the keys.
@@ -152,6 +153,7 @@ const LANE: &[Hint] = &[
 ];
 const INSTRUMENT: &[Hint] = &[
     (&[Action::InstrumentPage], "channel"),
+    (&[Action::InstrumentModPage], "mod"),
     (&[Action::ParamNext, Action::ParamPrev], "row"),
     (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
     (&[Action::ParamEnterValue], "type value"),
@@ -160,11 +162,30 @@ const INSTRUMENT: &[Hint] = &[
 /// The Instrument screen of a drum track.
 const KIT_INSTRUMENT: &[Hint] = &[
     (&[Action::InstrumentPage], "channel"),
+    (&[Action::InstrumentModPage], "mod"),
     (&[Action::CursorOctaveUp, Action::CursorOctaveDown], "pad"),
     (&[Action::ParamNext, Action::ParamPrev], "row"),
     (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
     (&[Action::InstrumentAudition], "audition"),
     (&[Action::PickerOpen], "sound"),
+];
+/// The Mod page of a synth sound and of a drum pad.
+const MATRIX: &[Hint] = &[
+    (&[Action::InstrumentModPage], "sound"),
+    (&[Action::ParamNext, Action::ParamPrev], "slot"),
+    (&[Action::ModColumnPrev, Action::ModColumnNext], "column"),
+    (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
+    (&[Action::ParamEnterValue], "pick/type"),
+    (&[Action::ModClear], "clear"),
+];
+const KIT_MATRIX: &[Hint] = &[
+    (&[Action::InstrumentModPage], "sound"),
+    (&[Action::CursorOctaveUp, Action::CursorOctaveDown], "pad"),
+    (&[Action::ParamNext, Action::ParamPrev], "slot"),
+    (&[Action::ModColumnPrev, Action::ModColumnNext], "column"),
+    (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
+    (&[Action::InstrumentAudition], "audition"),
+    (&[Action::ModClear], "clear"),
 ];
 /// The Channel page of a drum pad and of a synth sound.
 const KIT_CHANNEL: &[Hint] = &[
@@ -341,16 +362,20 @@ impl App {
     }
 
     fn instrument_hints(&self) -> &'static [Hint] {
-        let kit = self.edited_kit().is_some();
-        if self.channel_patch().is_none() {
-            return if kit { KIT_INSTRUMENT } else { INSTRUMENT };
-        }
-        if self.ui.instrument.channel.editor.is_some() {
-            CHANNEL_EDITOR
-        } else if kit {
-            KIT_CHANNEL
+        // The hints of a synth sound and of a drum pad.
+        let (synth, pad) = if self.shows_page(InstPage::Mod) {
+            (MATRIX, KIT_MATRIX)
+        } else if self.channel_patch().is_none() {
+            (INSTRUMENT, KIT_INSTRUMENT)
+        } else if self.ui.instrument.channel.editor.is_some() {
+            (CHANNEL_EDITOR, CHANNEL_EDITOR)
         } else {
-            CHANNEL
+            (CHANNEL, KIT_CHANNEL)
+        };
+        if self.edited_kit().is_some() {
+            pad
+        } else {
+            synth
         }
     }
 

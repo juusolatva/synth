@@ -374,7 +374,10 @@ fn view_value_text_formats() {
         .filter(|r| r.header)
         .map(|r| r.label.as_str())
         .collect();
-    assert_eq!(sections, ["GLOBAL", "OSC", "FILTER", "ENV", "LFO", "MOD"]);
+    assert_eq!(
+        sections,
+        ["GLOBAL", "OSC", "FILTER", "ENV", "LFO", "LFO 2", "MOD"]
+    );
     let cutoff = v.rows.iter().find(|r| r.label == "Cutoff").unwrap();
     assert!(cutoff.fill > 0.0 && cutoff.fill < 1.0);
 }

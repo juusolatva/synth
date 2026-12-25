@@ -2,6 +2,7 @@
 
 use crate::recover::Offers;
 use project::automation::LaneTarget;
+use project::ids::synth::ModField;
 use project::ids::{PatternId, StripId, TrackId};
 use project::patch::PatchSpec;
 
@@ -17,7 +18,7 @@ use crate::piano::PlayMode;
 use crate::pointer::Pointer;
 use crate::roll_state::{RollUi, Viewport};
 use crate::row_map::{RowMap, RowWindow};
-use crate::view::Screen;
+use crate::view::{InstPage, ModCell, Screen};
 
 /// How long a status message stays, in milliseconds.
 pub const STATUS_MS: u64 = 4000;
@@ -52,6 +53,9 @@ pub(crate) enum PickerPurpose {
         track: TrackId,
         targets: Vec<LaneTarget>,
     },
+    /// The source or destination of the Mod page's cell, in this column; one
+    /// name per item.
+    ModName(ModField),
 }
 
 impl PickerPurpose {
@@ -66,6 +70,9 @@ impl PickerPurpose {
             Self::SendTarget(_) => "Send to",
             Self::Sidechain { .. } => "Key",
             Self::Automation { .. } => "Param",
+            Self::ModName(ModField::From) => "From",
+            Self::ModName(ModField::To) => "To",
+            Self::ModName(_) => "Scaled by",
         }
     }
 }
@@ -96,6 +103,10 @@ pub(crate) struct InstrumentUi {
     /// The first list row shown (headers counted). The keys that move the
     /// selection centre it; the wheel and a click leave it where it is.
     pub first: usize,
+    /// The page shown.
+    pub page: InstPage,
+    /// The Mod page's cursor, apart from `row`, kept across pads and tracks.
+    pub cell: ModCell,
     /// The Channel page.
     pub channel: ChannelUi,
 }

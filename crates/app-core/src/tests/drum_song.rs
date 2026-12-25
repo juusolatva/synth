@@ -209,7 +209,7 @@ fn a_drum_loop_plays_through_the_mixer_and_survives_swap_save_and_reload() {
 /// The keys of the README's "Make a drum loop", pressed after `:track`.
 pub(super) fn readme_loop_keys() -> [String; 4] {
     [
-        format!("p {} enter", times("j", 9)),
+        format!("p {} enter", times("j", 20)),
         format!("enter {} enter", times("l", 8)),
         format!("k H {} enter {} enter", times("l", 4), times("l", 8)),
         format!("k H {}", ["enter l l"; 8].join(" ")),

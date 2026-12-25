@@ -15,6 +15,12 @@ fn the_picker_sends_the_chosen_preset() {
             "Sub Pluck Bass",
             "Saw Lead",
             "Warm Pad",
+            "Wide Lead",
+            "Hollow Lead",
+            "Wobble Bass",
+            "Growl Bass",
+            "Drift Pad",
+            "Breath Pad",
             "Kick",
             "Snare",
             "Closed Hi-hat",
@@ -25,11 +31,11 @@ fn the_picker_sends_the_chosen_preset() {
         .map(String::from)
     );
     assert_eq!(v.selected, 0, "starts on the current patch");
-    for _ in 0..10 {
+    for _ in 0..16 {
         press(&mut app, "j"); // the last press clamps at the end
     }
-    assert_eq!(app.view().picker.unwrap().selected, 9);
-    for _ in 0..7 {
+    assert_eq!(app.view().picker.unwrap().selected, 15);
+    for _ in 0..13 {
         press(&mut app, "k");
     }
     press(&mut app, "enter");

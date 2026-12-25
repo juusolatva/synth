@@ -89,6 +89,7 @@ pub fn compile_patch(spec: &spec::PatchSpec) -> SynthPatch {
         legato: spec.legato,
         glide_s: spec.glide_ms / 1000.0,
         oscs,
+        osc_count: spec.oscs.len().min(OSCS) as u8,
         noise_level: spec.noise.level,
         noise_env_decay_s: spec.noise.level_env.decay_s,
         noise_env_hold_s: spec.noise.level_env.hold_s,
@@ -391,6 +392,7 @@ mod tests {
                 compiled(Waveform::Triangle, spec_osc(spec::Wave::Triangle, 0.1)),
                 compiled(Waveform::Square, spec_osc(spec::Wave::Square, 0.2)),
             ],
+            osc_count: 3,
             noise_level: 0.13,
             noise_env_decay_s: 0.6,
             noise_env_hold_s: 0.04,
@@ -478,6 +480,8 @@ mod tests {
             );
             h.send(Command::SetPatch(Box::new(PatchSwap { track: 0, patch })))
                 .unwrap();
+            // Let the gain settle: it glides from the default patch's.
+            e.process(&mut vec![0.0f32; 2 * 4_800]);
             // A 4-note chord (C minor 7, two octaves up for the bass).
             for pitch in [48u8, 51, 55, 58] {
                 h.send(Command::NoteOn {

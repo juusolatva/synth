@@ -5,7 +5,7 @@ What still has to be tried by a person. The automated tests cover the rest.
 | Part | What | Needs | Finishes |
 |---|---|---|---|
 | [A](#a-automation) | Automation lanes | kitty, mouse, speakers | M16 |
-| [U](#u-unison-tempo-sync-and-pink-noise) | Unison, tempo sync, pink noise | stereo speakers or headphones | M17 |
+| [U](#u-unison-tempo-sync-pink-noise-and-mod-slots) | Unison, tempo sync, pink noise, mod slots | stereo speakers or headphones, mouse | M17 |
 | [P](#p-playing-live) | Playing live | kitty, speakers | M14 |
 | [R](#r-recording) | Recording | kitty, headphones | M14 |
 | [X](#x-export) | Export | kitty, speakers | M14 |
@@ -33,9 +33,9 @@ In kitty, without tmux. A new song. On the Arrangement `A` opens and closes the 
 9. [ ] **A9 Keeping it.** Remove an effect that has a lane and undo → the lane is back. Save, restart with the file, and `:export!` → the lanes look and sound the same, also in the WAV file.
 10. [ ] **A10 Sizes.** Look at the panel, the lane names, the parameter list (`a` in the panel) and the help's mouse page at 100x30 and at your usual size → nothing is cut off or overlaps, and the CPU readout stays as it was.
 
-## U Unison, tempo sync and pink noise
+## U Unison, tempo sync, pink noise and mod slots
 
-The new rows are in the list on the Instrument screen. Start from a new song with the Sub Pluck Bass sound and a few notes in the loop, and have it playing while you change things.
+The new rows are in the list on the Instrument screen, and the mod slots are on its Mod page (`m`). Start from a new song with the Sub Pluck Bass sound and a few notes in the loop, and have it playing while you change things.
 
 1. [ ] **U1 A wide bass.** Make the bass wide with unison while it plays: a few copies on its oscillators, then more detune and more spread → it gets thick and moves out to both sides, and with the spread at 0 it is in the middle again. **Write down** if changing the copies, the detune or the spread clicks or steps in a way that disturbs you, also when a lane moves one of them.
 2. [ ] **U2 Back to one.** Set the copies back to 1 on a held or long note → the sound is the one you started with, without a jump in loudness worth noting.
@@ -43,8 +43,14 @@ The new rows are in the list on the Instrument screen. Start from a new song wit
 4. [ ] **U4 Locked or restarting.** With `Retrigger` off, start playback from several places, and let the loop run round → the wobble is the same at the same place in the song, from any start and on every round. With a dotted length it need not be the same from bar to bar, and it jumps where the loop restarts. With it on → every note starts the wobble the same way.
 5. [ ] **U5 Pink noise.** Add some noise to a sound and switch its colour to Pink and back → pink is darker and about as loud. Then do the same on a drum pad, the snare for example.
 6. [ ] **U6 A heavy sound.** Play big long chords with 7 copies on every oscillator, then add more tracks of them → **write down** the CPU figure, and at what point the sound starts to break up, on the slow laptop in particular.
-7. [ ] **U7 Keeping it.** Save, restart with the file, and `:export!` → the song and the WAV file sound as before you saved.
-8. [ ] **U8 Sizes.** Look through the Sound list at 100x30 and at your usual size → the new rows are readable and nothing is cut off or overlaps.
+7. [ ] **U7 Keeping it.** After the checks below too: save, restart with the file, and `:export!` → the slots are as you left them, and the song and the WAV file sound as before you saved.
+8. [ ] **U8 Sizes.** Look through the Sound list, the Mod page, its name lists and the help pages `instrument` and `matrix` at 100x30 and at your usual size → everything is readable and nothing is cut off or overlaps.
+9. [ ] **U9 Hard notes brighter.** Give some notes of the bass a low velocity and others a high one. On the Mod page, make the cutoff follow the velocity → the hard notes get brighter than the soft ones, and the line under the table says what the slot does in words you understand. Turn the amount far the other way → the hard notes get darker.
+10. [ ] **U10 A moving sound.** Make the sound sway slowly from one side to the other with LFO 2, then give LFO 2 a note length → it sways in time with the song, also after a new `:bpm`. Then let a second source scale the sway, the mod envelope with a slow attack for example → the sway grows during each note.
+11. [ ] **U11 A drum by mouse.** On a drum pad, using only the mouse, make the mod envelope bend the pitch of the kick, and shape that envelope on the Sound page → you hear the bend, one undo takes back a whole drag, and the other pads sound as before. Then empty the slot and undo → it is back in one step.
+12. [ ] **U12 An amount over time.** Let the amount of one slot grow over the four bars of the loop with a lane → the line under the table says the amount is automated, an `A` stands beside it, and you hear it grow on every round.
+13. [ ] **U13 Without looking it up.** Set up one slot of your own choice in piano mode, while you play the sound → you can do it without leaving piano mode. **Write down** anything on the Mod page that you had to guess, or that is named in a way you did not expect.
+14. [ ] **U14 The new sounds.** Load Wide Lead, Hollow Lead, Wobble Bass, Growl Bass, Drift Pad and Breath Pad from the sound list and play each in a song, next to the older ones → each is about as loud as the older ones. **Write down** which are too loud or too quiet, the two basses in particular.
 
 ## P Playing live
 

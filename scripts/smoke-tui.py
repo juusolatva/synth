@@ -28,6 +28,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import smoke_common  # noqa: E402
 import smoke_automation  # noqa: E402
+import smoke_matrix  # noqa: E402
 import smoke_mouse  # noqa: E402
 import smoke_midi  # noqa: E402
 import smoke_piano  # noqa: E402
@@ -265,7 +266,7 @@ def run_drums(label):
     app = (pid, fd, label)
     os.write(fd, b"p")
     expect_on_screen(app, cap, "Drum Kit")
-    os.write(fd, b"j" * 9 + b"\r")  # the list's last entry
+    os.write(fd, b"j" * 20 + b"\r")  # the list's last entry
     for text in ("Kick", "Snare", "C Hat", "drums"):
         expect_on_screen(app, cap, text)
     kick = smoke_mouse.pitch_row(cap, "Kick")
@@ -312,11 +313,11 @@ def run_help(label):
     pid, fd, cap = start_ui(label, ())
     app = (pid, fd, label)
     os.write(fd, b"?")
-    expect_on_screen(app, cap, "Help: here (1/13)")
+    expect_on_screen(app, cap, "Help: here (1/14)")
     os.write(fd, b"\t\t")
-    expect_on_screen(app, cap, "Help: pattern (3/13)")
+    expect_on_screen(app, cap, "Help: pattern (3/14)")
     os.write(fd, b"\x1b[Z" * 3)
-    expect_on_screen(app, cap, "Help: mouse (13/13)")
+    expect_on_screen(app, cap, "Help: mouse (14/14)")
     before = help_rows_shown(cap)
     check(before is not None and before[0] < before[1], label, f"the page does not scroll; got {cap.describe()}", pid)
     os.write(fd, b"G")
@@ -341,7 +342,7 @@ def run_channel(label):
     app = (pid, fd, label)
     os.write(fd, b"p")
     expect_on_screen(app, cap, "Drum Kit")
-    os.write(fd, b"j" * 9 + b"\r")  # the list's last entry
+    os.write(fd, b"j" * 20 + b"\r")  # the list's last entry
     expect_on_screen(app, cap, "drums")
     os.write(fd, b"3f")
     expect_on_screen(app, cap, "[Channel]")
@@ -414,6 +415,12 @@ def run_mixer_save_reload(label):
             expect_on_screen(app, cap, text)
 
     run_save_reload(label, first, reopen, "saved a return and a master chain, reopened them from the argument")
+
+
+def run_matrix(label):
+    """The Mod page: a slot by keys and one by mouse, saved and reopened."""
+    summary = "a mod slot set by keys and one by mouse, undone, saved and reopened"
+    run_save_reload(label, smoke_matrix.first, smoke_matrix.reopen, summary)
 
 
 def run_compose_save_reload(label):
@@ -631,6 +638,7 @@ smoke_midi.run_midi("midi")
 smoke_record.run_record("record")
 smoke_record.run_export("export")
 smoke_automation.run_automation("automation")
+run_matrix("matrix")
 smoke_recover.run_lost_write("lost-write")
 smoke_recover.run_loop_error("loop-error")
 smoke_recover.run_kill("kill-saved", True)

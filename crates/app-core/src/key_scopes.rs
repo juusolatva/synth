@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::keymap::Scope;
-use crate::view::Screen;
+use crate::view::{InstPage, Screen};
 
 impl App {
     /// The keymap scopes that apply to a key press right now.
@@ -13,6 +13,8 @@ impl App {
             focused
         } else if self.channel_patch().is_some() {
             self.channel_scopes()
+        } else if self.shows_page(InstPage::Mod) {
+            vec![Scope::Matrix, Scope::Instrument, Scope::Global]
         } else {
             vec![self.ui.screen.scope(), Scope::Global]
         }

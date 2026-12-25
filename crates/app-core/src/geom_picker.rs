@@ -4,7 +4,7 @@
 use crate::geom::CellRect;
 
 /// Width of the box, borders included.
-const PICKER_WIDTH: u16 = 36;
+const PICKER_WIDTH: u16 = 38;
 
 /// The box in the middle of the terminal and the items it shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,13 +59,13 @@ mod tests {
     #[test]
     fn the_box_is_centred_and_each_row_is_its_item() {
         let geom = PickerGeom::new(AREA, 4, 0);
-        assert_eq!(geom.rect, CellRect::new(32, 12, 36, 6));
+        assert_eq!(geom.rect, CellRect::new(31, 12, 38, 6));
         for item in 0..4 {
             let row = 13 + u16::try_from(item).unwrap();
-            assert_eq!(geom.item_at(33, row), Some(item));
-            assert_eq!(geom.item_at(66, row), Some(item));
+            assert_eq!(geom.item_at(32, row), Some(item));
+            assert_eq!(geom.item_at(67, row), Some(item));
         }
-        for (col, row) in [(32, 13), (67, 13), (40, 12), (40, 17), (0, 0)] {
+        for (col, row) in [(31, 13), (68, 13), (40, 12), (40, 17), (0, 0)] {
             assert_eq!(geom.item_at(col, row), None, "{col},{row}");
         }
     }
