@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::automation::SYNC_KEY;
 use crate::dirty::{
     Dirty, InstrumentSnapshot, MixerOp, MixerSnapshot, StripFlag, StripParam, StripSnapshot,
 };
@@ -449,6 +450,8 @@ impl Project {
             key: key.clone(),
             value: old,
         };
+        // A lane of the sweep's rate starts or stops driving with the sync.
+        let synced = key == SYNC_KEY;
         let op = MixerOp::InsertParam {
             target,
             index: u8_index(index),
@@ -456,7 +459,11 @@ impl Project {
             key,
             value,
         };
-        Ok((inverse, Dirty::op(op)))
+        let mut dirty = Dirty::op(op);
+        if synced {
+            dirty.tracks.extend(self.tracks_with_lanes());
+        }
+        Ok((inverse, dirty))
     }
 
     fn set_insert_bypass(&mut self, target: StripId, index: usize, bypass: bool) -> Applied {

@@ -259,6 +259,12 @@ fn insert_window_follows_the_selection() {
 }
 
 #[test]
+fn the_modulation_effects_have_their_own_labels() {
+    let labels = [EffectKind::Chorus].map(crate::mixer_view::kind_label);
+    assert_eq!(labels, ["CH"]);
+}
+
+#[test]
 fn send_window_follows_the_selection() {
     let mut app = full_strip_app();
     press_keys(&mut app, "J J j j");

@@ -318,6 +318,51 @@ static CABINET_PARAMS: [ParamDesc; 6] = [
     ),
 ];
 
+/// Off, then [`NOTE_LENGTHS`](crate::note_len::NOTE_LENGTHS): what the sweep
+/// of a modulation effect can be synced to.
+const SYNC_NAMES: &[&str] = &[
+    "Off", "4/1", "2/1", "1/1", "1/2", "1/4D", "1/4", "1/8D", "1/4T", "1/8", "1/16D", "1/8T",
+    "1/16", "1/16T", "1/32", "1/32T",
+];
+
+const SYNC: ParamDesc = desc(
+    ("sync", "Sync"),
+    ParamUnit::Choice(SYNC_NAMES),
+    (0.0, 15.0, 0.0),
+    ParamScale::Stepped,
+);
+
+// The defaults of the modulation effects are starting points until they have
+// been chosen by ear.
+
+/// Chorus parameter table (index == `u16` id).
+static CHORUS_PARAMS: [ParamDesc; 7] = [
+    hz("rate_hz", "Rate", (0.05, 5.0, 0.8)).stepped(0.1),
+    SYNC,
+    desc(
+        ("depth_ms", "Depth"),
+        ParamUnit::Ms,
+        (0.0, 10.0, 3.0),
+        ParamScale::Linear,
+    )
+    .stepped(0.25),
+    desc(
+        ("delay_ms", "Delay"),
+        ParamUnit::Ms,
+        (1.0, 30.0, 12.0),
+        ParamScale::Linear,
+    )
+    .stepped(0.5),
+    desc(
+        ("voices", "Voices"),
+        ParamUnit::None,
+        (1.0, 4.0, 2.0),
+        ParamScale::Stepped,
+    ),
+    pct("stereo", "Stereo", 0.5),
+    pct("mix", "Mix", 0.5),
+];
+
 /// The parameters of `kind`.
 #[must_use]
 pub fn param_descs(kind: EffectKind) -> &'static [ParamDesc] {
@@ -329,6 +374,7 @@ pub fn param_descs(kind: EffectKind) -> &'static [ParamDesc] {
         EffectKind::Reverb => &REVERB_PARAMS,
         EffectKind::Drive => &DRIVE_PARAMS,
         EffectKind::Cabinet => &CABINET_PARAMS,
+        EffectKind::Chorus => &CHORUS_PARAMS,
     }
 }
 
@@ -337,4 +383,18 @@ pub fn param_descs(kind: EffectKind) -> &'static [ParamDesc] {
 pub fn param_index(kind: EffectKind, key: &str) -> Option<u16> {
     let i = param_descs(kind).iter().position(|d| d.key == key)?;
     u16::try_from(i).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::note_len::NOTE_LENGTHS;
+
+    #[test]
+    fn the_sync_names_are_off_and_the_note_lengths() {
+        let lengths = NOTE_LENGTHS.iter().map(|l| l.0);
+        let want: Vec<&str> = std::iter::once("Off").chain(lengths).collect();
+        assert_eq!(SYNC_NAMES, want);
+        assert_eq!(SYNC.max, NOTE_LENGTHS.len() as f32);
+    }
 }

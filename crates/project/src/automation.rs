@@ -252,6 +252,10 @@ fn sound_info(param: PatchParamId) -> Option<AutoParam> {
     })
 }
 
+/// The keys of a modulation effect's sweep.
+const RATE_KEY: &str = "rate_hz";
+pub(crate) const SYNC_KEY: &str = "sync";
+
 fn effect_info(kind: EffectKind, key: &str) -> Option<AutoParam> {
     if key == BYPASS_KEY {
         return Some(AutoParam::stepped((0.0, 1.0, 0.0)));
@@ -326,8 +330,31 @@ fn sound_address(
     })
 }
 
+/// Whether the sweep of `insert` follows the tempo all the time, so that its
+/// free rate does nothing: its `sync` lane says so, or without one its knob.
+#[must_use]
+pub fn rate_is_synced(insert: &InsertModel) -> bool {
+    let Some(desc) =
+        param_index(insert.kind, SYNC_KEY).map(|i| param_descs(insert.kind)[usize::from(i)])
+    else {
+        return false;
+    };
+    let on = |value: f32| desc.clamp(value) >= 1.0;
+    match insert.automation.get(SYNC_KEY) {
+        Some(lane) if !lane.muted && !lane.points.is_empty() => {
+            lane.points.iter().all(|p| on(p.value))
+        }
+        _ => insert.params.get(SYNC_KEY).copied().is_some_and(on),
+    }
+}
+
+/// `None` if the insert has no such parameter, or does nothing with it now.
 fn insert_address(track: &Track, index: usize, key: &str) -> Option<Address> {
-    let kind = track.strip.inserts.get(index)?.kind;
+    let insert = track.strip.inserts.get(index)?;
+    if key == RATE_KEY && rate_is_synced(insert) {
+        return None;
+    }
+    let kind = insert.kind;
     let param = if key == BYPASS_KEY {
         insert_ids::BYPASS
     } else {

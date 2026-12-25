@@ -32,7 +32,7 @@ fn a_synth_sound_is_not_written_and_keeps_the_version() {
 
 #[test]
 fn a_ride_round_trips_in_a_version_six_file() {
-    assert_eq!(PROJECT_VERSION, 7);
+    assert_eq!(PROJECT_VERSION, 8);
     let project = with_patch(ride());
     let text = project_to_ron(&project);
     assert!(text.contains("version: 6,"), "{text}");

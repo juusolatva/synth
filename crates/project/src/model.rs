@@ -293,6 +293,7 @@ pub enum EffectKind {
     Reverb,
     Drive,
     Cabinet,
+    Chorus,
 }
 
 impl EffectKind {

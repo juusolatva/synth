@@ -10,7 +10,7 @@ use super::mixer_screen::{mixer_app, press_keys};
 use super::{press, status, type_command};
 use crate::App;
 
-const KINDS: [EffectKind; 7] = [
+const KINDS: [EffectKind; 8] = [
     EffectKind::Eq,
     EffectKind::Filter,
     EffectKind::Compressor,
@@ -18,6 +18,7 @@ const KINDS: [EffectKind; 7] = [
     EffectKind::Reverb,
     EffectKind::Drive,
     EffectKind::Cabinet,
+    EffectKind::Chorus,
 ];
 
 /// Adds an insert of `KINDS[kind]` to the cursor strip through the picker.

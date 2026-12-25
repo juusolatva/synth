@@ -1,7 +1,9 @@
 //! The automation panel's view model: the lane names, the title and the graph
 //! in the clips' columns. No glyphs.
 
-use project::automation::{AutoParam, LaneTarget, TrackParam, compile_lane, drives_a_parameter};
+use project::automation::{
+    AutoParam, LaneTarget, TrackParam, compile_lane, drives_a_parameter, rate_is_synced,
+};
 use project::compile::ScoreLane;
 use project::model::Track;
 use project::timing::Tick;
@@ -135,9 +137,14 @@ fn points(lane: &ScoreLane, axis: Axis, columns: Columns) -> Vec<AutoPointView> 
         .collect()
 }
 
-/// Why the lane of `target` does nothing.
-fn inert_reason(target: &LaneTarget) -> &'static str {
+/// Why the lane of `target` on `track` does nothing.
+fn inert_reason(track: &Track, target: &LaneTarget) -> &'static str {
     match target {
+        LaneTarget::Insert { index, key }
+            if key == "rate_hz" && track.strip.inserts.get(*index).is_some_and(rate_is_synced) =>
+        {
+            "synced, rate unused"
+        }
         LaneTarget::Track(TrackParam::Send(_)) => "no such send",
         LaneTarget::Track(TrackParam::Sound { .. }) => "not in this sound",
         LaneTarget::Track(TrackParam::Strip(_)) | LaneTarget::Insert { .. } => "no such parameter",
@@ -256,7 +263,7 @@ impl App {
         }
         if !drives_a_parameter(&self.project, track, target) {
             rest.push_str("  ");
-            rest.push_str(inert_reason(target));
+            rest.push_str(inert_reason(track, target));
         }
         let taken = "Automation  ".len() + rest.chars().count() + 4;
         let name = long_name(&self.project, track, target);

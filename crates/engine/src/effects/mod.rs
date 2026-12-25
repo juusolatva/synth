@@ -1,7 +1,7 @@
 //! Insert effects (PLAN.md 5.3): the [`Effect`] trait, parameter descriptions
 //! and the constructors. Every [`EffectKind`] has a real implementation:
-//! [`Eq`], [`FilterFx`], [`Compressor`], [`Delay`], [`Reverb`], [`Drive`] and
-//! [`Cabinet`].
+//! [`Eq`], [`FilterFx`], [`Compressor`], [`Delay`], [`Reverb`], [`Drive`],
+//! [`Cabinet`] and [`Chorus`].
 
 use std::collections::BTreeMap;
 
@@ -12,15 +12,20 @@ use project::model::EffectKind;
 use crate::instrument::BeatClock;
 
 mod cabinet;
+mod chorus;
 mod compressor;
 mod delay;
 mod drive;
 mod eq;
 mod filter;
+mod glide;
 mod reverb;
 pub mod sweep;
+#[cfg(test)]
+mod test_util;
 
 pub use cabinet::Cabinet;
+pub use chorus::Chorus;
 pub use compressor::Compressor;
 pub use delay::Delay;
 pub use drive::Drive;
@@ -65,7 +70,7 @@ pub trait Effect: Send {
     }
 }
 
-/// Whether `kind` has a real implementation (all seven do).
+/// Whether `kind` has a real implementation (all of them do).
 #[must_use]
 pub fn is_implemented(kind: EffectKind) -> bool {
     match kind {
@@ -75,7 +80,8 @@ pub fn is_implemented(kind: EffectKind) -> bool {
         | EffectKind::Delay
         | EffectKind::Reverb
         | EffectKind::Drive
-        | EffectKind::Cabinet => true,
+        | EffectKind::Cabinet
+        | EffectKind::Chorus => true,
     }
 }
 
@@ -100,6 +106,7 @@ pub fn create(kind: EffectKind, sample_rate: f32) -> Box<dyn Effect> {
         EffectKind::Reverb => Box::new(Reverb::new(sample_rate)),
         EffectKind::Drive => Box::new(Drive::new(sample_rate)),
         EffectKind::Cabinet => Box::new(Cabinet::new(sample_rate)),
+        EffectKind::Chorus => Box::new(Chorus::new(sample_rate)),
     };
     fx.prepare(sample_rate, crate::BLOCK_FRAMES);
     fx
@@ -142,7 +149,7 @@ pub fn create_configured(
 mod tests {
     use super::*;
 
-    const ALL: [EffectKind; 7] = [
+    const ALL: [EffectKind; 8] = [
         EffectKind::Eq,
         EffectKind::Filter,
         EffectKind::Compressor,
@@ -150,6 +157,7 @@ mod tests {
         EffectKind::Reverb,
         EffectKind::Drive,
         EffectKind::Cabinet,
+        EffectKind::Chorus,
     ];
 
     #[test]
@@ -219,6 +227,7 @@ mod tests {
             EffectKind::Reverb => 4,
             EffectKind::Drive => 5,
             EffectKind::Cabinet => 6,
+            EffectKind::Chorus => 7,
         }
     }
 

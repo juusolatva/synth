@@ -1,4 +1,4 @@
-//! Insert fixtures with real parameter keys for all seven effect kinds.
+//! Insert fixtures with real parameter keys for every effect kind.
 //!
 //! `project` cannot depend on `engine`, so the keys and ranges of
 //! `engine::effects::param_descs` are copied here; `engine/tests/param_keys.rs`
@@ -72,8 +72,18 @@ const CABINET: [Key; 6] = [
     ("amp", 0.0, 3.0),
 ];
 
+const CHORUS: [Key; 7] = [
+    ("rate_hz", 0.05, 5.0),
+    ("sync", 0.0, 15.0),
+    ("depth_ms", 0.0, 10.0),
+    ("delay_ms", 1.0, 30.0),
+    ("voices", 1.0, 4.0),
+    ("stereo", 0.0, 1.0),
+    ("mix", 0.0, 1.0),
+];
+
 /// Every kind with its parameter keys, in table order.
-pub const KEYS: [(EffectKind, &[Key]); 7] = [
+pub const KEYS: [(EffectKind, &[Key]); 8] = [
     (EffectKind::Eq, &EQ),
     (EffectKind::Filter, &FILTER),
     (EffectKind::Compressor, &COMPRESSOR),
@@ -81,6 +91,7 @@ pub const KEYS: [(EffectKind, &[Key]); 7] = [
     (EffectKind::Reverb, &REVERB),
     (EffectKind::Drive, &DRIVE),
     (EffectKind::Cabinet, &CABINET),
+    (EffectKind::Chorus, &CHORUS),
 ];
 
 /// The keys of `kind`.

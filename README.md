@@ -42,7 +42,7 @@ See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0
 
 ## Mixer
 
-The engine has a strip per track (trim, fader, pan with four pan laws, mute, solo, solo-safe, up to 8 inserts, up to 8 sends), up to 8 return buses, and a master chain: inserts, fader, then a brickwall limiter. The built-in insert effects are an EQ (high-pass, four bands, low-pass), a multimode filter, a compressor (with a sidechain key from another track), a delay, a reverb, a drive and a speaker cabinet. A track can be key-only (heard nowhere, feeding sidechains) and routing is rejected when it would form a cycle. Every strip and the master have peak, RMS and clip meters that a UI reads without missing a peak. The mixer is edited with `Edit`s (so it is undoable) and has a TUI screen (`4`): strips with eighth-block meters, a fader and gain-reduction column, insert and send rows, return buses, the pinned master and an insert editor panel. Keys are listed below.
+The engine has a strip per track (trim, fader, pan with four pan laws, mute, solo, solo-safe, up to 8 inserts, up to 8 sends), up to 8 return buses, and a master chain: inserts, fader, then a brickwall limiter. The built-in insert effects are an EQ (high-pass, four bands, low-pass), a multimode filter, a compressor (with a sidechain key from another track), a delay, a reverb, a drive, a speaker cabinet and a chorus. A track can be key-only (heard nowhere, feeding sidechains) and routing is rejected when it would form a cycle. Every strip and the master have peak, RMS and clip meters that a UI reads without missing a peak. The mixer is edited with `Edit`s (so it is undoable) and has a TUI screen (`4`): strips with eighth-block meters, a fader and gain-reduction column, insert and send rows, return buses, the pinned master and an insert editor panel. Keys are listed below.
 
 ## Layout
 
@@ -52,7 +52,7 @@ The engine has a strip per track (trim, fader, pan with four pan laws, mute, sol
 crates/
   dsp/       pure DSP building blocks
   project/   song model, undo, timing, compile to Score
-  engine/    synth, sequencer, mixer (strips, returns, routing, meters), effects (EQ, Filter, Compressor, Delay, Reverb, Drive, Cabinet), offline render
+  engine/    synth, sequencer, mixer (strips, returns, routing, meters), effects (EQ, Filter, Compressor, Delay, Reverb, Drive, Cabinet, Chorus), offline render
   audio-io/  cpal and midir device I/O (the only crate that touches them)
   app-core/  frontend-independent application logic
   tui/       terminal frontend (binary)

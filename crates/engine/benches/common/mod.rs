@@ -247,6 +247,17 @@ pub fn reference_plus_amp_project(load: Load) -> Project {
     project
 }
 
+/// The reference project plus one insert of `kind`, at its defaults, on every
+/// track: the measure of one modulation effect (M17b).
+#[must_use]
+pub fn reference_plus_insert_project(load: Load, kind: EffectKind) -> Project {
+    let mut project = reference_project(load);
+    for track in &mut project.tracks {
+        track.strip.inserts.push(insert(kind, &[]));
+    }
+    project
+}
+
 /// Ids of the kit, its pattern and its track in [`reference_plus_kit_project`],
 /// clear of the reference's; the pads' patches follow [`FIRST_PAD_PATCH`].
 const KIT_ID: u32 = 100;
