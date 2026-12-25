@@ -22,7 +22,7 @@ use crate::coalesce::{auto_move_key, auto_value_key};
 use crate::param_list::{EntryTarget, ParamRow, StepSize, prompt};
 
 /// What the status line says where there is nothing to edit.
-const NO_LANE: &str = "No automation on this track. a: choose a parameter";
+pub(crate) const NO_LANE: &str = "No automation on this track. a: choose a parameter";
 const NO_POINT: &str = "No point here";
 const POINT_HERE: &str = "There is a point here already";
 const NO_PARAM: &str = "The effect has no such parameter";

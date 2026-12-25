@@ -175,7 +175,10 @@ fn a_track_without_lanes_says_so() {
         let title = text(&buf, panel.title(), 0);
         assert!(title.contains(" Automation  snap 1/16 "), "{title}");
         let graph = text(&buf, panel.graph(), 0);
-        assert_eq!(graph.trim_end(), "No automation on this track.");
+        assert_eq!(
+            graph.trim_end(),
+            "No automation on this track. a: choose a parameter"
+        );
         assert_eq!(text(&buf, panel.lanes(), 0).trim(), "");
     }
 }

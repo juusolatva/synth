@@ -7,6 +7,7 @@ use project::model::Track;
 use project::timing::Tick;
 
 use crate::app::App;
+use crate::auto_edit::NO_LANE;
 use crate::auto_names::{cut, long_name, short_name};
 use crate::auto_value::{as_stored, value_text};
 use crate::geom_arr::HEADER_WIDTH;
@@ -17,7 +18,8 @@ const NAME_CELLS: usize = HEADER_WIDTH as usize - 2;
 /// Dots of one graph cell, across and down.
 const DOT_COLS: i64 = 2;
 const DOT_ROWS: u16 = 4;
-/// What stands in place of the graph of a track without lanes.
+/// What stands in place of the graph of a track without lanes while the clips
+/// have the keys; with them, the panel also says how to make one.
 const EMPTY: &str = "No automation on this track.";
 
 /// One line of the lane list.
@@ -167,7 +169,7 @@ impl App {
             focused: self.auto_focused(),
             lanes: Vec::new(),
             title: self.auto_title(None, width),
-            empty: Some(EMPTY),
+            empty: Some(if self.auto_focused() { NO_LANE } else { EMPTY }),
             line: Vec::new(),
             points: Vec::new(),
             dim: false,
