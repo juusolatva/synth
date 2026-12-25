@@ -12,8 +12,14 @@ use super::mirror::{check, mirror, start_app};
 use super::{press, type_command};
 use crate::App;
 
-/// One step of a script: a key chord, or `:` and a command line.
+/// The script step that waits until a turned knob is let go.
+const WAIT: &str = "wait";
+
+/// One step of a script: a key chord, [`WAIT`], or `:` and a command line.
 fn step(app: &mut App, what: &str) {
+    if what == WAIT {
+        return app.tick(app.now_ms + 1_200);
+    }
     match what.strip_prefix(':') {
         Some(command) => {
             press(app, "esc");
@@ -226,8 +232,8 @@ fn redo_walk_after_the_mixer_script_matches_the_engine() {
 }
 
 /// The keys of the random script: every Mixer binding, the picker and entry
-/// keys, history and a few typed characters.
-const KEYS: [&str; 44] = [
+/// keys, history, a few typed characters and the transport.
+const KEYS: [&str; 45] = [
     "h",
     "l",
     "J",
@@ -272,6 +278,7 @@ const KEYS: [&str; 44] = [
     "l",
     "enter",
     "H",
+    "space",
 ];
 
 /// Commands that change the mixer.
@@ -287,7 +294,11 @@ const COMMANDS: [&str; 6] = [
 fn script_step() -> impl Strategy<Value = &'static str> {
     prop_oneof![
         12 => prop::sample::select(KEYS.to_vec()),
+        // Turned knobs are let go only while the song plays.
+        4 => prop::sample::select(vec!["j", "k", "L", "H"]),
         1 => prop::sample::select(COMMANDS.to_vec()),
+        1 => Just("space"),
+        2 => Just(WAIT),
     ]
 }
 
@@ -301,6 +312,8 @@ proptest! {
         run(&mut app, &["4", "R", "a", "enter"]);
         seed_lanes(&mut app);
         check(&mut app);
+        // Back on the track's strip, the song playing.
+        run(&mut app, &["h", "space"]);
         run(&mut app, &steps);
         press(&mut app, "esc");
         prop_assert!(app.outbox.is_empty());

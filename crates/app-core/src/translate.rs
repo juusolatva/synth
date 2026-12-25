@@ -27,6 +27,9 @@ pub(crate) struct Translation {
     pub routing: bool,
     /// A whole mixer was rebuilt: end the batch with `SettleMixer`.
     pub settle: bool,
+    /// The holds of the lanes end within the batch, and only the knobs of the
+    /// ops from this one on are still held after it.
+    pub renumbered: Option<usize>,
 }
 
 /// The engine address of a strip, from the end-state project. `None` when
@@ -436,8 +439,12 @@ pub(crate) fn ops_to_commands(project: &Project, sr: u32, dirty: &Dirty) -> Tran
         whole_patches: &dirty.patches,
         out: Translation::default(),
     };
-    for op in &dirty.mixer_ops {
+    for (i, op) in dirty.mixer_ops.iter().enumerate() {
+        let sent = t.out.cmds.len();
         t.op(op);
+        if t.out.cmds[sent..].iter().any(Command::renumbers) {
+            t.out.renumbered = Some(i + 1);
+        }
     }
     t.out
 }
@@ -467,7 +474,7 @@ impl App {
             t.cmds.push(self.lane_hold.score_command(score));
         }
         t.cmds
-            .extend(self.hold_or_follow(before.as_deref(), dirty, sample_rate));
+            .extend(self.hold_or_follow(before.as_deref(), dirty, t.renumbered));
         let reset = reset_tracks(&self.project, &t.cmds);
         self.outbox.push_batch(t.cmds);
         // After the batch, so the note-off follows the command that reset the

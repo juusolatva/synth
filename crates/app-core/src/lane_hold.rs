@@ -33,8 +33,10 @@ impl LaneHold {
         self.score.clone()
     }
 
-    /// The `SetScore` of `score`, kept as the one the engine has.
+    /// The `SetScore` of `score`, kept as the one the engine has. The engine
+    /// ends the holds of what it does not drive.
     pub(crate) fn score_command(&mut self, score: Score) -> Command {
+        self.held.retain(|&id| score.drives(id));
         let score = Arc::new(score);
         self.score = Some(Arc::clone(&score));
         Command::SetScore(score)
@@ -100,35 +102,38 @@ fn has_lanes(score: &Score) -> bool {
 impl App {
     /// What the batch of an edit ends with for the lanes. An edited lane is
     /// heard, over any knob; else the knobs the edit turned are noted.
-    /// `before` is the score the engine had.
+    /// `before` is the score the engine had; `renumbered` is that of the
+    /// batch's [`Translation`](crate::translate::Translation).
     pub(crate) fn hold_or_follow(
         &mut self,
         before: Option<&Score>,
         dirty: &Dirty,
-        sample_rate: u32,
+        renumbered: Option<usize>,
     ) -> Option<Command> {
-        if dirty.lanes {
+        if dirty.lanes || renumbered.is_some() {
             self.lane_hold.release();
+        }
+        if dirty.lanes {
             return Some(Command::FollowLanes);
         }
         if let Some(before) = before {
-            self.note_turned_knobs(before, dirty, sample_rate);
+            self.note_turned_knobs(before, dirty, renumbered.unwrap_or(0));
         }
         None
     }
 
-    /// Notes the knobs of `dirty` that a lane drives both in `before`, the
-    /// score the engine had, and in the one it gets.
-    fn note_turned_knobs(&mut self, before: &Score, dirty: &Dirty, sample_rate: u32) {
-        let Some(now) = self.lane_hold.score.as_deref() else {
+    /// Notes the knobs of `dirty`, from mixer op `from` on, that a lane drives
+    /// both in `before`, the score the engine had, and in the one it gets.
+    fn note_turned_knobs(&mut self, before: &Score, dirty: &Dirty, from: usize) {
+        let (Some(now), Some(sample_rate)) = (self.lane_hold.score.as_deref(), self.engine_rate())
+        else {
             return;
         };
         if !has_lanes(before) || !has_lanes(now) {
             return;
         }
         let knobs = Dirty {
-            mixer_ops: dirty
-                .mixer_ops
+            mixer_ops: dirty.mixer_ops[from..]
                 .iter()
                 .filter(|op| is_knob(op))
                 .cloned()

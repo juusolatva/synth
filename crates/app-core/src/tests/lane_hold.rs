@@ -93,7 +93,23 @@ fn with_strip(mut app: App) -> App {
 
 /// A recording app with a fader lane, on the Mixer.
 fn automated() -> App {
-    let mut app = App::recording(default_song());
+    on_mixer(App::recording(default_song()))
+}
+
+/// As [`automated`], feeding an engine.
+fn automated_mirror() -> App {
+    on_mixer(App::mirrored(default_song()))
+}
+
+fn turn_fader(target: StripId, value: f32) -> Edit {
+    Edit::SetStripParam {
+        target,
+        param: StripParam::FaderDb,
+        value,
+    }
+}
+
+fn on_mixer(mut app: App) -> App {
     set_lane(&mut app, fader(), Some(lane(-6.0)));
     press(&mut app, "4");
     app
@@ -412,5 +428,139 @@ fn only_a_transport_that_moves_ends_the_hold() {
     assert_eq!(pause, Command::Transport(TransportCmd::Pause));
     assert!(app.lane_hold.holds(id));
     app.lane_hold.transport_command(TransportCmd::Seek(0));
+    assert!(!app.lane_hold.holds(id));
+}
+
+#[test]
+fn moving_an_insert_ends_the_hold_as_it_does_in_the_engine() {
+    let mut app = with_strip(App::mirrored(default_song()));
+    let target = StripId::Track(app.project.tracks[0].id);
+    let second = Edit::AddInsert {
+        target,
+        index: 1,
+        insert: InsertModel {
+            kind: EffectKind::Filter,
+            ..InsertModel::default()
+        },
+    };
+    assert!(app.edit("Second", second, None));
+    let automated = of_insert("cutoff_hz");
+    set_lane(&mut app, automated.clone(), Some(lane(500.0)));
+    let turn = |app: &mut App, value| {
+        let edit = Edit::SetInsertParam {
+            target,
+            index: 0,
+            key: "cutoff_hz".into(),
+            value: Some(value),
+        };
+        app.ui.status = None;
+        assert!(app.edit("Knob", edit, None));
+        assert_eq!(status(app), format!("1 Filter: Cutoff {STOPPED}"));
+    };
+    turn(&mut app, 700.0);
+    for (from, to) in [(0, 1), (1, 0)] {
+        let edit = Edit::MoveInsert { target, from, to };
+        assert!(app.edit("Move", edit, None));
+    }
+    settle(&mut app);
+    let id = id_of(&app, &automated);
+    assert_eq!(mirror(&mut app).engine.lane_value(id), Some(500.0));
+    assert!(!app.lane_hold.holds(id));
+    turn(&mut app, 900.0);
+}
+
+#[test]
+fn a_send_removed_and_restored_is_no_longer_held() {
+    let mut app = with_strip(App::recording(default_song()));
+    let target = StripId::Track(app.project.tracks[0].id);
+    let send_lane = LaneTarget::Track(TrackParam::Send(RETURN));
+    set_lane(&mut app, send_lane.clone(), Some(lane(-6.0)));
+    let turn = |app: &mut App, level_db| {
+        let send = SendModel {
+            to: RETURN,
+            level_db,
+            pre_fader: false,
+        };
+        let edit = Edit::SetSend {
+            target,
+            index: 0,
+            send,
+        };
+        app.ui.status = None;
+        assert!(app.edit("Knob", edit, None));
+        assert_eq!(status(app), format!("Send Hall {STOPPED}"));
+    };
+    turn(&mut app, -3.0);
+    let id = id_of(&app, &send_lane);
+    let remove = Edit::RemoveSend { target, index: 0 };
+    assert!(app.edit("Remove send", remove, None));
+    press(&mut app, "u");
+    assert!(!app.lane_hold.holds(id));
+    turn(&mut app, -9.0);
+}
+
+#[test]
+fn an_undo_or_redo_that_takes_over_a_lane_says_so() {
+    let mut app = automated();
+    press(&mut app, "j");
+    for key in ["u", "ctrl-r"] {
+        // Starting and stopping ends the hold the step before left.
+        press(&mut app, "space");
+        press(&mut app, "space");
+        press(&mut app, key);
+        assert_eq!(status(&app), format!("Fader {STOPPED}"), "{key}");
+    }
+}
+
+/// The engine holds the knob and ends the hold at the insert that follows it
+/// in the same batch.
+#[test]
+fn a_knob_turned_before_an_insert_in_one_edit_is_not_held() {
+    let mut app = automated_mirror();
+    let target = StripId::Track(app.project.tracks[0].id);
+    let turn = Edit::SetStripParam {
+        target,
+        param: StripParam::FaderDb,
+        value: -20.0,
+    };
+    let add = Edit::AddInsert {
+        target,
+        index: 0,
+        insert: InsertModel {
+            kind: EffectKind::Filter,
+            ..InsertModel::default()
+        },
+    };
+    assert!(app.edit("Both", Edit::Group(vec![turn.clone(), add]), None));
+    settle(&mut app);
+    let id = id_of(&app, &fader());
+    assert_eq!(mirror(&mut app).engine.lane_value(id), Some(-6.0));
+    assert!(!app.lane_hold.holds(id));
+    // The other way round the knob comes after, and is held.
+    assert!(app.edit("Back", turn_fader(target, 0.0), None));
+    let remove = Edit::RemoveInsert { target, index: 0 };
+    assert!(app.edit("Both", Edit::Group(vec![remove, turn]), None));
+    settle(&mut app);
+    assert_eq!(mirror(&mut app).engine.lane_value(id), None);
+    assert!(app.lane_hold.holds(id));
+}
+
+/// The insert appended moves nothing and the lane keeps its id, but the engine
+/// ends every hold at a command that could renumber.
+#[test]
+fn an_insert_added_later_ends_the_hold() {
+    let mut app = automated_mirror();
+    let target = StripId::Track(app.project.tracks[0].id);
+    press(&mut app, "j");
+    settle(&mut app);
+    let add = Edit::AddInsert {
+        target,
+        index: 0,
+        insert: InsertModel::default(),
+    };
+    assert!(app.edit("Add", add, None));
+    settle(&mut app);
+    let id = id_of(&app, &fader());
+    assert_eq!(mirror(&mut app).engine.lane_value(id), Some(-6.0));
     assert!(!app.lane_hold.holds(id));
 }

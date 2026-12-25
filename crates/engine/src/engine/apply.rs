@@ -88,7 +88,7 @@ impl Engine {
 
     /// The strip, insert, instrument, solo and mute commands.
     fn apply_mixer(&mut self, cmd: Command) {
-        if renumbers(&cmd) {
+        if cmd.renumbers() {
             self.automation.follow_all();
         }
         match cmd {
@@ -163,20 +163,6 @@ impl Engine {
         self.garbage
             .retire(Garbage::Routing(Retire::new(old)), &self.shared);
     }
-}
-
-/// Whether `cmd` changes what a slot or a position addresses, so that a held
-/// id could name something else.
-fn renumbers(cmd: &Command) -> bool {
-    matches!(
-        cmd,
-        Command::SetInstrument(_)
-            | Command::AddStrip(_)
-            | Command::RemoveStrip(_)
-            | Command::InsertEffect(_)
-            | Command::RemoveInsert { .. }
-            | Command::MoveInsert { .. }
-    )
 }
 
 #[cfg(test)]

@@ -187,6 +187,24 @@ pub enum Command {
     BatchEnd,
 }
 
+impl Command {
+    /// Whether this changes what a slot or an insert position addresses, so
+    /// that a held id could name something else: the engine then ends every
+    /// hold.
+    #[must_use]
+    pub fn renumbers(&self) -> bool {
+        matches!(
+            self,
+            Self::SetInstrument(_)
+                | Self::AddStrip(_)
+                | Self::RemoveStrip(_)
+                | Self::InsertEffect(_)
+                | Self::RemoveInsert { .. }
+                | Self::MoveInsert { .. }
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
