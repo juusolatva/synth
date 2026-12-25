@@ -296,6 +296,22 @@ fn automated_knobs_are_marked_and_a_lane_that_is_off_is_marked_off() {
 }
 
 #[test]
+fn a_pads_mark_shows_with_that_pad_selected() {
+    let mut app = drum_app(Vec::new());
+    let pad = Some(app.project.drum_kits[0].pads[0].note);
+    let cutoff = sound(pad, synth::FILTER_CUTOFF_HZ);
+    add_lanes(&mut app, &[(cutoff, lane(&[(0, 500.0)]))]);
+    let marks = |app: &App| {
+        let rows = app.view().instrument.unwrap().rows;
+        rows.iter().filter_map(|r| r.mark).collect::<Vec<_>>()
+    };
+    keys(&mut app, "3");
+    assert_eq!(marks(&app), [AutoMark::On]);
+    keys(&mut app, "K");
+    assert_eq!(marks(&app), [], "another pad");
+}
+
+#[test]
 fn the_instrument_help_lists_a_but_not_on_the_channel() {
     let mut app = with_knobs();
     let listed = |app: &mut App| {

@@ -3,7 +3,8 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use project::automation::{AutoLane, AutoPoint, compile_lane};
+use project::automation::{AutoLane, AutoPoint, LaneTarget, TrackParam, compile_lane};
+use project::dirty::StripParam;
 use project::edit::Edit;
 use project::ids::TrackId;
 use project::model::Track;
@@ -16,6 +17,7 @@ use crate::arrangement::MAX_CURSOR_BARS;
 use crate::auto_names::long_name;
 use crate::auto_state::{Moved, PointAt};
 use crate::auto_value::{Knob, knob_row, value_text};
+use crate::channel_page::PAN_PROMPT;
 use crate::coalesce::{auto_move_key, auto_value_key};
 use crate::param_list::{EntryTarget, ParamRow, StepSize, prompt};
 
@@ -335,7 +337,11 @@ impl App {
         let at = self.ui.auto.typing.as_ref()?;
         let name = long_name(&self.project, self.track_of(at.track)?, &at.target);
         let row = self.auto_typing_row()?;
-        Some(format!("{}{}", prompt(&name, &row), entry.text))
+        let lead = match at.target {
+            LaneTarget::Track(TrackParam::Strip(StripParam::Pan)) => PAN_PROMPT.to_owned(),
+            _ => prompt(&name, &row),
+        };
+        Some(format!("{lead}{}", entry.text))
     }
 
     /// Sets the typed value of the point, adding it first, or says why not.

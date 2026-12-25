@@ -1,7 +1,7 @@
 //! Editing a lane in the automation panel: its points, typed values, the lane
 //! itself, what undo takes back and what is refused.
 
-use project::automation::{AutoLane, AutoPoint, BYPASS_KEY, LaneTarget};
+use project::automation::{AutoLane, AutoPoint, BYPASS_KEY, LaneTarget, TrackParam};
 use project::dirty::StripParam;
 use project::ids::synth;
 
@@ -89,6 +89,68 @@ fn a_step_on_another_point_is_its_own_undo_step() {
     let mut app = fader(&[(0, 0.0), (240, 0.0)]);
     keys(&mut app, "k l k");
     assert_eq!(app.history.undo_len(), 2);
+}
+
+#[test]
+fn the_same_tick_of_another_lane_is_its_own_undo_step() {
+    let mut app = fader(&[(0, 0.0)]);
+    add_lanes(&mut app, &[(strip(StripParam::Pan), lane(&[(0, 0.0)]))]);
+    keys(&mut app, "k } k");
+    let pan = lane_of(&app, &strip(StripParam::Pan)).unwrap();
+    assert!(pan.points[0].value > 0.0, "the second lane was edited");
+    assert_eq!(app.history.undo_len(), 2);
+}
+
+#[test]
+fn the_same_point_of_another_track_is_its_own_undo_step() {
+    let mut app = fader(&[(0, 0.0)]);
+    let fader = lane(&[(0, 0.0)]);
+    let track = &mut app.project.tracks[1];
+    track
+        .automation
+        .insert(TrackParam::Strip(StripParam::FaderDb), fader);
+    keys(&mut app, "k esc j A k");
+    let other = app.project.tracks[1].lane(&strip(StripParam::FaderDb));
+    assert_eq!(other.unwrap().points[0].value, 1.0, "the second track");
+    assert_eq!(app.history.undo_len(), 2);
+}
+
+#[test]
+fn fine_steps_of_a_level_and_of_pan_stay_on_the_stored_grid() {
+    let rows: [(LaneTarget, &str, f32); 3] = [
+        (strip(StripParam::FaderDb), "J", -10.0),
+        (send(), "J", -10.0),
+        (strip(StripParam::Pan), "K", 100.0),
+    ];
+    for (target, key, per_unit) in rows {
+        let mut app = editing(target.clone(), &[(0, 0.0)]);
+        for step in 1..=40_u8 {
+            press(&mut app, key);
+            let value = lane_of(&app, &target).unwrap().points[0].value;
+            assert_eq!(value, f32::from(step) / per_unit, "{target:?}");
+        }
+    }
+}
+
+#[test]
+fn a_send_steps_from_its_bottom_to_minus_inf() {
+    let mut app = editing(send(), &[(0, -60.0)]);
+    press(&mut app, "j");
+    assert_eq!(lane_of(&app, &send()).unwrap().points[0].value, -120.0);
+}
+
+#[test]
+fn a_point_cannot_move_out_of_the_cursors_reach() {
+    let mut app = fader(&[(0, 0.0)]);
+    press(&mut app, "<");
+    assert_eq!(status(&app), "The point cannot move further");
+    assert_eq!(ticks_and_values(&app), [(0, 0.0)]);
+    let last = 999 * BAR;
+    let mut app = fader(&[(last, 0.0)]);
+    app.ui.arr.cursor_tick = last;
+    press(&mut app, ">");
+    assert_eq!(status(&app), "The point cannot move further");
+    assert_eq!(ticks_and_values(&app), [(last, 0.0)]);
 }
 
 #[test]
@@ -225,7 +287,14 @@ fn enter_types_a_value_and_adds_the_point_only_then() {
 #[test]
 fn typed_values_are_in_the_knobs_units() {
     let mut app = editing(strip(StripParam::Pan), &[(0, 0.0)]);
-    keys(&mut app, "enter - 3 0 enter");
+    keys(&mut app, "enter");
+    let prompt = "Automation  Pan (-100..100, left is negative)> _";
+    assert!(
+        panel(&app).title.starts_with(prompt),
+        "{}",
+        panel(&app).title
+    );
+    keys(&mut app, "- 3 0 enter");
     let value = lane_of(&app, &strip(StripParam::Pan)).unwrap().points[0].value;
     assert!((value + 0.3).abs() < 1e-6, "{value}");
     let mut app = editing(of_insert(BYPASS_KEY), &[(0, 0.0)]);
@@ -268,6 +337,8 @@ fn a_lane_that_is_full_refuses_another_point() {
 #[test]
 fn the_panel_keys_are_listed_in_the_hints_and_the_help() {
     let mut app = fader(&[(0, 0.0)]);
+    let line = app.view().status;
+    assert!(line.contains("esc:clips"), "at the minimum size: {line}");
     app.set_viewport(crate::Viewport {
         body: super::hit::body_of(190, 40),
         ..app.ui.viewport
