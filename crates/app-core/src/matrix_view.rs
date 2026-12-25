@@ -113,9 +113,22 @@ fn bipolar(source: ModSource) -> bool {
     matches!(source, ModSource::Lfo1 | ModSource::Lfo2 | ModSource::Key)
 }
 
+/// Whether a lane moves the amount of slot `i` (from 0).
+fn amount_lane(lane: Lanes, i: u8) -> bool {
+    lane(ids::mod_slot(i, ModField::Amount))
+}
+
+/// Whether `slot` is wired up and its amount is not zero for good.
+fn moves_something(slot: ModSlot, automated: bool) -> bool {
+    let wired = slot.from != ModSource::Off && slot.to != ModDest::Off;
+    wired && (automated || slot.amount != 0.0)
+}
+
 /// Whether `slot` can ever add to what it moves. A lane may turn its amount up.
 fn can_raise(slot: ModSlot, automated: bool) -> bool {
-    let swings_up = slot.amount < 0.0 && (bipolar(slot.from) || bipolar(slot.via));
+    // A source scaled by itself is squared, so it never goes below zero.
+    let swings = slot.from != slot.via && (bipolar(slot.from) || bipolar(slot.via));
+    let swings_up = slot.amount < 0.0 && swings;
     slot.from != ModSource::Off && (automated || slot.amount > 0.0 || swings_up)
 }
 
@@ -125,10 +138,10 @@ fn sounds(patch: &PatchSpec, lane: Lanes, k: usize) -> bool {
     let Some(osc) = patch.oscs.get(k) else {
         return false;
     };
-    let raised = patch.mods.0.iter().zip(0u8..).any(|(s, i)| {
-        oscillator(s.to) == Some((k, true))
-            && can_raise(*s, lane(ids::mod_slot(i, ModField::Amount)))
-    });
+    let raised =
+        patch.mods.0.iter().zip(0u8..).any(|(s, i)| {
+            oscillator(s.to) == Some((k, true)) && can_raise(*s, amount_lane(lane, i))
+        });
     let level = |k: u8| lane(ids::osc(k, ids::OSC_LEVEL));
     raised || osc.level > 0.0 || u8::try_from(k).is_ok_and(level)
 }
@@ -144,7 +157,8 @@ fn dead_oscillator(patch: &PatchSpec, lane: Lanes, k: usize, level: bool) -> Opt
 }
 
 /// Whether anything takes the value of `lfo`: a slot, or a fixed routing of
-/// LFO 1. A slot that only moves the LFO's own rate does not count.
+/// LFO 1. A slot that only moves the LFO's own rate does not count, nor does
+/// one whose amount stays at zero.
 fn is_read(patch: &PatchSpec, lane: Lanes, lfo: ModSource, rate: ModDest) -> bool {
     let r = &patch.routing;
     let fixed = [
@@ -153,9 +167,9 @@ fn is_read(patch: &PatchSpec, lane: Lanes, lfo: ModSource, rate: ModDest) -> boo
         (ids::LFO_TO_AMP, r.lfo_to_amp),
         (ids::LFO_TO_PW, r.lfo_to_pw),
     ];
-    let by_slot = patch.mods.0.iter().any(|s| {
-        let wired = s.from != ModSource::Off && s.to != ModDest::Off;
-        wired && s.to != rate && (s.from == lfo || s.via == lfo)
+    let by_slot = patch.mods.0.iter().zip(0u8..).any(|(s, i)| {
+        let reads = s.from == lfo || s.via == lfo;
+        reads && s.to != rate && moves_something(*s, amount_lane(lane, i))
     });
     by_slot || lfo == ModSource::Lfo1 && fixed.iter().any(|&(id, amount)| amount != 0.0 || lane(id))
 }

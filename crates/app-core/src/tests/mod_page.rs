@@ -318,16 +318,30 @@ fn the_rate_of_an_lfo_that_nothing_uses_says_so() {
             ..wired(ModDest::Off, 0.5)
         };
         assert_eq!(reason(rate, to_nothing), unused(n));
+        // An amount of zero uses the LFO only while a lane may move it.
+        let still = ModSlot {
+            amount: 0.0,
+            ..cutoff(lfo, ModSource::Off)
+        };
+        assert_eq!(reason(rate, still), unused(n));
+        let mut app = with_slot(from_velocity(rate), |p| p.mods.0[1] = still);
+        add_lane(&mut app, synth::mod_slot(1, synth::ModField::Amount));
+        assert_eq!(page(&app).reason, None);
     }
 }
 
-/// The page with `slot` and an unmuted lane on the patch row `id`.
-fn reason_with_lane(slot: ModSlot, id: u16, change: fn(&mut PatchSpec)) -> Option<String> {
-    let mut app = with_slot(slot, change);
+/// Puts an unmuted lane on the patch row `id`.
+fn add_lane(app: &mut App, id: u16) {
     let param = PatchParamId(id);
     let target = TrackParam::Sound { pad: None, param };
     let lanes = &mut app.project.tracks[0].automation;
     lanes.insert(target, AutoLane::default());
+}
+
+/// Why `slot` is not heard with a lane on the patch row `id`.
+fn reason_with_lane(slot: ModSlot, id: u16, change: fn(&mut PatchSpec)) -> Option<String> {
+    let mut app = with_slot(slot, change);
+    add_lane(&mut app, id);
     page(&app).reason
 }
 
@@ -395,6 +409,11 @@ fn a_level_slot_counts_only_when_it_can_raise_a_silent_oscillator() {
         (FilterEnv, -0.5, Off, false),
         (FilterEnv, -0.5, Velocity, false),
         (FilterEnv, -0.5, Lfo2, true),
+        (Lfo1, -0.5, Lfo2, true),
+        // A source scaled by itself is never below zero.
+        (Lfo1, -0.5, Lfo1, false),
+        (Key, -0.5, Key, false),
+        (Lfo1, 0.5, Lfo1, true),
         (Velocity, 0.5, Off, true),
     ] {
         let level = ModSlot {
