@@ -316,27 +316,53 @@ fn reset_starts_again_bit_for_bit() {
     }
 }
 
-/// Half a second of a sine through `pedal`, after as long again to settle.
-fn settled(pedal: &mut Pedal, amp: f32, hz: f32, drive_gain: f32) -> Vec<PedalOut> {
-    sine(amp, hz, 48_000)
-        .map(|x| pedal.process(x, drive_gain))
-        .skip(24_000)
-        .collect()
-}
-
-fn wet_rms(out: &[PedalOut]) -> f32 {
-    (out.iter().map(|o| o.wet * o.wet).sum::<f32>() / out.len() as f32).sqrt()
+/// A sine and the drive it goes into a pedal with.
+#[derive(Clone, Copy)]
+struct Input {
+    amp: f32,
+    hz: f32,
+    gain: f32,
 }
 
 /// The amplitude of the sine of the filter checks.
 const PROBE_AMP: f32 = 0.05;
 
-/// How loud the wet output is at `hz` compared with 1 kHz, for a sine that
+const REFERENCE: Input = Input {
+    amp: PROBE_AMP,
+    hz: 1000.0,
+    gain: 1.0,
+};
+
+/// The RMS of the wet output, over half a second of `input` after as long
+/// again to settle.
+fn wet_rms(kind: PedalKind, input: Input) -> f32 {
+    let mut pedal = Pedal::new(kind, SR);
+    let out: Vec<f32> = sine(input.amp, input.hz, 48_000)
+        .map(|x| pedal.process(x, input.gain).wet)
+        .skip(24_000)
+        .collect();
+    (out.iter().map(|y| y * y).sum::<f32>() / out.len() as f32).sqrt()
+}
+
+/// How loud the wet output is at `probe` compared with 1 kHz, for a sine that
 /// reaches `level` at the shaper before the voicing's filters.
-fn response(kind: PedalKind, hz: f32, level: f32) -> f32 {
-    let gain = level / (PROBE_AMP * kind.voicing().gain);
-    let at = |hz| wet_rms(&settled(&mut Pedal::new(kind, SR), PROBE_AMP, hz, gain));
-    at(hz) / at(1000.0)
+struct Response {
+    hz: f32,
+    level: f32,
+}
+
+impl Response {
+    fn of(self, kind: PedalKind) -> f32 {
+        let reference = Input {
+            gain: self.level / (PROBE_AMP * kind.voicing().gain),
+            ..REFERENCE
+        };
+        let probe = Input {
+            hz: self.hz,
+            ..reference
+        };
+        wet_rms(kind, probe) / wet_rms(kind, reference)
+    }
 }
 
 /// Above the fuzz's gap and, for the others, about where they start to clip.
@@ -345,7 +371,7 @@ const HOT: f32 = 1.2;
 #[test]
 fn drive_gain_reaches_the_shaper() {
     for kind in PedalKind::ALL {
-        let at = |gain| wet_rms(&settled(&mut Pedal::new(kind, SR), PROBE_AMP, 1000.0, gain));
+        let at = |gain| wet_rms(kind, Input { gain, ..REFERENCE });
         let (low, high) = (at(1.0), at(10.0));
         assert!(high > 2.0 * low && high > 0.05, "{kind:?}: {low} {high}");
     }
@@ -374,7 +400,11 @@ fn dry_is_the_resampled_input() {
 #[test]
 fn a_high_pass_stands_before_the_shaper() {
     for kind in PedalKind::ALL {
-        let low = response(kind, 30.0, HOT);
+        let low = Response {
+            hz: 30.0,
+            level: HOT,
+        }
+        .of(kind);
         assert!(low < 0.75, "{kind:?}: {low}");
     }
 }
@@ -383,7 +413,11 @@ fn a_high_pass_stands_before_the_shaper() {
 /// high-pass at several hundred Hz alone would leave.
 #[test]
 fn the_overdrive_bleeds_the_bass_past_its_high_pass() {
-    let low = response(PedalKind::Overdrive, 30.0, 0.1);
+    let low = Response {
+        hz: 30.0,
+        level: 0.1,
+    }
+    .of(PedalKind::Overdrive);
     assert!(low > 0.1, "{low}");
 }
 
@@ -391,7 +425,11 @@ fn the_overdrive_bleeds_the_bass_past_its_high_pass() {
 #[test]
 fn a_low_pass_stands_after_the_shaper() {
     for kind in PedalKind::ALL {
-        let high = response(kind, 15_000.0, HOT);
+        let high = Response {
+            hz: 15_000.0,
+            level: HOT,
+        }
+        .of(kind);
         assert!(high < 0.6, "{kind:?}: {high}");
     }
 }
