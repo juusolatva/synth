@@ -554,11 +554,12 @@ const INSERT_EDITOR_TABLES: [(Mode, Scope); 2] = [
     (Mode::Normal, Scope::MixerEditor),
     (Mode::Normal, Scope::ChannelEditor),
 ];
-const INSERT_NOTES: [(&str, &str); 4] = [
+const INSERT_NOTES: [(&str, &str); 5] = [
     ("Drive", "the four pedals oversample"),
     ("Drive", "Tanh and HardClip do not"),
     ("Cabinet", "a guitar speaker, from filters"),
     ("Cabinet", "place it after a Drive"),
+    ("Cabinet", "Amp is off until you pick one"),
 ];
 
 /// Puts `notes` after the entries of the first of `groups`.

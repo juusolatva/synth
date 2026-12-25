@@ -299,6 +299,27 @@ fn editor_param_keys_step_clamp_and_default_removes_key() {
 }
 
 #[test]
+fn editor_picks_a_cabinet_amp_and_undoes_it() {
+    let mut app = mixer_app(1, 0, 8);
+    add_kind(&mut app, 6);
+    press(&mut app, "e");
+    for _ in 0..5 {
+        press(&mut app, "j");
+    }
+    let shown = |app: &App| {
+        let editor = app.view().mixer.unwrap().editor.unwrap();
+        let row = &editor.rows[5];
+        (row.label.clone(), row.value_text.clone())
+    };
+    assert_eq!(shown(&app), ("Amp".to_owned(), "None".to_owned()));
+    press(&mut app, "l");
+    assert_eq!(param(&app, "amp"), Some(1.0));
+    assert_eq!(shown(&app).1, "Clean");
+    press(&mut app, "u");
+    assert_eq!(param(&app, "amp"), None);
+}
+
+#[test]
 fn editor_typed_entry_for_insert_param() {
     let mut app = editing_app();
     press_keys(&mut app, "enter");

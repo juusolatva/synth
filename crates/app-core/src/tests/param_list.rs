@@ -58,6 +58,10 @@ fn param_row_from_effect_percent_and_choice() {
     let speaker = effect_row(EffectKind::Cabinet, "type");
     assert_eq!(format_value(&speaker, 1.0), "1x12");
     assert_eq!(parse_entry(&speaker, "4x12"), Ok(3.0));
+    let amp = effect_row(EffectKind::Cabinet, "amp");
+    let names = [0.0, 1.0, 2.0, 3.0].map(|v| format_value(&amp, v));
+    assert_eq!(names, ["None", "Clean", "Crunch", "Modern"]);
+    assert_eq!(parse_entry(&amp, "mod"), Ok(3.0));
     let ratio = effect_row(EffectKind::Compressor, "ratio");
     assert_eq!(format_value(&ratio, 4.0), "4.0:1");
     let attack = effect_row(EffectKind::Compressor, "attack_ms");
