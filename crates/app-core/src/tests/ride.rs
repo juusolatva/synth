@@ -137,7 +137,10 @@ fn the_mod_page_says_that_slots_do_nothing_on_a_ride() {
 fn a_ride_sound_is_the_preset_and_nothing_else() {
     let app = on_ride();
     let patch = &app.project.patches[0];
-    let preset = project::patch::presets::factory().pop().expect("presets");
+    let preset = project::patch::presets::factory()
+        .into_iter()
+        .find(|p| p.name == "Ride")
+        .expect("Ride");
     assert_eq!(
         *patch,
         PatchSpec {

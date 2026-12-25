@@ -8,9 +8,10 @@ use project::{PROJECT_VERSION, project_from_ron, project_to_ron};
 mod common;
 
 fn ride() -> PatchSpec {
-    let ride = presets::factory().pop().expect("presets");
-    assert_eq!(ride.name, "Ride");
-    ride
+    presets::factory()
+        .into_iter()
+        .find(|p| p.name == "Ride")
+        .expect("Ride")
 }
 
 fn with_patch(patch: PatchSpec) -> Project {
