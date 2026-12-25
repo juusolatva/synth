@@ -21,6 +21,7 @@ pub mod osc;
 pub mod pan;
 pub mod pitch;
 pub mod ramp;
+pub mod ride;
 pub mod shaper;
 pub mod smoothed;
 pub mod svf;
