@@ -689,7 +689,7 @@ fn the_wheel_and_the_pointer_keep_to_the_tracks_above_the_panel() {
     }
     assert_eq!(shown(&app), [7, 8, 9, 10, 11, 12, 13]);
 
-    let (row, tick) = (app.ui.arr.row, cursor(&app));
+    let row = app.ui.arr.row;
     let (graph, names) = (geom(&app).graph(), geom(&app).lanes());
     for y in graph.y..graph.y + graph.h {
         for x in [names.x, graph.x + 40] {
@@ -697,7 +697,8 @@ fn the_wheel_and_the_pointer_keep_to_the_tracks_above_the_panel() {
             up(&mut app, (x, y));
         }
     }
-    assert_eq!((app.ui.arr.row, cursor(&app)), (row, tick));
+    // The graph takes the cursor in time, never to another track.
+    assert_eq!((app.ui.arr.row, cursor(&app)), (row, 40 * 120));
 }
 
 #[test]

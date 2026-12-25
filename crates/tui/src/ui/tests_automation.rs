@@ -298,3 +298,33 @@ fn a_typed_value_takes_the_title_s_place() {
         assert!(title.contains("Automation  Fader (dB)> -12_"), "{title}");
     }
 }
+
+#[test]
+fn the_drawn_points_and_names_are_where_the_pointer_finds_them() {
+    for size in SIZES {
+        let mut app = arr(song(), size);
+        press(&mut app, "A");
+        let buf = draw(&app, size);
+        let view = app.view().arrangement.unwrap();
+        let body = viewport(Rect::new(0, 0, size.0, size.1)).body;
+        let geom = ArrGeom::new(body).with_automation();
+        let graph = panel_of(size).graph();
+        let drawn: Vec<(u16, u16)> = (graph.y..graph.y + graph.h)
+            .flat_map(|y| (graph.x..graph.x + graph.w).map(move |x| (x, y)))
+            .filter(|at| ["\u{25cf}", "\u{25a0}"].contains(&buf[*at].symbol()))
+            .collect();
+        assert_eq!(drawn.len(), 3, "{size:?}");
+        for at in drawn {
+            let hit = app_core::hit_auto(&geom, &view, at);
+            let point = matches!(hit, Some(app_core::Target::AutoPoint { .. }));
+            assert!(point, "{size:?} {at:?}: {hit:?}");
+        }
+        let names = panel_of(size).lanes();
+        let hit = app_core::hit_auto(&geom, &view, (names.x + 1, names.y + 2));
+        assert_eq!(
+            hit,
+            Some(app_core::Target::AutoLane { index: 2 }),
+            "{size:?}"
+        );
+    }
+}

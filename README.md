@@ -6,6 +6,7 @@ A small music-making app written in Rust:
 - **Drum kits**: synthesized kick, snare, closed and open hi-hat and crash (the hats choke each other), a step grid to program them, and every pad's sound editable like any patch.
 - **Sequencer**: a horizontal arrangement timeline of clips on tracks, with a piano-roll / step pattern editor, looping, undo and WAV export.
 - **Live playing and recording**: the computer keyboard as a piano, MIDI keyboards, step-by-step note entry, and recording into clips with a count-in and a metronome.
+- **Automation**: lanes of points that move a sound parameter, the fader, pan, a send or an effect over the song, edited under the arrangement with keys or the mouse.
 - **Instrument effects**: every drum pad and synth sound can have up to 4 effects of its own, and a pad also its own level, pan, mute and sends to the returns.
 - **Mixer**: one channel strip per track (gain, pan, mute/solo, insert effects, sends), return buses, and a master chain ending in a limiter, with metering.
 
@@ -13,7 +14,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
+M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -33,6 +34,7 @@ M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b
 - M13b: effects on a drum pad or synth sound, and a pad's level, pan, mute and sends, on the Instrument screen's Channel page.
 - M14: piano mode (`Ctrl-k`), MIDI keyboards, Insert mode (`i`), quantize (`Q`), recording with count-in and metronome (`r`), and `:export`.
 - M15: autosave and recovery of unsaved changes, and a help overlay in scrolling pages that lists every key, `:` command and mouse gesture.
+- M16: automation lanes, their panel on the Arrangement (keys and mouse), and `A` on a parameter of another screen.
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
@@ -94,6 +96,7 @@ The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar patter
 | `F` | follow the playhead on / off |
 | Mixer | `h l` strip; `J` `K` area (Level, Inserts, Sends); on Level `j k` the fader (1 dB, `Shift` 0.1), `H L` pan, `p` centre the pan, `0` 0 dB, `-` `=` trim, `Enter` type a value, `m` `s` mute and solo, `o` output to Master or key-only, `c` `C` clear the clip latch of the strip / of all; in Inserts `j k` pick, `a` add, `x` remove, `b` bypass, `<` `>` move, `e` or `Enter` edit, `S` sidechain key (compressor); in Sends `j k` pick, `a` add, `H L` level, `p` pre/post, `x` remove; `R` new return. The master fader is edited on the master strip (`j k`). In the insert editor `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `b` `S`, `e` or `Esc` close |
 | Arrangement | `h l` `H L` move the cursor by the snap / a bar, `j k` between tracks, `,` `.` snap, `z` `Z` zoom; `n` new clip, `N` new pattern and clip, `Enter`/`i` open, `x` delete, `d` duplicate, `c` set pattern, `S` split, `<` `>` move, `J` `K` to another track, `+` `-` resize, `m` mute the clip, `M` mute the track, `s` solo the track, `T` new track, `[` `]` loop start / end, `g` seek, `P` play from the cursor |
+| Automation | `A` on the Arrangement opens the panel for the track under the cursor, and `A` on a sound row, a Mixer fader, effect or send, or in an effect editor makes a lane for that parameter. In the panel: `h l` `H L` cursor by the snap / a bar, `b` `w` previous / next point, `k j` value, `K J` fine, `Enter` type a value, `n` add a point, `x` delete it, `<` `>` move it, `c` hold or line, `{` `}` other lane, `a` choose a parameter, `m` lane off / on, `X` delete the lane, `,` `.` snap, `Esc` back to the clips, `A` close (see Automation below) |
 | `:` | command line: `:w [PATH]` save (`:w PATH` refuses to overwrite another existing file; `:w! PATH` does), `:wq` (or `:x`), `:e [PATH]` / `:new` load a song or start a new one (refuse with unsaved changes; `:e!` and `:new!` discard), `:bpm N`, `:bars N` (pattern length, with its clip and loop), `:track` new track, `:deltrack` delete a track (the highlighted one on the Arrangement), `:trackname TEXT`, `:return [NAME]` new return, `:delreturn`, `:returnname TEXT`, `:panlaw 0|-3|-4.5|-6`, `:newpat [BARS]` new pattern and clip, `:clone` copy the pattern, `:name TEXT` rename the pattern, `:mouse [on\|off]` capture the mouse or give text selection back, `:midi [on\|off]` list the MIDI devices or turn MIDI off and on, `:octave [N]` (0-8) the octave of the `a` key, `:countin [0-4]`, `:metronome [off\|rec\|on]`, `:recq [on\|off]` and `:latency [MS\|auto]` (recording, see below), `:export` and `:export-cancel` (see Exporting below), `:gate MS` the audition gate, `:audio-restart` (`:ar`) rebuild the audio stream, `:q` (refuses with unsaved changes), `:q!` (quit and throw them away) |
 | `?` | help: `Tab` `Shift-Tab` or `h` `l` turn the pages, `j` `k` `Ctrl-d` `Ctrl-u` `g` `G` or the wheel scroll, `?` `Esc` `q` close |
 | `q` | quit, like `:q`: with unsaved changes it refuses and says so (`:w` to save, `:q!` to quit without saving) |
@@ -107,6 +110,7 @@ Every mouse action has a keyboard equivalent and the same undo step: a drag is o
 |---|---|
 | Pattern | click: cursor (and leaves Visual); double click on an empty cell: add a note (like `Enter`); click on a note: cursor on it; right click on a note: delete (like `x`); drag a note: move it in time and pitch (the whole selection in Visual); drag from its last cell: resize (like `<` `>`); drag from an empty cell: rectangle select (Visual), or, inside the rectangle, move the selected notes; wheel: scroll pitch, Alt-wheel: scroll time, Ctrl-wheel: zoom at the pointer |
 | Arrangement | click a lane: cursor and track; click a track header: select it; click the ruler: seek (like `g`); drag a clip: move it (also to another track); drag a clip's last cell: resize; drag a loop marker: set the loop edge (like `[` `]`); wheel: scroll tracks, Alt-wheel: scroll time, Ctrl-wheel: zoom |
+| Automation panel | click the graph: put the cursor there (on a point if one is in that column or the next); double click: add a point with the value of that height; drag a point: move it in time and value (one undo step, `Esc` takes it back; without a change of row the value stays exactly); right click on a point: delete it (the last one takes the lane); click a lane's name: select the lane; the wheel scrolls and zooms as over the clips |
 | Instrument | click a row: select it; press or drag on a value bar: set the value (the bar is 8 cells, so use `h l` or `Enter` for exact values); wheel: scroll the list; click `Sound` or `Channel` in the list's border: that page; on a drum track click `<` `>` in the header: previous / next pad |
 | Channel page | click a row: select it; click a `+ add` row: pick one; click the selected effect: open its editor, the selected mute row: mute; click `x`: remove, `on` / `bypassed`: bypass, `pre` / `post`: change the tap; press or drag on a bar: set the value; in the editor click a row to select it, `state` to bypass, `[x]` to close |
 | Lists (sounds, effects, sends, key sources) | click an item: choose it; click outside: close the list; wheel: move the selection |
@@ -115,6 +119,14 @@ Every mouse action has a keyboard equivalent and the same undo step: a drag is o
 In the drum step grid a click adds or removes a hit (a double click counts once), a right click deletes it, and there is no dragging.
 
 The wheel's scrolling also has keys: `Ctrl-y` and `Ctrl-e` scroll up and down, `Alt-h` and `Alt-l` left and right, none of them moving the cursor. Not built: clicks on the transport bar and the screen tabs.
+
+### Automation
+
+A lane belongs to a track and moves one of its parameters over the song: a parameter of its sound (on a drum track, of one pad), its fader, pan or trim, a send level, or a parameter or the bypass of one of its effects. The master, the returns and pad or synth effect chains have no lanes, and neither has the voice count. A lane is a layer over the knob: the knob keeps its value, and without the lane, or with it off, the parameter is back there.
+
+A new lane has one point at the start with the knob's value, so nothing changes until it is edited. A point moves in a straight line to the next one (logarithmic for frequencies), or holds until it. The panel takes the bottom third of the Arrangement, on the same time axis as the clips; the top row of the graph is the parameter's maximum and the bottom one its minimum. An `A` beside a knob, fader, pan or send says that it has a lane (dimmed: the lane is off).
+
+Turning an automated knob is heard: the lane lets go of it and takes over again about a second after the last turn while the song plays, or when playback starts. Lanes follow the playhead also while the song is stopped. A song with lanes is saved as file version 4, which older builds refuse to open.
 
 ### Autosave and recovery
 

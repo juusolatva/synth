@@ -107,13 +107,16 @@ impl App {
 
     /// A press anywhere but on the graph and the lane names leaves the panel.
     pub(crate) fn auto_press(&mut self, pointer: Pointer) {
-        let inside = self
-            .arr_geom()
-            .automation()
-            .is_some_and(|panel| panel.holds(pointer.col, pointer.row));
-        if !inside {
+        if !self.auto_holds(pointer) {
             self.auto_exit();
         }
+    }
+
+    /// Whether `pointer` is on the graph or the lane names of the panel that
+    /// is shown.
+    pub(crate) fn auto_holds(&self, pointer: Pointer) -> bool {
+        let panel = self.arr_geom().automation();
+        panel.is_some_and(|panel| panel.holds(pointer.col, pointer.row))
     }
 
     fn auto_toggle(&mut self) {

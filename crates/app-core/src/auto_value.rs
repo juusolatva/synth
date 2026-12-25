@@ -99,7 +99,7 @@ fn is_level(target: &LaneTarget) -> bool {
 }
 
 /// `value` rounded as the screens store it.
-fn as_stored(target: &LaneTarget, value: f32) -> f32 {
+pub(crate) fn as_stored(target: &LaneTarget, value: f32) -> f32 {
     match target {
         LaneTarget::Track(TrackParam::Strip(StripParam::Pan)) => rounded(value, PAN_SCALE),
         LaneTarget::Track(TrackParam::Strip(_) | TrackParam::Send(_)) => rounded(value, DB_SCALE),

@@ -64,6 +64,7 @@ mod piano_roll;
 mod piano_sessions;
 mod pointer;
 mod pointer_arr;
+mod pointer_auto;
 mod pointer_channel;
 mod pointer_instrument;
 mod pointer_mixer;

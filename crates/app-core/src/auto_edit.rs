@@ -24,6 +24,7 @@ use crate::param_list::{EntryTarget, ParamRow, StepSize, prompt};
 /// What the status line says where there is nothing to edit.
 const NO_LANE: &str = "No automation on this track. a: choose a parameter";
 const NO_POINT: &str = "No point here";
+const POINT_HERE: &str = "There is a point here already";
 const NO_PARAM: &str = "The effect has no such parameter";
 
 /// The lane the panel shows and the cursor on it.
@@ -170,7 +171,7 @@ impl App {
             return;
         };
         if at.point().is_some() {
-            return self.set_status("There is a point here already");
+            return self.set_status(POINT_HERE);
         }
         let Some((lane, _)) = self.with_point(&at) else {
             return self.set_status(NO_PARAM);
@@ -184,7 +185,7 @@ impl App {
     }
 
     /// `x`: the last point takes the lane with it.
-    fn auto_delete_point(&mut self) {
+    pub(crate) fn auto_delete_point(&mut self) {
         let Some(mut at) = self.at_cursor() else {
             return;
         };
@@ -209,16 +210,9 @@ impl App {
         let Some(index) = at.point() else {
             return self.set_status(NO_POINT);
         };
-        let points = &at.lane.points;
         let tick = at.at.tick;
-        let before = index.checked_sub(1).map(|i| points[i].tick + 1);
-        let after = points.get(index + 1).map(|p| p.tick - 1);
-        let snap = self.auto_snap().ticks;
-        // The cursor's own end, so the point stays in reach.
-        let end = snap_floor(MAX_CURSOR_BARS * self.bar_ticks(), snap).min(MAX_TICK);
-        let low = before.unwrap_or(0);
-        let high = after.unwrap_or(end.max(tick));
-        let to = (tick + dir * snap).clamp(low, high);
+        let (low, high) = self.auto_point_bounds(&at.lane.points, index);
+        let to = (tick + dir * self.auto_snap().ticks).clamp(low, high);
         if to == tick {
             return self.set_status("The point cannot move further");
         }
@@ -239,6 +233,65 @@ impl App {
             self.ui.arr.cursor_tick = to;
             self.ensure_arr_visible();
         }
+    }
+
+    /// The first and last tick point `index` of `points` can move to: not
+    /// past its neighbours.
+    pub(crate) fn auto_point_bounds(&self, points: &[AutoPoint], index: usize) -> (Tick, Tick) {
+        let before = index.checked_sub(1).map(|i| points[i].tick + 1);
+        let after = points.get(index + 1).map(|p| p.tick - 1);
+        let snap = self.auto_snap().ticks;
+        // The cursor's own end, so the point stays in reach.
+        let end = snap_floor(MAX_CURSOR_BARS * self.bar_ticks(), snap).min(MAX_TICK);
+        let high = after.unwrap_or(end.max(points[index].tick));
+        (before.unwrap_or(0), high)
+    }
+
+    /// Puts `point` in place of point `index` of the lane at `lane` among
+    /// those of `track`, for a drag. Returns whether it is there now.
+    pub(crate) fn auto_replace_point(
+        &mut self,
+        (track, lane): (TrackId, usize),
+        index: usize,
+        point: AutoPoint,
+    ) -> bool {
+        let found = self.track_of(track).and_then(|track| {
+            let (target, lane) = track.lanes().nth(lane)?;
+            let name = long_name(&self.project, track, &target);
+            Some((name, target, lane.clone()))
+        });
+        let Some((name, target, mut lane)) = found else {
+            return false;
+        };
+        let Some(old) = lane.points.get_mut(index) else {
+            return false;
+        };
+        if *old == point {
+            return true;
+        }
+        let tick = std::mem::replace(old, point).tick;
+        let at = PointAt {
+            track,
+            target,
+            tick,
+        };
+        let change = Change {
+            label: format!("Move {name} point"),
+            lane: Some(lane),
+            key: None,
+        };
+        self.put_lane(&at, change)
+    }
+
+    /// A point at the cursor with `value`, unless there is one.
+    pub(crate) fn auto_add_valued(&mut self, value: f32) {
+        let Some(at) = self.at_cursor() else {
+            return;
+        };
+        if at.point().is_some() {
+            return self.set_status(POINT_HERE);
+        }
+        self.auto_set_value(at.at, value);
     }
 
     /// Where the point at `at` started, if the last move ended there.

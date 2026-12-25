@@ -8,7 +8,7 @@ use project::timing::Tick;
 
 use crate::app::App;
 use crate::auto_names::{cut, long_name, short_name};
-use crate::auto_value::value_text;
+use crate::auto_value::{as_stored, value_text};
 use crate::geom_arr::HEADER_WIDTH;
 use crate::view_roll::Columns;
 
@@ -23,6 +23,8 @@ const EMPTY: &str = "No automation on this track.";
 /// One line of the lane list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutoLaneView {
+    /// Where the lane is among the lanes of the track.
+    pub index: usize,
     pub name: String,
     pub selected: bool,
     /// Muted, or it drives nothing now.
@@ -32,6 +34,7 @@ pub struct AutoLaneView {
 /// A point of the shown lane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AutoPointView {
+    pub tick: Tick,
     pub col: u16,
     pub row: u16,
     /// Its value stays until the next point.
@@ -58,14 +61,34 @@ pub struct AutomationView {
 }
 
 /// The vertical axis of one lane's graph.
-#[derive(Debug, Clone, Copy)]
-struct Axis {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Axis {
     param: AutoParam,
     /// Cell rows of the graph.
     rows: u16,
 }
 
 impl Axis {
+    /// The value a cell row stands for, in the lane of `target`: the top row
+    /// is the maximum, the bottom one the minimum and the one nearest to the
+    /// default the default itself. [`Axis::row`] gives the row back.
+    pub(crate) fn value_at(self, row: u16, target: &LaneTarget) -> f32 {
+        let last = self.rows.saturating_sub(1);
+        if row == 0 {
+            return self.param.max;
+        }
+        if row >= last {
+            return self.param.min;
+        }
+        if row == self.row(self.param.default) {
+            return self.param.default;
+        }
+        let low = self.param.to_pos(self.param.min);
+        let high = self.param.to_pos(self.param.max);
+        let pos = high - f32::from(row) / f32::from(last) * (high - low);
+        as_stored(target, self.param.from_pos(pos))
+    }
+
     /// How far down from the top a stored value lies, 0..=1.
     fn depth(self, value: f32) -> f32 {
         let low = self.param.to_pos(self.param.min);
@@ -105,6 +128,7 @@ fn points(lane: &ScoreLane, axis: Axis, columns: Columns) -> Vec<AutoPointView> 
         .iter()
         .take_while(|p| p.tick < shown.end)
         .map(|p| AutoPointView {
+            tick: p.tick,
             col: columns.col(p.tick),
             row: axis.row(p.value),
             held: p.hold,
@@ -122,6 +146,15 @@ fn inert_reason(target: &LaneTarget) -> &'static str {
 }
 
 impl App {
+    /// The axis of the shown lane, if it has a range to draw it in.
+    pub(crate) fn auto_axis(&self) -> Option<Axis> {
+        let track = self.auto_track()?;
+        let (target, _) = self.shown_lane(track)?;
+        let param = compile_lane(&self.project, track, &target)?.param;
+        let rows = self.arr_geom().automation()?.rows();
+        Some(Axis { param, rows })
+    }
+
     /// The open panel over `columns`, the clips' own.
     pub(crate) fn automation_view(&self, columns: Columns) -> Option<AutomationView> {
         if !self.auto_open() {
@@ -176,6 +209,7 @@ impl App {
             .skip((selected + 1).saturating_sub(rows))
             .take(rows)
             .map(|(at, (target, lane))| AutoLaneView {
+                index: at,
                 name: short_name(&self.project, track, (&target, NAME_CELLS)),
                 selected: at == selected,
                 dim: lane.muted || !drives_a_parameter(&self.project, track, &target),
@@ -214,5 +248,84 @@ impl App {
         let name = long_name(&self.project, track, target);
         let name = cut(&name, width.saturating_sub(taken));
         format!("Automation  {name}{rest}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use project::automation::Curve;
+    use project::automation::{BYPASS_KEY, param_info};
+    use project::dirty::StripParam;
+    use project::effect_param::param_descs;
+    use project::patch_param::PATCH_PARAMS;
+
+    use super::*;
+    use crate::mixer_inserts::INSERT_KINDS;
+
+    /// The graph's rows at the fewest and the most.
+    const MIN_ROWS: u16 = 6;
+    const MAX_ROWS: u16 = 12;
+
+    /// Every parameter that can be automated, with its range.
+    fn parameters() -> Vec<(LaneTarget, AutoParam)> {
+        let strip = [StripParam::TrimDb, StripParam::FaderDb, StripParam::Pan]
+            .map(|p| LaneTarget::Track(TrackParam::Strip(p)));
+        let sound = PATCH_PARAMS.iter().map(|d| {
+            let (pad, param) = (None, d.id);
+            LaneTarget::Track(TrackParam::Sound { pad, param })
+        });
+        let own = strip
+            .into_iter()
+            .chain(sound)
+            .filter_map(|target| param_info(&target, None).map(|info| (target, info)));
+        let effects = INSERT_KINDS.into_iter().flat_map(|kind| {
+            let keys = param_descs(kind).iter().map(|d| d.key);
+            keys.chain([BYPASS_KEY]).filter_map(move |key| {
+                let key = key.to_owned();
+                let target = LaneTarget::Insert { index: 0, key };
+                param_info(&target, Some(kind)).map(|info| (target, info))
+            })
+        });
+        own.chain(effects).collect()
+    }
+
+    /// The ends of the graph and the row of the default give those exactly.
+    fn check_marked_rows(axis: Axis, target: &LaneTarget) {
+        let (param, rows) = (axis.param, axis.rows);
+        assert_eq!(axis.value_at(0, target), param.max, "{target:?}");
+        let bottom = axis.value_at(rows - 1, target);
+        assert_eq!(bottom, param.min, "{target:?}");
+        let at = axis.row(param.default);
+        if at > 0 && at < rows - 1 {
+            let value = axis.value_at(at, target);
+            assert_eq!(value, param.default, "{target:?} {rows}");
+        }
+    }
+
+    /// The value of `row` is drawn in a row that gives it again.
+    fn check_round_trip(axis: Axis, target: &LaneTarget, row: u16) {
+        let value = axis.value_at(row, target);
+        let drawn = axis.row(value);
+        let back = axis.value_at(drawn, target);
+        assert_eq!(back, value, "{target:?} row {row} of {}", axis.rows);
+        // Off and the floor above it share the lowest rows.
+        let low = matches!(axis.param.curve, Curve::LogOrOff { .. });
+        let free = low || axis.param.stepped;
+        assert!(free || drawn == row, "{target:?} {row} {drawn}");
+    }
+
+    #[test]
+    fn a_row_gives_a_value_that_is_drawn_back_in_it() {
+        let parameters = parameters();
+        assert!(parameters.len() > 60, "{}", parameters.len());
+        for (target, param) in parameters {
+            for rows in MIN_ROWS..=MAX_ROWS {
+                let axis = Axis { param, rows };
+                check_marked_rows(axis, &target);
+                for row in 0..rows {
+                    check_round_trip(axis, &target, row);
+                }
+            }
+        }
     }
 }

@@ -27,6 +27,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import smoke_common  # noqa: E402
+import smoke_automation  # noqa: E402
 import smoke_mouse  # noqa: E402
 import smoke_midi  # noqa: E402
 import smoke_piano  # noqa: E402
@@ -629,6 +630,7 @@ run_piano_panic("piano-panic")
 smoke_midi.run_midi("midi")
 smoke_record.run_record("record")
 smoke_record.run_export("export")
+smoke_automation.run_automation("automation")
 smoke_recover.run_lost_write("lost-write")
 smoke_recover.run_loop_error("loop-error")
 smoke_recover.run_kill("kill-saved", True)
