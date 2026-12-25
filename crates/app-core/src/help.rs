@@ -33,7 +33,7 @@ enum Body {
 }
 
 /// The pages in the order of the keys: name and contents.
-const PAGES: [(&str, Body); 12] = [
+const PAGES: [(&str, Body); 13] = [
     ("here", Body::Here),
     ("global", Body::Tables(&[(Mode::Normal, Scope::Global)])),
     (
@@ -47,6 +47,10 @@ const PAGES: [(&str, Body); 12] = [
     (
         "arrangement",
         Body::Tables(&[(Mode::Normal, Scope::Arrangement)]),
+    ),
+    (
+        "automation",
+        Body::Tables(&[(Mode::Normal, Scope::Automation)]),
     ),
     (
         "instrument",
@@ -374,6 +378,8 @@ impl App {
             vec![Scope::MixerEditor]
         } else if channel {
             vec![Scope::Channel, Scope::Instrument]
+        } else if self.auto_focused() {
+            vec![Scope::Automation]
         } else {
             vec![self.ui.screen.scope()]
         }
@@ -390,12 +396,11 @@ impl App {
         self.keymap.lookup(mode, before, chord).is_some()
     }
 
-    /// The sidechain key of the shared editor table, which a channel has
-    /// not.
+    /// What a channel has not: the sidechain key of the shared editor table,
+    /// and automation.
     fn inert_here(&self, scope: Scope, action: Action) -> bool {
-        self.channel_patch().is_some()
-            && scope == Scope::MixerEditor
-            && action == Action::MixerSidechain
+        let editor = scope == Scope::MixerEditor && action == Action::MixerSidechain;
+        self.channel_patch().is_some() && (editor || action == Action::AutoKnob)
     }
 
     /// `tab:page j/k:scroll esc:close`, with the chords of the keymap.

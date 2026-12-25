@@ -4,6 +4,7 @@
 //! cannot drift.
 
 use crate::geom::CellRect;
+use crate::geom_auto::AutoGeom;
 
 /// Width of the track header column.
 pub const HEADER_WIDTH: u16 = 15;
@@ -19,10 +20,12 @@ pub struct LaneCell {
 }
 
 /// The Arrangement body's rectangles. `body` is the screen's block, border
-/// included; inside it come the ruler row and then two rows per track.
+/// included; inside it come the ruler row, two rows per track and, while it
+/// is open, the automation panel at the bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArrGeom {
     inner: CellRect,
+    automation: Option<AutoGeom>,
 }
 
 impl ArrGeom {
@@ -30,7 +33,22 @@ impl ArrGeom {
     pub fn new(body: CellRect) -> Self {
         Self {
             inner: body.inner(),
+            automation: None,
         }
+    }
+
+    /// The same body with the automation panel at its bottom, if it has the
+    /// rows for one.
+    #[must_use]
+    pub fn with_automation(mut self) -> Self {
+        self.automation = AutoGeom::new(self.inner);
+        self
+    }
+
+    /// The automation panel, while it is open.
+    #[must_use]
+    pub fn automation(&self) -> Option<AutoGeom> {
+        self.automation
     }
 
     /// The block's interior: ruler row, header column and lanes.
@@ -48,7 +66,8 @@ impl ArrGeom {
     /// Whole track rows that fit under the ruler.
     #[must_use]
     pub fn lane_rows(&self) -> u16 {
-        self.inner.h.saturating_sub(1) / TRACK_ROWS
+        let panel = self.automation.map_or(0, |a| a.height());
+        self.inner.h.saturating_sub(1 + panel) / TRACK_ROWS
     }
 
     /// `(columns, track rows)` for the frontend's viewport report.

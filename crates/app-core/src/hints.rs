@@ -75,6 +75,26 @@ const ARRANGEMENT: &[Hint] = &[
     (&[Action::TrackSolo], "solo"),
     (&[Action::TrackNew], "new track"),
 ];
+/// The Arrangement's automation panel, while it has the keys.
+const AUTOMATION: &[Hint] = &[
+    (&[Action::AutoLeft, Action::AutoRight], "move"),
+    (&[Action::AutoPrevPoint, Action::AutoNextPoint], "point"),
+    (&[Action::AutoDown, Action::AutoUp], "value"),
+    (&[Action::AutoPick], "parameter"),
+    (&[Action::AutoBack], "clips"),
+    (&[Action::AutoDelete], "delete"),
+    (&[Action::AutoType], "type"),
+    (&[Action::AutoHold], "hold"),
+    (&[Action::AutoPrevLane, Action::AutoNextLane], "lane"),
+    (&[Action::AutoSnapNext, Action::AutoSnapPrev], "snap"),
+    (&[Action::AutoToggle], "close"),
+];
+/// The panel of a track without lanes.
+const NO_AUTOMATION: &[Hint] = &[
+    (&[Action::AutoPick], "choose a parameter"),
+    (&[Action::AutoBack], "clips"),
+    (&[Action::AutoToggle], "close"),
+];
 const PATTERN: &[Hint] = &[
     (&[Action::NoteToggle], "note"),
     (&[Action::InsertStart], "insert"),
@@ -292,11 +312,20 @@ impl App {
         match (self.ui.screen, self.ui.mode) {
             // Typed entry and the command line take every key themselves.
             (_, Mode::Text | Mode::Command) => Vec::new(),
+            (Screen::Arrangement, _) if self.auto_focused() => self.auto_hints().to_vec(),
             (Screen::Arrangement, _) => ARRANGEMENT.to_vec(),
             (Screen::Pattern, _) => self.pattern_hints().to_vec(),
             (Screen::Instrument, _) => self.instrument_hints().to_vec(),
             (Screen::Mixer, _) if self.ui.mixer.editor.is_some() => MIXER_EDITOR.to_vec(),
             (Screen::Mixer, _) => self.mixer_hints(),
+        }
+    }
+
+    fn auto_hints(&self) -> &'static [Hint] {
+        if self.auto_track().is_some_and(|t| t.has_lanes()) {
+            AUTOMATION
+        } else {
+            NO_AUTOMATION
         }
     }
 
@@ -381,7 +410,7 @@ impl App {
     }
 
     /// The shortest chord that runs `action` now (`x`, not `backspace`).
-    fn chord_of(&self, action: Action) -> Option<String> {
+    pub(crate) fn chord_of(&self, action: Action) -> Option<String> {
         let scopes = self.key_scopes();
         let runs_it = |chord: &KeyChord| {
             let found = self

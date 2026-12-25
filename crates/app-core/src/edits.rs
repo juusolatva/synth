@@ -153,6 +153,7 @@ impl App {
         };
         self.ui.arr.row_top = self.ui.arr.row_top.min(top_limit);
         self.revalidate_mixer();
+        self.auto_follow_effect();
         self.sync_track_to_row();
         self.revalidate_channel();
         let last = self.cursor_clamp_max();
@@ -498,6 +499,11 @@ impl App {
             PickerPurpose::Sidechain { strip, index } => {
                 let at = InsertAt { strip, index };
                 self.mixer_sidechain_picked(at, picker.selected);
+            }
+            PickerPurpose::Automation { track, targets } => {
+                if let Some(target) = targets.into_iter().nth(picker.selected) {
+                    self.auto_picked(track, target);
+                }
             }
         }
     }

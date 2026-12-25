@@ -85,7 +85,7 @@
 # x delete, d duplicate, c set the pattern, S split, < > move, J K to another
 # track, + - resize, m mute the clip, M mute the track, s solo the track,
 # T new track, [ ] loop start and end, g seek, P play from the cursor, { }
-# the pattern n places.
+# the pattern n places, A the automation panel.
 [normal.arrangement]
 "h" = "arr.left"
 "left" = "arr.left"
@@ -129,6 +129,60 @@
 "P" = "transport.play_from_cursor"
 "{" = "pattern.prev"
 "}" = "pattern.next"
+"A" = "automation.toggle"
+
+# The Arrangement's automation panel while it has the keys (`A`). Only global
+# keys work beside these, so no clip key acts from the panel. h/l move the
+# cursor by the panel's own snap (`,` `.`), H/L by a bar, b/w to the previous
+# and next point, { } pick the lane. k/j change the value (K/J finely) and
+# enter types it, n adds a point, x deletes it, < > move it, c holds it, a
+# chooses a parameter, m turns the lane off, X deletes it. A closes the panel,
+# esc gives the keys back to the clips and leaves it open.
+[normal.automation]
+"h" = "automation.left"
+"left" = "automation.left"
+"l" = "automation.right"
+"right" = "automation.right"
+"H" = "automation.bar_left"
+"pageup" = "automation.bar_left"
+"L" = "automation.bar_right"
+"pagedown" = "automation.bar_right"
+"b" = "automation.prev_point"
+"shift-left" = "automation.prev_point"
+"w" = "automation.next_point"
+"shift-right" = "automation.next_point"
+"{" = "automation.prev_lane"
+"}" = "automation.next_lane"
+"," = "automation.snap_next"
+"." = "automation.snap_prev"
+"k" = "automation.value_up"
+"up" = "automation.value_up"
+"j" = "automation.value_down"
+"down" = "automation.value_down"
+"K" = "automation.fine_up"
+"J" = "automation.fine_down"
+"enter" = "automation.enter_value"
+"n" = "automation.add_point"
+"x" = "automation.delete_point"
+"backspace" = "automation.delete_point"
+"delete" = "automation.delete_point"
+"<" = "automation.move_earlier"
+">" = "automation.move_later"
+"c" = "automation.hold"
+"a" = "automation.choose"
+"ctrl-a" = "automation.choose"
+"m" = "automation.mute_lane"
+"X" = "automation.delete_lane"
+"z" = "arr.zoom_in"
+"Z" = "arr.zoom_out"
+"g" = "seek.to_cursor"
+"P" = "transport.play_from_cursor"
+"[" = "loop.start_here"
+"]" = "loop.end_here"
+"s" = "track.solo"
+"M" = "track.mute"
+"A" = "automation.toggle"
+"esc" = "automation.back"
 
 # The velocity lane while it has the keys (`t` in the Pattern screen). Chords
 # not bound here fall back to [normal.pattern]: `[` `]`, `H` `L` and the rest
@@ -185,6 +239,8 @@
 "}" = "pattern.next"
 "K" = "cursor.octave_up"
 "J" = "cursor.octave_down"
+# The selected parameter's automation, on the Arrangement.
+"A" = "automation.knob"
 
 # The Instrument screen's Channel page (`f`): the pad's or synth sound's
 # effects, and a pad's level, pan, mute and sends. Chords not bound here fall
@@ -252,6 +308,9 @@
 "R" = "mixer.add_return"
 "c" = "mixer.clear_clip"
 "C" = "mixer.clear_all_clips"
+# The automation of the focused area: the fader, the selected effect's bypass
+# or the selected send.
+"A" = "automation.knob"
 
 # The Mixer's insert editor, while it is open: these replace [normal.mixer].
 # j/k pick the parameter, h/l step it (H/L finely), 0 is the default. The
@@ -273,6 +332,7 @@
 "S" = "mixer.sidechain"
 "e" = "mixer.editor_close"
 "esc" = "mixer.editor_close"
+"A" = "automation.knob"
 
 # The Channel page's editor only: hear the effect while tuning it.
 [normal.channel_editor]

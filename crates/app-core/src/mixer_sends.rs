@@ -71,7 +71,7 @@ impl App {
     // ---- sends -------------------------------------------------------------
 
     /// The selected send of the cursor strip.
-    fn selected_send(&mut self) -> Option<(SendRef, SendModel)> {
+    pub(crate) fn selected_send(&mut self) -> Option<(SendRef, SendModel)> {
         let cursor = self.chain_cursor();
         let strip = cursor.strip;
         if !takes_sends(strip) {

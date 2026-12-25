@@ -10,9 +10,10 @@ use dsp::adsr::{self, AdsrParams};
 use dsp::svf::{self, MagnitudeQuery};
 use project::ids::synth as ids;
 use project::patch::{AdsrSpec, FilterMode, OscSpec, PatchSpec, Wave};
-use project::patch_param::{PatchParamDesc, Section as ParamSection, rows_for};
+use project::patch_param::{PatchParamDesc, PatchParamId, Section as ParamSection, rows_for};
 
 use crate::app::App;
+use crate::auto_marks::AutoMark;
 use crate::param_list::{self, EntryTarget, ParamRow, fill, format_value, is_default};
 use crate::view::{Curve, InstrumentView, ParamRowView};
 
@@ -75,16 +76,17 @@ pub(crate) fn list_shape(
     patch: &PatchSpec,
     selected: usize,
 ) -> (usize, usize) {
-    let (rows, at) = param_rows(params, patch, selected);
+    let (rows, at) = param_rows(params, patch, (selected, &|_| None));
     (rows.len(), at)
 }
 
 /// The list: a header at the start of each section, then its parameters.
-/// Returns the rows and the index in them of parameter `selected`.
+/// Returns the rows and the index in them of parameter `selected`; `mark`
+/// tells which are automated.
 fn param_rows(
     params: impl Iterator<Item = &'static PatchParamDesc>,
     patch: &PatchSpec,
-    selected: usize,
+    (selected, mark): (usize, &dyn Fn(PatchParamId) -> Option<AutoMark>),
 ) -> (Vec<ParamRowView>, usize) {
     let mut rows: Vec<ParamRowView> = Vec::new();
     let mut at = 0;
@@ -99,6 +101,7 @@ fn param_rows(
                 fill: 0.0,
                 is_default: true,
                 header: true,
+                mark: None,
             });
         }
         let stored = patch.get_param(row.id).unwrap_or(row.default);
@@ -113,6 +116,7 @@ fn param_rows(
             fill: fill(&shown, stored),
             is_default: is_default(&shown, stored),
             header: false,
+            mark: mark(row.id),
         });
     }
     (rows, at)
@@ -261,7 +265,8 @@ impl App {
                 editor: None,
             };
         };
-        let (rows, selected) = param_rows(self.edited_rows(), patch, ui.row);
+        let mark = |id| self.sound_mark(id);
+        let (rows, selected) = param_rows(self.edited_rows(), patch, (ui.row, &mark));
         let current = self.edited_rows().nth(ui.row);
         let entry = self
             .ui

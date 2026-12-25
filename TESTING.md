@@ -4,6 +4,7 @@ What still has to be tried by a person. The automated tests cover the rest.
 
 | Part | What | Needs | Finishes |
 |---|---|---|---|
+| [A](#a-automation) | Automation lanes | kitty, mouse, speakers | M16 |
 | [P](#p-playing-live) | Playing live | kitty, speakers | M14 |
 | [R](#r-recording) | Recording | kitty, headphones | M14 |
 | [X](#x-export) | Export | kitty, speakers | M14 |
@@ -15,6 +16,21 @@ Already passed: help and autosave (M15) on 2026-12-24, effects on pads and synth
 Each check says what to do and, after the arrow (→), what should happen. `?` in the program lists the keys of the screen you are on. If something fails, write down its number and what happened, and go on.
 
 **Start:** in the repository, `git switch main && git pull && cargo build --release -p tui`, then `./target/release/synth`. The parts can be done on different days and in any order.
+
+## A Automation
+
+In kitty, without tmux. A new song. On the Arrangement `A` opens and closes the panel under the tracks, and `Esc` gives the keys back to the clips; on a knob of another screen `A` makes a lane for it.
+
+1. [ ] **A1 A lane.** Give the track the Sub Pluck Bass sound and write a few notes in each of the four bars the new song loops. From the Instrument screen, add a lane for the filter cutoff → the Arrangement opens with a panel at the bottom: a flat line at the sound's cutoff, one point at the start, and an `A` beside the cutoff on the Instrument screen. Played, it sounds as before.
+2. [ ] **A2 Opening slowly.** Make the filter cutoff low at the start and high at bar 4 → the line rises across the bars and the title shows the value at the cursor. Played, the bass opens smoothly, without steps or clicks, and starts closed again on every round.
+3. [ ] **A3 Hold, off, delete.** Make the first point hold its value → it is drawn square, and the filter jumps at the next point instead of opening. Turn the lane off → the sound is that of the knob, and the lane and the `A` are dimmed. Turn it on again, delete a point, undo.
+4. [ ] **A4 Turning an automated knob.** While the song plays, turn the cutoff on the Instrument screen → you hear your turn, a message says the lane takes over when you let go, and it does so about a second later. Stopped, the message says it takes over when playback starts.
+5. [ ] **A5 Stop and seek.** Stop, and move the playhead to a place where the lane is open, then play notes on that track → they sound as the song does there. **Write down** if values that follow the playhead while stopped get in your way, for example the tail after a fade.
+6. [ ] **A6 Fader and pan.** From the Mixer, add a fader lane and fade the bass in over two bars and out to -inf at the end. Add a pan lane that moves it from left to right → both are smooth and reach the ends, and after Stop the level is what the lane gives at the playhead (the fader on the Mixer keeps showing the knob).
+7. [ ] **A7 Effects and sends.** Add a Filter effect with high resonance to the track and sweep its cutoff fast, and a Delay whose bypass the lane turns on for one bar; add a send to a reverb and raise it at the end → each does what the graph shows. **Write down** if the filter sweep sounds stepped or clicks.
+8. [ ] **A8 Mouse.** In the graph, add a point, drag one in time and in height, delete one, and click a lane's name; scroll and zoom with the wheel over the panel → the point follows the pointer on the grid and stops at its neighbours, a drag sideways keeps the value, one undo takes back a whole drag, `Esc` during a drag cancels it, and no text gets selected.
+9. [ ] **A9 Keeping it.** Remove an effect that has a lane and undo → the lane is back. Save, restart with the file, and `:export!` → the lanes look and sound the same, also in the WAV file.
+10. [ ] **A10 Sizes.** Look at the panel, the lane names, the parameter list (`a` in the panel) and the help's mouse page at 100x30 and at your usual size → nothing is cut off or overlaps, and the CPU readout stays as it was.
 
 ## P Playing live
 

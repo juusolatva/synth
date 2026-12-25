@@ -1,6 +1,7 @@
 //! Read-only data a frontend needs to draw one frame (PLAN.md 6.1). Geometry
 //! is in model units (ticks, semitones, dB); renderers never read the project.
 
+use crate::auto_marks::AutoMark;
 use crate::recover::RecoveryView;
 use engine::StreamErrorCode;
 use project::timing::{PPQ, Tick};
@@ -164,7 +165,8 @@ impl TransportView {
 /// The patch picker overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerView {
-    /// What the picker chooses: `Patch`, `Sound`, `Insert`, `Send` or `Key`.
+    /// What the picker chooses: `Patch`, `Sound`, `Insert`, `Send`, `Key` or
+    /// `Param`.
     pub title: &'static str,
     pub items: Vec<String>,
     pub selected: usize,
@@ -183,6 +185,8 @@ pub struct ParamRowView {
     pub fill: f32,
     pub is_default: bool,
     pub header: bool,
+    /// The track has a lane of this parameter.
+    pub mark: Option<AutoMark>,
 }
 
 /// A line to plot: `points` in 0..=1 (left to right, evenly spaced) and

@@ -117,12 +117,12 @@ impl App {
         }
         let arr = &self.ui.arr;
         let window = self.arr_window();
-        let snap = arr.snap_ticks(self.project.timing.time_signature);
+        let snap = self.cursor_snap();
         let cell_cols = (snap + window.ticks_per_col - 1) / window.ticks_per_col;
         let cell_end = arr.cursor_tick + (cell_cols - 1).max(0) * window.ticks_per_col;
         let scroll = ensure_visible(arr.scroll_tick, cell_end, window, 1);
         let scroll = ensure_visible(scroll, arr.cursor_tick, window, 1);
-        let rows = usize::from(self.ui.viewport.arr_tracks.max(1));
+        let rows = self.arr_rows();
         self.ui.arr.scroll_tick = scroll;
         self.ui.arr.ensure_row_visible(rows);
     }

@@ -344,6 +344,7 @@ fn insert_and_send_rows_and_overflow_marker() {
     m.strips[0].inserts = vec![slot; 4];
     m.strips[0].insert_more = 3;
     m.strips[0].sends = vec![SendView {
+        mark: None,
         name: "Rev".into(),
         level_text: " -12".into(),
         fill: 0.5,

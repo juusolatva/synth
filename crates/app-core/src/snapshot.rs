@@ -6,7 +6,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::app::{App, AudioState};
 use crate::keymap::Mode;
 use crate::snap::SNAPS;
-use crate::view::{AudioView, PickerView, Screen, TransportView, ViewSnapshot};
+use crate::view::{AudioView, PickerView, Screen, TransportView, ViewSnapshot, bar_beat_tick};
 use crate::view_arr::ArrangementView;
 use crate::view_roll::RollView;
 use engine::StreamErrorCode;
@@ -89,8 +89,7 @@ impl App {
             }
         }
         if let Some(arrangement) = arrangement {
-            let pattern = self.edited_pattern().map_or("-", |p| p.name.as_str());
-            line.push_str(&format!("  {}  pat: {pattern}", arrangement.clip_status));
+            line.push_str(&self.arrangement_status(arrangement));
         }
         if self.ui.screen == Screen::Mixer {
             line.push_str(&format!("  {}", self.mixer_focus_name()));
@@ -101,6 +100,18 @@ impl App {
         line.push_str("    ");
         line.push_str(&self.hint_line(line.width()));
         line
+    }
+
+    /// What the status line says about the Arrangement's cursor.
+    fn arrangement_status(&self, arrangement: &ArrangementView) -> String {
+        if self.auto_focused() {
+            // The clip keys do not work here; where the cursor is does matter.
+            let tick = self.ui.arr.cursor_tick;
+            let (bar, beat, rest) = bar_beat_tick(tick, self.project.timing.time_signature);
+            return format!("  at {bar}.{beat}.{rest:03}");
+        }
+        let pattern = self.edited_pattern().map_or("-", |p| p.name.as_str());
+        format!("  {}  pat: {pattern}", arrangement.clip_status)
     }
 
     /// The status line's first word: the mode, or what the letter keys play.
@@ -183,6 +194,7 @@ impl App {
     /// The snap of the screen being edited.
     fn snap_label(&self) -> &'static str {
         match self.ui.screen {
+            Screen::Arrangement if self.auto_focused() => self.auto_snap().label,
             Screen::Arrangement => self.ui.arr.snap().label(),
             _ => SNAPS[self.ui.roll.snap_index.min(SNAPS.len() - 1)].label,
         }

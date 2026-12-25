@@ -8,7 +8,7 @@
 //! |---|---|
 //! | `10` | per-note keys: [`velocity_key`] (`1 << 63 \| note id`), [`note_move_key`] (also bit 61) and [`note_len_key`] (also bit 60) |
 //! | `01` | patch parameters (`PatchParamId::coalesce_key`, `1 << 62 \| patch << 16 \| param`) |
-//! | `001` | arrangement keys: `1 << 61 \| kind << 56 \| id` with `kind < 8` ([`clip_move_key`], [`clip_len_key`], [`loop_start_key`], [`loop_end_key`]) |
+//! | `001` | arrangement keys: `1 << 61 \| kind << 56 \| id` with `kind < 8` ([`clip_move_key`], [`clip_len_key`], [`loop_start_key`], [`loop_end_key`], [`auto_value_key`], [`auto_move_key`]) |
 //! | `0001` | mixer keys: `1 << 60 \| kind << 56 \| class << 54 \| strip id << 22 \| extra` ([`fader_key`], [`pan_key`], [`trim_key`]) |
 //! | `11` | recording keys: `3 << 62 \| step` ([`take_key`]); `History` merges these however far apart they are |
 //!
@@ -49,6 +49,8 @@ const CLIP_MOVE: u64 = 0;
 const CLIP_LEN: u64 = 1;
 const LOOP_START: u64 = 2;
 const LOOP_END: u64 = 3;
+const AUTO_VALUE: u64 = 4;
+const AUTO_MOVE: u64 = 5;
 
 fn arrangement_key(kind: u64, id: u64) -> u64 {
     debug_assert!(
@@ -76,6 +78,18 @@ pub(crate) fn loop_start_key() -> u64 {
 /// Repeated loop end edits: one undo step.
 pub(crate) fn loop_end_key() -> u64 {
     arrangement_key(LOOP_END, 0)
+}
+
+/// Held value keys of an automation point: one undo step per point. `hash`
+/// names the track, the parameter and the point's tick.
+pub(crate) fn auto_value_key(hash: u64) -> u64 {
+    arrangement_key(AUTO_VALUE, hash & ((1 << NOTE_ID_BITS) - 1))
+}
+
+/// Held move keys of an automation point: one undo step per point. `hash`
+/// names the track, the parameter and the tick the point started from.
+pub(crate) fn auto_move_key(hash: u64) -> u64 {
+    arrangement_key(AUTO_MOVE, hash & ((1 << NOTE_ID_BITS) - 1))
 }
 
 /// The coalesce key of one undo step of recording. The caller counts `step`
@@ -187,9 +201,14 @@ mod tests {
             }
         }
         seen.extend([loop_start_key(), loop_end_key()]);
+        // The automation keys keep any hash inside the family.
+        for key in [auto_value_key(u64::MAX), auto_move_key(u64::MAX)] {
+            assert_eq!(key >> 61, 0b001, "arrangement family");
+            assert!(seen.insert(key), "a kind of its own");
+        }
         assert_eq!(
             seen.len(),
-            5 * boundary_ids().collect::<HashSet<_>>().len() + 2
+            5 * boundary_ids().collect::<HashSet<_>>().len() + 4
         );
         assert_eq!(velocity_key(NoteId(5)), (1 << 63) | 5, "layout is stable");
     }

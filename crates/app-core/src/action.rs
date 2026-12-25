@@ -179,6 +179,44 @@ pub enum Action {
     LoopEndHere,
     /// Arrangement: the playhead to the cursor.
     SeekToCursor,
+    /// Arrangement: opens the automation panel and gives it the keys, or
+    /// closes it.
+    AutoToggle,
+    /// Automation panel: the keys back to the clips; the panel stays open.
+    AutoBack,
+    /// Automation panel: the cursor one of its snaps earlier.
+    AutoLeft,
+    AutoRight,
+    AutoBarLeft,
+    AutoBarRight,
+    AutoPrevPoint,
+    AutoNextPoint,
+    AutoPrevLane,
+    AutoNextLane,
+    /// Automation panel: the next finer snap of its own list.
+    AutoSnapNext,
+    AutoSnapPrev,
+    /// Automation panel: the value of the point at the cursor up a step; a
+    /// point is added where there is none.
+    AutoUp,
+    AutoDown,
+    AutoFineUp,
+    AutoFineDown,
+    /// Automation panel: opens typed entry for the value at the cursor.
+    AutoType,
+    AutoAdd,
+    AutoDelete,
+    AutoMoveEarlier,
+    AutoMoveLater,
+    /// Automation panel: the point holds its value until the next one, or
+    /// moves in a line to it.
+    AutoHold,
+    /// Automation panel: the picker of a parameter to automate.
+    AutoPick,
+    AutoMute,
+    AutoRemoveLane,
+    /// Opens the automation of the selected parameter of another screen.
+    AutoKnob,
     /// Scrolls the view up three rows, without moving the cursor (the
     /// wheel's keyboard equivalent).
     ViewScrollUp,
@@ -236,11 +274,12 @@ pub(crate) enum ActionKind {
     Arrangement,
     Instrument,
     Mixer,
+    Automation,
 }
 
 /// `(action, TOML name, description for the help overlay)`, in declaration
 /// order. The Mixer actions are in `action_mixer::MIXER_TABLE`, which follows.
-const TABLE: [(Action, &str, &str); 123] = [
+const TABLE: [(Action, &str, &str); 149] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -536,6 +575,72 @@ const TABLE: [(Action, &str, &str); 123] = [
         "seek.to_cursor",
         "Playhead to the cursor",
     ),
+    (
+        Action::AutoToggle,
+        "automation.toggle",
+        "Automation: open / close",
+    ),
+    (Action::AutoBack, "automation.back", "Back to the clips"),
+    (Action::AutoLeft, "automation.left", "Cursor left"),
+    (Action::AutoRight, "automation.right", "Cursor right"),
+    (
+        Action::AutoBarLeft,
+        "automation.bar_left",
+        "Cursor back one bar",
+    ),
+    (
+        Action::AutoBarRight,
+        "automation.bar_right",
+        "Cursor forward one bar",
+    ),
+    (
+        Action::AutoPrevPoint,
+        "automation.prev_point",
+        "Previous point",
+    ),
+    (Action::AutoNextPoint, "automation.next_point", "Next point"),
+    (
+        Action::AutoPrevLane,
+        "automation.prev_lane",
+        "Previous lane",
+    ),
+    (Action::AutoNextLane, "automation.next_lane", "Next lane"),
+    (Action::AutoSnapNext, "automation.snap_next", "Snap finer"),
+    (Action::AutoSnapPrev, "automation.snap_prev", "Snap coarser"),
+    (Action::AutoUp, "automation.value_up", "Value up"),
+    (Action::AutoDown, "automation.value_down", "Value down"),
+    (Action::AutoFineUp, "automation.fine_up", "Value up, fine"),
+    (
+        Action::AutoFineDown,
+        "automation.fine_down",
+        "Value down, fine",
+    ),
+    (Action::AutoType, "automation.enter_value", "Type the value"),
+    (Action::AutoAdd, "automation.add_point", "Add a point"),
+    (
+        Action::AutoDelete,
+        "automation.delete_point",
+        "Delete the point",
+    ),
+    (
+        Action::AutoMoveEarlier,
+        "automation.move_earlier",
+        "Point earlier",
+    ),
+    (
+        Action::AutoMoveLater,
+        "automation.move_later",
+        "Point later",
+    ),
+    (Action::AutoHold, "automation.hold", "Hold / line"),
+    (Action::AutoPick, "automation.choose", "Choose parameter"),
+    (Action::AutoMute, "automation.mute_lane", "Lane off / on"),
+    (
+        Action::AutoRemoveLane,
+        "automation.delete_lane",
+        "Delete the lane",
+    ),
+    (Action::AutoKnob, "automation.knob", "Automate this"),
     (Action::ViewScrollUp, "view.scroll_up", "Scroll the view up"),
     (
         Action::ViewScrollDown,
@@ -616,6 +721,13 @@ impl Action {
         self as usize >= Self::MixerStripPrev as usize
     }
 
+    /// Whether the automation panel handles the action
+    /// (`App::dispatch_automation`).
+    #[must_use]
+    pub const fn is_automation(self) -> bool {
+        self as usize >= Self::AutoToggle as usize && self as usize <= Self::AutoKnob as usize
+    }
+
     /// The handler that carries the action out.
     pub(crate) const fn scope_kind(self) -> ActionKind {
         if self.is_instrument() {
@@ -623,6 +735,9 @@ impl Action {
         }
         if self.is_mixer() {
             return ActionKind::Mixer;
+        }
+        if self.is_automation() {
+            return ActionKind::Automation;
         }
         match self {
             // The Channel page's own keys; the Sound page has no use for them.

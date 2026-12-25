@@ -17,6 +17,7 @@ use crate::app::App;
 use crate::keymap::Mode;
 use crate::pointer::{Button, Pointer};
 use crate::pointer_arr::{ClipDrag, LoopDrag};
+use crate::pointer_auto::PointDrag;
 use crate::pointer_inst::{KnobDrag, ParamBarDrag};
 use crate::pointer_mixer::{FaderDrag, PanDrag};
 use crate::pointer_roll::{NoteDrag, RectDrag};
@@ -35,6 +36,8 @@ pub(crate) enum DragKind {
     ClipResize(ClipDrag),
     /// A loop marker follows the pointer column.
     LoopMarker(LoopDrag),
+    /// A point of an automation lane follows the pointer in time and value.
+    AutoPoint(PointDrag),
     /// A note (or the selection it belongs to) follows the pointer in time
     /// and pitch.
     NoteMove(NoteDrag),
@@ -138,8 +141,12 @@ impl App {
             // tests of the drag machinery use their own gesture.
             return Some(DragKind::Probe);
         }
+        self.auto_press(pointer);
         match (self.ui.screen, button) {
             (Screen::Pattern, _) => self.roll_press(pointer, button, double),
+            (Screen::Arrangement, _) if self.auto_holds(pointer) => {
+                self.auto_mouse_press(pointer, button, double)
+            }
             (_, Button::Right | Button::Middle) => None,
             (Screen::Mixer, _) => self.mixer_press(pointer),
             (Screen::Arrangement, _) => self.arr_press(pointer),
@@ -232,6 +239,7 @@ impl App {
             DragKind::ClipMove(drag) => self.clip_move_update(drag, pointer),
             DragKind::ClipResize(drag) => self.clip_resize_update(drag, pointer),
             DragKind::LoopMarker(drag) => self.loop_marker_update(drag, pointer),
+            DragKind::AutoPoint(drag) => self.auto_point_update(drag, pointer),
             DragKind::NoteMove(drag) => self.note_move_update(drag, pointer),
             DragKind::NoteResize(drag) => self.note_resize_update(drag, pointer),
             DragKind::Rect(drag) => self.rect_update(drag, pointer),

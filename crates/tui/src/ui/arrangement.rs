@@ -15,7 +15,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, Paragraph};
 
 use super::palette::{LABEL_FG, track_colour};
-use super::ruler;
+use super::{automation, ruler};
 use super::{cell_rect, rect_of};
 
 /// Background of a muted clip.
@@ -41,7 +41,10 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
     );
     let block = Block::bordered().title(title);
     frame.render_widget(block, area);
-    let geom = ArrGeom::new(cell_rect(area));
+    let mut geom = ArrGeom::new(cell_rect(area));
+    if arr.automation.is_some() {
+        geom = geom.with_automation();
+    }
     let inner = rect_of(geom.inner());
     if geom.lane_cols() == 0 || inner.height == 0 {
         return;
@@ -59,6 +62,9 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
         draw_track(buf, Row { lanes: &lanes, top }, track, arr);
     }
     mark_playhead_and_cursor(buf, &lanes, arr);
+    if let Some(panel) = geom.automation() {
+        automation::draw(buf, panel, arr);
+    }
 }
 
 /// Where the clip area is: its top-left cell, columns and track rows.

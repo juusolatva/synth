@@ -24,6 +24,9 @@ pub(crate) const NO_RETURN: &str = "no return: R makes one with a reverb";
 /// The status when a pad-only key is used on a synth sound.
 const SYNTH_ON_MIXER: &str = "a synth's level, pan and sends are on the Mixer (4)";
 
+/// The prompt of a typed pan: it is shown as L and R, which cannot be typed.
+pub(crate) const PAN_PROMPT: &str = "Pan (-100..100, left is negative)> ";
+
 /// A pad's pan: shown and typed as -100 (left) to 100.
 pub(crate) const PAN_ROW: ParamRow = ParamRow {
     name: "Pan",

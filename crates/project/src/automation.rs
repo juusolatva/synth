@@ -345,6 +345,13 @@ fn lane_address(project: &Project, track: &Track, target: &LaneTarget) -> Option
     }
 }
 
+/// Whether a lane of `target` would drive a parameter of `track` as it is
+/// now. One that would not is inert.
+#[must_use]
+pub fn drives_a_parameter(project: &Project, track: &Track, target: &LaneTarget) -> bool {
+    lane_address(project, track, target).is_some()
+}
+
 /// The compiled curve of the lane of `target`, also of a muted or an inert one
 /// (which gets [`NO_ADDRESS`] if it has nothing to drive). `None` if the track
 /// has no such lane or its parameter is unknown.

@@ -1,10 +1,12 @@
 //! The Mixer screen's view model (M12 2.8). Everything is precomputed here:
 //! the frontend does no dB math and draws strictly from [`MixerLayout`].
 
+use project::automation::{LaneTarget, TrackParam};
 use project::ids::StripId;
 use project::model::{EffectKind, InsertModel, Output, SendModel, StripModel};
 
 use crate::app::App;
+use crate::auto_marks::{AutoMark, mark_of};
 use crate::meter_state::StripMeter;
 use crate::mixer_editor_view::InsertEditorView;
 use crate::mixer_layout::{GR_FULL_DB, MixerLayout, RED_DB, YELLOW_DB, scale_eighths, scale_fill};
@@ -53,6 +55,9 @@ pub struct StripView {
     pub zero_db_fill: f32,
     /// The fader is above 0 dB.
     pub fader_over: bool,
+    /// The track automates its fader, its pan.
+    pub fader_mark: Option<AutoMark>,
+    pub pan_mark: Option<AutoMark>,
     pub meter: MeterView,
     /// The visible window of the inserts.
     pub inserts: Vec<InsertSlotView>,
@@ -105,6 +110,8 @@ pub struct SendView {
     pub fill: f32,
     pub pre: bool,
     pub selected: bool,
+    /// The track automates this send's level.
+    pub mark: Option<AutoMark>,
 }
 
 /// The Mixer screen (built only while it is shown).
@@ -306,6 +313,8 @@ impl App {
             fader_fill: scale_fill(fader_db),
             zero_db_fill: scale_fill(0.0),
             fader_over: fader_db > 0.0,
+            fader_mark: None,
+            pan_mark: None,
             meter: meter_view(&meter, bar_rows),
             inserts: Vec::new(),
             insert_more: 0,
@@ -314,6 +323,7 @@ impl App {
             focus: selected.then_some(self.ui.mixer.area),
         };
         self.fill_slots(&mut view, viewport);
+        self.mark_strip(&mut view);
         view
     }
 
@@ -341,8 +351,11 @@ impl App {
         view.inserts = window(slots, insert_first, viewport.insert_rows);
         view.insert_more = hidden(inserts.len(), view.inserts.len());
         let sends = self.strip_sends(view.id);
+        let track = self.strip_track(view.id);
+        let mark = |to| mark_of(track?, &LaneTarget::Track(TrackParam::Send(to)));
         let slots = sends.iter().enumerate().map(|(i, send)| SendView {
             selected: select(Area::Sends, ui.send, i),
+            mark: mark(send.to),
             ..self.send_view(send)
         });
         view.sends = window(slots, send_first, viewport.send_rows);
@@ -372,6 +385,7 @@ impl App {
             .find(|r| r.id == send.to)
             .map_or_else(|| "?".to_owned(), |r| r.name.chars().take(3).collect());
         SendView {
+            mark: None,
             name,
             level_text: send_level_text(send.level_db),
             fill: scale_fill(send.level_db),

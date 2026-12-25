@@ -8,6 +8,7 @@
 use super::drum_grid::{cell as step_cell, drum_app};
 use super::pointer_arr::{BAR, COL, LOOP_BAR_COLS, arr_app, cell, clip, loop_app, marker_cell};
 use super::pointer_arr::{down as arr_down, drag as arr_drag, up as arr_up};
+use super::pointer_auto::{auto_app, graph_cell, name_cell, point_cell};
 use super::pointer_channel::{bare_snare, cell_at, editing, part, snare};
 use super::pointer_instrument::{BAR_X, inst_app, list_cell};
 use super::pointer_mixer::{Geo, default_app, down as mix_down, drag as mix_drag, up as mix_up};
@@ -57,12 +58,17 @@ enum Gesture {
     PickerChoose,
     PickerClose,
     PickerScroll,
+    AutoCursor,
+    AutoSelectLane,
+    AutoAddPoint,
+    AutoDragPoint,
+    AutoDeletePoint,
     #[cfg(test)]
     Probe,
 }
 
 impl Gesture {
-    const ALL: [Self; 36] = [
+    const ALL: [Self; 41] = [
         Self::MixerSelectStrip,
         Self::MixerFader,
         Self::MixerPan,
@@ -98,6 +104,11 @@ impl Gesture {
         Self::PickerChoose,
         Self::PickerClose,
         Self::PickerScroll,
+        Self::AutoCursor,
+        Self::AutoSelectLane,
+        Self::AutoAddPoint,
+        Self::AutoDragPoint,
+        Self::AutoDeletePoint,
         Self::Probe,
     ];
 
@@ -140,8 +151,13 @@ impl Gesture {
             Self::PickerChoose => 32,
             Self::PickerClose => 33,
             Self::PickerScroll => 34,
+            Self::AutoCursor => 35,
+            Self::AutoSelectLane => 36,
+            Self::AutoAddPoint => 37,
+            Self::AutoDragPoint => 38,
+            Self::AutoDeletePoint => 39,
             #[cfg(test)]
-            Self::Probe => 35,
+            Self::Probe => 40,
         }
     }
 
@@ -166,6 +182,8 @@ impl Gesture {
                 | Self::InstOpenEditor
                 | Self::InstEditorSelect
                 | Self::InstEditorClose
+                | Self::AutoCursor
+                | Self::AutoSelectLane
         )
     }
 
@@ -181,6 +199,8 @@ impl Gesture {
                 | Self::InstBypass
                 | Self::InstSendTap
                 | Self::InstMute
+                | Self::AutoAddPoint
+                | Self::AutoDeletePoint
         )
     }
 }
@@ -225,6 +245,11 @@ const GESTURES: &[(Gesture, &str)] = &[
     (Gesture::PickerChoose, "enter"),
     (Gesture::PickerClose, "esc / q"),
     (Gesture::PickerScroll, "j / k"),
+    (Gesture::AutoCursor, "h / l"),
+    (Gesture::AutoSelectLane, "{ / }"),
+    (Gesture::AutoAddPoint, "n k j"),
+    (Gesture::AutoDragPoint, "< > k j"),
+    (Gesture::AutoDeletePoint, "x"),
     (Gesture::Probe, "(test gesture)"),
 ];
 
@@ -273,6 +298,11 @@ const HELP_ROWS: &[(Gesture, Scope, &str)] = &[
     (Gesture::PickerChoose, Scope::Picker, "click an item"),
     (Gesture::PickerClose, Scope::Picker, "click outside"),
     (Gesture::PickerScroll, Scope::Picker, "wheel"),
+    (Gesture::AutoCursor, Scope::Automation, "click the graph"),
+    (Gesture::AutoSelectLane, Scope::Automation, "click a name"),
+    (Gesture::AutoAddPoint, Scope::Automation, "double-click"),
+    (Gesture::AutoDragPoint, Scope::Automation, "drag a point"),
+    (Gesture::AutoDeletePoint, Scope::Automation, "right-click"),
 ];
 
 #[test]
@@ -314,6 +344,7 @@ fn gesture_of(kind: &DragKind) -> Gesture {
         DragKind::ClipMove(_) => Gesture::ArrClipMove,
         DragKind::ClipResize(_) => Gesture::ArrClipResize,
         DragKind::LoopMarker(_) => Gesture::ArrLoopMarker,
+        DragKind::AutoPoint(_) => Gesture::AutoDragPoint,
         DragKind::NoteMove(_) => Gesture::RollNoteMove,
         DragKind::NoteResize(_) => Gesture::RollNoteResize,
         DragKind::Rect(_) => Gesture::RollRectSelect,
@@ -512,6 +543,32 @@ fn perform_picker(kind: PointerKind, row: i16) -> (Option<Gesture>, usize) {
     (None, app.history.undo_len() - before)
 }
 
+/// The automation panel's gestures: a click, a double click, a right click or
+/// a drag; returns the drag the press opened and the history depth.
+fn perform_auto(gesture: Gesture) -> (Option<Gesture>, usize) {
+    let mut app = auto_app((100, 30));
+    let at = match gesture {
+        Gesture::AutoSelectLane => name_cell(&app, 1),
+        Gesture::AutoDragPoint | Gesture::AutoDeletePoint => point_cell(&app, 1),
+        _ => graph_cell(&app, 3 * BAR / 4, 1),
+    };
+    let button = if gesture == Gesture::AutoDeletePoint {
+        Button::Right
+    } else {
+        Button::Left
+    };
+    super::pointer_arr::mouse(&mut app, PointerKind::Down(button), at);
+    let opened = app.ui.drag.as_ref().map(|d| gesture_of(&d.kind));
+    if gesture == Gesture::AutoDragPoint {
+        arr_drag(&mut app, (at.0 + 8, at.1));
+    }
+    super::pointer_arr::mouse(&mut app, PointerKind::Up(button), at);
+    if gesture == Gesture::AutoAddPoint {
+        roll_click(&mut app, button, at);
+    }
+    (opened, app.history.undo_len())
+}
+
 /// Presses, drags and releases; returns the gesture the press opened (`None`
 /// for a click that opens no drag) and the history depth afterwards.
 fn perform(gesture: Gesture) -> (Option<Gesture>, usize) {
@@ -522,6 +579,9 @@ fn perform(gesture: Gesture) -> (Option<Gesture>, usize) {
         Gesture::PickerScroll => return perform_picker(PointerKind::Wheel(Wheel::Down), 0),
         Gesture::RollStepToggle => return perform_step(),
         _ => {}
+    }
+    if gesture.index() >= Gesture::AutoCursor.index() {
+        return perform_auto(gesture);
     }
     if matches!(gesture, Gesture::InstSelectRow | Gesture::InstParamBar) {
         return perform_inst(gesture);
@@ -540,6 +600,12 @@ fn perform(gesture: Gesture) -> (Option<Gesture>, usize) {
     ) {
         return perform_roll(gesture);
     }
+    perform_drag(gesture)
+}
+
+/// The Arrangement's and the Mixer's gestures: a press, a drag where the
+/// gesture has one and the release.
+fn perform_drag(gesture: Gesture) -> (Option<Gesture>, usize) {
     let (mut app, press, via) = if matches!(
         gesture,
         Gesture::MixerSelectStrip | Gesture::MixerFader | Gesture::MixerPan
@@ -573,7 +639,7 @@ fn gestures_table_exhaustive() {
     }
     assert_eq!(GESTURES.len(), Gesture::ALL.len());
     let selecting: Vec<_> = Gesture::ALL.iter().filter(|g| g.selects_only()).collect();
-    assert_eq!(selecting.len(), 17);
+    assert_eq!(selecting.len(), 19);
 }
 
 #[test]

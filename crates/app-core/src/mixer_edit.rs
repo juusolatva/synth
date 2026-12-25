@@ -25,7 +25,7 @@ const PAN_STEP: f32 = 0.05;
 const PAN_FINE: f32 = 0.01;
 /// Values are kept to a tenth of a dB and to 0.01 of pan.
 pub(crate) const DB_SCALE: f32 = 10.0;
-const PAN_SCALE: f32 = 100.0;
+pub(crate) const PAN_SCALE: f32 = 100.0;
 /// The status when pan or trim is asked of the master.
 pub(crate) const NO_TRIM_PAN: &str = "master has no trim/pan";
 /// The trim step, in dB.

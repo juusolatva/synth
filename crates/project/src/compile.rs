@@ -102,9 +102,16 @@ impl ScoreLane {
     /// input.
     #[must_use]
     pub fn value_at(&self, tick: f64) -> f32 {
+        self.stored_at(tick) * self.scale
+    }
+
+    /// [`ScoreLane::value_at`] in the unit the project stores, which is what
+    /// a graph of the lane shows.
+    #[must_use]
+    pub fn stored_at(&self, tick: f64) -> f32 {
         let after = self.points.partition_point(|p| p.tick as f64 <= tick);
         let Some(a) = self.points.get(after.saturating_sub(1)) else {
-            return self.param.default * self.scale;
+            return self.param.default;
         };
         let value = match self.points.get(after) {
             // Before the first point `a` and `b` are the same one: flat.
@@ -113,7 +120,7 @@ impl ScoreLane {
             }
             _ => a.value,
         };
-        self.param.clamp(value) * self.scale
+        self.param.clamp(value)
     }
 
     /// The point at `end` that keeps the curve up to there, when point `next`

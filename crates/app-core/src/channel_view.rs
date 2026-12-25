@@ -4,7 +4,7 @@
 use project::ids::{MAX_CHANNEL_INSERTS, PatchId, StripId};
 
 use crate::app::{App, FADER_MIN_DB};
-use crate::channel_page::{ChannelRow, NO_RETURN, PAN_ROW};
+use crate::channel_page::{ChannelRow, NO_RETURN, PAN_PROMPT, PAN_ROW};
 use crate::geom_inst::{SEND_NAME_CHARS, scroll_offset};
 use crate::mixer_layout::scale_fill;
 use crate::mixer_view::{kind_name, pan_text};
@@ -154,9 +154,11 @@ impl App {
         let entry = self.ui.entry.as_ref()?;
         let lead = match entry.target {
             EntryTarget::Fader(_) => prompt("Level", &crate::mixer_edit::FADER_ROW),
-            EntryTarget::Pan(_) => "Pan (-100..100, left is negative)> ".to_owned(),
+            EntryTarget::Pan(_) => PAN_PROMPT.to_owned(),
             EntryTarget::SendLevel { .. } => prompt("Send", &crate::mixer_sends::SEND_ROW),
-            EntryTarget::PatchParam | EntryTarget::InsertParam { .. } => return None,
+            EntryTarget::PatchParam | EntryTarget::InsertParam { .. } | EntryTarget::AutoValue => {
+                return None;
+            }
         };
         Some(format!("{lead}{}", entry.text))
     }

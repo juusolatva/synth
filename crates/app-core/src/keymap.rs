@@ -57,6 +57,8 @@ impl Mode {
 pub enum Scope {
     Global,
     Arrangement,
+    /// The automation panel of the Arrangement, while it has the keys.
+    Automation,
     Pattern,
     /// The velocity lane under the piano roll, while it has the keys.
     Lane,
@@ -83,9 +85,10 @@ pub enum Scope {
 }
 
 impl Scope {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Global,
         Self::Arrangement,
+        Self::Automation,
         Self::Pattern,
         Self::Lane,
         Self::Instrument,
@@ -104,6 +107,7 @@ impl Scope {
         match self {
             Self::Global => "global",
             Self::Arrangement => "arrangement",
+            Self::Automation => "automation",
             Self::Pattern => "pattern",
             Self::Lane => "lane",
             Self::Instrument => "instrument",

@@ -61,7 +61,7 @@ impl App {
     pub(crate) fn scroll_rows(&mut self, notches: isize) {
         match self.ui.screen {
             Screen::Arrangement => {
-                let rows = usize::from(self.ui.viewport.arr_tracks.max(1));
+                let rows = self.arr_rows();
                 let tracks = self.project.tracks.len();
                 let delta = notches * WHEEL_ROWS;
                 self.ui.arr.scroll_rows(delta, rows, tracks);

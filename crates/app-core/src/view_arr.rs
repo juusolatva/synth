@@ -6,6 +6,7 @@ use project::model::{Clip, Pattern, Track};
 use project::timing::{Tick, bar_len_ticks, bar_pos, beat_len_ticks};
 
 use crate::app::App;
+use crate::auto_view::AutomationView;
 use crate::view_roll::{Columns, RulerMark, ruler_marks};
 
 /// Bit of the dot at (column 0..2, row 0..4) inside a Unicode braille cell
@@ -79,6 +80,8 @@ pub struct ArrangementView {
     /// `no clip`.
     pub clip_status: String,
     pub follow: bool,
+    /// The automation panel, while it is open.
+    pub automation: Option<AutomationView>,
 }
 
 /// `tick` in eighths of a column from the window's left edge, rounded.
@@ -219,7 +222,7 @@ impl App {
         };
         let ts = self.project.timing.time_signature;
         let beat_cols = beat_len_ticks(ts) / window.ticks_per_col;
-        let rows = usize::from(self.ui.viewport.arr_tracks.max(1));
+        let rows = self.arr_rows();
         let under = self.clip_under_arr_cursor().map(|c| c.id);
         let tracks = self
             .project
@@ -235,7 +238,11 @@ impl App {
             ticks_per_col: window.ticks_per_col,
             scroll_tick: ui.scroll_tick,
             cols: window.cols,
-            snap_label: ui.snap().label(),
+            snap_label: if self.auto_focused() {
+                self.auto_snap().label
+            } else {
+                ui.snap().label()
+            },
             ruler: ruler_marks(ts, columns, Tick::MAX, beat_cols >= BEAT_MARK_COLS),
             tracks,
             row_top: ui.row_top,
@@ -254,6 +261,7 @@ impl App {
                 .and_then(|l| loop_cols(columns, l.start, l.end)),
             clip_status: self.clip_status(),
             follow: self.ui.follow,
+            automation: self.automation_view(columns),
         }
     }
 

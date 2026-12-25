@@ -1,5 +1,5 @@
 //! What a pointer cell is over (PLAN.md 6.7, M12b). The per-screen hit-tests
-//! (`hit_arr`, `hit_mixer`, `hit_roll`, `hit_inst`) are pure functions of the screen's
+//! (`hit_arr`, `hit_auto`, `hit_mixer`, `hit_roll`, `hit_inst`) are pure functions of the screen's
 //! geometry, its view model and one absolute cell, so they see what is drawn.
 
 use project::ids::{ClipId, NoteId, StripId};
@@ -69,6 +69,21 @@ pub enum Target {
         tick: Tick,
     },
     ArrLoopMarker(LoopEnd),
+    /// A lane name of the automation panel: where the lane is among those of
+    /// the track.
+    AutoLane {
+        index: usize,
+    },
+    /// A point of the shown lane, under the pointer or one column beside it.
+    AutoPoint {
+        tick: Tick,
+    },
+    /// Any other cell of the automation graph: the tick where its column
+    /// starts and its row, counted from the top.
+    AutoGraph {
+        tick: Tick,
+        row: u16,
+    },
     Mixer {
         strip: StripId,
         hit: MixerHit,
