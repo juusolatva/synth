@@ -1,13 +1,14 @@
 //! Patches and a song for the golden render, for what the factory presets do
 //! not reach: tremolo, sample and hold, mono legato, the pitch envelope, pitch
-//! noise and notes that start inside a block.
+//! noise, notes that start inside a block, the mod slots and synced LFOs.
 #![allow(dead_code)] // each test binary uses a different subset
 
 use project::automation::{AutoLane, AutoPoint, TrackParam};
 use project::ids::{PatchId, synth};
 use project::model::{InstrumentRef, Project, TempoPoint};
 use project::patch::{
-    FixedRouting, LfoSpec, LfoWave, NoiseSpec, OscSpec, PatchSpec, PitchEnvSpec, Wave,
+    AdsrSpec, FixedRouting, LfoSpec, LfoSync, LfoWave, ModDest, ModSlot, ModSource, NoiseKind,
+    NoiseSpec, OscSpec, PatchSpec, PitchEnvSpec, Wave,
 };
 use project::patch_param::PatchParamId;
 
@@ -148,4 +149,86 @@ pub fn events_inside_blocks() -> Project {
     lanes.insert(sound(width), lane(0.5, 0.05));
     lanes.insert(sound(synth::FILTER_CUTOFF_HZ), lane(400.0, 5000.0));
     looped(p, (0, BAR))
+}
+
+fn slot(from: ModSource, to: ModDest, amount: f32) -> ModSlot {
+    ModSlot {
+        from,
+        to,
+        amount,
+        via: ModSource::Off,
+    }
+}
+
+/// Every mod slot in use, with LFO 2, the mod envelope and pink noise among
+/// what moves and what is moved.
+pub fn mod_slots() -> PatchSpec {
+    let mut patch = PatchSpec {
+        oscs: vec![square(0.6, 0.0), square(0.3, -12.0)],
+        noise: NoiseSpec {
+            kind: NoiseKind::Pink,
+            level: 0.2,
+            ..NoiseSpec::default()
+        },
+        lfo: LfoSpec {
+            rate_hz: 3.7,
+            ..LfoSpec::default()
+        },
+        lfo2: LfoSpec {
+            wave: LfoWave::Triangle,
+            rate_hz: 7.3,
+            retrigger: true,
+            fade_s: 0.2,
+            ..LfoSpec::default()
+        },
+        mod_env: AdsrSpec {
+            attack_s: 0.2,
+            decay_s: 0.4,
+            sustain: 0.3,
+            release_s: 0.3,
+        },
+        ..PatchSpec::default()
+    };
+    patch.mods.0 = [
+        slot(ModSource::Lfo2, ModDest::Pitch, 0.04),
+        slot(ModSource::ModEnv, ModDest::Cutoff, 0.4),
+        ModSlot {
+            via: ModSource::Velocity,
+            ..slot(ModSource::Lfo1, ModDest::PulseWidth, 0.6)
+        },
+        slot(ModSource::Key, ModDest::Resonance, 0.5),
+        slot(ModSource::ModEnv, ModDest::NoiseLevel, 0.3),
+        slot(ModSource::FilterEnv, ModDest::Volume, -0.3),
+        slot(ModSource::Lfo1, ModDest::Pan, 0.8),
+        slot(ModSource::AmpEnv, ModDest::Lfo2Rate, 0.2),
+    ];
+    patch
+}
+
+/// Two bars, with a tempo change between them, on a patch whose LFO 1 is a
+/// sample and hold locked to the song and whose LFO 2 restarts with each note.
+pub fn synced_lfos() -> Project {
+    let mut p = drum_project(InstrumentRef::Synth(PatchId(1)));
+    let patch = &mut p.patches[0];
+    patch.lfo = LfoSpec {
+        wave: LfoWave::SampleAndHold,
+        sync: LfoSync::N1_16,
+        ..LfoSpec::default()
+    };
+    patch.lfo2 = LfoSpec {
+        wave: LfoWave::Triangle,
+        sync: LfoSync::N1_8T,
+        retrigger: true,
+        ..LfoSpec::default()
+    };
+    patch.routing.lfo_to_cutoff_oct = 1.5;
+    patch.mods.0[0] = slot(ModSource::Lfo2, ModDest::Pitch, 0.1);
+    p.timing.tempo = [(0, 133.0), (BAR, 97.0)]
+        .map(|(tick, bpm)| TempoPoint { tick, bpm })
+        .to_vec();
+    let notes = [(1, 48), (1003, 60), (2207, 55), (4111, 51), (5503, 58)];
+    let notes = notes.map(|(start, pitch)| note(start, 901, pitch, 100));
+    p.patterns = vec![pattern(1, 2 * BAR, 0.0, notes.to_vec())];
+    p.tracks[0].clips = vec![clip(1, 0, 2 * BAR, 0)];
+    looped(p, (0, 2 * BAR))
 }
