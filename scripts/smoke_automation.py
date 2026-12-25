@@ -13,7 +13,7 @@ PLAYING, STOPPED = "\u25b6 ", "\u25a0 "
 # The graph starts after the border and the 15 cells of the lane names.
 GRAPH_X = 16
 NO_LANE = "No automation on this track."
-TITLE_VALUE = re.compile(r"Automation  Filter cutoff  (\S+) Hz")
+TITLE_VALUE = re.compile(r"Automation {2}Filter cutoff {2}(\S+) Hz")
 
 
 def title_row(cap):

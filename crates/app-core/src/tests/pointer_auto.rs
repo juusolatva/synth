@@ -387,3 +387,24 @@ fn a_press_on_a_lane_of_an_effect_drags_that_lane() {
     assert_eq!(points, &[point(4 * COL, 1000.0)]);
     assert_eq!(ticks_and_values(&app), START);
 }
+
+#[test]
+fn of_points_in_one_cell_the_mouse_takes_the_one_that_is_drawn() {
+    for size in SIZES {
+        let mut app = app_of(size);
+        // The second, a held one, is drawn over the first.
+        let mut points = lane(&[(0, 0.0), (1, 0.0), (BAR, 0.0)]);
+        points.points[1].hold = true;
+        add_lanes(&mut app, &[(strip(StripParam::FaderDb), points)]);
+        press(&mut app, "A");
+        let at = point_cell(&app, 1);
+        assert_eq!(at, point_cell(&app, 0), "{size:?}: one cell");
+        for beside in [0, 1] {
+            wait(&mut app);
+            click(&mut app, (at.0 + beside, at.1));
+            assert_eq!(cursor(&app), 1, "{size:?}: {beside} cells beside");
+        }
+        right_click(&mut app, at);
+        assert_eq!(ticks_and_values(&app), [(0, 0.0), (BAR, 0.0)], "{size:?}");
+    }
+}

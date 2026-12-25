@@ -23,11 +23,13 @@ pub fn hit_auto(geom: &ArrGeom, view: &ArrangementView, cell: (u16, u16)) -> Opt
     }
     let graph = panel.graph().rel(col, row);
     let (col, row) = graph.filter(|(col, _)| *col < view.cols)?;
+    // Of the points in one cell the last is the one that is drawn.
     let point = auto
         .points
         .iter()
+        .rev()
         .filter(|p| p.row == row && p.col.abs_diff(col) <= POINT_REACH)
-        .min_by_key(|p| p.col.abs_diff(col));
+        .min_by_key(|p| (p.col.abs_diff(col), p.col));
     Some(match point {
         Some(point) => Target::AutoPoint { tick: point.tick },
         None => Target::AutoGraph {
