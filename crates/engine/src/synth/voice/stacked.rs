@@ -18,9 +18,7 @@ impl Voice {
         range: Range<usize>,
     ) {
         let active = self.active_sources(bp);
-        // A new mode or drive counts from this range on, which the right
-        // filter would otherwise learn only at the next tick.
-        self.right.follow(&self.filter);
+        self.follow_filter();
         for i in range {
             let phase = i % CONTROL_FRAMES;
             if phase == 0 || self.fresh {
@@ -44,6 +42,14 @@ impl Voice {
                 return;
             }
         }
+    }
+
+    /// Gives the right filter a new mode or drive at once, which it would
+    /// otherwise learn only at the next tick. Out of line: inlined into
+    /// [`Voice::render_stacked`], it slowed voices without unison too.
+    #[inline(never)]
+    fn follow_filter(&mut self) {
+        self.right.follow(&self.filter);
     }
 
     /// The voice's left and right sample at frame `i`.
