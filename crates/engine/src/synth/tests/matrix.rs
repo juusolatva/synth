@@ -212,7 +212,13 @@ fn via_scales_a_slot_and_slots_on_one_destination_add_up() {
 
 /// Sign changes of the vibrato that a square LFO makes, over two seconds.
 fn flips(patch: SynthPatch) -> usize {
+    flips_under(patch, BeatClock::default())
+}
+
+/// [`flips`] with the song at `clock`.
+fn flips_under(patch: SynthPatch, clock: BeatClock) -> usize {
     let mut s = synth(patch);
+    s.set_clock(&clock);
     let mut up = Vec::new();
     for b in 0..blocks(2.0) {
         let events = [on(60, 127)];
@@ -425,25 +431,92 @@ fn a_rate_slot_leaves_a_synced_lfo_alone() {
     }
 }
 
+/// A slot from `from`, switched on 100 blocks into a note, finds it where a
+/// voice that had the slot from the start has it.
+fn assert_has_run_on(patch: SynthPatch, clock: BeatClock, from: ModSource) {
+    let full = slot(from, ModDest::Pitch, 0.5);
+    let mut late = synth(patch);
+    let mut read = synth(with_slots(patch, &[slot(from, ModDest::Pitch, 0.0)]));
+    late.set_clock(&clock);
+    read.set_clock(&clock);
+    run(&mut late, &[on(60, 100)], 100);
+    run(&mut read, &[on(60, 100)], 100);
+    let mut heard = 0.0f32;
+    for block in 0..100 {
+        let events = slot_events(0, full);
+        let events: &[TimedEvent] = if block == 0 { &events } else { &[] };
+        run(&mut late, events, 1);
+        run(&mut read, events, 1);
+        assert_eq!(moved(&late), moved(&read), "{from:?}, block {block}");
+        heard = heard.max(moved(&read).abs());
+    }
+    assert!(heard > 0.1, "{from:?} is heard");
+}
+
 #[test]
 fn an_unread_lfo_2_and_mod_envelope_run_on_for_a_slot_switched_on_later() {
+    let mut patch = probe(&[]);
+    patch.lfo2.wave = LfoWave::Sine;
+    patch.mod_env.attack_s = 1.0;
     for from in [ModSource::Lfo2, ModSource::ModEnv] {
-        let full = slot(from, ModDest::Pitch, 0.5);
-        let mut patch = probe(&[]);
-        patch.lfo2.wave = LfoWave::Sine;
-        patch.mod_env.attack_s = 1.0;
-        let mut late = synth(patch);
-        let mut read = synth(with_slots(patch, &[slot(from, ModDest::Pitch, 0.0)]));
-        run(&mut late, &[on(60, 100)], 100);
-        run(&mut read, &[on(60, 100)], 100);
-        for block in 0..100 {
-            let events = slot_events(0, full);
-            let events: &[TimedEvent] = if block == 0 { &events } else { &[] };
-            run(&mut late, events, 1);
-            run(&mut read, events, 1);
-            assert_eq!(moved(&late), moved(&read), "{from:?}, block {block}");
+        assert_has_run_on(patch, BeatClock::default(), from);
+    }
+    // Synced and not locked: the song stands still, or the note sets the phase.
+    // At 999 bpm a 1/32T is far above the free LFO's fastest rate.
+    for (sync, bpm) in [(LfoSync::N1_4, 120.0), (LfoSync::N1_32T, 999.0)] {
+        for (retrigger, running) in [(false, false), (true, true)] {
+            patch.lfo2.sync = sync;
+            patch.lfo2.retrigger = retrigger;
+            let clock = BeatClock {
+                bpm,
+                running,
+                ..BeatClock::default()
+            };
+            assert_has_run_on(patch, clock, ModSource::Lfo2);
         }
-        assert!(moved(&read).abs() > 0.1, "{from:?} is heard");
+    }
+}
+
+#[test]
+fn a_synced_lfo_fades_in_as_a_free_one_does() {
+    for from in [ModSource::Lfo1, ModSource::Lfo2] {
+        // Retriggered with the song stopped, then locked to a song at its start.
+        for retrigger in [true, false] {
+            let mut patch = probe(&[slot(from, ModDest::Pitch, 0.5)]);
+            for lfo in [&mut patch.lfo, &mut patch.lfo2] {
+                // Up for the first four seconds.
+                lfo.sync = LfoSync::N4_1;
+                lfo.retrigger = retrigger;
+                lfo.fade_s = 1.0;
+            }
+            let mut s = synth(patch);
+            s.set_clock(&BeatClock {
+                running: !retrigger,
+                ..BeatClock::default()
+            });
+            run(&mut s, &[on(60, 100)], blocks(0.25));
+            let early = moved(&s);
+            assert!((early - 1.5).abs() < 0.1, "{from:?} {retrigger}: {early}");
+            run(&mut s, &[], blocks(1.0));
+            let full = moved(&s);
+            assert!((full - 6.0).abs() < 0.01, "{from:?} {retrigger}: {full}");
+        }
+    }
+}
+
+#[test]
+fn a_synced_lfo_may_run_faster_than_a_free_one() {
+    let fast = BeatClock {
+        bpm: 999.0,
+        ..BeatClock::default()
+    };
+    for from in [ModSource::Lfo1, ModSource::Lfo2] {
+        let mut patch = probe(&[slot(from, ModDest::Pitch, 0.25)]);
+        patch.lfo.sync = LfoSync::N1_32T;
+        patch.lfo2.sync = LfoSync::N1_32T;
+        // 199.8 Hz and two flips a cycle, over two seconds.
+        let got = flips_under(patch, fast);
+        assert!(got.abs_diff(799) <= 3, "{from:?}: {got}");
     }
 }
 
