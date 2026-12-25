@@ -519,6 +519,17 @@ fn clearing_keeps_the_lane_of_the_amount() {
     assert_eq!(cells(&app, 0)[0], "-");
     assert!(app.project.tracks[0].has_lanes());
     assert_eq!(page(&app).slots[0].mark, Some(AutoMark::On));
+    // However much of the slot is wired again, the lane is still said.
+    for (chords, start) in [
+        ("", "Slot 1 is empty: choose"),
+        ("[ [ l", "Slot 1 does nothing until it has a destination"),
+        ("h ] l", "Slot 1 does nothing until it has a source"),
+    ] {
+        keys(&mut app, chords);
+        let says = page(&app).sentence;
+        assert!(says.starts_with(start), "{says}");
+        assert!(says.ends_with(". The amount is automated."), "{says}");
+    }
 }
 
 #[test]

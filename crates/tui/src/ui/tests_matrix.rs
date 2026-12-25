@@ -121,6 +121,18 @@ fn an_automated_amount_and_a_dead_slot_are_shown() {
 }
 
 #[test]
+fn an_empty_slot_with_a_lane_fits_in_two_lines() {
+    for size in SIZES {
+        let mut app = mod_page();
+        keys(&mut app, "l ] l l ] A 3 x");
+        let out = text(&draw(&mut app, size));
+        let at = |needle| out.lines().position(|l| l.contains(needle)).expect(needle);
+        let wrapped = usize::from(size.0 == MIN_WIDTH);
+        assert_eq!(at("automated.") - at("Slot 1 is empty"), wrapped, "{out}");
+    }
+}
+
+#[test]
 fn a_drum_pad_and_piano_mode_show_the_same_table() {
     for size in SIZES {
         let mut app = mod_page();

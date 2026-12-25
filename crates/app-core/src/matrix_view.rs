@@ -42,9 +42,12 @@ fn reach(to: ModDest, amount: f32) -> String {
     }
 }
 
+/// Said after whatever else: a lane stays on an amount when its slot is cleared.
+const AUTOMATED: &str = " The amount is automated.";
+
 /// What slot `number` (from 1) does, or how to make it do something.
 fn sentence(number: u8, slot: ModSlot, automated: bool) -> String {
-    match (slot.from, slot.to) {
+    let unwired = match (slot.from, slot.to) {
         (ModSource::Off, ModDest::Off) => format!(
             "Slot {number} is empty: choose a source under From and a destination under To (enter or left/right)."
         ),
@@ -54,7 +57,12 @@ fn sentence(number: u8, slot: ModSlot, automated: bool) -> String {
         (ModSource::Off, _) => {
             format!("Slot {number} does nothing until it has a source under From.")
         }
-        (from, to) => wired_sentence(number, (from, to), slot, automated),
+        (from, to) => return wired_sentence(number, (from, to), slot, automated),
+    };
+    if automated {
+        unwired + AUTOMATED
+    } else {
+        unwired
     }
 }
 
@@ -69,11 +77,11 @@ fn wired_sentence(
         via => format!(", scaled by {}", source_name(via)),
     };
     let end = if automated {
-        ". The amount is automated."
+        format!(".{AUTOMATED}")
     } else if slot.amount == 0.0 {
-        ": turn the amount up to hear it."
+        ": turn the amount up to hear it.".to_owned()
     } else {
-        "."
+        ".".to_owned()
     };
     format!(
         "Slot {number}: {} moves {} by up to {}{via}{end}",
