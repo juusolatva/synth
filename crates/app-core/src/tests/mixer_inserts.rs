@@ -242,6 +242,27 @@ fn param(app: &App, key: &str) -> Option<f32> {
 }
 
 #[test]
+fn the_rate_row_of_a_synced_sweep_says_synced_and_keeps_the_rate() {
+    for kind in [7, 8, 9] {
+        let mut app = mixer_app(1, 0, 8);
+        add_kind(&mut app, kind);
+        press(&mut app, "e");
+        let rate = |app: &App| {
+            app.view().mixer.unwrap().editor.unwrap().rows[0]
+                .value_text
+                .clone()
+        };
+        let free = rate(&app);
+        assert!(free.ends_with("Hz"), "{free}");
+        press(&mut app, "j");
+        press(&mut app, "l");
+        assert_eq!(rate(&app), "synced", "{:?}", KINDS[kind]);
+        press(&mut app, "0");
+        assert_eq!(rate(&app), free);
+    }
+}
+
+#[test]
 fn editor_param_keys_step_clamp_and_default_removes_key() {
     let mut app = editing_app();
     let view = app.view().mixer.unwrap().editor.unwrap();

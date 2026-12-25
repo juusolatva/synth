@@ -470,6 +470,25 @@ fn muted_and_inert_lanes_are_dimmed_and_say_why() {
 }
 
 #[test]
+fn the_rate_lane_of_a_synced_sweep_says_that_it_is_unused() {
+    let mut app = app_of((100, 30));
+    app.project.tracks[0].strip.inserts[0] = InsertModel {
+        kind: EffectKind::Chorus,
+        params: [("sync".to_owned(), 6.0)].into(),
+        ..InsertModel::default()
+    };
+    add_lanes(&mut app, &[(of_insert("rate_hz"), lane(&[(0, 2.0)]))]);
+    press(&mut app, "A");
+    let view = panel(&app);
+    assert!(
+        view.title.ends_with("synced, rate unused"),
+        "{}",
+        view.title
+    );
+    assert!(view.dim);
+}
+
+#[test]
 fn the_rows_follow_the_axis_of_the_parameter() {
     let mut app = app_of((100, 30));
     // The top, the default and the bottom of the fader and of the pan.
