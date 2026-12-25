@@ -56,6 +56,7 @@ mod mixer_screen;
 mod mixer_sends;
 mod mixer_song;
 mod mixer_view;
+mod mod_page;
 mod navigation;
 mod overlays;
 mod param_list;

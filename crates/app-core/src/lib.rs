@@ -40,6 +40,7 @@ mod geom;
 mod geom_arr;
 mod geom_auto;
 mod geom_inst;
+mod geom_matrix;
 mod geom_picker;
 mod geom_roll;
 mod grid;
@@ -59,6 +60,8 @@ mod key_scopes;
 mod keymap;
 mod kit_ops;
 mod lane_hold;
+mod matrix_page;
+mod matrix_view;
 mod meter_ballistics;
 mod meter_state;
 mod midi;
@@ -129,6 +132,7 @@ pub use geom_inst::{
     BAR_CELLS, CLOSE_MARK, EditorGeom, InstGeom, LABEL_CHARS, LAST_BAR_CELL, LIST_WIDTH,
     PAD_ARROWS, VALUE_CHARS, page_title, scroll_offset,
 };
+pub use geom_matrix::{AMOUNT_CHARS, MatrixGeom};
 pub use geom_picker::PickerGeom;
 pub use geom_roll::{BORDER_COLS, CHROME_ROWS, KEY_WIDTH, LANE_ROWS, RollGeom};
 pub use grid::{DEFAULT_PITCH, STEP_TICKS};
@@ -155,6 +159,7 @@ pub use mixer_view::{InsertSlotView, MeterView, MixerView, SendView, StripKind, 
 pub use names::one_cell_name;
 pub use outbox::{CommandSink, Outbox};
 pub use pointer::{Button, MOUSE_HELP, Pointer, PointerKind, Wheel};
+pub use project::ids::synth::ModField;
 pub use project::patch_param::Section as ParamSection;
 pub use recover::{RecoveryView, newest_recovery};
 pub use roll_state::{ClipNote, MixerViewport, RollUi, Viewport};
@@ -164,8 +169,9 @@ pub use snap::{
 };
 pub use song::{INIT_PATCH_NAME, default_song, load_song};
 pub use view::{
-    AudioView, Curve, HelpEntry, HelpGroup, HelpView, InstrumentView, PadHeader, ParamRowView,
-    PickerView, Screen, TransportView, ViewSnapshot, bar_beat_tick,
+    AudioView, Curve, HelpEntry, HelpGroup, HelpView, InstPage, InstrumentView, MatrixView,
+    ModCell, ModSlotView, PadHeader, ParamRowView, PickerView, Screen, TransportView, ViewSnapshot,
+    bar_beat_tick,
 };
 pub use view_arr::{ArrangementView, ClipView, TrackRowView};
 pub use view_roll::{

@@ -382,7 +382,7 @@ fn the_title_names_the_page_and_its_keys() {
     let mut app = help_app();
     press(&mut app, "shift-tab");
     let out = screen(&app);
-    assert!(out.contains("Help: mouse (13/13)  row 1-26 of "), "{out}");
+    assert!(out.contains("Help: mouse (14/14)  row 1-26 of "), "{out}");
     assert!(out.contains("tab:page j/k:scroll esc:close"), "{out}");
 }
 

@@ -25,6 +25,7 @@ use crate::mixer_layout::{SCALE_MAX_DB, SCALE_MIN_DB, scale_fill};
 use crate::mixer_sends::SendRef;
 use crate::param_list::{ParamRow, fill, value_at_fill};
 use crate::pointer::Pointer;
+use crate::view::InstPage;
 
 /// A value-bar drag on the Sound page, frozen at the press.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -138,9 +139,14 @@ impl App {
             Target::ParamBar { index, cell } => {
                 return self.param_bar_press(index, BarPress { pointer, cell });
             }
-            // The shown page's name does nothing; the other one is `f`.
-            Target::PageName { channel } if channel != self.ui.instrument.channel.open => {
-                self.dispatch(Action::InstrumentPage);
+            // The shown page's name does nothing; another is `m` or `f`.
+            Target::PageName { page } if page != self.ui.instrument.page => {
+                let from_mod = self.ui.instrument.page == InstPage::Mod;
+                self.dispatch(match page {
+                    InstPage::Mod => Action::InstrumentModPage,
+                    InstPage::Sound if from_mod => Action::InstrumentModPage,
+                    InstPage::Sound | InstPage::Channel => Action::InstrumentPage,
+                });
             }
             Target::PadArrow { next: true } => self.dispatch(Action::CursorOctaveUp),
             Target::PadArrow { next: false } => self.dispatch(Action::CursorOctaveDown),

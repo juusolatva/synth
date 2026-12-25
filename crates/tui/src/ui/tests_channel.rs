@@ -64,7 +64,7 @@ fn a_full_pad_page_shows_every_row_with_aligned_bars() {
             &out,
             &[
                 "pad Snare  muted  2 effects  (note 38, 2 of 5)  kit Basic Kit",
-                "  Sound  [Channel*] ",
+                "  Sound   Mod  [Channel*] ",
                 "LEVEL",
                 "Level after effects      0.0 dB",
                 "Pan after effects             C",
@@ -137,7 +137,7 @@ fn a_new_pad_and_a_synth_show_their_short_pages() {
         assert_shows(
             &out,
             &[
-                "  Sound  [Channel] ",
+                "  Sound   Mod  [Channel] ",
                 "EFFECTS  0 of 4",
                 "no return: R makes one with a reverb",
             ],
@@ -172,8 +172,14 @@ fn every_page_fits_its_hints_on_100_columns() {
     let mut app = synth();
     check(
         &mut app,
-        "f:channel  j/k:row  h/l:change  enter:type value  a:play note",
+        "f:channel  m:mod  j/k:row  h/l:change  enter:type value  a:play note",
     );
+    keys(&mut app, "m");
+    check(
+        &mut app,
+        "m:sound  j/k:slot  [/]:column  h/l:change  enter:type value",
+    );
+    keys(&mut app, "m");
     keys(&mut app, "f");
     check(
         &mut app,
@@ -187,8 +193,14 @@ fn every_page_fits_its_hints_on_100_columns() {
     keys(&mut app, "f");
     check(
         &mut app,
-        "f:channel  K/J:pad  j/k:row  h/l:change  a:audition  p:sound",
+        "f:channel  m:mod  K/J:pad  j/k:row  h/l:change  a:audition  p:sound",
     );
+    keys(&mut app, "m");
+    check(
+        &mut app,
+        "m:sound  K/J:pad  j/k:slot  [/]:column  h/l:change  a:audition",
+    );
+    keys(&mut app, "m");
     keys(&mut app, "f i enter e");
     app.tick(60_000);
     check(
@@ -203,7 +215,9 @@ fn the_instrument_help_fits_100x30_in_every_state() {
     keys(&mut synth_page, "f");
     let mut editor = full_snare();
     keys(&mut editor, "k k e");
-    for mut app in [synth(), synth_page, snare(), editor] {
+    let mut mod_page = synth();
+    keys(&mut mod_page, "m");
+    for mut app in [synth(), mod_page, synth_page, snare(), editor] {
         keys(&mut app, "?");
         let out = sized(&mut app, (MIN_WIDTH, MIN_HEIGHT));
         let help = app.view().help.expect("help is open");

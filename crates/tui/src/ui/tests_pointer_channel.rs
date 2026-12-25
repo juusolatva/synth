@@ -4,7 +4,9 @@
 
 use super::tests::{render_buffer, rows};
 use super::tests_pointer_common::{Size, T100, T120, viewport_for};
-use app_core::{App, BAR_CELLS, ChannelRow, InstGeom, KeyChord, RowPart, Target, hit_inst};
+use app_core::{
+    App, BAR_CELLS, ChannelRow, InstGeom, InstPage, KeyChord, RowPart, Target, hit_inst,
+};
 
 fn keys(app: &mut App, chords: &str) {
     for chord in chords.split_whitespace() {
@@ -67,18 +69,19 @@ impl Screen {
     }
 
     /// Each page name, with the cell its bracket takes while it is shown,
-    /// hits its page; the column between the two hits nothing.
-    fn assert_page_names(&self, sound: &str, channel: &str) {
-        for (needle, channel) in [(sound, false), (channel, true)] {
+    /// hits its page; the columns between the names hit nothing.
+    fn assert_page_names(&self, names: [&str; 3]) {
+        for (needle, page) in names.into_iter().zip(InstPage::ALL) {
             let (x, y) = self.find("Channel*", needle);
-            for dx in 0..u16::try_from(needle.len()).unwrap() {
-                let target = Target::PageName { channel };
-                assert_eq!(self.hit((x + dx, y)), Some(target), "{needle} +{dx}");
+            let end = x + u16::try_from(needle.len()).unwrap();
+            for col in x..end {
+                let target = Target::PageName { page };
+                assert_eq!(self.hit((col, y)), Some(target), "{needle} at {col}");
+            }
+            if page != InstPage::Channel {
+                assert_eq!(self.hit((end, y)), None, "after {needle}");
             }
         }
-        let (x, y) = self.find("Channel*", sound);
-        let after = x + u16::try_from(sound.len()).unwrap();
-        assert_eq!(self.hit((after, y)), None, "between the names");
     }
 
     /// The eight cells of the bar on `line` hit their own numbers.
@@ -106,10 +109,10 @@ fn the_names_and_arrows_hit_where_they_are_drawn() {
         let screen = Screen::new(snare(size), size);
         screen.assert_word("pad Snare", "<", Target::PadArrow { next: false });
         screen.assert_word("pad Snare", ">", Target::PadArrow { next: true });
-        screen.assert_page_names(" Sound ", "[Channel*]");
+        screen.assert_page_names([" Sound ", " Mod ", "[Channel*]"]);
         let mut app = snare(size);
         keys(&mut app, "f");
-        Screen::new(app, size).assert_page_names("[Sound]", " Channel*");
+        Screen::new(app, size).assert_page_names(["[Sound]", " Mod ", " Channel*"]);
     }
 }
 

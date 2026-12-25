@@ -21,6 +21,7 @@ use crate::view::Screen;
 
 const CHANNEL: &str = "The channel cannot be automated: use the track's effects and fader";
 const TRACKS_ONLY: &str = "Only tracks can be automated";
+const AMOUNTS_ONLY: &str = "Only the amount of a mod slot can be automated";
 const VOICES: &str = "Voices cannot be automated";
 /// The cells of a name in the picker, beside its cursor and mark.
 const PICKER_CELLS: usize = 30;
@@ -79,6 +80,11 @@ impl App {
         };
         if param.0 == synth::VOICES {
             self.set_error(VOICES);
+            return None;
+        }
+        let slot = param.mod_slot();
+        if slot.is_some_and(|(_, field)| field != synth::ModField::Amount) {
+            self.set_error(AMOUNTS_ONLY);
             return None;
         }
         let pad = self.current_pad().map(|p| p.note);

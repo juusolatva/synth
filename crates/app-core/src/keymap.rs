@@ -63,6 +63,9 @@ pub enum Scope {
     /// The velocity lane under the piano roll, while it has the keys.
     Lane,
     Instrument,
+    /// The Instrument screen's Mod page; unbound chords fall back to
+    /// `Instrument`.
+    Matrix,
     /// The Instrument screen's Channel page; unbound chords fall back to
     /// `Instrument`.
     Channel,
@@ -85,13 +88,14 @@ pub enum Scope {
 }
 
 impl Scope {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::Global,
         Self::Arrangement,
         Self::Automation,
         Self::Pattern,
         Self::Lane,
         Self::Instrument,
+        Self::Matrix,
         Self::Channel,
         Self::Mixer,
         Self::MixerEditor,
@@ -111,6 +115,7 @@ impl Scope {
             Self::Pattern => "pattern",
             Self::Lane => "lane",
             Self::Instrument => "instrument",
+            Self::Matrix => "matrix",
             Self::Channel => "channel",
             Self::Mixer => "mixer",
             Self::MixerEditor => "mixer_editor",

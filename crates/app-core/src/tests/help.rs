@@ -90,6 +90,7 @@ fn the_pages_turn_both_ways_around_the_end() {
             "arrangement",
             "automation",
             "instrument",
+            "matrix",
             "channel",
             "mixer",
             "insert editor",
@@ -294,7 +295,7 @@ fn the_title_names_the_page_the_rows_and_the_keys() {
     assert_eq!(
         view.title(),
         format!(
-            "Help: pattern (3/13)  row 2-11 of {}  tab:page j/k:scroll esc:close",
+            "Help: pattern (3/14)  row 2-11 of {}  tab:page j/k:scroll esc:close",
             view.total
         )
     );

@@ -33,7 +33,7 @@ enum Body {
 }
 
 /// The pages in the order of the keys: name and contents.
-const PAGES: [(&str, Body); 13] = [
+const PAGES: [(&str, Body); 14] = [
     ("here", Body::Here),
     ("global", Body::Tables(&[(Mode::Normal, Scope::Global)])),
     (
@@ -56,6 +56,7 @@ const PAGES: [(&str, Body); 13] = [
         "instrument",
         Body::Tables(&[(Mode::Normal, Scope::Instrument)]),
     ),
+    ("matrix", Body::Tables(&[(Mode::Normal, Scope::Matrix)])),
     ("channel", Body::Tables(&[(Mode::Normal, Scope::Channel)])),
     ("mixer", Body::Tables(&[(Mode::Normal, Scope::Mixer)])),
     (
@@ -363,25 +364,31 @@ impl App {
     }
 
     /// The scopes that take the keys before Global, the first one first: an
-    /// open insert editor's (it replaces the screen's table), the Channel
-    /// page's two, else the screen's.
+    /// open insert editor's (it replaces the screen's table), the two of a
+    /// page of the Instrument screen beside Sound, else the screen's.
     fn help_screen_scopes(&self) -> Vec<Scope> {
-        let channel = self.channel_patch().is_some();
-        let editing = if channel {
-            self.ui.instrument.channel.editor.is_some()
-        } else {
-            self.ui.screen == crate::Screen::Mixer && self.ui.mixer.editor.is_some()
-        };
-        if editing && channel {
-            vec![Scope::MixerEditor, Scope::ChannelEditor]
-        } else if editing {
+        if let Some(page) = self.help_page_scopes() {
+            page
+        } else if self.ui.screen == crate::Screen::Mixer && self.ui.mixer.editor.is_some() {
             vec![Scope::MixerEditor]
-        } else if channel {
-            vec![Scope::Channel, Scope::Instrument]
         } else if self.auto_focused() {
             vec![Scope::Automation]
         } else {
             vec![self.ui.screen.scope()]
+        }
+    }
+
+    /// Those of the Channel page, of its editor, or of the Mod page.
+    fn help_page_scopes(&self) -> Option<Vec<Scope>> {
+        if self.channel_patch().is_some() {
+            Some(if self.ui.instrument.channel.editor.is_some() {
+                vec![Scope::MixerEditor, Scope::ChannelEditor]
+            } else {
+                vec![Scope::Channel, Scope::Instrument]
+            })
+        } else {
+            self.shows_page(crate::view::InstPage::Mod)
+                .then(|| vec![Scope::Matrix, Scope::Instrument])
         }
     }
 

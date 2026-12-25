@@ -106,7 +106,7 @@ pub(crate) const GESTURE_HELP: [(Scope, &[(&str, &str)]); 8] = [
         &[
             ("click a row", "select it (j k)"),
             ("drag a bar", "set the value (h l H L)"),
-            ("click a page name", "Sound or Channel page (f)"),
+            ("click a page name", "Sound, Mod or Channel (m f)"),
             ("click < >", "drum track: previous / next pad"),
         ],
     ),

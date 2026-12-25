@@ -84,8 +84,13 @@ pub enum Action {
     ParamEnterValue,
     /// Sounds the edited track at the cursor pitch for the fixed gate.
     InstrumentAudition,
-    /// Instrument screen: between the Sound and Channel pages.
+    /// Instrument screen: to the Channel page, or from it to Sound.
     InstrumentPage,
+    /// Instrument screen: between the Sound and Mod pages.
+    InstrumentModPage,
+    /// Mod page: the column to the left.
+    ModColumnPrev,
+    ModColumnNext,
     /// Channel page: the picker of a new effect.
     ChannelAddEffect,
     /// Channel page: the picker of a new send.
@@ -279,7 +284,7 @@ pub(crate) enum ActionKind {
 
 /// `(action, TOML name, description for the help overlay)`, in declaration
 /// order. The Mixer actions are in `action_mixer::MIXER_TABLE`, which follows.
-const TABLE: [(Action, &str, &str); 149] = [
+const TABLE: [(Action, &str, &str); 152] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -432,7 +437,22 @@ const TABLE: [(Action, &str, &str); 149] = [
     (
         Action::InstrumentPage,
         "instrument.page",
-        "Sound / Channel page",
+        "Channel page and back",
+    ),
+    (
+        Action::InstrumentModPage,
+        "instrument.mod_page",
+        "Sound / Mod page",
+    ),
+    (
+        Action::ModColumnPrev,
+        "mod.column_prev",
+        "Mod page: previous column",
+    ),
+    (
+        Action::ModColumnNext,
+        "mod.column_next",
+        "Mod page: next column",
     ),
     (
         Action::ChannelAddEffect,
@@ -675,6 +695,7 @@ impl Action {
                 | Self::ParamEnterValue
                 | Self::InstrumentAudition
                 | Self::InstrumentPage
+                | Self::InstrumentModPage
         )
     }
 
@@ -740,8 +761,11 @@ impl Action {
             return ActionKind::Automation;
         }
         match self {
-            // The Channel page's own keys; the Sound page has no use for them.
-            Self::ChannelAddEffect | Self::ChannelAddSend => ActionKind::Instrument,
+            // The Channel and Mod pages' own keys; Sound has no use for them.
+            Self::ChannelAddEffect
+            | Self::ChannelAddSend
+            | Self::ModColumnPrev
+            | Self::ModColumnNext => ActionKind::Instrument,
             Self::CursorLeft
             | Self::CursorRight
             | Self::CursorUp
@@ -883,6 +907,7 @@ mod tests {
             Action::ParamEnterValue,
             Action::InstrumentAudition,
             Action::InstrumentPage,
+            Action::InstrumentModPage,
         ];
         for a in Action::ALL {
             assert_eq!(a.is_instrument(), expected.contains(&a), "{a}");

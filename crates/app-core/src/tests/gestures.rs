@@ -16,8 +16,8 @@ use super::pointer_roll::{cell as roll_cell, click as roll_click, roll_app};
 use crate::drag::DragKind;
 use crate::pointer_inst::{Knob, KnobDrag};
 use crate::{
-    App, ArrGeom, Button, ChannelRow, KeyChord, LoopEnd, Modifiers, Pointer, PointerKind, RowPart,
-    Scope, Target, Wheel,
+    App, ArrGeom, Button, ChannelRow, InstPage, KeyChord, LoopEnd, Modifiers, Pointer, PointerKind,
+    RowPart, Scope, Target, Wheel,
 };
 
 /// One row of the spec's gesture tables.
@@ -466,7 +466,12 @@ fn perform_inst(gesture: Gesture) -> (Option<Gesture>, usize) {
 fn channel_setup(gesture: Gesture) -> (App, Target) {
     let insert = |p| part(ChannelRow::Insert(0), p);
     match gesture {
-        Gesture::InstPageName => (snare(), Target::PageName { channel: false }),
+        Gesture::InstPageName => (
+            snare(),
+            Target::PageName {
+                page: InstPage::Sound,
+            },
+        ),
         Gesture::InstPadArrow => (snare(), Target::PadArrow { next: true }),
         Gesture::InstChannelRow => (snare(), part(ChannelRow::Pan, RowPart::Body)),
         Gesture::InstAddRow => (bare_snare(), part(ChannelRow::AddInsert, RowPart::Body)),

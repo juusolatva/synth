@@ -5,6 +5,7 @@ mod automation;
 mod braille;
 mod glyphs;
 mod instrument;
+mod matrix;
 mod mixer;
 mod mixer_editor;
 mod mixer_strip;
@@ -29,6 +30,8 @@ mod tests_drums;
 mod tests_help;
 #[cfg(test)]
 mod tests_instrument;
+#[cfg(test)]
+mod tests_matrix;
 #[cfg(test)]
 mod tests_mixer;
 #[cfg(test)]

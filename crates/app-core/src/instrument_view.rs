@@ -17,7 +17,7 @@ use project::patch_param::{PatchParamDesc, PatchParamId, Section as ParamSection
 use crate::app::App;
 use crate::auto_marks::AutoMark;
 use crate::param_list::{self, EntryTarget, ParamRow, fill, format_value, is_default};
-use crate::view::{Curve, InstrumentView, ParamRowView};
+use crate::view::{Curve, InstPage, InstrumentView, ParamRowView};
 
 /// Sample rate of the filter curve while no engine runs. Display-only
 /// preview; never used for audio.
@@ -318,6 +318,8 @@ impl App {
         let track_name = self.edited_track().map(|t| t.name.clone());
         let Some(patch) = self.edited_patch_spec() else {
             return InstrumentView {
+                page: ui.page,
+                matrix: None,
                 patch_name: String::new(),
                 track_name: track_name.unwrap_or_default(),
                 rows: Vec::new(),
@@ -341,7 +343,7 @@ impl App {
         };
         let mark = |id| self.sound_mark(id);
         let (rows, selected) = param_rows(self.edited_rows(), patch, (ui.row, &mark));
-        let current = self.edited_rows().nth(ui.row);
+        let current = self.cursor_desc();
         let entry = self
             .ui
             .entry
@@ -352,12 +354,14 @@ impl App {
         let mod_env = shows_mod_env(patch, current.map(|r| r.id)).then_some(&patch.mod_env);
         let (env_amp, env_filter, env_mod) = env_curves(&patch.amp_env, &patch.filter_env, mod_env);
         let channel = self.channel_patch().map(|id| self.channel_view(id));
-        // The Channel page replaces the parameter list.
-        let (rows, selected, first) = match channel {
-            Some(_) => (Vec::new(), 0, 0),
-            None => (rows, selected, ui.first),
+        // The other pages replace the parameter list.
+        let (rows, selected, first) = match ui.page {
+            InstPage::Sound => (rows, selected, ui.first),
+            InstPage::Mod | InstPage::Channel => (Vec::new(), 0, 0),
         };
         InstrumentView {
+            page: ui.page,
+            matrix: (ui.page == InstPage::Mod).then(|| self.matrix_view(patch)),
             patch_name: patch.name.clone(),
             track_name: track_name.unwrap_or_default(),
             rows,

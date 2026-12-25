@@ -4,6 +4,7 @@
 use crate::auto_marks::AutoMark;
 use crate::recover::RecoveryView;
 use engine::StreamErrorCode;
+use project::ids::synth::ModField;
 use project::timing::{PPQ, Tick};
 
 use crate::action::Action;
@@ -197,9 +198,71 @@ pub struct Curve {
     pub marks: Vec<f32>,
 }
 
+/// The pages of the Instrument screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum InstPage {
+    /// The parameter list and the plots.
+    #[default]
+    Sound,
+    /// The table of the mod slots.
+    Mod,
+    /// The effects of the sound's channel.
+    Channel,
+}
+
+impl InstPage {
+    /// Every page, in the order of their names.
+    pub const ALL: [Self; 3] = [Self::Sound, Self::Mod, Self::Channel];
+}
+
+/// One cell of the Mod page's table: a field of a mod slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModCell {
+    /// 0..=7.
+    pub slot: u8,
+    pub field: ModField,
+}
+
+impl Default for ModCell {
+    fn default() -> Self {
+        Self {
+            slot: 0,
+            field: ModField::From,
+        }
+    }
+}
+
+/// One mod slot as the table shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModSlotView {
+    /// The text of each cell, in the order of [`ModField::ALL`].
+    pub cells: [String; 4],
+    /// Whether each cell is off its default.
+    pub changed: [bool; 4],
+    /// Where the amount lies in its range, 0..=1.
+    pub fill: f32,
+    /// The track has a lane of the amount.
+    pub mark: Option<AutoMark>,
+}
+
+/// The Mod page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatrixView {
+    pub slots: Vec<ModSlotView>,
+    pub selected: ModCell,
+    /// What the selected slot does, as a sentence.
+    pub sentence: String,
+    /// Why the selected slot is not heard, if something it names is dead.
+    pub reason: Option<String>,
+    /// The fixed routings that are on, one line each.
+    pub always_on: Vec<String>,
+}
+
 /// The Instrument screen (built only while it is shown).
 #[derive(Debug, Clone, PartialEq)]
 pub struct InstrumentView {
+    /// The page shown.
+    pub page: InstPage,
     pub patch_name: String,
     /// The edited track (the one the edited pattern's clip sits on); empty if none.
     pub track_name: String,
@@ -236,6 +299,8 @@ pub struct InstrumentView {
     pub marks: Vec<String>,
     /// The sound's channel differs from the default.
     pub channel_changed: bool,
+    /// The Mod page, while it is shown; `rows` is then empty.
+    pub matrix: Option<MatrixView>,
     /// The Channel page, while it is shown; `rows` is then empty.
     pub channel: Option<ChannelView>,
     /// The open effect editor of the Channel page, drawn over the plots.

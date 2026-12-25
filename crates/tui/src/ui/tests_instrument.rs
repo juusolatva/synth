@@ -77,7 +77,7 @@ fn instrument_screen_renders_sections_and_selected_row() {
     assert_shows(
         &out,
         &[
-            "[Sound]  Channel",
+            "[Sound]  Mod   Channel",
             "\u{2500}\u{2500} FILTER",
             "\u{2500}\u{2500} ENV",
             "Cutoff",

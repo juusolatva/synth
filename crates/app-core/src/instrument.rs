@@ -9,9 +9,11 @@ use crate::action::Action;
 use crate::app::{App, AuditionReq};
 use crate::geom_inst::scroll_offset;
 use crate::instrument_view::{list_shape, prompt, row_label, sound_rows};
+use crate::matrix_page::mod_cell_desc;
 use crate::param_list::{
     EntryTarget, ParamRow, StepSize, format_value, parse_entry, stepped_value,
 };
+use crate::view::InstPage;
 
 /// Velocity of the instrument audition.
 const AUDITION_VELOCITY: u8 = 100;
@@ -48,19 +50,31 @@ impl App {
             Action::ParamDefault => self.param_default(),
             Action::ParamEnterValue => self.entry_open(),
             Action::InstrumentAudition => self.instrument_audition(),
+            Action::InstrumentModPage => self.toggle_mod_page(),
+            Action::ModColumnPrev => self.mod_column_move(-1),
+            Action::ModColumnNext => self.mod_column_move(1),
             _ => {}
         }
     }
 
     pub(crate) fn selected_param(&self) -> Option<Selected> {
         let patch = self.edited_patch_spec()?;
-        let desc = self.edited_rows().nth(self.ui.instrument.row)?;
+        let desc = self.cursor_desc()?;
         Some(Selected {
             patch: patch.id,
             desc,
             row: ParamRow::from_patch(desc),
             value: patch.get_param(desc.id)?,
         })
+    }
+
+    /// The table row of what the cursor is on: the Mod page's cell, else the
+    /// Sound list's row.
+    pub(crate) fn cursor_desc(&self) -> Option<&'static PatchParamDesc> {
+        if self.ui.instrument.page == InstPage::Mod {
+            return mod_cell_desc(self.ui.instrument.cell);
+        }
+        self.edited_rows().nth(self.ui.instrument.row)
     }
 
     /// Keeps the selected row inside the edited patch's list; called when the
@@ -81,6 +95,9 @@ impl App {
     }
 
     fn param_move(&mut self, delta: isize) {
+        if self.ui.instrument.page == InstPage::Mod {
+            return self.mod_slot_move(delta);
+        }
         let rows = self.edited_rows().count();
         let at = self.ui.instrument.row.saturating_add_signed(delta);
         self.ui.instrument.row = at.min(rows.saturating_sub(1));
@@ -115,9 +132,9 @@ impl App {
     /// Wheel and `view.scroll_up/down`: the list moves `delta` rows, the
     /// selection stays.
     pub(crate) fn instrument_scroll(&mut self, delta: isize) {
-        // The Channel page has no scrolling of its own; the hidden sound
+        // The other pages have no scrolling of their own; the hidden sound
         // list stays put.
-        if self.channel_patch().is_some() {
+        if self.ui.instrument.page != InstPage::Sound {
             return;
         }
         let (total, _) = self.instrument_list_shape();

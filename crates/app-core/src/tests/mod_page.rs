@@ -1,0 +1,340 @@
+//! The Instrument screen's Mod page: getting there, its cursor, what the keys
+//! change and what it says about a slot.
+
+use engine::Command;
+use project::ids::{ParamId, synth};
+use project::patch::{LfoSync, ModDest, ModSlot, ModSource, PatchSpec, Wave};
+
+use super::instrument::{on_instrument, type_text};
+use super::{cleanup, press, sent, status, temp_path, type_command};
+use crate::{App, AutoMark, InstPage, MatrixView, ModField, Screen};
+
+fn keys(app: &mut App, chords: &str) {
+    for chord in chords.split_whitespace() {
+        press(app, chord);
+    }
+}
+
+fn on_mod_page() -> App {
+    let mut app = on_instrument();
+    press(&mut app, "m");
+    app
+}
+
+fn page(app: &App) -> MatrixView {
+    app.view()
+        .instrument
+        .and_then(|i| i.matrix)
+        .expect("the Mod page")
+}
+
+fn shown_page(app: &App) -> InstPage {
+    app.view().instrument.expect("the Instrument screen").page
+}
+
+/// The four texts of slot `slot`, counted from 0.
+fn cells(app: &App, slot: usize) -> [String; 4] {
+    page(app).slots[slot].cells.clone()
+}
+
+/// The patch the page edits, with its first slot set.
+fn with_slot(slot: ModSlot, change: impl FnOnce(&mut PatchSpec)) -> App {
+    let mut app = on_mod_page();
+    app.project.patches[0].mods.0[0] = slot;
+    change(&mut app.project.patches[0]);
+    app
+}
+
+fn wired(to: ModDest, amount: f32) -> ModSlot {
+    ModSlot {
+        from: ModSource::Lfo1,
+        to,
+        amount,
+        via: ModSource::Off,
+    }
+}
+
+#[test]
+fn m_and_f_turn_the_three_pages() {
+    use InstPage::{Channel, Mod, Sound};
+    let mut app = on_instrument();
+    for (chord, to) in [
+        ("m", Mod),
+        ("m", Sound),
+        ("f", Channel),
+        ("m", Channel),
+        ("f", Sound),
+        ("m", Mod),
+        ("f", Channel),
+        ("f", Sound),
+    ] {
+        press(&mut app, chord);
+        assert_eq!(shown_page(&app), to, "after {chord}");
+    }
+    keys(&mut app, "m 1 3");
+    assert_eq!(shown_page(&app), Mod, "kept over another screen");
+    press(&mut app, "1");
+    assert_eq!(app.ui.screen, Screen::Arrangement);
+    keys(&mut app, "3");
+    press(&mut app, "?");
+    let help = app.view().help.expect("help");
+    assert!(help.groups.iter().any(|g| g.scope == crate::Scope::Matrix));
+}
+
+#[test]
+fn the_cursor_stays_inside_the_table_and_leaves_the_sound_list_alone() {
+    let mut app = on_instrument();
+    keys(&mut app, "j j j");
+    let (row, first) = (app.ui.instrument.row, app.ui.instrument.first);
+    press(&mut app, "m");
+    let at = |app: &App| {
+        let cell = page(app).selected;
+        (cell.slot, cell.field)
+    };
+    assert_eq!(at(&app), (0, ModField::From));
+    keys(&mut app, "k [");
+    assert_eq!(at(&app), (0, ModField::From));
+    keys(&mut app, &"j ".repeat(12));
+    keys(&mut app, &"] ".repeat(6));
+    assert_eq!(at(&app), (7, ModField::Via));
+    keys(&mut app, "up [ down");
+    assert_eq!(at(&app), (7, ModField::Amount));
+    keys(&mut app, "ctrl-e ctrl-e ctrl-y");
+    assert_eq!(
+        (app.ui.instrument.row, app.ui.instrument.first),
+        (row, first)
+    );
+}
+
+#[test]
+fn the_keys_change_the_cell_as_on_the_sound_page_and_undo_takes_it_back() {
+    let mut app = on_mod_page();
+    let before = app.project.patches[0].clone();
+    keys(&mut app, "l ] l l l l l ] l L ] l");
+    assert_eq!(cells(&app, 0), ["LFO 1", "Cutoff", "5.5 %", "LFO 1"]);
+    let id = ParamId(u32::from(synth::mod_slot(0, synth::ModField::Amount)));
+    let told = sent(&app).iter().any(
+        |c| matches!(c, Command::SetParam { id: got, .. } if got.0 & u32::from(synth::INDEX_MASK) == id.0),
+    );
+    assert!(told, "the engine hears the amount");
+    // From, To, Amount and Via are one step each.
+    keys(&mut app, "u u u u");
+    assert_eq!(app.project.patches[0], before);
+    keys(&mut app, "ctrl-r ctrl-r ctrl-r ctrl-r");
+    assert_eq!(cells(&app, 0), ["LFO 1", "Cutoff", "5.5 %", "LFO 1"]);
+    press(&mut app, "0");
+    assert_eq!(cells(&app, 0)[3], "-");
+    keys(&mut app, "[ H");
+    assert_eq!(cells(&app, 0)[2], "5.0 %");
+}
+
+#[test]
+fn a_percent_is_typed_for_an_amount() {
+    let mut app = on_mod_page();
+    keys(&mut app, "j ] ] enter");
+    type_text(&mut app, "-40");
+    let prompt = app.view().instrument.unwrap().entry.expect("a prompt");
+    assert_eq!(prompt, "Mod 2 amount (%)> -40");
+    press(&mut app, "enter");
+    assert_eq!(cells(&app, 1)[2], "-40.0 %");
+    assert_eq!(app.project.patches[0].mods.0[1].amount, -0.4);
+    press(&mut app, "enter");
+    type_text(&mut app, "250");
+    press(&mut app, "enter");
+    assert_eq!(cells(&app, 1)[2], "100.0 %");
+}
+
+#[test]
+fn the_piano_keys_leave_the_arrows_and_brackets_to_the_table() {
+    let mut app = on_instrument();
+    keys(&mut app, "ctrl-k m");
+    assert_eq!(shown_page(&app), InstPage::Mod);
+    keys(&mut app, "down ] right ] right");
+    let cell = page(&app).selected;
+    assert_eq!((cell.slot, cell.field), (1, ModField::Amount));
+    assert_eq!(cells(&app, 1)[1..3], ["Pitch", "5.0 %"]);
+    // The letters play: they move nothing.
+    keys(&mut app, "j k h l");
+    assert_eq!(page(&app).selected, cell);
+    assert_eq!(cells(&app, 1)[2], "5.0 %");
+}
+
+#[test]
+fn the_sentence_says_what_the_slot_does_in_the_destination_units() {
+    for (to, amount, moves) in [
+        (ModDest::Cutoff, 0.25, "Cutoff by up to 1.25 octaves"),
+        (ModDest::Pitch, -0.1, "Pitch by up to -1.20 semitones"),
+        (
+            ModDest::Osc2Pitch,
+            1.0,
+            "Osc 2 pitch by up to 12.00 semitones",
+        ),
+        (ModDest::PulseWidth, 0.5, "Pulse width by up to 20.0 %"),
+        (ModDest::Resonance, 0.3, "Resonance by up to 30.0 %"),
+        (ModDest::Pan, -1.0, "Pan by up to -100.0 %"),
+        (ModDest::Lfo2Rate, 0.5, "LFO 2 rate by up to 2.00 octaves"),
+    ] {
+        let app = with_slot(wired(to, amount), |_| {});
+        assert_eq!(page(&app).sentence, format!("Slot 1: LFO 1 moves {moves}."));
+    }
+    let slot = ModSlot {
+        via: ModSource::Velocity,
+        ..wired(ModDest::Volume, 0.0)
+    };
+    let app = with_slot(slot, |_| {});
+    assert_eq!(
+        page(&app).sentence,
+        "Slot 1: LFO 1 moves Volume by up to 0.0 %, scaled by Velocity: \
+         turn the amount up to hear it."
+    );
+}
+
+#[test]
+fn a_slot_that_is_not_wired_says_how_to_fill_it() {
+    let mut app = on_mod_page();
+    let says = |app: &App| page(app).sentence;
+    assert!(says(&app).starts_with("Slot 1 is empty: choose a source"));
+    press(&mut app, "l");
+    assert_eq!(
+        says(&app),
+        "Slot 1 does nothing until it has a destination under To."
+    );
+    // Choosing a source sets nothing else.
+    assert_eq!(cells(&app, 0), ["LFO 1", "-", "0.0 %", "-"]);
+    keys(&mut app, "h ] l");
+    assert_eq!(
+        says(&app),
+        "Slot 1 does nothing until it has a source under From."
+    );
+    keys(&mut app, "j");
+    assert!(says(&app).starts_with("Slot 2 is empty"));
+}
+
+#[test]
+fn a_destination_that_does_nothing_says_why() {
+    let reason = |to, change: fn(&mut PatchSpec)| page(&with_slot(wired(to, 0.5), change)).reason;
+    let synced = |p: &mut PatchSpec| {
+        p.lfo.sync = LfoSync::N1_4;
+        p.lfo2.sync = LfoSync::N1_8;
+    };
+    assert_eq!(reason(ModDest::Lfo1Rate, |_| {}), None);
+    assert_eq!(
+        reason(ModDest::Lfo1Rate, synced).unwrap(),
+        "LFO 1 rate has no effect while LFO 1 is synced"
+    );
+    assert_eq!(
+        reason(ModDest::Lfo2Rate, synced).unwrap(),
+        "LFO 2 rate has no effect while LFO 2 is synced"
+    );
+    let two = |p: &mut PatchSpec| p.oscs.truncate(2);
+    assert_eq!(
+        reason(ModDest::Osc3Pitch, two).unwrap(),
+        "the patch has no oscillator 3"
+    );
+    assert!(
+        reason(ModDest::Osc3Level, two)
+            .unwrap()
+            .contains("plain saw")
+    );
+    assert_eq!(
+        reason(ModDest::Osc2Pitch, |p| p.oscs[1].level = 0.0).unwrap(),
+        "oscillator 2 has level 0, so its pitch is not heard"
+    );
+    // A slot that moves the level makes the pitch heard.
+    let raised = |p: &mut PatchSpec| {
+        p.oscs[1].level = 0.0;
+        p.mods.0[1] = wired(ModDest::Osc2Level, 0.5);
+    };
+    assert_eq!(reason(ModDest::Osc2Pitch, raised), None);
+    let no_square = |p: &mut PatchSpec| p.oscs.iter_mut().for_each(|o| o.wave = Wave::Saw);
+    assert!(
+        reason(ModDest::PulseWidth, no_square)
+            .unwrap()
+            .contains("square")
+    );
+    assert_eq!(reason(ModDest::PulseWidth, |_| {}), None);
+}
+
+#[test]
+fn the_fixed_routings_that_are_on_are_listed() {
+    let mut app = on_mod_page();
+    assert_eq!(
+        page(&app).always_on,
+        [
+            "Filter env moves Cutoff by 2.00 oct",
+            "Velocity moves Cutoff by 1.00 oct"
+        ]
+    );
+    let routing = &mut app.project.patches[0].routing;
+    routing.filter_env_oct = 0.0;
+    routing.vel_to_cutoff_oct = 0.0;
+    assert!(page(&app).always_on.is_empty());
+    let routing = &mut app.project.patches[0].routing;
+    routing.lfo_to_amp = 0.5;
+    assert_eq!(page(&app).always_on, ["LFO 1 moves Volume by 50.0 %"]);
+}
+
+#[test]
+fn only_an_amount_gets_a_lane_and_is_marked() {
+    let mut app = on_mod_page();
+    keys(&mut app, "l ] l A");
+    assert_eq!(app.ui.screen, Screen::Instrument);
+    assert_eq!(
+        status(&app),
+        "Only the amount of a mod slot can be automated"
+    );
+    assert!(!app.project.tracks[0].has_lanes());
+    keys(&mut app, "] A");
+    assert_eq!(app.ui.screen, Screen::Arrangement);
+    assert!(app.project.tracks[0].has_lanes());
+    press(&mut app, "3");
+    let view = page(&app);
+    assert_eq!(view.slots[0].mark, Some(AutoMark::On));
+    assert_eq!(view.slots[1].mark, None);
+    assert!(
+        view.sentence.ends_with(". The amount is automated."),
+        "{}",
+        view.sentence
+    );
+}
+
+#[test]
+fn each_drum_pad_has_its_own_slots() {
+    let mut app = on_instrument();
+    keys(&mut app, "p");
+    keys(&mut app, &"j ".repeat(20));
+    keys(&mut app, "enter m ] ] l");
+    assert_eq!(cells(&app, 0)[2], "5.0 %");
+    let pad = app.ui.roll.cursor_pitch;
+    press(&mut app, "K");
+    assert_ne!(app.ui.roll.cursor_pitch, pad);
+    assert_eq!(cells(&app, 0)[2], "0.0 %", "the next pad's own");
+    assert_eq!(
+        page(&app).selected.field,
+        ModField::Amount,
+        "the cursor stays"
+    );
+    press(&mut app, "J");
+    assert_eq!(cells(&app, 0)[2], "5.0 %");
+    press(&mut app, "u");
+    assert_eq!(cells(&app, 0)[2], "0.0 %");
+}
+
+#[test]
+fn another_sound_or_song_shows_its_own_slots() {
+    let path = temp_path("mod-page");
+    let mut app = on_mod_page();
+    keys(&mut app, "l");
+    type_command(&mut app, &format!("w {}", path.display()));
+    keys(&mut app, "p j enter");
+    assert_eq!(cells(&app, 0)[0], "-", "a loaded patch");
+    press(&mut app, "u");
+    assert_eq!(cells(&app, 0)[0], "LFO 1");
+    keys(&mut app, "h");
+    type_command(&mut app, &format!("e! {}", path.display()));
+    keys(&mut app, "3");
+    assert_eq!(shown_page(&app), InstPage::Sound, "a new song starts there");
+    press(&mut app, "m");
+    assert_eq!(cells(&app, 0)[0], "LFO 1", "{}", status(&app));
+    cleanup(&path);
+}

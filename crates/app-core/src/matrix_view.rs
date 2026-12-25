@@ -1,0 +1,217 @@
+//! What the Mod page shows (PLAN.md 6.4): the table, a sentence about the
+//! selected slot, why it is not heard if it is not, and the fixed routings.
+
+use project::ids::synth::{self as ids, MOD_SLOTS, ModField};
+use project::patch::{LfoSync, ModDest, ModSlot, ModSource, PatchSpec, Wave};
+use project::patch_param::{PatchParamId, desc};
+
+use crate::app::App;
+use crate::auto_marks::AutoMark;
+use crate::matrix_page::mod_cell_desc;
+use crate::param_list::{ParamRow, fill, format_value, is_default};
+use crate::view::{MatrixView, ModCell, ModSlotView};
+
+/// The name a row's choice or value is shown with, for row `id`.
+fn shown(id: u16, value: f32) -> String {
+    desc(PatchParamId(id)).map_or_else(String::new, |d| {
+        format_value(&ParamRow::from_patch(d), value)
+    })
+}
+
+/// A source's or destination's name in the table.
+fn source_name(source: ModSource) -> String {
+    let id = ids::mod_slot(0, ModField::From);
+    shown(id, f32::from(source as u8))
+}
+
+fn dest_name(to: ModDest) -> String {
+    let id = ids::mod_slot(0, ModField::To);
+    shown(id, f32::from(to as u8))
+}
+
+/// How far `amount` moves `to`, with its unit.
+fn reach(to: ModDest, amount: f32) -> String {
+    // Adding zero keeps a negative zero from being shown with its sign.
+    let moved = amount * to.full_scale() + 0.0;
+    match to {
+        ModDest::Pitch | ModDest::Osc1Pitch | ModDest::Osc2Pitch | ModDest::Osc3Pitch => {
+            format!("{moved:.2} semitones")
+        }
+        ModDest::Cutoff | ModDest::Lfo1Rate | ModDest::Lfo2Rate => format!("{moved:.2} octaves"),
+        _ => format!("{:.1} %", moved * 100.0),
+    }
+}
+
+/// What slot `number` (from 1) does, or how to make it do something.
+fn sentence(number: u8, slot: ModSlot, automated: bool) -> String {
+    match (slot.from, slot.to) {
+        (ModSource::Off, ModDest::Off) => format!(
+            "Slot {number} is empty: choose a source under From and a destination under To (left/right)."
+        ),
+        (_, ModDest::Off) => {
+            format!("Slot {number} does nothing until it has a destination under To.")
+        }
+        (ModSource::Off, _) => {
+            format!("Slot {number} does nothing until it has a source under From.")
+        }
+        (from, to) => wired_sentence(number, (from, to), slot, automated),
+    }
+}
+
+fn wired_sentence(
+    number: u8,
+    (from, to): (ModSource, ModDest),
+    slot: ModSlot,
+    automated: bool,
+) -> String {
+    let via = match slot.via {
+        ModSource::Off => String::new(),
+        via => format!(", scaled by {}", source_name(via)),
+    };
+    let end = if automated {
+        ". The amount is automated."
+    } else if slot.amount == 0.0 {
+        ": turn the amount up to hear it."
+    } else {
+        "."
+    };
+    format!(
+        "Slot {number}: {} moves {} by up to {}{via}{end}",
+        source_name(from),
+        dest_name(to),
+        reach(to, slot.amount),
+    )
+}
+
+/// The oscillator (from 0) whose pitch or level `to` is, and whether it is
+/// the level.
+fn oscillator(to: ModDest) -> Option<(usize, bool)> {
+    match to {
+        ModDest::Osc1Pitch => Some((0, false)),
+        ModDest::Osc2Pitch => Some((1, false)),
+        ModDest::Osc3Pitch => Some((2, false)),
+        ModDest::Osc1Level => Some((0, true)),
+        ModDest::Osc2Level => Some((1, true)),
+        ModDest::Osc3Level => Some((2, true)),
+        _ => None,
+    }
+}
+
+/// Whether oscillator `k` (from 0) makes a sound: it has a level, or a slot
+/// moves it.
+fn sounds(patch: &PatchSpec, k: usize) -> bool {
+    let moved = patch
+        .mods
+        .0
+        .iter()
+        .any(|s| s.from != ModSource::Off && oscillator(s.to) == Some((k, true)));
+    moved || patch.oscs.get(k).is_some_and(|o| o.level > 0.0)
+}
+
+/// Why nothing is heard of a move of oscillator `k`, if so.
+fn dead_oscillator(patch: &PatchSpec, k: usize, level: bool) -> Option<String> {
+    let n = k + 1;
+    if k >= patch.oscs.len() {
+        // The engine has all three, so a level brings the missing one in.
+        return if level {
+            Some(format!(
+                "the patch has no oscillator {n}: this plays a plain saw in its place"
+            ))
+        } else {
+            (!sounds(patch, k)).then(|| format!("the patch has no oscillator {n}"))
+        };
+    }
+    (!level && !sounds(patch, k))
+        .then(|| format!("oscillator {n} has level 0, so its pitch is not heard"))
+}
+
+/// Why the destination of `slot` does nothing, if it does not.
+fn no_effect(patch: &PatchSpec, slot: ModSlot) -> Option<String> {
+    if let Some((k, level)) = oscillator(slot.to) {
+        return dead_oscillator(patch, k, level);
+    }
+    let synced = |lfo: u8, sync: LfoSync| {
+        (sync != LfoSync::Off)
+            .then(|| format!("LFO {lfo} rate has no effect while LFO {lfo} is synced"))
+    };
+    let square = |k| sounds(patch, k) && patch.oscs.get(k).is_some_and(|o| o.wave == Wave::Square);
+    match slot.to {
+        ModDest::Lfo1Rate => synced(1, patch.lfo.sync),
+        ModDest::Lfo2Rate => synced(2, patch.lfo2.sync),
+        ModDest::PulseWidth if !(0..patch.oscs.len()).any(square) => {
+            Some("no square oscillator sounds, so the pulse width is not heard".to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// The fixed routings of `patch` that are not zero.
+fn always_on(patch: &PatchSpec) -> Vec<String> {
+    let r = &patch.routing;
+    let percent = |value: f32| format!("{:.1} %", value * 100.0);
+    [
+        (
+            r.filter_env_oct,
+            "Filter env moves Cutoff",
+            shown(ids::FILTER_ENV_OCT, r.filter_env_oct),
+        ),
+        (
+            r.lfo_to_pitch_semis,
+            "LFO 1 moves Pitch",
+            shown(ids::LFO_TO_PITCH_SEMIS, r.lfo_to_pitch_semis),
+        ),
+        (
+            r.lfo_to_cutoff_oct,
+            "LFO 1 moves Cutoff",
+            shown(ids::LFO_TO_CUTOFF_OCT, r.lfo_to_cutoff_oct),
+        ),
+        (r.lfo_to_amp, "LFO 1 moves Volume", percent(r.lfo_to_amp)),
+        (r.lfo_to_pw, "LFO 1 moves Pulse width", percent(r.lfo_to_pw)),
+        (
+            r.vel_to_cutoff_oct,
+            "Velocity moves Cutoff",
+            shown(ids::VEL_TO_CUTOFF_OCT, r.vel_to_cutoff_oct),
+        ),
+    ]
+    .into_iter()
+    .filter(|(amount, ..)| *amount != 0.0)
+    .map(|(_, what, by)| format!("{what} by {by}"))
+    .collect()
+}
+
+/// The table's line of slot `slot`.
+fn slot_view(patch: &PatchSpec, slot: u8, mark: Option<AutoMark>) -> ModSlotView {
+    let cell = |field| {
+        let desc = mod_cell_desc(ModCell { slot, field })?;
+        let row = ParamRow::from_patch(desc);
+        Some((row, patch.get_param(desc.id)?))
+    };
+    let cells = ModField::ALL.map(cell);
+    let text =
+        |c: Option<(ParamRow, f32)>| c.map_or_else(String::new, |(r, v)| format_value(&r, v));
+    ModSlotView {
+        cells: cells.map(text),
+        changed: cells.map(|c| c.is_some_and(|(r, v)| !is_default(&r, v))),
+        fill: cell(ModField::Amount).map_or(0.0, |(r, v)| fill(&r, v)),
+        mark,
+    }
+}
+
+impl App {
+    /// The Mod page of `patch`.
+    pub(crate) fn matrix_view(&self, patch: &PatchSpec) -> MatrixView {
+        let selected = self.ui.instrument.cell;
+        let mark = |slot| self.sound_mark(PatchParamId(ids::mod_slot(slot, ModField::Amount)));
+        let slot = patch.mods.0[usize::from(selected.slot)];
+        let automated = mark(selected.slot) == Some(AutoMark::On);
+        MatrixView {
+            slots: (0..MOD_SLOTS)
+                .map(|i| slot_view(patch, i, mark(i)))
+                .collect(),
+            selected,
+            sentence: sentence(selected.slot + 1, slot, automated),
+            reason: no_effect(patch, slot),
+            always_on: always_on(patch),
+        }
+    }
+}
