@@ -211,7 +211,14 @@ fn file_version(project: &Project) -> u32 {
         6
     } else if needs_version_five(project) {
         5
-    } else if project.tracks.iter().any(Track::has_lanes) {
+    } else {
+        version_up_to_four(project)
+    }
+}
+
+/// The version of a `project` that needs nothing newer than 4.
+fn version_up_to_four(project: &Project) -> u32 {
+    if project.tracks.iter().any(Track::has_lanes) {
         4
     } else if !project.channels.is_empty() {
         3
