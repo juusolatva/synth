@@ -338,21 +338,6 @@ impl App {
         self.now_ms = self.now_ms.max(now_ms);
     }
 
-    /// The keymap scopes that apply to a key press right now.
-    pub(crate) fn key_scopes(&self) -> Vec<Scope> {
-        if let Some(overlay) = self.ui.overlay_scope() {
-            vec![overlay]
-        } else if self.ui.screen == Screen::Pattern && self.ui.roll.lane_focus {
-            vec![Scope::Lane, Scope::Pattern, Scope::Global]
-        } else if self.ui.screen == Screen::Mixer && self.ui.mixer.editor.is_some() {
-            vec![Scope::MixerEditor, Scope::Global]
-        } else if self.channel_patch().is_some() {
-            self.channel_scopes()
-        } else {
-            vec![self.ui.screen.scope(), Scope::Global]
-        }
-    }
-
     /// Handles a key: command-line editing in command mode, otherwise the
     /// keymap. Unbound keys do nothing.
     pub fn dispatch_key(&mut self, chord: KeyChord) {
@@ -428,6 +413,7 @@ impl App {
             ActionKind::Instrument => self.dispatch_instrument(action),
             ActionKind::Pattern => self.dispatch_pattern(action),
             ActionKind::Arrangement => self.dispatch_arrangement(action),
+            ActionKind::Automation => self.dispatch_automation(action),
             ActionKind::Mixer if self.channel_patch().is_some() => {
                 self.dispatch_channel_mixer(action);
             }
@@ -501,6 +487,9 @@ impl App {
     /// Shows `screen`; a selection does not outlive the Pattern screen.
     pub(crate) fn go_to(&mut self, screen: Screen) {
         self.leave_visual();
+        if screen != Screen::Arrangement {
+            self.auto_exit();
+        }
         let entering_mixer = screen == Screen::Mixer && self.ui.screen != Screen::Mixer;
         if self.ui.screen == Screen::Mixer && screen != Screen::Mixer {
             self.ui.mixer.editor = None;

@@ -5,6 +5,7 @@ use project::ids::{PatternId, StripId, TrackId};
 use project::patch::PatchSpec;
 
 use crate::arr_state::ArrUi;
+use crate::auto_state::AutoUi;
 use crate::channel_page::ChannelUi;
 use crate::drag::DragState;
 use crate::help::HelpState;
@@ -99,6 +100,8 @@ pub(crate) struct UiModel {
     pub play_mode: PlayMode,
     pub roll: RollUi,
     pub arr: ArrUi,
+    /// The automation panel of the Arrangement.
+    pub auto: AutoUi,
     /// Page-flip the view to the playhead while the transport plays.
     pub follow: bool,
     /// What the frontend can show, as it last reported.
@@ -146,6 +149,7 @@ impl UiModel {
             play_mode: PlayMode::Off,
             roll: RollUi::default(),
             arr: ArrUi::default(),
+            auto: AutoUi::default(),
             follow: true,
             viewport: Viewport::default(),
             pattern: None,

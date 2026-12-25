@@ -1,6 +1,7 @@
 //! Rendering. Draws only from a [`ViewSnapshot`]; never touches app state.
 
 mod arrangement;
+mod automation;
 mod braille;
 mod glyphs;
 mod instrument;
@@ -18,6 +19,8 @@ mod velocity_lane;
 mod tests;
 #[cfg(test)]
 mod tests_arrangement;
+#[cfg(test)]
+mod tests_automation;
 #[cfg(test)]
 mod tests_channel;
 #[cfg(test)]

@@ -1,0 +1,133 @@
+(
+    format: "synth-project",
+    version: 4,
+    project: (
+        meta: (
+            title: "Untitled",
+            author: "",
+            notes: "",
+        ),
+        timing: (
+            ppq: 960,
+            tempo: [
+                (
+                    tick: 0,
+                    bpm: 120.0,
+                ),
+            ],
+            time_signature: (4, 4),
+        ),
+        loop_region: Some((
+            start: 0,
+            end: 15360,
+        )),
+        patches: [
+            (
+                id: 1,
+                name: "Init",
+                voices: 16,
+                legato: false,
+                glide_ms: 0.0,
+                oscs: [
+                    (wave: Saw, level: 0.5, semis: 0.0, cents: -7.0, pulse_width: 0.5),
+                    (wave: Saw, level: 0.5, semis: 0.0, cents: 7.0, pulse_width: 0.5),
+                    (wave: Square, level: 0.3, semis: -12.0, cents: 0.0, pulse_width: 0.5),
+                ],
+                noise: (
+                    kind: White,
+                    level: 0.0,
+                ),
+                filter: (
+                    mode: LowPass,
+                    cutoff_hz: 2000.0,
+                    resonance: 0.2,
+                    keytrack: 0.5,
+                    drive: 0.0,
+                ),
+                amp_env: (
+                    attack_s: 0.005,
+                    decay_s: 0.3,
+                    sustain: 0.6,
+                    release_s: 0.25,
+                ),
+                filter_env: (
+                    attack_s: 0.005,
+                    decay_s: 0.4,
+                    sustain: 0.3,
+                    release_s: 0.3,
+                ),
+                lfo: (
+                    wave: Sine,
+                    rate_hz: 5.0,
+                    retrigger: false,
+                    fade_s: 0.0,
+                ),
+                routing: (
+                    filter_env_oct: 2.0,
+                    lfo_to_pitch_semis: 0.0,
+                    lfo_to_cutoff_oct: 0.0,
+                    lfo_to_amp: 0.0,
+                    lfo_to_pw: 0.0,
+                    vel_to_cutoff_oct: 1.0,
+                ),
+                pan: 0.0,
+                vel_sens: 0.6,
+                trim_db: -3.0,
+            ),
+        ],
+        patterns: [
+            (
+                id: 1,
+                name: "Pattern 1",
+                length: 15360,
+                swing: 0.0,
+                notes: [],
+            ),
+        ],
+        tracks: [
+            (
+                id: 1,
+                name: "Track 1",
+                color: 0,
+                instrument: Synth(1),
+                clips: [
+                    (pattern: 1, start: 0, length: 15360, offset: 0, muted: false),
+                ],
+                strip: (
+                    trim_db: 0.0,
+                    fader_db: 0.0,
+                    pan: 0.0,
+                    mute: false,
+                    solo: false,
+                    output: Master,
+                    inserts: [],
+                    sends: [],
+                ),
+                armed: false,
+                automation: {
+                    Strip(FaderDb): (points: [(tick: 0, value: -60.0), (tick: 1920, value: 6.0, hold: true), (tick: 3840, value: 0.0)]),
+                    Send(500): (muted: true, points: [(tick: 0, value: -120.0)]),
+                    Sound(pad: None, param: 33): (muted: true, points: [(tick: 0, value: 800.0)]),
+                },
+            ),
+        ],
+        mixer: (
+            pan_law: Minus3dB,
+            returns: [
+                (
+                    id: 500,
+                    name: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                    strip: (trim_db: 0.0, fader_db: 0.0, pan: 0.0, mute: false, solo: false, output: Master, inserts: [], sends: []),
+                ),
+            ],
+            master: (
+                fader_db: 0.0,
+                inserts: [],
+                limiter: (
+                    ceiling_db: -1.0,
+                    release_ms: 80.0,
+                ),
+            ),
+        ),
+    ),
+)

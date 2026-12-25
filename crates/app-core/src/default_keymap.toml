@@ -85,7 +85,7 @@
 # x delete, d duplicate, c set the pattern, S split, < > move, J K to another
 # track, + - resize, m mute the clip, M mute the track, s solo the track,
 # T new track, [ ] loop start and end, g seek, P play from the cursor, { }
-# the pattern n places.
+# the pattern n places, A the automation panel.
 [normal.arrangement]
 "h" = "arr.left"
 "left" = "arr.left"
@@ -129,6 +129,40 @@
 "P" = "transport.play_from_cursor"
 "{" = "pattern.prev"
 "}" = "pattern.next"
+"A" = "automation.toggle"
+
+# The Arrangement's automation panel while it has the keys (`A`). Only global
+# keys work beside these, so no clip key acts from the panel. h/l move the
+# cursor by the panel's own snap (`,` `.`), H/L by a bar, b/w to the previous
+# and next point, { } pick the lane. A closes the panel, esc gives the keys back
+# to the clips and leaves it open.
+[normal.automation]
+"h" = "automation.left"
+"left" = "automation.left"
+"l" = "automation.right"
+"right" = "automation.right"
+"H" = "automation.bar_left"
+"pageup" = "automation.bar_left"
+"L" = "automation.bar_right"
+"pagedown" = "automation.bar_right"
+"b" = "automation.prev_point"
+"shift-left" = "automation.prev_point"
+"w" = "automation.next_point"
+"shift-right" = "automation.next_point"
+"{" = "automation.prev_lane"
+"}" = "automation.next_lane"
+"," = "automation.snap_next"
+"." = "automation.snap_prev"
+"z" = "arr.zoom_in"
+"Z" = "arr.zoom_out"
+"g" = "seek.to_cursor"
+"P" = "transport.play_from_cursor"
+"[" = "loop.start_here"
+"]" = "loop.end_here"
+"s" = "track.solo"
+"M" = "track.mute"
+"A" = "automation.toggle"
+"esc" = "automation.back"
 
 # The velocity lane while it has the keys (`t` in the Pattern screen). Chords
 # not bound here fall back to [normal.pattern]: `[` `]`, `H` `L` and the rest

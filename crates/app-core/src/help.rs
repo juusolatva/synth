@@ -33,7 +33,7 @@ enum Body {
 }
 
 /// The pages in the order of the keys: name and contents.
-const PAGES: [(&str, Body); 12] = [
+const PAGES: [(&str, Body); 13] = [
     ("here", Body::Here),
     ("global", Body::Tables(&[(Mode::Normal, Scope::Global)])),
     (
@@ -47,6 +47,10 @@ const PAGES: [(&str, Body); 12] = [
     (
         "arrangement",
         Body::Tables(&[(Mode::Normal, Scope::Arrangement)]),
+    ),
+    (
+        "automation",
+        Body::Tables(&[(Mode::Normal, Scope::Automation)]),
     ),
     (
         "instrument",
@@ -374,6 +378,8 @@ impl App {
             vec![Scope::MixerEditor]
         } else if channel {
             vec![Scope::Channel, Scope::Instrument]
+        } else if self.auto_focused() {
+            vec![Scope::Automation]
         } else {
             vec![self.ui.screen.scope()]
         }

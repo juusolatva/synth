@@ -204,7 +204,7 @@ impl App {
         let (target, _) = track.lanes().find(|(target, _)| {
             compile_lane(&self.project, track, target).is_some_and(|l| l.id == id)
         })?;
-        long_name(&self.project, track, &target)
+        Some(long_name(&self.project, track, &target))
     }
 
     /// Sends one transport command, ending the holds it ends.

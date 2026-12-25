@@ -138,6 +138,7 @@ impl App {
             // tests of the drag machinery use their own gesture.
             return Some(DragKind::Probe);
         }
+        self.auto_press(pointer);
         match (self.ui.screen, button) {
             (Screen::Pattern, _) => self.roll_press(pointer, button, double),
             (_, Button::Right | Button::Middle) => None,

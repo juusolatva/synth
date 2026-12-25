@@ -5,6 +5,7 @@ mod arr_clips;
 mod arrangement;
 mod audio;
 mod audition;
+mod automation_panel;
 mod autosave;
 mod autosave_sessions;
 mod chain;

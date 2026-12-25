@@ -13,7 +13,7 @@ use project::timing::{Tick, snap_floor, snap_nearest};
 use crate::app::App;
 use crate::drag::DragKind;
 use crate::geom::CellRect;
-use crate::geom_arr::{ArrGeom, TRACK_ROWS};
+use crate::geom_arr::TRACK_ROWS;
 use crate::hit::{ClipPart, LoopEnd, Target};
 use crate::hit_arr::hit_arr;
 use crate::pointer::Pointer;
@@ -94,7 +94,7 @@ impl ClipDrag {
 
 impl App {
     fn arr_map(&self) -> ArrMap {
-        let geom = ArrGeom::new(self.ui.viewport.body);
+        let geom = self.arr_geom();
         let arr = &self.ui.arr;
         ArrMap {
             lanes: geom.lanes(),
@@ -109,7 +109,7 @@ impl App {
     /// A left press on the Arrangement. A clip or a loop marker starts a
     /// drag; the other cells act at once.
     pub(crate) fn arr_press(&mut self, pointer: Pointer) -> Option<DragKind> {
-        let geom = ArrGeom::new(self.ui.viewport.body);
+        let geom = self.arr_geom();
         let view = self.arrangement_view();
         let target = hit_arr(&geom, &view, (pointer.col, pointer.row))?;
         let map = self.arr_map();

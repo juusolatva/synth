@@ -75,6 +75,15 @@ const ARRANGEMENT: &[Hint] = &[
     (&[Action::TrackSolo], "solo"),
     (&[Action::TrackNew], "new track"),
 ];
+/// The Arrangement's automation panel, while it has the keys.
+const AUTOMATION: &[Hint] = &[
+    (&[Action::AutoLeft, Action::AutoRight], "move"),
+    (&[Action::AutoPrevPoint, Action::AutoNextPoint], "point"),
+    (&[Action::AutoPrevLane, Action::AutoNextLane], "lane"),
+    (&[Action::AutoSnapNext, Action::AutoSnapPrev], "snap"),
+    (&[Action::AutoBack], "clips"),
+    (&[Action::AutoToggle], "close"),
+];
 const PATTERN: &[Hint] = &[
     (&[Action::NoteToggle], "note"),
     (&[Action::InsertStart], "insert"),
@@ -292,6 +301,7 @@ impl App {
         match (self.ui.screen, self.ui.mode) {
             // Typed entry and the command line take every key themselves.
             (_, Mode::Text | Mode::Command) => Vec::new(),
+            (Screen::Arrangement, _) if self.auto_focused() => AUTOMATION.to_vec(),
             (Screen::Arrangement, _) => ARRANGEMENT.to_vec(),
             (Screen::Pattern, _) => self.pattern_hints().to_vec(),
             (Screen::Instrument, _) => self.instrument_hints().to_vec(),
