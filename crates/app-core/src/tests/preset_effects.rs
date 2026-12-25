@@ -13,7 +13,7 @@ use project::{project_from_ron, project_to_ron};
 use super::kit_ops::choose;
 use super::mirror::{check, mirror, settle};
 use super::{press, status};
-use crate::ui_model::PickChoice;
+use crate::ui_model::{PickChoice, PickerPurpose};
 use crate::{App, default_song};
 
 fn effect(kind: EffectKind, params: &[(&str, f32)]) -> InsertModel {
@@ -339,6 +339,26 @@ fn a_loaded_preset_is_saved_and_reloaded_with_its_effects() {
     let mut again = App::mirrored(loaded);
     assert_eq!(chain(&again), guitar().effects);
     mirrored(&mut again);
+}
+
+/// The picker carries each factory preset's effects to the load.
+#[test]
+fn the_picker_offers_the_factory_presets_with_their_effects() {
+    let mut app = App::mirrored(default_song());
+    press(&mut app, "p");
+    let picker = app.ui.picker.as_ref().expect("the picker");
+    let PickerPurpose::Patch(choices) = &picker.purpose else {
+        panic!("not the sound picker");
+    };
+    let offered: Vec<_> = choices
+        .iter()
+        .filter_map(|choice| match choice {
+            PickChoice::Patch(p) => Some(p.as_ref().clone()),
+            _ => None,
+        })
+        .collect();
+    // After Init.
+    assert_eq!(offered[1..], presets::with_effects()[..]);
 }
 
 /// Every factory preset as the picker loads it, over a chain of the user's.
