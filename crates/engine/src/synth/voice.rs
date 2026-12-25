@@ -14,6 +14,7 @@ use super::modulation::{Modulation, Played, Tick};
 use super::noise_fm::NoiseFm;
 use super::patch::{FixedRouting, LfoSettings, OSCS};
 use super::sources::{LevelSettings, SOURCES, Sources};
+use crate::instrument::BeatClock;
 
 /// Oscillator frequencies, the glide, the LFO, the filter coefficients and the
 /// tremolo ramp update every this many frames.
@@ -94,6 +95,8 @@ pub(crate) struct BlockParams {
     pub(super) matrix: Matrix,
     /// The noise source is pink, not white.
     pub(crate) pink: bool,
+    /// Where the song is, for the synced LFOs.
+    pub(crate) clock: BeatClock,
 }
 
 #[derive(Debug)]
@@ -346,7 +349,7 @@ impl Voice {
         if !self.pitch.is_settled() {
             self.pitch.next_value();
         }
-        self.modulation.tick(bp, span);
+        self.modulation.tick(bp, i, span);
         let played = Played {
             pitch: self.pitch.value(),
             velocity: self.vel_norm,

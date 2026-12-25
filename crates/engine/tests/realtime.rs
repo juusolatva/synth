@@ -318,6 +318,14 @@ fn mod_slots_never_allocate_in_process() {
     send(&mut handle, synth::NOISE_KIND, 1.0);
     send(&mut handle, synth::NOISE_LEVEL, 0.3);
     send(&mut handle, synth::LFO2_RETRIGGER, 1.0);
+    // A looped song, counted in, for the synced LFOs.
+    for cmd in [
+        Command::SetScore(common::song_a()),
+        Command::Transport(engine::TransportCmd::Seek(8 * common::BEAT - 100)),
+        Command::Transport(engine::TransportCmd::PlayAfter(common::BEAT / 8)),
+    ] {
+        handle.send(cmd).unwrap();
+    }
     for pitch in [40, 52, 64, 67] {
         let note = Command::NoteOn {
             track: 0,
@@ -337,6 +345,10 @@ fn mod_slots_never_allocate_in_process() {
         for (field, value) in fields {
             send(&mut handle, mod_slot(slot, field), value);
         }
+        // Synced and free, locked and retriggered.
+        send(&mut handle, synth::LFO_SYNC, (round / 7 % 16) as f32);
+        send(&mut handle, synth::LFO2_SYNC, (round / 5 % 16) as f32);
+        send(&mut handle, synth::LFO2_RETRIGGER, (round / 11 % 2) as f32);
         engine.process(&mut buf[..2 * [1, 17, 64, 1021][round as usize % 4]]);
         handle.collect_garbage();
     }

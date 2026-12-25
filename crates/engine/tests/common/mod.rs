@@ -190,6 +190,7 @@ pub fn with_bpm(score: &Arc<Score>, bpm: f32) -> Arc<Score> {
     Arc::new(s)
 }
 
+pub mod callbacks;
 pub mod clock;
 pub mod golden;
 pub mod lanes;

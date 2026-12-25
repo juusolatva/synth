@@ -495,6 +495,7 @@ fn deep() -> SynthPatch {
     let mut patch = rich();
     patch.noise_level = 0.3;
     patch.amp_env.release_s = 1.0;
+    patch.routing.lfo_to_pitch_semis = 0.3;
     patch.lfo2.rate_hz = 5.0;
     patch.mod_env = AdsrParams {
         attack_s: 0.1,
@@ -526,6 +527,8 @@ fn live_cases() -> Vec<(u16, f32)> {
         slot(ModField::Amount, -0.9),
         slot(ModField::Via, ModSource::ModEnv as u8 as f32),
         (p::NOISE_KIND, 1.0),
+        (p::LFO_SYNC, LfoSync::N1_16 as u8 as f32),
+        (p::LFO2_SYNC, LfoSync::N1_4 as u8 as f32),
     ]
 }
 
@@ -601,4 +604,103 @@ fn pink_noise_is_duller_and_leaves_the_pitch_noise_white() {
     let white = play(patch, MIDDLE_C);
     patch.noise_kind = NoiseKind::Pink;
     assert_eq!(play(patch, MIDDLE_C), white);
+}
+
+/// A running song standing at `tick`.
+fn standing_at(tick: f64) -> BeatClock {
+    BeatClock {
+        running: true,
+        tick,
+        ..BeatClock::default()
+    }
+}
+
+/// Both LFOs sample and hold, locked to sixteenths, `from` moving the pitch.
+fn locked_steps(from: ModSource) -> SynthPatch {
+    let mut patch = probe(&[slot(from, ModDest::Pitch, 0.5)]);
+    for lfo in [&mut patch.lfo, &mut patch.lfo2] {
+        lfo.wave = LfoWave::SampleAndHold;
+        lfo.sync = LfoSync::N1_16;
+    }
+    patch
+}
+
+/// The pitch steps of the first two voices, the second started later, over
+/// eight sixteenths.
+fn locked_chord(from: ModSource) -> Vec<[f32; 2]> {
+    let mut s = synth(locked_steps(from));
+    s.set_clock(&standing_at(0.0));
+    run(&mut s, &[on(60, 127)], 5);
+    run(&mut s, &[on(67, 127)], 1);
+    (0..8)
+        .map(|step| {
+            s.set_clock(&standing_at(f64::from(step) * 240.0));
+            run(&mut s, &[], 1);
+            let of = |k: usize| {
+                let voice = &s.voices[k];
+                12.0 * (voice.osc_freq(0) / midi_to_hz(f32::from(voice.note()))).log2()
+            };
+            [of(0), of(1)]
+        })
+        .collect()
+}
+
+#[test]
+fn a_locked_sample_and_hold_steps_a_chord_together_and_each_lfo_on_its_own() {
+    let [one, two] = [ModSource::Lfo1, ModSource::Lfo2].map(locked_chord);
+    for steps in [&one, &two] {
+        assert!(steps.iter().all(|[a, b]| (a - b).abs() < 0.01), "{steps:?}");
+        assert!(steps.windows(2).all(|w| w[0] != w[1]), "{steps:?}");
+    }
+    assert_ne!(one, two);
+}
+
+#[test]
+fn a_locked_lfo_2_that_no_slot_reads_still_follows_the_song() {
+    let mut patch = probe(&[]);
+    patch.lfo2.wave = LfoWave::Saw;
+    patch.lfo2.sync = LfoSync::N1_4;
+    let mut s = synth(patch);
+    // A quarter into its cycle, where the saw is half way up.
+    s.set_clock(&standing_at(240.0));
+    run(&mut s, &[on(60, 127)], 3);
+    s.set_clock(&BeatClock::default());
+    for (field, value) in [
+        (p::ModField::From, ModSource::Lfo2 as u8 as f32),
+        (p::ModField::To, ModDest::Pitch as u8 as f32),
+        (p::ModField::Amount, 0.5),
+    ] {
+        s.set_param(ParamId::synth(0, p::mod_slot(0, field)), value);
+    }
+    run(&mut s, &[], 1);
+    assert!((moved(&s) - 3.0).abs() < 0.1, "{}", moved(&s));
+}
+
+#[test]
+fn a_kit_gives_its_clock_to_every_pad() {
+    let pads = [36, 38].map(|note| PadConfig {
+        note,
+        tune: 57,
+        choke: 0,
+        patch: locked_steps(ModSource::Lfo2),
+    });
+    let play = |note, tick| {
+        let mut kit = DrumKit::new(SR, &pads);
+        kit.set_clock(&standing_at(tick));
+        let mut buf = StereoBuf::SILENT;
+        let mut out = Vec::new();
+        for b in 0..20 {
+            let events = [on(note, 127)];
+            kit.render(if b == 0 { &events } else { &[] }, &mut buf);
+            out.extend_from_slice(&buf.l);
+            buf = StereoBuf::SILENT;
+        }
+        out
+    };
+    for note in [36, 38] {
+        assert!(
+            difference(&play(note, 240.0), &play(note, 0.0)) > 0.05,
+            "{note}"
+        );
+    }
 }

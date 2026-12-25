@@ -48,6 +48,37 @@ impl LfoWave {
     }
 }
 
+/// Where a locked LFO is in the song.
+#[derive(Debug, Clone, Copy)]
+pub struct SongPhase {
+    /// Cycles from the start of the song.
+    pub cycles: f64,
+    /// Seeds the sample-and-hold value of each cycle.
+    pub seed: u32,
+}
+
+impl SongPhase {
+    /// The sample-and-hold value of cycle `cycle`: a hash (the finaliser of
+    /// SplitMix64), uniform in -1..1.
+    fn held_in(self, cycle: i64) -> f32 {
+        let mut x =
+            (cycle as u64 ^ (u64::from(self.seed) << 32)).wrapping_add(0x9e37_79b9_7f4a_7c15);
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^= x >> 31;
+        // The top 24 bits, which an f32 holds exactly.
+        (x >> 40) as f32 / (1 << 23) as f32 - 1.0
+    }
+}
+
+/// The step of a synced LFO over one control tick. Its rate follows the tempo
+/// and is not clamped, or a fast note length would drift off the beat.
+#[derive(Debug, Clone, Copy)]
+pub struct SyncedStep {
+    pub hz: f32,
+    pub dt_s: f32,
+}
+
 /// One LFO with an `f64` phase in `0..1` (wrapped, so time never accumulates).
 #[derive(Debug, Clone)]
 pub struct Lfo {
@@ -85,6 +116,48 @@ impl Lfo {
     /// (NaN gives the minimum); a NaN or negative `dt_s` counts as 0.
     #[inline]
     pub fn next(&mut self, rate_hz: f32, dt_s: f32) -> f32 {
+        let value = self.value();
+        self.advance(rate_hz, dt_s);
+        value
+    }
+
+    /// [`Lfo::next`] for a synced rate.
+    #[inline]
+    pub fn next_synced(&mut self, step: SyncedStep) -> f32 {
+        let value = self.value();
+        self.advance_synced(step);
+        value
+    }
+
+    /// The value at `at`, which depends on that alone. The LFO stays at that
+    /// phase, so running on from here does not jump.
+    #[inline]
+    pub fn next_locked(&mut self, at: SongPhase) -> f32 {
+        self.lock(at);
+        self.value()
+    }
+
+    /// [`Lfo::next_locked`], for a caller that does not need the value. A
+    /// position that is not finite changes nothing.
+    #[inline]
+    pub fn lock(&mut self, at: SongPhase) {
+        if !at.cycles.is_finite() {
+            return;
+        }
+        let mut cycle = at.cycles.floor();
+        let mut phase = at.cycles - cycle;
+        // Just below a whole number the difference rounds up to 1.
+        if phase >= 1.0 {
+            cycle += 1.0;
+            phase = 0.0;
+        }
+        self.phase = phase;
+        self.held = at.held_in(cycle as i64);
+    }
+
+    /// The value at the current phase.
+    #[inline]
+    fn value(&self) -> f32 {
         let p = self.phase;
         let value = match self.wave {
             LfoWave::Sine => (p * std::f64::consts::TAU).sin() as f32,
@@ -110,7 +183,6 @@ impl Lfo {
             }
             LfoWave::SampleAndHold => self.held,
         };
-        self.advance(rate_hz, dt_s);
         value.clamp(-1.0, 1.0)
     }
 
@@ -123,6 +195,18 @@ impl Lfo {
         } else {
             rate_hz.clamp(MIN_LFO_HZ, MAX_LFO_HZ)
         };
+        self.run(SyncedStep { hz: rate, dt_s });
+    }
+
+    /// [`Lfo::advance`] without the clamp; a NaN or negative rate counts as 0.
+    #[inline]
+    pub fn advance_synced(&mut self, step: SyncedStep) {
+        let hz = step.hz.max(0.0);
+        self.run(SyncedStep { hz, ..step });
+    }
+
+    #[inline]
+    fn run(&mut self, SyncedStep { hz: rate, dt_s }: SyncedStep) {
         let dt = if dt_s.is_nan() { 0.0 } else { dt_s.max(0.0) };
         let next = self.phase + f64::from(rate) * f64::from(dt);
         self.phase = next - next.floor();
@@ -165,6 +249,84 @@ mod tests {
             }
             assert_eq!(read.next(7.0, 0.001), skipped.next(7.0, 0.001), "{wave:?}");
         }
+    }
+
+    fn at(cycles: f64, seed: u32) -> SongPhase {
+        SongPhase { cycles, seed }
+    }
+
+    fn step(hz: f32, dt_s: f32) -> SyncedStep {
+        SyncedStep { hz, dt_s }
+    }
+
+    #[test]
+    fn a_locked_value_follows_from_the_position_alone() {
+        for wave in LfoWave::ALL {
+            let mut used = Lfo::new(1);
+            used.set_wave(wave);
+            for _ in 0..100 {
+                used.next(7.0, 0.01);
+            }
+            let mut fresh = Lfo::new(2);
+            fresh.set_wave(wave);
+            for cycles in [-2.75, -0.1, 0.0, 0.3, 5.5, 1e9 + 0.25] {
+                let want = fresh.next_locked(at(cycles, 9));
+                assert_eq!(used.next_locked(at(cycles, 9)), want, "{wave:?} {cycles}");
+                assert!((-1.0..=1.0).contains(&want), "{wave:?} {cycles}: {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_locked_lfo_repeats_each_cycle_and_wraps_below_zero() {
+        let mut l = Lfo::new(1);
+        l.set_wave(LfoWave::Saw);
+        assert_eq!(l.next_locked(at(0.25, 1)), l.next_locked(at(3.25, 1)));
+        assert_eq!(l.next_locked(at(0.25, 1)), l.next_locked(at(-0.75, 1)));
+        // A hair below a whole number counts as that number.
+        l.set_wave(LfoWave::Square);
+        assert_eq!(l.next_locked(at(-1e-18, 1)), 1.0);
+    }
+
+    #[test]
+    fn locked_sample_and_hold_holds_a_cycle_and_differs_by_seed() {
+        let mut l = Lfo::new(1);
+        l.set_wave(LfoWave::SampleAndHold);
+        let steps = |l: &mut Lfo, seed| {
+            (-20..20)
+                .map(|cycle| {
+                    let first = l.next_locked(at(f64::from(cycle), seed));
+                    assert_eq!(l.next_locked(at(f64::from(cycle) + 0.9, seed)), first);
+                    first
+                })
+                .collect::<Vec<_>>()
+        };
+        let one = steps(&mut l, 1);
+        assert!(one.windows(2).all(|w| w[0] != w[1]), "{one:?}");
+        assert!(one.iter().any(|&x| x > 0.3) && one.iter().any(|&x| x < -0.3));
+        assert_ne!(one, steps(&mut l, 2));
+    }
+
+    #[test]
+    fn running_on_from_a_locked_position_does_not_jump() {
+        for wave in LfoWave::ALL {
+            let mut l = Lfo::new(1);
+            l.set_wave(wave);
+            let locked = l.next_locked(at(7.3, 1));
+            assert_eq!(l.next(2.0, 0.001), locked, "{wave:?}");
+        }
+    }
+
+    #[test]
+    fn a_synced_rate_is_not_clamped() {
+        let mut l = Lfo::new(1);
+        l.set_wave(LfoWave::Saw);
+        // 200 Hz for 1 ms is a fifth of a cycle; clamped it would be 1/20.
+        l.next_synced(step(200.0, 0.001));
+        assert!((l.next_synced(step(200.0, 0.0)) - 0.4).abs() < 1e-6);
+        l.advance_synced(step(f32::NAN, 0.001));
+        l.advance_synced(step(-5.0, 0.001));
+        assert!((l.next_synced(step(0.0, 0.0)) - 0.4).abs() < 1e-6);
     }
 
     #[test]

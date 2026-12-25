@@ -10,7 +10,7 @@ use super::layer::Layered;
 use super::patch::SynthPatch;
 use super::runtime::{BlockRender, PatchRuntime, render_block};
 use super::voice::Voice;
-use crate::instrument::{Instrument, NoteEvent, TimedEvent};
+use crate::instrument::{BeatClock, Instrument, NoteEvent, TimedEvent};
 
 /// Voices per pad: a new hit, and the previous one fading out.
 const PAD_VOICES: usize = 2;
@@ -282,6 +282,12 @@ impl Instrument for DrumKit {
     fn lane_value(&self, param: u16) -> Option<f32> {
         let pad = self.pads.get(usize::from(param >> PAD_SHIFT))?;
         pad.layer.lane_value(param & INDEX_MASK)
+    }
+
+    fn set_clock(&mut self, clock: &BeatClock) {
+        for pad in &mut self.pads {
+            pad.runtime.bp.clock = *clock;
+        }
     }
 
     fn render(&mut self, events: &[TimedEvent], out: &mut StereoBuf) {

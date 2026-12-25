@@ -6,12 +6,14 @@
 //! an old song has to sound bit for bit as it did.
 
 use dsp::adsr::{Adsr, AdsrParams};
-use dsp::lfo::Lfo;
-use project::patch::{LfoSync, ModSource};
+use dsp::lfo::{Lfo, SongPhase, SyncedStep};
+use project::patch::ModSource;
+use project::timing::PPQ;
 
 use super::matrix::ModBus;
 use super::patch::{LfoSettings, OSCS};
 use super::voice::BlockParams;
+use crate::instrument::BeatClock;
 
 /// The LFOs' noise seeds differ from the voice noise seeds (the voice index)
 /// and from each other's.
@@ -60,13 +62,73 @@ fn fade_in(elapsed_s: f32, fade_s: f32) -> f32 {
     }
 }
 
-/// The rate of a free LFO that the mod slots move by `octaves`. A synced one
-/// keeps to the tempo.
+/// The seed of each LFO's sample-and-hold while it is locked to the song. One
+/// for all voices, tracks and pads, so that a chord steps together.
+const LOCKED_SEEDS: [u32; 2] = [1, 2];
+
+/// The rate of a free LFO that the mod slots move by `octaves`.
 fn moved_rate(lfo: &LfoSettings, octaves: f32) -> f32 {
-    if octaves != 0.0 && lfo.sync == LfoSync::Off {
+    if octaves != 0.0 {
         lfo.rate_hz * octaves.exp2()
     } else {
         lfo.rate_hz
+    }
+}
+
+/// How a synced LFO moves at a control tick. The mod slots leave its rate alone.
+#[derive(Debug, Clone, Copy)]
+enum Synced {
+    /// Runs on at the tempo's rate.
+    On(SyncedStep),
+    /// Stands where the song is.
+    Locked(SongPhase),
+}
+
+/// What a control tick gives a synced LFO to move by.
+#[derive(Debug, Clone, Copy)]
+struct Beat<'a> {
+    clock: &'a BeatClock,
+    /// The tick's frame in the block.
+    frame: usize,
+    /// The seconds up to the next tick.
+    dt_s: f32,
+}
+
+impl Beat<'_> {
+    /// How `lfo`, of `length` ticks a cycle, moves. One that does not retrigger
+    /// is locked to the song while that runs, with `seed` for its
+    /// sample-and-hold.
+    fn moves(self, lfo: &LfoSettings, length: i64, seed: u32) -> Synced {
+        if self.clock.running && !lfo.retrigger {
+            let cycles = self.clock.tick_at(self.frame) / length as f64;
+            Synced::Locked(SongPhase { cycles, seed })
+        } else {
+            let hz = self.clock.bpm / 60.0 * (PPQ as f32 / length as f32);
+            Synced::On(SyncedStep {
+                hz,
+                dt_s: self.dt_s,
+            })
+        }
+    }
+}
+
+/// The value of a synced `lfo` at this tick; then it moves on.
+/// Out of line, as is [`skip_synced`]: inlined, they slow every voice, synced
+/// or not.
+#[inline(never)]
+fn read_synced(lfo: &mut Lfo, motion: Synced) -> f32 {
+    match motion {
+        Synced::On(step) => lfo.next_synced(step),
+        Synced::Locked(at) => lfo.next_locked(at),
+    }
+}
+
+/// [`read_synced`] without working out the value.
+#[inline(never)]
+fn skip_synced(lfo: &mut Lfo, motion: Synced) {
+    match motion {
+        Synced::On(step) => lfo.advance_synced(step),
+        Synced::Locked(at) => lfo.lock(at),
     }
 }
 
@@ -164,9 +226,9 @@ impl Modulation {
         self.lfo2.set_wave(bp.lfo2.wave);
     }
 
-    /// The control tick: the pitch envelope, the LFOs and the tremolo ramp over
-    /// the `span` frames up to the next tick.
-    pub(super) fn tick(&mut self, bp: &BlockParams, span: usize) {
+    /// The control tick at frame `i` of the block: the pitch envelope, the LFOs
+    /// and the tremolo ramp over the `span` frames up to the next tick.
+    pub(super) fn tick(&mut self, bp: &BlockParams, i: usize, span: usize) {
         let dt_s = span as f32 / self.sample_rate;
         let fade = fade_in(self.fade_elapsed_s, bp.lfo.fade_s);
         let fade2 = fade_in(self.fade_elapsed_s, bp.lfo2.fade_s);
@@ -176,18 +238,42 @@ impl Modulation {
             self.pitch_env_now = bp.pitch_env_semis * (-fallen).exp();
         }
         self.fade_elapsed_s += dt_s;
+        let beat = Beat {
+            clock: &bp.clock,
+            frame: i,
+            dt_s,
+        };
         // The rates come from the slots' sources at the last tick.
         let [rate_oct, rate2_oct] = self.bus.rate_oct;
-        let lfo_raw = self.lfo.next(moved_rate(&bp.lfo, rate_oct), dt_s);
+        let lfo_raw = match bp.lfo.sync.ticks() {
+            None => self.lfo.next(moved_rate(&bp.lfo, rate_oct), dt_s),
+            Some(length) => {
+                let motion = beat.moves(&bp.lfo, length, LOCKED_SEEDS[0]);
+                read_synced(&mut self.lfo, motion)
+            }
+        };
         self.lfo_value = lfo_raw * fade;
         // Advanced also while no slot reads it, so that switching one on does
         // not depend on history. Only a slot reads it, so only then is its
         // value worked out: that is the costly part.
-        let rate2 = moved_rate(&bp.lfo2, rate2_oct);
-        if self.is_routed(bp) {
-            self.lfo2_value = self.lfo2.next(rate2, dt_s) * fade2;
-        } else {
-            self.lfo2.advance(rate2, dt_s);
+        let routed = self.is_routed(bp);
+        match bp.lfo2.sync.ticks() {
+            None => {
+                let rate = moved_rate(&bp.lfo2, rate2_oct);
+                if routed {
+                    self.lfo2_value = self.lfo2.next(rate, dt_s) * fade2;
+                } else {
+                    self.lfo2.advance(rate, dt_s);
+                }
+            }
+            Some(length) => {
+                let motion = beat.moves(&bp.lfo2, length, LOCKED_SEEDS[1]);
+                if routed {
+                    self.lfo2_value = read_synced(&mut self.lfo2, motion) * fade2;
+                } else {
+                    skip_synced(&mut self.lfo2, motion);
+                }
+            }
         }
         // Tremolo gain: linear from the last tick's value to this one's.
         self.trem = self.trem_target;

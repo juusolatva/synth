@@ -56,8 +56,52 @@ pub trait Instrument: Send + std::fmt::Debug {
     fn lane_value(&self, _param: u16) -> Option<f32> {
         None
     }
+    /// Says where the song is, for tempo-synced modulation. The audio thread
+    /// calls it once per block, before [`render`](Self::render). Default:
+    /// ignored.
+    fn set_clock(&mut self, _clock: &BeatClock) {}
     /// Releases every note quickly (no click) and forgets held keys.
     fn all_notes_off(&mut self);
+}
+
+/// Where the song is, for one 64-frame block. It is worked out anew for every
+/// block from the engine's frame position, so nothing accumulates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BeatClock {
+    pub bpm: f32,
+    /// The song is playing or counting in: `tick` moves with the frames.
+    pub running: bool,
+    /// The song position at frame 0, in ticks. Negative before the song.
+    pub tick: f64,
+    pub ticks_per_frame: f64,
+    /// The frame where the loop wraps inside this block, and the tick there.
+    pub wrap: Option<(u16, f64)>,
+}
+
+impl BeatClock {
+    /// The song position at frame `frame` of the block, in ticks. It only
+    /// means something while the song runs.
+    #[must_use]
+    pub fn tick_at(&self, frame: usize) -> f64 {
+        let (from, tick) = match self.wrap {
+            Some((at, tick)) if frame >= usize::from(at) => (usize::from(at), tick),
+            _ => (0, self.tick),
+        };
+        tick + (frame - from) as f64 * self.ticks_per_frame
+    }
+}
+
+impl Default for BeatClock {
+    /// Stopped at 120 bpm, for an instrument that no engine drives.
+    fn default() -> Self {
+        Self {
+            bpm: 120.0,
+            running: false,
+            tick: 0.0,
+            ticks_per_frame: 0.0,
+            wrap: None,
+        }
+    }
 }
 
 /// An event at a frame offset inside the current 64-frame block.
