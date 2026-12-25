@@ -2,7 +2,7 @@
 
 A small music-making app written in Rust:
 
-- **Synthesizer**: sine, square, saw, triangle and noise oscillators, a state-variable filter, envelopes and an LFO, used to build instrument patches (bass, lead, pad, drums).
+- **Synthesizer**: sine, square, saw and triangle oscillators with unison, white or pink noise, a state-variable filter, envelopes and an LFO that can follow the tempo, used to build instrument patches (bass, lead, pad, drums).
 - **Drum kits**: synthesized kick, snare, closed and open hi-hat and crash (the hats choke each other), a step grid to program them, and every pad's sound editable like any patch.
 - **Sequencer**: a horizontal arrangement timeline of clips on tracks, with a piano-roll / step pattern editor, looping, undo and WAV export.
 - **Live playing and recording**: the computer keyboard as a piano, MIDI keyboards, step-by-step note entry, and recording into clips with a count-in and a metronome.
@@ -14,7 +14,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
+M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). Of M17 (synth depth), unison, tempo sync for the LFO and pink noise are built; the screen for its mod slots is still to come, and its manual checks are open. [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -35,6 +35,7 @@ M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b
 - M14: piano mode (`Ctrl-k`), MIDI keyboards, Insert mode (`i`), quantize (`Q`), recording with count-in and metronome (`r`), and `:export`.
 - M15: autosave and recovery of unsaved changes, and a help overlay in scrolling pages that lists every key, `:` command and mouse gesture.
 - M16: automation lanes, their panel on the Arrangement (keys and mouse), and `A` on a parameter of another screen.
+- M17 (first part): unison, a tempo-synced LFO and pink noise on the Instrument screen.
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
@@ -120,13 +121,24 @@ In the drum step grid a click adds or removes a hit (a double click counts once)
 
 The wheel's scrolling also has keys: `Ctrl-y` and `Ctrl-e` scroll up and down, `Alt-h` and `Alt-l` left and right, none of them moving the cursor. Not built: clicks on the transport bar and the screen tabs.
 
+### Unison, tempo sync and pink noise
+
+These are rows of the Instrument screen's Sound list, on synth sounds and drum pads alike. They can be automated like other rows.
+
+- **Unison.** `Unison` (1 to 8) under each oscillator plays that many copies of it, and `Uni detune` (0 to 100 cents, 15 unless set) says how far apart in pitch they are. `Uni spread` (0 to 1, 0.5 unless set), one for the whole sound, places the copies from left to right; at 0 they stay in the middle. Detune and spread do nothing with one copy.
+- **Unison costs CPU**, most with spread and with big chords: many tracks of long chords with every oscillator at 7 or 8 copies can be more than a slow computer can play. The CPU figure in the transport line shows how close you are.
+- **Tempo sync.** `Sync` in the LFO section gives the LFO's cycle a note length: `4/1` (four whole notes) down to `1/32T`, where `D` is dotted and `T` a triplet. The rate then follows `:bpm` and the `Rate` row says `synced`; the rate you set is kept for `Sync` `Off`. With `Retrigger` on, every note starts the cycle afresh. With it off, the LFO is locked to the song while it plays (count-in included), so it is on the beat wherever you start from, and runs on at the tempo while stopped. A loop that is not a whole number of cycles jumps where it wraps, and seeking or a new tempo can move the LFO under a sounding note.
+- **Pink noise.** `Noise colour` `Pink` is darker than `White`, at about the same level.
+
+A song whose sounds use any of these, or whose lanes move one, is saved as file version 5, which older builds refuse to open. Other songs are saved as before.
+
 ### Automation
 
 A lane belongs to a track and moves one of its parameters over the song: a parameter of its sound (on a drum track, of one pad), its fader, pan or trim, a send level, or a parameter or the bypass of one of its effects. The master, the returns and pad or synth effect chains have no lanes, and neither has the voice count. A lane is a layer over the knob: the knob keeps its value, and without the lane, or with it off, the parameter is back there.
 
 A new lane has one point at the start with the knob's value, so nothing changes until it is edited. A point moves in a straight line to the next one (logarithmic for frequencies), or holds until it. The panel takes the bottom third of the Arrangement, on the same time axis as the clips; the top row of the graph is the parameter's maximum and the bottom one its minimum. An `A` beside a knob, fader, pan or send says that it has a lane (dimmed: the lane is off).
 
-Turning an automated knob is heard: the lane lets go of it and takes over again about a second after the last turn while the song plays, or when playback starts. Lanes follow the playhead also while the song is stopped. A song with lanes is saved as file version 4, which older builds refuse to open.
+Turning an automated knob is heard: the lane lets go of it and takes over again about a second after the last turn while the song plays, or when playback starts. Lanes follow the playhead also while the song is stopped. A song with lanes is saved as file version 4 or later, which older builds refuse to open.
 
 ### Autosave and recovery
 

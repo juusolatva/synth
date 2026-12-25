@@ -9,7 +9,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::effects::ProcessCtx;
 use crate::garbage::{GARBAGE_QUEUE_CAPACITY, Garbage, GarbageSink};
-use crate::instrument::{NoteEvent, TimedEvent};
+use crate::instrument::{BeatClock, NoteEvent, TimedEvent};
 use crate::live::{self, LiveNote, LiveProducer, MAX_LIVE_PER_BLOCK};
 use crate::master::MasterChain;
 use crate::meter::MeterAcc;
@@ -25,6 +25,7 @@ use crate::{
 };
 
 mod apply;
+mod clock;
 mod events;
 mod lanes;
 mod notes;
@@ -96,6 +97,8 @@ pub struct Engine {
     /// Whether the sequencer advanced in this block: only then are its events
     /// this block's.
     sequencing: bool,
+    /// Where the song is in this block, for the instruments.
+    clock: BeatClock,
     /// What the lanes of the score need kept from block to block.
     automation: Automation,
     recorder: Recorder,
@@ -195,6 +198,7 @@ impl Engine {
             play_start: 0,
             count_in_left: 0,
             sequencing: false,
+            clock: BeatClock::default(),
             automation: Automation::new(),
             recorder: Recorder::default(),
             metronome: Metronome::new(sr, latency),
@@ -267,7 +271,10 @@ impl Engine {
         self.garbage.retry_pending();
         self.drain_commands();
         self.drain_live();
+        // Read before the transport takes this block off the count-in.
+        let count_in_left = self.count_in_left;
         self.roll();
+        self.clock = self.beat_clock(count_in_left);
         self.publish_transport();
         self.apply_lanes();
         self.render_mixer();
@@ -326,6 +333,7 @@ impl Engine {
             );
             let instrument = &mut inst.instrument.0;
             instrument.set_split(split_pads);
+            instrument.set_clock(&self.clock);
             if let Some(input) = self.mixer.instrument_input(slot) {
                 instrument.render(&self.track_events[..n], input);
             }
@@ -336,12 +344,16 @@ impl Engine {
 
     /// The tempo segment at the playhead.
     fn tempo_at_playhead(&self) -> TempoSeg {
-        let pos = self.sequencer.position();
+        self.tempo_at(self.sequencer.position())
+    }
+
+    /// The tempo segment that song frame `frame` is in.
+    fn tempo_at(&self, frame: i64) -> TempoSeg {
         let tempo = self.tempo();
         tempo
             .iter()
             .rev()
-            .find(|seg| seg.start_frame <= pos)
+            .find(|seg| seg.start_frame <= frame)
             .or_else(|| tempo.first())
             .copied()
             .unwrap_or(self.fallback_tempo[0])

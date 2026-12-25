@@ -23,11 +23,13 @@ mod common;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+use common::golden;
 use common::rig::{drum_project, kit_drums};
 use engine::build::SampleRate;
 use engine::offline::{RenderOptions, RenderRange, VecSink, render_project};
 use engine::synth::compile_patch;
 use engine::{BLOCK_FRAMES, Command, Engine, EngineConfig};
+use project::compile::compile_all;
 use project::demo::demo_song;
 use project::ids::{ClipId, NoteId, ParamId, PatternId, ReturnId, synth};
 use project::model::{
@@ -35,7 +37,8 @@ use project::model::{
     SendModel, StripModel,
 };
 use project::patch::{PatchSpec, presets};
-use project::timing::PPQ;
+use project::project_from_ron;
+use project::timing::{PPQ, frame_of};
 
 const SAMPLE_RATES: [SampleRate; 2] = [SampleRate(44_100), SampleRate(48_000)];
 
@@ -43,7 +46,7 @@ const SAMPLE_RATES: [SampleRate; 2] = [SampleRate(44_100), SampleRate(48_000)];
 const PRESETS: [&str; 3] = ["Sub Pluck Bass", "Saw Lead", "Warm Pad"];
 
 /// Hash of every sample's bits, in the order of [`scenes`].
-const HASHES: [(&str, u64); 10] = [
+const HASHES: [(&str, u64); 36] = [
     ("Sub Pluck Bass @ 44100", 0xe3cb_856c_31e6_f449),
     ("Sub Pluck Bass @ 48000", 0x3524_697f_b2ea_0ad5),
     ("Saw Lead @ 44100", 0xc3d1_f5b0_7be0_ce95),
@@ -54,6 +57,62 @@ const HASHES: [(&str, u64); 10] = [
     ("demo song @ 48000", 0x62be_964b_d84d_becd),
     ("kit with channel and return @ 44100", 0x4170_77b0_6eb3_acc8),
     ("kit with channel and return @ 48000", 0x3076_420e_4625_bdde),
+    ("song v2 @ 44100", 0x8095_8b5b_5a2d_3fed),
+    ("song v2 @ 48000", 0x2643_6cde_699f_fb61),
+    ("song v3 @ 44100", 0x10b4_76d3_b892_84d5),
+    ("song v3 @ 48000", 0x5a65_3a22_c041_515c),
+    ("song v4 @ 44100", 0xbb24_6a3c_2c74_1620),
+    ("song v4 @ 48000", 0xf079_0dcb_a93f_c7b9),
+    ("tremolo @ 44100", 0xddec_56cc_3c36_c345),
+    ("tremolo @ 48000", 0x77ef_6471_76af_39d1),
+    ("sample and hold @ 44100", 0x2b68_50a7_0170_d4c5),
+    ("sample and hold @ 48000", 0xfdb2_4069_e178_1515),
+    ("mono legato @ 44100", 0x4a33_4a5b_f5f0_b165),
+    ("mono legato @ 48000", 0xc435_a260_9cbf_4d85),
+    ("pitch envelope @ 44100", 0xc9d0_5361_df50_4985),
+    ("pitch envelope @ 48000", 0x4bd7_0a8d_b550_a201),
+    ("pitch noise @ 44100", 0xecfc_d86a_11e7_faf5),
+    ("pitch noise @ 48000", 0x83d4_666a_058e_cbbd),
+    ("events inside blocks @ 44100", 0x545a_b778_c615_7d25),
+    ("events inside blocks @ 48000", 0x88dd_493c_4c09_6a89),
+    ("tremolo on one voice @ 44100", 0xcd37_6c13_8b72_bfb9),
+    ("tremolo on one voice @ 48000", 0xc119_66eb_05a3_c8e5),
+    ("mod slots @ 44100", 0x9bfe_d9a5_638d_35e6),
+    ("mod slots @ 48000", 0x6ae8_b1bb_bc62_8bfa),
+    ("synced LFOs @ 44100", 0xd285_dc5c_23bb_6c91),
+    ("synced LFOs @ 48000", 0x5c0e_7942_66a2_7721),
+    ("unison @ 44100", 0xd99f_2944_0405_4c18),
+    ("unison @ 48000", 0xef4c_580e_402c_5d24),
+];
+
+/// Saved songs of the file versions after the first, each looping its first
+/// bar. `project/tests/project_file_versions.rs` checks that they still save
+/// byte for byte.
+const OLD_SONGS: [(&str, &str); 3] = [
+    (
+        "song v2",
+        include_str!("../../project/tests/fixtures/v2.song.ron"),
+    ),
+    (
+        "song v3",
+        include_str!("../../project/tests/fixtures/v3.song.ron"),
+    ),
+    (
+        "song v4",
+        include_str!("../../project/tests/fixtures/v4.song.ron"),
+    ),
+];
+
+/// A patch of [`golden`] under its scene's name.
+type PatchScene = (&'static str, fn() -> PatchSpec);
+
+/// Patches for what the factory presets do not reach, played by the script.
+const EXTRA_PATCHES: [PatchScene; 5] = [
+    ("tremolo", golden::tremolo),
+    ("sample and hold", golden::sample_and_hold),
+    ("mono legato", golden::mono_legato),
+    ("pitch envelope", golden::pitch_envelope),
+    ("pitch noise", golden::pitch_noise),
 ];
 
 /// Frames between two dumped frames. A prime, so the dump does not stay in
@@ -283,6 +342,18 @@ fn render_loop(project: &Project, rate: SampleRate) -> Audio {
     Audio(sink.samples)
 }
 
+/// `render` at both sample rates.
+fn at_both_rates(name: &str, render: impl Fn(SampleRate) -> Audio) -> [Scene; 2] {
+    SAMPLE_RATES.map(|sr| Scene {
+        name: format!("{name} @ {}", sr.0),
+        audio: render(sr),
+    })
+}
+
+fn old_song(text: &str) -> Project {
+    project_from_ron(text).expect("an old file loads")
+}
+
 fn scenes() -> Vec<Scene> {
     let factory = presets::factory();
     let mut scenes = Vec::new();
@@ -305,6 +376,28 @@ fn scenes() -> Vec<Scene> {
         name: format!("kit with channel and return @ {}", sr.0),
         audio: render_loop(&kit_song(), sr),
     }));
+    for (name, text) in OLD_SONGS {
+        let song = old_song(text);
+        scenes.extend(at_both_rates(name, |sr| render_loop(&song, sr)));
+    }
+    for (name, patch) in EXTRA_PATCHES {
+        let patch = patch();
+        scenes.extend(at_both_rates(name, |sr| render_preset(&patch, sr)));
+    }
+    let split = golden::events_inside_blocks();
+    scenes.extend(at_both_rates("events inside blocks", |sr| {
+        render_loop(&split, sr)
+    }));
+    let one_voice = golden::tremolo_on_one_voice();
+    scenes.extend(at_both_rates("tremolo on one voice", |sr| {
+        render_preset(&one_voice, sr)
+    }));
+    let slots = golden::mod_slots();
+    scenes.extend(at_both_rates("mod slots", |sr| render_preset(&slots, sr)));
+    let synced = golden::synced_lfos();
+    scenes.extend(at_both_rates("synced LFOs", |sr| render_loop(&synced, sr)));
+    let unison = golden::unison();
+    scenes.extend(at_both_rates("unison", |sr| render_preset(&unison, sr)));
     for scene in &scenes {
         let peak = scene.audio.peak();
         assert!(peak > 0.05, "{} is silent: peak {peak}", scene.name);
@@ -343,6 +436,17 @@ fn the_kit_scene_reaches_the_channel_and_the_return() {
     let mut no_send = kit_song();
     no_send.channels.values_mut().for_each(|c| c.sends.clear());
     assert!(whole != render_loop(&no_send, rate).0, "the send");
+}
+
+#[test]
+fn the_split_scene_has_its_notes_inside_blocks() {
+    let project = golden::events_inside_blocks();
+    for rate in SAMPLE_RATES {
+        let score = compile_all(&project, rate.0);
+        let track = score.tracks[0].as_ref().expect("the track has a score");
+        let inside = |tick| frame_of(tick, &score.tempo) % BLOCK_FRAMES as i64 != 0;
+        assert!(track.events.iter().all(|e| inside(e.tick)));
+    }
 }
 
 #[test]

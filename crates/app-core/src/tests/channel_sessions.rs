@@ -11,7 +11,8 @@ use super::mirror::check;
 use super::pointer_arr::{down, drag, up};
 use super::pointer_instrument::set_inst_body;
 use super::{press, type_command};
-use crate::{App, default_song};
+use crate::piano::PlayMode;
+use crate::{App, Mode, default_song};
 
 /// Cells of the Instrument screen's body at 100x30.
 type Cell = (u16, u16);
@@ -124,6 +125,36 @@ fn run(app: &mut App, step: &Step) {
     }
 }
 
+/// `esc` for each layer a session can leave open: the help, a selection, then
+/// insert mode, where `u` would be a note.
+fn leave_everything(app: &mut App) {
+    for _ in 0..3 {
+        press(app, "esc");
+    }
+}
+
+/// Help over a selection in insert mode takes the most `esc` to leave. With
+/// one fewer, a session's undo loop once never ended.
+#[test]
+fn a_session_can_leave_help_over_a_selection_in_insert_mode() {
+    let mut app = App::mirrored(default_song());
+    set_inst_body(&mut app, body_of(SIZES[0].0, SIZES[0].1));
+    for step in [
+        Step::Key("2"),
+        Step::Moves("i enter"),
+        Step::Drag((6, 2), vec![(0, 0)], false),
+        Step::Key("?"),
+    ] {
+        run(&mut app, &step);
+    }
+    assert!(app.ui.help.is_some());
+    assert_eq!(app.ui.mode, Mode::Visual);
+    leave_everything(&mut app);
+    assert!(app.ui.help.is_none());
+    assert_eq!(app.ui.mode, Mode::Normal);
+    assert_eq!(app.ui.play_mode, PlayMode::Off);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
@@ -147,14 +178,15 @@ proptest! {
             app.set_now_ms(now);
             run(&mut app, step);
         }
-        press(&mut app, "esc");
-        press(&mut app, "esc");
+        leave_everything(&mut app);
         check(&mut app);
         let end = app.project.clone();
         let saved = project_from_ron(&project_to_ron(&end)).unwrap();
         prop_assert_eq!(&saved, &end);
         while app.history.undo_len() > 0 {
+            let steps = app.history.undo_len();
             press(&mut app, "u");
+            prop_assert!(app.history.undo_len() < steps, "`u` took nothing back");
         }
         check(&mut app);
         prop_assert_eq!(&app.project, &start);

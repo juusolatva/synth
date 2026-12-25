@@ -108,7 +108,7 @@ fn help_wins_over_nothing_and_the_picker_over_help() {
     press(&mut app, "?");
     app.ui.picker = Some(crate::ui_model::Picker {
         purpose: crate::ui_model::PickerPurpose::Patch(vec![crate::ui_model::PickChoice::Patch(
-            Default::default(),
+            Box::default(),
         )]),
         items: vec![crate::ui_model::PickerItem {
             label: "Init".to_owned(),

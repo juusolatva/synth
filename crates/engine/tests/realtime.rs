@@ -300,3 +300,65 @@ fn a_full_garbage_queue_parks_then_leaks_and_never_frees_on_the_audio_thread() {
     assert_eq!(handle.shared.leaked_garbage() as usize, sent - capacity);
     assert_eq!(handle.collect_garbage(), 0);
 }
+
+/// Mod slots wired, rewired and cleared under sounding notes, on every
+/// destination, with LFO 2, the mod envelope, pink noise and unison of every
+/// count.
+#[test]
+fn mod_slots_never_allocate_in_process() {
+    use project::ids::synth::{ModField, mod_slot};
+    let (mut engine, mut handle) = Engine::new(EngineConfig {
+        sample_rate: common::SR,
+    });
+    let mut buf = vec![0.0f32; 2 * 1021];
+    let before = violations();
+    let send = |handle: &mut EngineHandle, id, value| {
+        let id = ParamId::synth(0, id);
+        handle.send(Command::SetParam { id, value }).unwrap();
+    };
+    send(&mut handle, synth::NOISE_KIND, 1.0);
+    send(&mut handle, synth::NOISE_LEVEL, 0.3);
+    send(&mut handle, synth::LFO2_RETRIGGER, 1.0);
+    // A looped song, counted in, for the synced LFOs.
+    for cmd in [
+        Command::SetScore(common::song_a()),
+        Command::Transport(engine::TransportCmd::Seek(8 * common::BEAT - 100)),
+        Command::Transport(engine::TransportCmd::PlayAfter(common::BEAT / 8)),
+    ] {
+        handle.send(cmd).unwrap();
+    }
+    for pitch in [40, 52, 64, 67] {
+        let note = Command::NoteOn {
+            track: 0,
+            pitch,
+            vel: 100,
+        };
+        handle.send(note).unwrap();
+    }
+    for round in 0..200u32 {
+        let slot = (round % 8) as u8;
+        let fields = [
+            (ModField::From, (1 + round % 7) as f32),
+            (ModField::To, (round % 16) as f32),
+            (ModField::Amount, (round % 5) as f32 * 0.5 - 1.0),
+            (ModField::Via, (round % 3) as f32),
+        ];
+        for (field, value) in fields {
+            send(&mut handle, mod_slot(slot, field), value);
+        }
+        for (field, value) in [
+            (synth::OSC_UNISON, (1 + round / 3 % 8) as f32),
+            (synth::OSC_UNI_DETUNE, (round % 60) as f32),
+        ] {
+            send(&mut handle, synth::osc((round % 3) as u8, field), value);
+        }
+        send(&mut handle, synth::UNISON_SPREAD, (round / 13 % 2) as f32);
+        // Synced and free, locked and retriggered.
+        send(&mut handle, synth::LFO_SYNC, (round / 7 % 16) as f32);
+        send(&mut handle, synth::LFO2_SYNC, (round / 5 % 16) as f32);
+        send(&mut handle, synth::LFO2_RETRIGGER, (round / 11 % 2) as f32);
+        engine.process(&mut buf[..2 * [1, 17, 64, 1021][round as usize % 4]]);
+        handle.collect_garbage();
+    }
+    assert_eq!(violations() - before, 0, "allocated or freed in process");
+}

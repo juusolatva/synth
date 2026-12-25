@@ -3,12 +3,16 @@
 //! Also how the instruments built on it split a block at its events.
 
 use dsp::smoothed::Smoothed;
+use dsp::unison::Stack;
 use dsp::{BLOCK, StereoBuf};
+use project::patch::NoiseKind;
 
 use super::VOICE_GAIN;
+use super::matrix::Matrix;
 use super::noise_fm::NoiseFm;
 use super::patch::{OSCS, SynthPatch};
-use super::voice::{BlockParams, LevelSettings, Ramp, Voice, VoiceConfig};
+use super::sources::LevelSettings;
+use super::voice::{BlockParams, Ramp, Voice, VoiceConfig};
 use crate::instrument::{Instrument, TimedEvent};
 
 /// Time constant of level, pan and trim changes (applied per block).
@@ -92,7 +96,7 @@ impl PatchRuntime {
         Voice::new(
             index,
             &VoiceConfig {
-                envs: [patch.amp_env, patch.filter_env],
+                envs: [patch.amp_env, patch.filter_env, patch.mod_env],
                 levels: level_settings(patch),
                 glide_s: patch.glide_s,
                 sample_rate: self.sample_rate,
@@ -137,6 +141,12 @@ impl PatchRuntime {
             self.bp.detune[k] = o.semis + o.cents / 100.0;
             self.bp.fixed_hz[k] = o.fixed_freq_hz;
         }
+        self.bp.unison = self.patch.oscs.map(|o| Stack {
+            voices: o.unison_voices,
+            detune_cents: o.uni_detune_cents,
+            spread: self.patch.unison_spread,
+        });
+        self.bp.stacked = self.patch.oscs.iter().any(|o| o.unison_voices > 1);
         self.bp.noise_fm = NoiseFm::new(
             self.patch.noise_fm_depth,
             self.patch.noise_fm_rate_hz,
@@ -149,7 +159,10 @@ impl PatchRuntime {
         self.bp.keytrack = self.patch.filter.keytrack;
         self.bp.drive = self.patch.filter.drive;
         self.bp.lfo = self.patch.lfo;
+        self.bp.lfo2 = self.patch.lfo2;
         self.bp.routing = self.patch.routing;
+        self.bp.matrix = Matrix::new(&self.patch.mods);
+        self.bp.pink = self.patch.noise_kind == NoiseKind::Pink;
     }
 
     /// Steps the gain smoothers once and sets this block's ramps.
@@ -215,6 +228,9 @@ impl PatchRuntime {
             if patch.filter_env != old.filter_env {
                 v.set_filter_env(patch.filter_env);
             }
+            if patch.mod_env != old.mod_env {
+                v.set_mod_env(patch.mod_env);
+            }
             if levels != old_levels {
                 v.set_level_envs(old_levels, levels);
             }
@@ -237,8 +253,9 @@ fn level_settings(patch: &SynthPatch) -> LevelSettings {
 }
 
 /// The single values that go into the block parameters.
-fn block_numbers(patch: &SynthPatch) -> [f32; 5] {
+fn block_numbers(patch: &SynthPatch) -> [f32; 6] {
     [
+        patch.unison_spread,
         patch.noise_env_decay_s,
         patch.noise_fm_depth,
         patch.noise_fm_rate_hz,
@@ -253,6 +270,9 @@ fn block_params_changed(new: &SynthPatch, old: &SynthPatch) -> bool {
     new.oscs != old.oscs
         || new.filter != old.filter
         || new.lfo != old.lfo
+        || new.lfo2 != old.lfo2
         || new.routing != old.routing
+        || new.mods != old.mods
+        || new.noise_kind != old.noise_kind
         || block_numbers(new) != block_numbers(old)
 }

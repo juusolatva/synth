@@ -6,10 +6,12 @@
 //! times), dB, semitones, cents, octaves. The curves are in model units; the
 //! frontend draws them.
 
+use std::ops::RangeInclusive;
+
 use dsp::adsr::{self, AdsrParams};
 use dsp::svf::{self, MagnitudeQuery};
 use project::ids::synth as ids;
-use project::patch::{AdsrSpec, FilterMode, OscSpec, PatchSpec, Wave};
+use project::patch::{AdsrSpec, FilterMode, LfoSync, ModDest, ModSource, OscSpec, PatchSpec, Wave};
 use project::patch_param::{PatchParamDesc, PatchParamId, Section as ParamSection, rows_for};
 
 use crate::app::App;
@@ -42,31 +44,65 @@ fn section_label(section: ParamSection) -> &'static str {
         ParamSection::Filter => "FILTER",
         ParamSection::Env => "ENV",
         ParamSection::Lfo => "LFO",
+        ParamSection::Lfo2 => "LFO 2",
         ParamSection::Mod => "MOD",
+        ParamSection::Matrix => "MATRIX",
     }
 }
 
-/// The name of a row: oscillator rows start with `Osc N`.
+/// The name of a row where no section header is above it: oscillator rows
+/// start with `Osc N`, those of the second LFO with `LFO 2`.
 pub(crate) fn row_label(row: &PatchParamDesc) -> String {
     match row.osc {
         Some(i) => format!("Osc {} {}", i + 1, row.name),
+        None if row.section == ParamSection::Lfo2 => {
+            format!("LFO 2 {}", row.name.to_lowercase())
+        }
         None => row.name.to_owned(),
     }
 }
+
+/// The name of a row in the list, under its section's header.
+fn list_label(row: &PatchParamDesc) -> String {
+    if row.section == ParamSection::Lfo2 {
+        row.name.to_owned()
+    } else {
+        row_label(row)
+    }
+}
+
+/// LFO 2, the mod envelope and the mod slots act only through the slots,
+/// which no screen can set yet, so these rows are not offered.
+const WITHOUT_MOD_PAGE: [RangeInclusive<u16>; 3] = [
+    ids::MOD_ATTACK_S..=ids::MOD_RELEASE_S,
+    ids::LFO2_WAVE..=ids::LFO2_SYNC,
+    ids::MOD_SLOT_BASE..=ids::mod_slot(ids::MOD_SLOTS - 1, ids::ModField::Via),
+];
 
 /// The typed-entry prompt of a patch row, e.g. `Cutoff (Hz)> `.
 pub(crate) fn prompt(row: &PatchParamDesc) -> String {
     param_list::prompt(&row_label(row), &ParamRow::from_patch(row))
 }
 
-/// The parameters listed for `patch`. On a drum pad the voice settings are
+/// The parameters offered for `patch`. On a drum pad the voice settings are
 /// left out: they do nothing there.
 pub(crate) fn shown_rows(
     patch: &PatchSpec,
     pad: bool,
 ) -> impl Iterator<Item = &'static PatchParamDesc> {
     const NOT_ON_PADS: [u16; 3] = [ids::VOICES, ids::LEGATO, ids::GLIDE_S];
-    rows_for(patch).filter(move |d| !(pad && NOT_ON_PADS.contains(&d.id.0)))
+    rows_for(patch).filter(move |d| {
+        let hidden = WITHOUT_MOD_PAGE.iter().any(|r| r.contains(&d.id.0));
+        !(hidden || pad && NOT_ON_PADS.contains(&d.id.0))
+    })
+}
+
+/// The parameters of the Sound page's list: the mod slots are not in it.
+pub(crate) fn sound_rows(
+    patch: &PatchSpec,
+    pad: bool,
+) -> impl Iterator<Item = &'static PatchParamDesc> {
+    shown_rows(patch, pad).filter(|d| d.section != ParamSection::Matrix)
 }
 
 /// How many list rows (headers included) `params` of the patch make, and the
@@ -78,6 +114,21 @@ pub(crate) fn list_shape(
 ) -> (usize, usize) {
     let (rows, at) = param_rows(params, patch, (selected, &|_| None));
     (rows.len(), at)
+}
+
+/// What a row shows as its value. A synced LFO takes its rate from the tempo,
+/// so the number on its Rate row would not be heard.
+fn value_text(patch: &PatchSpec, id: PatchParamId, row: &ParamRow, stored: f32) -> String {
+    let synced = match id.0 {
+        ids::LFO_RATE_HZ => patch.lfo.sync != LfoSync::Off,
+        ids::LFO2_RATE_HZ => patch.lfo2.sync != LfoSync::Off,
+        _ => false,
+    };
+    if synced {
+        "synced".to_owned()
+    } else {
+        format_value(row, stored)
+    }
 }
 
 /// The list: a header at the start of each section, then its parameters.
@@ -111,8 +162,8 @@ fn param_rows(
         }
         rows.push(ParamRowView {
             section: row.section,
-            label: row_label(row),
-            value_text: format_value(&shown, stored),
+            label: list_label(row),
+            value_text: value_text(patch, row.id, &shown, stored),
             fill: fill(&shown, stored),
             is_default: is_default(&shown, stored),
             header: false,
@@ -159,14 +210,36 @@ fn env_curve(spec: &AdsrSpec, axis: TimeAxis) -> Curve {
     }
 }
 
-/// The amp and filter envelopes on one shared time axis, which ends with the
-/// longer of the two, so a column is the same time on both curves.
-pub(crate) fn env_curves(amp: &AdsrSpec, filter: &AdsrSpec) -> (Curve, Curve) {
+/// Whether the mod envelope is worth a curve: a mod slot reads it, or one of
+/// its rows is selected.
+fn shows_mod_env(patch: &PatchSpec, selected: Option<PatchParamId>) -> bool {
+    let read = patch.mods.0.iter().any(|slot| {
+        slot.from != ModSource::Off
+            && slot.to != ModDest::Off
+            && [slot.from, slot.via].contains(&ModSource::ModEnv)
+    });
+    read || selected.is_some_and(|id| (ids::MOD_ATTACK_S..=ids::MOD_RELEASE_S).contains(&id.0))
+}
+
+/// The amp, filter and mod envelopes on one shared time axis, which ends with
+/// the longest of those drawn, so a column is the same time on every curve.
+/// Without a mod envelope its curve is empty.
+pub(crate) fn env_curves(
+    amp: &AdsrSpec,
+    filter: &AdsrSpec,
+    mod_env: Option<&AdsrSpec>,
+) -> (Curve, Curve, Curve) {
     let total = |spec| adsr::shape(adsr_params(spec), ENV_HOLD_S, &mut []).total_s;
     let axis = TimeAxis {
-        end_s: total(amp).max(total(filter)),
+        end_s: total(amp)
+            .max(total(filter))
+            .max(mod_env.map_or(0.0, total)),
     };
-    (env_curve(amp, axis), env_curve(filter, axis))
+    (
+        env_curve(amp, axis),
+        env_curve(filter, axis),
+        mod_env.map_or_else(Curve::default, |spec| env_curve(spec, axis)),
+    )
 }
 
 fn dsp_mode(mode: FilterMode) -> svf::FilterMode {
@@ -255,6 +328,7 @@ impl App {
                 gate_ms: self.gate_ms,
                 env_amp: Curve::default(),
                 env_filter: Curve::default(),
+                env_mod: Curve::default(),
                 filter: Curve::default(),
                 wave: Curve::default(),
                 shared_by_tracks: 0,
@@ -275,7 +349,8 @@ impl App {
             .filter(|e| e.target == EntryTarget::PatchParam)
             .zip(current)
             .map(|(e, row)| format!("{}{}", prompt(row), e.text));
-        let (env_amp, env_filter) = env_curves(&patch.amp_env, &patch.filter_env);
+        let mod_env = shows_mod_env(patch, current.map(|r| r.id)).then_some(&patch.mod_env);
+        let (env_amp, env_filter, env_mod) = env_curves(&patch.amp_env, &patch.filter_env, mod_env);
         let channel = self.channel_patch().map(|id| self.channel_view(id));
         // The Channel page replaces the parameter list.
         let (rows, selected, first) = match channel {
@@ -293,6 +368,7 @@ impl App {
             gate_ms: self.gate_ms,
             env_amp,
             env_filter,
+            env_mod,
             filter: filter_curve(patch, self.engine_rate().unwrap_or(DISPLAY_SAMPLE_RATE)),
             wave: wave_curve(patch, current.and_then(|r| r.osc)),
             shared_by_tracks: self.tracks_using(patch.id),

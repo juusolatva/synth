@@ -1,20 +1,14 @@
 //! Output must not depend on the device callback size (PLAN.md 2.2, 10).
-//!
-//! Commands are either queued before frame 0, or injected by the harness
-//! exactly at an internal 64-frame block boundary: the harness splits a
-//! callback at that boundary, pushes the command, then continues. This mirrors
-//! a live command arriving between two blocks.
 
 mod common;
 
-use engine::live::{LiveNote, LiveProducer};
+use common::SR;
+use common::callbacks::{Input, SIZES, assert_size_invariant, render_on, render_script};
+use engine::live::LiveNote;
 use engine::synth::compile_patch;
-use engine::{BLOCK_FRAMES, Command, Engine, EngineConfig, EngineHandle, PatchSwap};
+use engine::{Command, Engine, EngineConfig, PatchSwap};
 use project::ids::{ParamId, strip, synth};
 use project::patch::presets;
-
-const SR: u32 = 48_000;
-const TOTAL_FRAMES: usize = 800 * BLOCK_FRAMES + 777;
 
 fn fader(db: f32) -> Command {
     Command::SetParam {
@@ -202,74 +196,6 @@ fn upfront_script() -> Vec<Command> {
     v
 }
 
-/// What the harness pushes at a block boundary.
-enum Input {
-    Command(Command),
-    Live(LiveNote),
-}
-
-impl Input {
-    fn push(self, handle: &mut EngineHandle, live: &mut LiveProducer) {
-        match self {
-            Self::Command(cmd) => handle.send(cmd).unwrap(),
-            Self::Live(note) => live.push(note).unwrap(),
-        }
-    }
-}
-
-impl From<Command> for Input {
-    fn from(cmd: Command) -> Self {
-        Self::Command(cmd)
-    }
-}
-
-/// Renders with a repeating pattern of callback sizes: `upfront` commands are
-/// queued before frame 0, `injected` ones at their block boundary.
-fn render_script(
-    sizes: &[usize],
-    upfront: Vec<Command>,
-    injected: Vec<(usize, Command)>,
-) -> Vec<f32> {
-    let pair = Engine::new(EngineConfig { sample_rate: SR });
-    render_on(pair, sizes, upfront, injected)
-}
-
-fn render_on<I: Into<Input>>(
-    (mut engine, mut handle): (Engine, EngineHandle),
-    sizes: &[usize],
-    upfront: Vec<Command>,
-    injected: Vec<(usize, I)>,
-) -> Vec<f32> {
-    let mut live = handle.take_live().expect("not taken yet");
-    let mut pending = injected.into_iter().peekable();
-    for cmd in upfront {
-        handle.send(cmd).unwrap();
-    }
-    let mut out = vec![0.0f32; TOTAL_FRAMES * 2];
-    let mut frame = 0;
-    let mut size_iter = sizes.iter().cycle();
-    while frame < TOTAL_FRAMES {
-        // Inject every command due at this exact block boundary.
-        while let Some((block, _)) = pending.peek() {
-            if block * BLOCK_FRAMES == frame {
-                let input: Input = pending.next().unwrap().1.into();
-                input.push(&mut handle, &mut live);
-            } else {
-                break;
-            }
-        }
-        let mut n = (*size_iter.next().unwrap()).min(TOTAL_FRAMES - frame);
-        if let Some(&(block, _)) = pending.peek() {
-            n = n.min(block * BLOCK_FRAMES - frame); // stop at the next injection point
-        }
-        engine.process(&mut out[frame * 2..(frame + n) * 2]);
-        frame += n;
-        handle.collect_garbage();
-    }
-    assert!(pending.next().is_none(), "every command was injected");
-    out
-}
-
 fn render(sizes: &[usize], inject_at_blocks: bool) -> Vec<f32> {
     if inject_at_blocks {
         render_script(sizes, Vec::new(), script())
@@ -296,34 +222,6 @@ fn render_song(sizes: &[usize]) -> Vec<f32> {
             (710, Command::Transport(Play)),
         ],
     )
-}
-
-const SIZES: [&[usize]; 6] = [
-    &[64],
-    &[1],
-    &[17],
-    &[512],
-    &[1021],
-    &[1, 300, 17, 64, 999, 5, 128, 2, 4096],
-];
-
-/// Renders with every callback-size pattern and asserts the output sounds
-/// (peak above `min_peak`) and is bit-identical.
-fn assert_size_invariant(min_peak: f32, render: impl Fn(&[usize]) -> Vec<f32>) {
-    let reference = render(SIZES[0]);
-    let peak = reference.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-    assert!(peak > min_peak, "the mix makes sound, peak {peak}");
-    for sizes in &SIZES[1..] {
-        let out = render(sizes);
-        let first_diff = reference
-            .iter()
-            .zip(&out)
-            .position(|(a, b)| a.to_bits() != b.to_bits());
-        assert_eq!(
-            first_diff, None,
-            "callback sizes {sizes:?} differ at sample {first_diff:?}"
-        );
-    }
 }
 
 #[test]
@@ -433,273 +331,6 @@ fn render_pitch_noise(sizes: &[usize]) -> Vec<f32> {
 #[test]
 fn identical_output_for_any_callback_size_with_pitch_noise() {
     assert_size_invariant(0.0, render_pitch_noise);
-}
-
-/// Four synth tracks (distinct presets), a return with an EQ and both send
-/// kinds, a master EQ, a key-only track 3 that keys a `KeyedAdd` on track 0.
-fn mixer_upfront() -> Vec<Command> {
-    use common::rig::*;
-    use engine::mixer::{
-        StripInit,
-        StripRef::{Master, Return, Track},
-    };
-    let presets = presets::factory();
-    let eq = |strip, slot| {
-        let model = project::model::InsertModel::default();
-        Command::InsertEffect(engine::build::insert_swap(SR, strip, slot, &model))
-    };
-    let mut v = vec![
-        Command::BatchBegin,
-        strip_cmd(Return(0), &StripInit::default()),
-        eq(Return(0), 0),
-        eq(Master, 0),
-    ];
-    for t in 0..4u8 {
-        let init = StripInit {
-            fader_db: -3.0 * f32::from(t),
-            pan: -0.6 + 0.4 * f32::from(t),
-            sends: vec![(0, -9.0, t % 2 == 0)],
-            ..StripInit::default()
-        };
-        let patch = compile_patch(&presets[usize::from(t) % presets.len()]);
-        v.push(strip_cmd(Track(t), &init));
-        v.push(instrument_cmd(
-            t,
-            engine::synth::SynthInstrument::new(SR as f32, patch),
-        ));
-    }
-    v.push(keyed_insert(Track(0), 0));
-    v.push(Command::SetRouting(mixer_table(true)));
-    v.push(Command::SetPanLaw(project::model::PanLaw::Minus3dB));
-    for (t, pitch) in [(0u8, 48u8), (1, 55), (2, 62), (3, 69)] {
-        v.push(Command::NoteOn {
-            track: t,
-            pitch,
-            vel: 100,
-        });
-    }
-    v.push(Command::SetScore(common::song_a()));
-    v.push(Command::Transport(engine::TransportCmd::Play));
-    v.push(Command::BatchEnd);
-    v
-}
-
-/// Track 3 keys track 0 (post fader); `key_only` hides track 3 from the mix.
-fn mixer_table(key_only: bool) -> Box<project::routing::RoutingTable> {
-    let mut t = common::rig::key_table(3, project::model::Tap::PostFader, 0, &[3, 0, 1, 2]);
-    if key_only {
-        t.outputs[3] = project::model::Output::None;
-    }
-    t
-}
-
-/// Solo, mute and insert commands of the script, up to the first routing swap.
-fn mixer_script_inserts() -> Vec<(usize, Command)> {
-    use common::rig::*;
-    use engine::mixer::StripRef::Track;
-    let solo = |t, on| Command::SetSolo {
-        strip: Track(t),
-        on,
-    };
-    let mute = |t, on| Command::SetMute {
-        strip: Track(t),
-        on,
-    };
-    let eq = |strip, slot| {
-        let model = project::model::InsertModel::default();
-        Command::InsertEffect(engine::build::insert_swap(SR, strip, slot, &model))
-    };
-    let bypass = |on: f32| Command::SetParam {
-        id: ParamId::track_insert(1, 0, project::ids::insert::BYPASS),
-        value: on,
-    };
-    vec![
-        (50, solo(1, true)),
-        (90, solo(1, false)),
-        (100, mute(2, true)),
-        (140, mute(2, false)),
-        (150, eq(Track(1), 0)),
-        (170, bypass(1.0)),
-        (200, bypass(0.0)),
-        (
-            230,
-            Command::MoveInsert {
-                strip: Track(1),
-                from: 0,
-                to: 0,
-            },
-        ),
-        (250, eq(Track(2), 0)),
-        (260, eq(Track(2), 1)),
-        (
-            300,
-            Command::MoveInsert {
-                strip: Track(2),
-                from: 0,
-                to: 1,
-            },
-        ),
-        (
-            330,
-            Command::RemoveInsert {
-                strip: Track(2),
-                slot: 0,
-            },
-        ),
-        (360, Command::SetRouting(mixer_table(false))),
-    ]
-}
-
-/// Pan law, strip, routing and parameter commands of the script.
-fn mixer_script_strips() -> Vec<(usize, Command)> {
-    use common::rig::*;
-    use engine::mixer::StripRef::{Master, Return, Track};
-    let solo = |t, on| Command::SetSolo {
-        strip: Track(t),
-        on,
-    };
-    let mute = |t, on| Command::SetMute {
-        strip: Track(t),
-        on,
-    };
-    let eq = |strip, slot| {
-        let model = project::model::InsertModel::default();
-        Command::InsertEffect(engine::build::insert_swap(SR, strip, slot, &model))
-    };
-    vec![
-        (400, Command::SetPanLaw(project::model::PanLaw::Minus6dB)),
-        (
-            430,
-            strip_cmd(
-                Track(1),
-                &engine::mixer::StripInit {
-                    fader_db: -8.0,
-                    ..Default::default()
-                },
-            ),
-        ),
-        (450, Command::SetRouting(mixer_table(true))),
-        (480, mute(3, true)),
-        (
-            520,
-            Command::SetParam {
-                id: ParamId::return_strip(0, strip::FADER_DB),
-                value: -4.0,
-            },
-        ),
-        (540, Command::RemoveStrip(Track(2))),
-        (
-            560,
-            Command::SetSoloSafe {
-                strip: Return(0),
-                on: false,
-            },
-        ),
-        (600, solo(0, true)),
-        (
-            650,
-            Command::SetParam {
-                id: ParamId::master_insert(0, 0),
-                value: 90.0,
-            },
-        ),
-        (700, eq(Master, 1)),
-    ]
-}
-
-/// Mixer commands injected at block boundaries.
-fn mixer_script() -> Vec<(usize, Command)> {
-    let mut script = mixer_script_inserts();
-    script.extend(mixer_script_strips());
-    script
-}
-
-#[test]
-fn multi_track_mixer_is_callback_size_invariant() {
-    let render = |sizes: &[usize]| {
-        let pair = Engine::bare(EngineConfig { sample_rate: SR });
-        render_on(pair, sizes, mixer_upfront(), mixer_script())
-    };
-    assert_size_invariant(0.05, render);
-}
-
-/// A ghost kick (key-only track 3) keys a compressor on the bass (track 0);
-/// the bass also has an EQ, a delay and a drive; two pads send to a reverb
-/// return. All real effects.
-fn effects_upfront() -> Vec<Command> {
-    use common::rig::*;
-    use engine::mixer::{
-        StripInit,
-        StripRef::{Return, Track},
-    };
-    use project::model::EffectKind::{Compressor, Delay, Drive, Eq, Reverb};
-    let presets = presets::factory();
-    let comp = [
-        ("threshold_db", -30.0),
-        ("ratio", 6.0),
-        ("release_ms", 80.0),
-    ];
-    let mut v = vec![
-        Command::BatchBegin,
-        strip_cmd(Return(0), &StripInit::default()),
-        real_insert(Return(0), 0, Reverb, &[("wet", 1.0), ("dry", 0.0)]),
-    ];
-    for t in 0..4u8 {
-        let init = StripInit {
-            sends: vec![(0, -9.0, false)],
-            ..StripInit::default()
-        };
-        let patch = compile_patch(&presets[usize::from(t) % presets.len()]);
-        v.push(strip_cmd(Track(t), &init));
-        let synth = engine::synth::SynthInstrument::new(SR as f32, patch);
-        v.push(instrument_cmd(t, synth));
-        v.push(Command::NoteOn {
-            track: t,
-            pitch: 40 + 9 * t,
-            vel: 105,
-        });
-    }
-    v.extend([
-        real_insert(Track(0), 0, Compressor, &comp),
-        real_insert(Track(0), 1, Eq, &[]),
-        real_insert(Track(0), 2, Delay, &[("time_ms", 180.0), ("mix", 0.4)]),
-        real_insert(Track(0), 3, Drive, &[("drive_db", 12.0)]),
-        Command::SetRouting(mixer_table(true)),
-        Command::SetScore(common::song_a()),
-        Command::Transport(engine::TransportCmd::Play),
-        Command::BatchEnd,
-    ]);
-    v
-}
-
-/// Live edits at block boundaries: delay time jumps (the slewed read), a
-/// compressor key re-route (a reset), and bypass flips.
-fn effects_script() -> Vec<(usize, Command)> {
-    use project::ids::insert;
-    let p = |insert, param, value| Command::SetParam {
-        id: ParamId::track_insert(0, insert, param),
-        value,
-    };
-    let mut table = common::rig::key_table(2, project::model::Tap::PreFader, 0, &[2, 0, 1, 3]);
-    table.outputs[2] = project::model::Output::None;
-    vec![
-        (100, p(2, 0, 700.0)),
-        (200, Command::SetRouting(table)),
-        (300, p(2, 0, 25.0)),
-        (400, p(3, insert::BYPASS, 1.0)),
-        (500, p(3, insert::BYPASS, 0.0)),
-        (600, Command::SetRouting(mixer_table(false))),
-        (700, p(2, 1, 0.9)),
-    ]
-}
-
-#[test]
-fn callback_size_invariance_with_all_effects() {
-    let render = |sizes: &[usize]| {
-        let pair = Engine::bare(EngineConfig { sample_rate: SR });
-        render_on(pair, sizes, effects_upfront(), effects_script())
-    };
-    assert_size_invariant(0.05, render);
 }
 
 /// A kit on slot 0 under the song, with live hits, chokes, pad changes and a
@@ -889,4 +520,124 @@ fn identical_output_for_any_callback_size_with_live_notes() {
         render_on(pair, sizes, upfront, live_script())
     };
     assert_size_invariant(0.05, render);
+}
+
+/// Every mod slot in use, LFO 2 and the mod envelope moving, pink noise and
+/// stereo unison, as `(parameter, value)`.
+fn depth_values() -> Vec<(u16, f32)> {
+    use project::ids::synth::{ModField, mod_slot};
+    use project::patch::{LfoSync, ModDest, ModSource};
+    let mut v = vec![
+        (synth::NOISE_KIND, 1.0),
+        (synth::NOISE_LEVEL, 0.2),
+        (synth::LFO2_WAVE, 4.0),
+        (synth::LFO2_RATE_HZ, 11.0),
+        (synth::LFO2_RETRIGGER, 1.0),
+        (synth::LFO2_FADE_S, 0.2),
+        (synth::MOD_ATTACK_S, 0.3),
+        (synth::MOD_DECAY_S, 0.5),
+        // LFO 1 is locked while the song plays, LFO 2 restarts with its notes.
+        (synth::LFO_SYNC, LfoSync::N1_8 as u8 as f32),
+        (synth::LFO2_SYNC, LfoSync::N1_16T as u8 as f32),
+        (synth::osc(0, synth::OSC_UNISON), 5.0),
+        (synth::osc(2, synth::OSC_UNISON), 8.0),
+        (synth::osc(2, synth::OSC_UNI_DETUNE), 40.0),
+        (synth::UNISON_SPREAD, 0.9),
+    ];
+    let dests = [
+        ModDest::Pitch,
+        ModDest::Cutoff,
+        ModDest::PulseWidth,
+        ModDest::Osc3Level,
+        ModDest::NoiseLevel,
+        ModDest::Volume,
+        ModDest::Pan,
+        ModDest::Lfo2Rate,
+    ];
+    for (k, to) in (0..).zip(dests) {
+        let from = ModSource::ALL[1 + usize::from(k) % 7];
+        v.extend([
+            (mod_slot(k, ModField::From), from as u8 as f32),
+            (mod_slot(k, ModField::To), to as u8 as f32),
+            (mod_slot(k, ModField::Amount), 0.3),
+            (mod_slot(k, ModField::Via), f32::from(k % 2 * 5)),
+        ]);
+    }
+    v
+}
+
+/// [`script`] with the mod slots on: some are switched off and on again, one
+/// is changed and so are the unison copies while notes sound.
+fn depth_script() -> Vec<(usize, Command)> {
+    use project::ids::synth::{ModField, mod_slot};
+    let mut v: Vec<_> = depth_values()
+        .into_iter()
+        .map(|(id, value)| (0, synth_param(id, value)))
+        .collect();
+    v.extend(script());
+    for k in 0..8 {
+        v.push((200, synth_param(mod_slot(k, ModField::To), 0.0)));
+        v.push((
+            260,
+            synth_param(mod_slot(k, ModField::To), 5.0 + f32::from(k)),
+        ));
+    }
+    v.push((330, synth_param(mod_slot(0, ModField::Amount), -0.8)));
+    let copies = synth::osc(0, synth::OSC_UNISON);
+    v.push((210, synth_param(copies, 1.0)));
+    v.push((270, synth_param(copies, 7.0)));
+    v.sort_by_key(|(block, _)| *block);
+    v
+}
+
+#[test]
+fn identical_output_for_any_callback_size_with_the_mod_slots() {
+    assert_size_invariant(0.05, |sizes| {
+        render_script(sizes, Vec::new(), depth_script())
+    });
+}
+
+/// Both LFOs locked to a song that loops, changes its tempo and is counted in.
+#[test]
+fn identical_output_for_any_callback_size_with_locked_lfos() {
+    use common::{BEAT, song_a, song_b};
+    use engine::TransportCmd::{PlayAfter, Seek, Stop};
+    let render = |sizes: &[usize]| {
+        let locked = [(synth::LFO_RETRIGGER, 0.0), (synth::LFO2_RETRIGGER, 0.0)];
+        let upfront = depth_values()
+            .into_iter()
+            .chain(locked)
+            .map(|(id, value)| synth_param(id, value))
+            .chain([
+                Command::SetScore(song_a()),
+                // Just before the end of the loop.
+                Command::Transport(Seek(8 * BEAT - 100)),
+                Command::Transport(PlayAfter(BEAT / 4)),
+            ])
+            .collect();
+        let swaps = vec![
+            (300, Command::SetScore(song_b())),
+            (500, Command::SetScore(song_a())),
+            (650, Command::Transport(Stop)),
+            (660, note_on(60, 100)),
+        ];
+        render_script(sizes, upfront, swaps)
+    };
+    assert_size_invariant(0.05, render);
+}
+
+#[test]
+fn a_drum_kit_with_mod_slots_is_callback_size_invariant() {
+    let setup = || {
+        let mut v = vec![common::rig::kit_cmd()];
+        for pad in 0..5 {
+            v.extend(
+                depth_values()
+                    .into_iter()
+                    .map(|p| common::rig::pad_param_cmd(common::rig::Pad(pad), p)),
+            );
+        }
+        v
+    };
+    assert_kit_invariant(setup, drum_script);
 }

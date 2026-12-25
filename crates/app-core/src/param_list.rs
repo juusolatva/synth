@@ -96,6 +96,7 @@ impl ParamRow {
             ParamUnit::Semis => (UnitKind::Semis, &[]),
             ParamUnit::Octaves => (UnitKind::Octaves, &[]),
             ParamUnit::Cents => (UnitKind::Cents, &[]),
+            ParamUnit::Percent => (UnitKind::Percent, &[]),
             ParamUnit::Choice(names) => (UnitKind::Choice, names),
             ParamUnit::Toggle => (UnitKind::Toggle, &[]),
         };
@@ -379,8 +380,8 @@ pub(crate) fn parse_number(text: &str) -> Result<f32, String> {
         .ok_or_else(|| format!("Not a number: {}", text.trim()))
 }
 
-/// A typed choice: an index into `names`, or the start of a name (case
-/// ignored; it must name one choice).
+/// A typed choice: an index into `names`, a name, or the start of one name
+/// only (case ignored).
 pub(crate) fn parse_choice(names: &[&str], text: &str) -> Result<f32, String> {
     let text = text.trim();
     if text.is_empty() {
@@ -396,6 +397,10 @@ pub(crate) fn parse_choice(names: &[&str], text: &str) -> Result<f32, String> {
         };
     }
     let lower = text.to_lowercase();
+    // `1/4` is a name of its own and also the start of `1/4D`.
+    if let Some(i) = names.iter().position(|n| n.to_lowercase() == lower) {
+        return Ok(i as f32);
+    }
     let starts: Vec<usize> = (0..names.len())
         .filter(|&i| names[i].to_lowercase().starts_with(&lower))
         .collect();

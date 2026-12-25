@@ -4,10 +4,13 @@
 mod compile;
 mod drum;
 mod layer;
+mod matrix;
+mod modulation;
 mod noise_fm;
 mod note_stack;
 mod patch;
 mod runtime;
+mod sources;
 mod voice;
 
 #[cfg(test)]
@@ -15,7 +18,7 @@ use dsp::BLOCK;
 use dsp::StereoBuf;
 use project::ids::{NO_INSERT, ParamId, ParamKind};
 
-use crate::instrument::{Instrument, NoteEvent, TimedEvent};
+use crate::instrument::{BeatClock, Instrument, NoteEvent, TimedEvent};
 pub use compile::compile_patch;
 pub use drum::{DrumKit, PadConfig};
 use layer::Layered;
@@ -247,6 +250,10 @@ impl Instrument for SynthInstrument {
 
     fn lane_value(&self, param: u16) -> Option<f32> {
         self.layer.lane_value(param)
+    }
+
+    fn set_clock(&mut self, clock: &BeatClock) {
+        self.runtime.bp.clock = *clock;
     }
 
     fn render(&mut self, events: &[TimedEvent], out: &mut StereoBuf) {

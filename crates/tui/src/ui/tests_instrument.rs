@@ -14,7 +14,14 @@ fn instrument_app() -> App {
 /// Moves the selection to the row whose label starts with `label`.
 #[track_caller]
 fn select_row(app: &mut App, label: &str) {
-    for _ in 0..80 {
+    // Once for each row of the list, headers included.
+    let rows = app
+        .view()
+        .instrument
+        .expect("the Instrument screen")
+        .rows
+        .len();
+    for _ in 0..rows {
         let view = app.view();
         let inst = view.instrument.expect("instrument screen");
         if inst.rows[inst.selected].label.starts_with(label) {
@@ -232,4 +239,16 @@ fn the_kit_picker_is_not_cut_off() {
         &out,
         &["Sound  enter:choose esc:cancel", "Crash", "> Synth track"],
     );
+}
+
+#[test]
+fn the_envelope_caption_names_the_mod_curve_only_while_it_is_drawn() {
+    let app = instrument_app();
+    let mut view = app.view();
+    let out = text(&render_min(&view));
+    assert_shows(&out, &["filter (yellow), log time"]);
+    let inst = view.instrument.as_mut().expect("the Instrument screen");
+    inst.env_mod = inst.env_filter.clone();
+    let out = text(&render_min(&view));
+    assert_shows(&out, &["filter (yellow), mod (red), log time"]);
 }

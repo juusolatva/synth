@@ -202,7 +202,7 @@ pub fn instrument_box(
         InstrumentSnapshot::Synth { patch, .. } => {
             let patch = patch
                 .as_ref()
-                .map_or_else(SynthPatch::default, compile_patch);
+                .map_or_else(SynthPatch::default, |spec| compile_patch(spec));
             let synth = SynthInstrument::new(sample_rate.hz(), patch);
             (Some(patch), InstrumentBox(Box::new(synth)))
         }

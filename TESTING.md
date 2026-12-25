@@ -5,6 +5,7 @@ What still has to be tried by a person. The automated tests cover the rest.
 | Part | What | Needs | Finishes |
 |---|---|---|---|
 | [A](#a-automation) | Automation lanes | kitty, mouse, speakers | M16 |
+| [U](#u-unison-tempo-sync-and-pink-noise) | Unison, tempo sync, pink noise | stereo speakers or headphones | M17 |
 | [P](#p-playing-live) | Playing live | kitty, speakers | M14 |
 | [R](#r-recording) | Recording | kitty, headphones | M14 |
 | [X](#x-export) | Export | kitty, speakers | M14 |
@@ -31,6 +32,19 @@ In kitty, without tmux. A new song. On the Arrangement `A` opens and closes the 
 8. [ ] **A8 Mouse.** In the graph, add a point, drag one in time and in height, delete one, and click a lane's name; scroll and zoom with the wheel over the panel → the point follows the pointer on the grid and stops at its neighbours, a drag sideways keeps the value, one undo takes back a whole drag, `Esc` during a drag cancels it, and no text gets selected.
 9. [ ] **A9 Keeping it.** Remove an effect that has a lane and undo → the lane is back. Save, restart with the file, and `:export!` → the lanes look and sound the same, also in the WAV file.
 10. [ ] **A10 Sizes.** Look at the panel, the lane names, the parameter list (`a` in the panel) and the help's mouse page at 100x30 and at your usual size → nothing is cut off or overlaps, and the CPU readout stays as it was.
+
+## U Unison, tempo sync and pink noise
+
+The new rows are in the list on the Instrument screen. Start from a new song with the Sub Pluck Bass sound and a few notes in the loop, and have it playing while you change things.
+
+1. [ ] **U1 A wide bass.** Make the bass wide with unison while it plays: a few copies on its oscillators, then more detune and more spread → it gets thick and moves out to both sides, and with the spread at 0 it is in the middle again. **Write down** if changing the copies, the detune or the spread clicks or steps in a way that disturbs you, also when a lane moves one of them.
+2. [ ] **U2 Back to one.** Set the copies back to 1 on a held or long note → the sound is the one you started with, without a jump in loudness worth noting.
+3. [ ] **U3 A wobble in time.** Make the filter wobble on eighth notes: let the LFO move the cutoff and give it a note length → the `Rate` row says `synced`, and the wobble sits on the beat. Change the tempo with `:bpm` while it plays → it follows at once and stays on the beat. Try a dotted and a triplet length.
+4. [ ] **U4 Locked or restarting.** With `Retrigger` off, start playback from several places, and let the loop run round → the wobble is the same at the same place in the song, from any start and on every round. With a dotted length it need not be the same from bar to bar, and it jumps where the loop restarts. With it on → every note starts the wobble the same way.
+5. [ ] **U5 Pink noise.** Add some noise to a sound and switch its colour to Pink and back → pink is darker and about as loud. Then do the same on a drum pad, the snare for example.
+6. [ ] **U6 A heavy sound.** Play big long chords with 7 copies on every oscillator, then add more tracks of them → **write down** the CPU figure, and at what point the sound starts to break up, on the slow laptop in particular.
+7. [ ] **U7 Keeping it.** Save, restart with the file, and `:export!` → the song and the WAV file sound as before you saved.
+8. [ ] **U8 Sizes.** Look through the Sound list at 100x30 and at your usual size → the new rows are readable and nothing is cut off or overlaps.
 
 ## P Playing live
 

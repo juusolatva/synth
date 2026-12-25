@@ -30,7 +30,7 @@ pub use command::{Command, Event, PadPatchSwap, PatchSwap, TransportCmd};
 pub use effects::{Effect, ProcessCtx};
 pub use engine::{Engine, EngineHandle, INSTRUMENT_TRACK};
 pub use garbage::{GARBAGE_PENDING, GARBAGE_QUEUE_CAPACITY};
-pub use instrument::{Instrument, NoteEvent, TimedEvent};
+pub use instrument::{BeatClock, Instrument, NoteEvent, TimedEvent};
 pub use meter::{MeterBank, MeterReading, MeterSlot};
 pub use shared::{EngineShared, StreamErrorCode};
 

@@ -1,5 +1,6 @@
-//! Deterministic white noise (PLAN.md 3.3). No `rand` on the audio path, and a
-//! fixed seed per voice makes renders bit-identical.
+//! Deterministic white noise, and the filter that turns it pink (PLAN.md 3.3).
+//! No `rand` on the audio path, and a fixed seed per voice makes renders
+//! bit-identical.
 
 /// xorshift32 white noise, uniform in `-1.0..1.0`.
 #[derive(Debug, Clone)]
@@ -37,6 +38,33 @@ impl WhiteNoise {
         self.state = x;
         // Reinterpret as signed and scale: exactly uniform over -1.0..1.0.
         x.cast_signed() as f32 * (1.0 / 2_147_483_648.0)
+    }
+}
+
+/// Scales the pink filter's output to the RMS of the white noise it is fed.
+const PINK_GAIN: f32 = 0.327;
+
+/// Paul Kellet's "pk3" filter: white noise in, -3 dB per octave out. The
+/// coefficients are the same at every sample rate, because a pink spectrum
+/// keeps its shape when frequencies are scaled; within 0.04 dB up to 96 kHz.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Pink {
+    b: [f32; 7],
+}
+
+impl Pink {
+    #[inline]
+    pub fn process(&mut self, white: f32) -> f32 {
+        let [b0, b1, b2, b3, b4, b5, b6] = &mut self.b;
+        *b0 = 0.99886 * *b0 + white * 0.0555179;
+        *b1 = 0.99332 * *b1 + white * 0.0750759;
+        *b2 = 0.96900 * *b2 + white * 0.153852;
+        *b3 = 0.86650 * *b3 + white * 0.3104856;
+        *b4 = 0.55000 * *b4 + white * 0.5329522;
+        *b5 = -0.7616 * *b5 - white * 0.0168980;
+        let sum = *b0 + *b1 + *b2 + *b3 + *b4 + *b5 + *b6 + white * 0.5362;
+        *b6 = white * 0.115926;
+        sum * PINK_GAIN
     }
 }
 
@@ -99,5 +127,49 @@ mod tests {
             .sum::<f64>()
             / (count as f64 * var);
         assert!(lag1.abs() < 0.01, "lag-1 correlation {lag1}");
+    }
+
+    /// The gain of the pink filter at `hz`, in dB, from its impulse response.
+    fn pink_db(response: &[f64], hz: f64, sample_rate: f64) -> f64 {
+        let step = std::f64::consts::TAU * hz / sample_rate;
+        let (mut re, mut im) = (0.0, 0.0);
+        for (n, x) in response.iter().enumerate() {
+            let (sin, cos) = (step * n as f64).sin_cos();
+            re += x * cos;
+            im -= x * sin;
+        }
+        10.0 * (re * re + im * im).log10()
+    }
+
+    #[test]
+    fn pink_falls_three_db_per_octave_at_every_common_rate() {
+        let mut pink = Pink::default();
+        let response: Vec<f64> = (0..32_768)
+            .map(|n| f64::from(pink.process(if n == 0 { 1.0 } else { 0.0 })))
+            .collect();
+        for rate in [44_100.0, 48_000.0, 96_000.0] {
+            // A pink power spectrum times its frequency is flat.
+            let flat: Vec<f64> = (0..=200)
+                .map(|k| 20.0 * 1000f64.powf(f64::from(k) / 200.0))
+                .map(|hz| pink_db(&response, hz, rate) + 10.0 * hz.log10())
+                .collect();
+            let hi = flat.iter().fold(f64::MIN, |m, v| m.max(*v));
+            let lo = flat.iter().fold(f64::MAX, |m, v| m.min(*v));
+            assert!(hi - lo < 0.15, "{} dB apart at {rate}", hi - lo);
+        }
+    }
+
+    #[test]
+    fn pink_is_as_loud_as_the_white_noise_it_filters() {
+        let mut white = WhiteNoise::new(7);
+        let mut pink = Pink::default();
+        let (mut w, mut p) = (0.0f64, 0.0f64);
+        for _ in 0..2_000_000 {
+            let x = white.next_sample();
+            w += f64::from(x * x);
+            p += f64::from(pink.process(x).powi(2));
+        }
+        let ratio = (p / w).sqrt();
+        assert!((ratio - 1.0).abs() < 0.03, "{ratio}");
     }
 }

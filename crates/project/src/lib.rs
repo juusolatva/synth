@@ -18,6 +18,7 @@ pub mod file;
 pub mod history;
 pub mod ids;
 pub mod model;
+pub mod note_len;
 pub mod patch;
 pub mod patch_param;
 pub mod recovery;

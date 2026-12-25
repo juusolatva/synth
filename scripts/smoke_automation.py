@@ -59,10 +59,14 @@ def make_cutoff_lane(app, cap):
     pid, fd, label = app
     os.write(fd, b"3")
     expect_on_screen(app, cap, "(from Pattern)")
-    for _ in range(5):
+    at = None
+    # Wheels until the filter shows, however many rows stand above it.
+    for _ in range(20):
         os.write(fd, sgr(65, (10, 12)))
         settle(app, cap)
-    at = find_glyph(cap, "Cutoff ")
+        at = find_glyph(cap, "Cutoff ")
+        if at is not None:
+            break
     check(at is not None, label, f"no cutoff row; got {cap.describe()}", pid)
     os.write(fd, sgr(0, at) + sgr(0, at, press=False))
     settle(app, cap)

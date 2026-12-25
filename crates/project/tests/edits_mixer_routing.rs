@@ -469,7 +469,7 @@ fn existing_edits_emit_mixer_ops() {
         .unwrap();
     let instrument = InstrumentSnapshot::Synth {
         id: PatchId(2),
-        patch: p.patch(PatchId(2)).cloned(),
+        patch: p.patch(PatchId(2)).cloned().map(Box::new),
     };
     let changed = MixerOp::InstrumentChanged {
         track: TrackId(5),

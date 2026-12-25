@@ -155,3 +155,32 @@ fn a_replaced_kit_comes_back_through_the_garbage_queue() {
     assert_eq!(violations() - before, 0);
     assert_eq!(rig.freed, 6, "three swaps and three old instruments");
 }
+
+/// Pads with unison of every count, mod slots, LFO 2 and pink noise, turned
+/// while they sound.
+#[test]
+fn pads_with_unison_and_mod_slots_never_allocate() {
+    use project::ids::synth::{ModField, mod_slot};
+    use project::patch::{ModDest, ModSource};
+    let mut rig = Rig::new();
+    let before = violations();
+    rig.step(vec![kit_cmd()], 64);
+    for round in 0..24u32 {
+        let pad = Pad((round % 4) as u8);
+        let values = [
+            (synth::osc(0, synth::OSC_UNISON), (1 + round % 8) as f32),
+            (synth::osc(0, synth::OSC_UNI_DETUNE), (round % 60) as f32),
+            (synth::UNISON_SPREAD, (round / 5 % 2) as f32),
+            (synth::NOISE_KIND, 1.0),
+            (synth::LFO2_SYNC, (round % 16) as f32),
+            (mod_slot(0, ModField::From), ModSource::Lfo2 as u8 as f32),
+            (mod_slot(0, ModField::To), ModDest::Pan as u8 as f32),
+            (mod_slot(0, ModField::Amount), 0.5),
+        ];
+        let mut cmds: Vec<_> = [60, 62, 64, 65].map(note).into();
+        cmds.extend(values.map(|value| pad_param_cmd(pad, value)));
+        let peak = rig.step(cmds, SIZES[round as usize % 4]);
+        assert!(peak > 0.01, "{peak}");
+    }
+    assert_eq!(violations() - before, 0, "allocated or freed in process");
+}

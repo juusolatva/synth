@@ -24,5 +24,6 @@ pub mod ramp;
 pub mod shaper;
 pub mod smoothed;
 pub mod svf;
+pub mod unison;
 
 pub use buf::{BLOCK, StereoBuf};

@@ -28,6 +28,10 @@
 //! (`reference_plus_lanes_within_budget`, M16) is the same comparison for the
 //! reference with four moving automation lanes on every track: the total
 //! under `SYNTH_FX_CPU_BUDGET` and the added load under 0.02, scaled alike.
+//! The matrix gate (`reference_plus_matrix_within_budget`) does the same with
+//! all eight mod slots in use on every track: the added load under 0.015.
+//! The unison gate (`reference_plus_unison_within_budget`) stacks both saws of
+//! every track seven high in stereo: the added load under 0.08.
 //!
 //! The timing tests share one process and one thread pool, so they would
 //! inflate each other's wall-clock figures. Every measurement therefore holds
@@ -67,6 +71,12 @@ const DEFAULT_CHANNEL_DELTA: f64 = 0.06;
 /// The most four moving lanes on every track may add to the reference load
 /// (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
 const DEFAULT_LANE_DELTA: f64 = 0.02;
+/// The most eight mod slots on every track may add to the reference load
+/// (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
+const DEFAULT_MATRIX_DELTA: f64 = 0.015;
+/// The most two stereo stacks of seven on every track may add to the reference
+/// load (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
+const DEFAULT_UNISON_DELTA: f64 = 0.08;
 const P99_LIMIT: f64 = 0.60;
 const SOUNDING_PEAK: f32 = 0.01;
 
@@ -117,6 +127,13 @@ fn render_stereo(project: &project::Project, blocks: usize) -> Vec<f32> {
     out
 }
 
+/// The largest difference between two renders of the same length.
+fn max_difference(a: &[f32], b: &[f32]) -> f32 {
+    a.iter()
+        .zip(b)
+        .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()))
+}
+
 #[test]
 fn reference_inserts_are_applied() {
     let small = Load {
@@ -125,31 +142,41 @@ fn reference_inserts_are_applied() {
     };
     let reference = render_stereo(&load::reference_project(small), 200);
     let defaults = render_stereo(&load::default_insert_project(small), 200);
-    let diff = reference
-        .iter()
-        .zip(&defaults)
-        .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+    let diff = max_difference(&reference, &defaults);
     assert!(
         diff > 0.01,
         "the reference inserts change the output: {diff}"
     );
 }
 
-#[test]
-fn reference_plus_fx_project_sounds_and_differs_from_the_reference() {
+/// Renders `tracks` tracks of the reference load with and without what `add`
+/// puts in: the output stays finite and is heard to change.
+fn assert_changes_the_output(tracks: usize, add: impl Fn(Load) -> project::Project) {
     let small = Load {
-        tracks: 8,
+        tracks,
         ..REFERENCE
     };
     let plain = render_stereo(&load::reference_project(small), 300);
-    let fx = render_stereo(&load::reference_plus_fx_project(small, 1), 300);
-    assert!(fx.iter().all(|x| x.is_finite()));
-    assert!(fx.iter().any(|x| x.abs() > SOUNDING_PEAK));
-    let diff = plain
-        .iter()
-        .zip(&fx)
-        .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
-    assert!(diff > 0.01, "the effects change the output: {diff}");
+    let with = render_stereo(&add(small), 300);
+    assert!(with.iter().all(|x| x.is_finite()));
+    assert!(with.iter().any(|x| x.abs() > SOUNDING_PEAK));
+    let diff = max_difference(&plain, &with);
+    assert!(diff > 0.01, "the output changes: {diff}");
+}
+
+#[test]
+fn reference_plus_fx_project_sounds_and_differs_from_the_reference() {
+    assert_changes_the_output(8, |load| load::reference_plus_fx_project(load, 1));
+}
+
+#[test]
+fn reference_plus_matrix_project_sounds_and_differs_from_the_reference() {
+    assert_changes_the_output(2, load::reference_plus_matrix_project);
+}
+
+#[test]
+fn reference_plus_unison_project_sounds_and_differs_from_the_reference() {
+    assert_changes_the_output(2, |load| load::reference_plus_unison_project(load, 2));
 }
 
 #[test]
@@ -172,10 +199,7 @@ fn reference_plus_channels_projects_differ_from_the_plain_kit() {
         let project = load::reference_plus_channels_project(small, reverb);
         let out = render_stereo(&project, 300);
         assert!(out.iter().all(|x| x.is_finite()), "{reverb:?}");
-        let diff = plain
-            .iter()
-            .zip(&out)
-            .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        let diff = max_difference(&plain, &out);
         assert!(diff > 0.01, "{reverb:?}: {diff}");
     }
 }
@@ -384,6 +408,12 @@ fn best_median(run: &Run) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
+/// [`assert_adds_little`] for what `add` puts into the reference load.
+fn assert_adds_to_reference(name: &str, add: impl Fn(Load) -> project::Project, delta: f64) {
+    let reference = load::reference_project(REFERENCE);
+    assert_adds_little(name, &reference, &add(REFERENCE), delta);
+}
+
 /// Measures `base` and then `project`, back to back in one process, and checks
 /// that `project` stays under the effects budget and adds less than
 /// `default_delta` (scaled like that budget) to `base`.
@@ -418,18 +448,16 @@ fn assert_adds_little(
 #[test]
 #[ignore = "timing test: run with --release"]
 fn reference_plus_fx_within_budget() {
-    let project = load::reference_plus_fx_project(REFERENCE, 1);
-    let reference = load::reference_project(REFERENCE);
-    assert_adds_little("reference+fx/64", &reference, &project, DEFAULT_FX_DELTA);
+    let add = |load| load::reference_plus_fx_project(load, 1);
+    assert_adds_to_reference("reference+fx/64", add, DEFAULT_FX_DELTA);
 }
 
 /// The M13 gate: every pad of the factory kit on every 1/16.
 #[test]
 #[ignore = "timing test: run with --release"]
 fn reference_plus_kit_within_budget() {
-    let project = load::reference_plus_kit_project(REFERENCE);
-    let reference = load::reference_project(REFERENCE);
-    assert_adds_little("reference+kit/64", &reference, &project, DEFAULT_KIT_DELTA);
+    let add = load::reference_plus_kit_project;
+    assert_adds_to_reference("reference+kit/64", add, DEFAULT_KIT_DELTA);
 }
 
 /// The M13b gate: every pad of that kit through its own channel.
@@ -453,14 +481,24 @@ fn reference_plus_channels_within_budget() {
 #[test]
 #[ignore = "timing test: run with --release"]
 fn reference_plus_lanes_within_budget() {
-    let project = load::reference_plus_lanes_project(REFERENCE);
-    let reference = load::reference_project(REFERENCE);
-    assert_adds_little(
-        "reference+lanes/64",
-        &reference,
-        &project,
-        DEFAULT_LANE_DELTA,
-    );
+    let add = load::reference_plus_lanes_project;
+    assert_adds_to_reference("reference+lanes/64", add, DEFAULT_LANE_DELTA);
+}
+
+/// The matrix gate: every mod slot on every track.
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_plus_matrix_within_budget() {
+    let add = load::reference_plus_matrix_project;
+    assert_adds_to_reference("reference+matrix/64", add, DEFAULT_MATRIX_DELTA);
+}
+
+/// The unison gate: both saws of every track seven high, in stereo.
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_plus_unison_within_budget() {
+    let add = |load| load::reference_plus_unison_project(load, 2);
+    assert_adds_to_reference("reference+unison/64", add, DEFAULT_UNISON_DELTA);
 }
 
 #[test]
@@ -497,4 +535,19 @@ fn tracks16_voices16_reported() {
         ..REFERENCE
     };
     report_only("16 tracks x 16 voices, no inserts", load);
+}
+
+/// Every voice with its three oscillators stacked: what unison costs at most
+/// short of eight copies.
+#[test]
+#[ignore = "reported, not gated: run with --release"]
+fn tracks16_voices16_unison_reported() {
+    let load = Load {
+        voices: 16,
+        inserts: 0,
+        ..REFERENCE
+    };
+    let run = measure_project(&load::reference_plus_unison_project(load, 3), BLOCK);
+    report("16 tracks x 16 voices, 3 x 7 stereo", &run);
+    assert!(run.finite);
 }

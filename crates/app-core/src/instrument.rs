@@ -8,7 +8,7 @@ use project::patch_param::{PatchParamDesc, PatchParamId};
 use crate::action::Action;
 use crate::app::{App, AuditionReq};
 use crate::geom_inst::scroll_offset;
-use crate::instrument_view::{list_shape, prompt, row_label, shown_rows};
+use crate::instrument_view::{list_shape, prompt, row_label, sound_rows};
 use crate::param_list::{
     EntryTarget, ParamRow, StepSize, format_value, parse_entry, stepped_value,
 };
@@ -92,7 +92,7 @@ impl App {
     fn instrument_list_shape(&self) -> (usize, usize) {
         self.edited_patch_spec().map_or((0, 0), |p| {
             let pad = self.edited_kit().is_some();
-            list_shape(shown_rows(p, pad), p, self.ui.instrument.row)
+            list_shape(sound_rows(p, pad), p, self.ui.instrument.row)
         })
     }
 

@@ -219,6 +219,9 @@ pub struct InstrumentView {
     /// Amplitude and filter envelope on a log time axis from 1 ms.
     pub env_amp: Curve,
     pub env_filter: Curve,
+    /// The mod envelope; empty while no mod slot reads it and none of its
+    /// rows is selected.
+    pub env_mod: Curve,
     /// Filter magnitude over 20 Hz..20 kHz on a log axis, -36..+18 dB; the mark
     /// is the cutoff.
     pub filter: Curve,

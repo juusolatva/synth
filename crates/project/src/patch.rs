@@ -4,7 +4,11 @@
 //! engine maps them in `compile_patch`. Every struct is `#[serde(default)]`
 //! and none denies unknown fields, so hand-written and newer files load.
 
+mod depth;
+
 use serde::{Deserialize, Serialize};
+
+pub use depth::{LfoSync, ModDest, ModSlot, ModSlots, ModSource, UnisonSpec};
 
 use crate::ids::PatchId;
 
@@ -39,11 +43,12 @@ pub enum LfoWave {
     SampleAndHold,
 }
 
-/// Noise colour. Pink arrives with M17 (adding a variant is backward compatible).
+/// Noise colour.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NoiseKind {
     #[default]
     White,
+    Pink,
 }
 
 /// Whether `value` is its type's default, so it is not written to a file.
@@ -110,6 +115,8 @@ pub struct OscSpec {
     pub fixed_freq_hz: f32,
     #[serde(skip_serializing_if = "is_default")]
     pub level_env: LevelEnvSpec,
+    #[serde(skip_serializing_if = "is_default")]
+    pub unison: UnisonSpec,
 }
 
 impl Default for OscSpec {
@@ -122,6 +129,7 @@ impl Default for OscSpec {
             pulse_width: 0.5,
             fixed_freq_hz: 0.0,
             level_env: LevelEnvSpec::default(),
+            unison: UnisonSpec::default(),
         }
     }
 }
@@ -214,6 +222,10 @@ pub struct LfoSpec {
     /// Restart the phase on every note-on.
     pub retrigger: bool,
     pub fade_s: f32,
+    /// A tempo-synced LFO takes its rate from the note length and ignores
+    /// `rate_hz`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub sync: LfoSync,
 }
 
 impl Default for LfoSpec {
@@ -223,6 +235,7 @@ impl Default for LfoSpec {
             rate_hz: 5.0,
             retrigger: false,
             fade_s: 0.0,
+            sync: LfoSync::Off,
         }
     }
 }
@@ -275,6 +288,26 @@ pub struct PatchSpec {
     pub trim_db: f32,
     #[serde(skip_serializing_if = "is_default")]
     pub pitch_env: PitchEnvSpec,
+    /// Stereo spread of the unison copies of every oscillator, 0..=1.
+    #[serde(skip_serializing_if = "is_default_spread")]
+    pub unison_spread: f32,
+    /// The second LFO; it acts only through `mods`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub lfo2: LfoSpec,
+    /// The mod envelope; it acts only through `mods`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub mod_env: AdsrSpec,
+    /// The mod slots, added after the fixed routings.
+    #[serde(skip_serializing_if = "is_default")]
+    pub mods: ModSlots,
+}
+
+/// The [`PatchSpec::unison_spread`] unless set.
+pub const DEFAULT_UNISON_SPREAD: f32 = 0.5;
+
+// `serde` passes the field by reference.
+fn is_default_spread(spread: &f32) -> bool {
+    *spread == DEFAULT_UNISON_SPREAD
 }
 
 impl PatchSpec {
@@ -290,6 +323,19 @@ impl PatchSpec {
                 .oscs
                 .iter()
                 .any(|o| !is_default(&o.fixed_freq_hz) || !is_default(&o.level_env))
+    }
+
+    /// Whether unison, pink noise, LFO sync, LFO 2, the mod envelope or a
+    /// mod slot is off its default, which needs project file version 5.
+    #[must_use]
+    pub fn uses_depth(&self) -> bool {
+        self.oscs.iter().any(|o| !is_default(&o.unison))
+            || !is_default_spread(&self.unison_spread)
+            || !is_default(&self.noise.kind)
+            || !is_default(&self.lfo.sync)
+            || !is_default(&self.lfo2)
+            || !is_default(&self.mod_env)
+            || !is_default(&self.mods)
     }
 }
 
@@ -336,6 +382,10 @@ impl Default for PatchSpec {
             vel_sens: 0.6,
             trim_db: -3.0,
             pitch_env: PitchEnvSpec::default(),
+            unison_spread: DEFAULT_UNISON_SPREAD,
+            lfo2: LfoSpec::default(),
+            mod_env: AdsrSpec::default(),
+            mods: ModSlots::default(),
         }
     }
 }
@@ -539,15 +589,40 @@ mod tests {
         }
     }
 
-    fn busy() -> PatchSpec {
-        let osc = |wave, k: f32| OscSpec {
+    fn busy_osc(wave: Wave, k: f32) -> OscSpec {
+        OscSpec {
             wave,
             level: 0.1 + k,
             semis: 7.0 + k,
             cents: -3.3 - k,
             pulse_width: 0.15 + k / 10.0,
+            unison: UnisonSpec {
+                voices: 7,
+                detune_cents: 22.0 + k,
+            },
             ..OscSpec::default()
-        };
+        }
+    }
+
+    /// The patch-wide fields of unison and the mod slots, all off default.
+    fn busy_depth() -> PatchSpec {
+        PatchSpec {
+            unison_spread: 0.8,
+            lfo2: LfoSpec {
+                rate_hz: 0.3,
+                sync: LfoSync::N1_16T,
+                ..LfoSpec::default()
+            },
+            mod_env: AdsrSpec {
+                sustain: 0.0,
+                ..AdsrSpec::default()
+            },
+            mods: busy_mods(),
+            ..PatchSpec::default()
+        }
+    }
+
+    fn busy() -> PatchSpec {
         PatchSpec {
             id: PatchId(0),
             name: "Busy \"quoted\" \u{e4}".to_string(),
@@ -555,10 +630,10 @@ mod tests {
             legato: true,
             glide_ms: 123.4,
             oscs: vec![
-                osc(Wave::Sine, 0.0),
-                osc(Wave::Triangle, 0.1),
-                osc(Wave::Square, 0.2),
-                osc(Wave::Saw, 0.3),
+                busy_osc(Wave::Sine, 0.0),
+                busy_osc(Wave::Triangle, 0.1),
+                busy_osc(Wave::Square, 0.2),
+                busy_osc(Wave::Saw, 0.3),
             ],
             noise: busy_noise(),
             filter: FilterSpec {
@@ -585,6 +660,7 @@ mod tests {
                 rate_hz: 7.7,
                 retrigger: true,
                 fade_s: 0.6,
+                sync: LfoSync::N1_4D,
             },
             routing: FixedRouting {
                 filter_env_oct: -1.1,
@@ -601,7 +677,21 @@ mod tests {
                 amount_semis: 12.0,
                 decay_s: 0.08,
             },
+            ..busy_depth()
         }
+    }
+
+    /// A slot in use and one with only an amount, with a gap between.
+    fn busy_mods() -> ModSlots {
+        let mut mods = ModSlots::default();
+        mods.0[0] = ModSlot {
+            from: ModSource::Lfo2,
+            to: ModDest::Cutoff,
+            amount: -0.25,
+            via: ModSource::Velocity,
+        };
+        mods.0[2].amount = 0.5;
+        mods
     }
 
     #[test]

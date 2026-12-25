@@ -186,13 +186,19 @@ pub(super) fn mark_style(mark: AutoMark) -> Style {
 
 fn draw_plots(frame: &mut Frame, area: Rect, inst: &InstrumentView) {
     let [env, filter, wave] = Layout::vertical([Constraint::Fill(1); 3]).areas(area);
+    let env_caption = if inst.env_mod.points.is_empty() {
+        "ENV  amp (green), filter (yellow), log time"
+    } else {
+        "ENV amp (green), filter (yellow), mod (red), log time"
+    };
     plot_panel(
         frame,
         env,
-        "ENV  amp (green), filter (yellow), log time",
+        env_caption,
         &[
             (&inst.env_amp, Color::Green),
             (&inst.env_filter, Color::Yellow),
+            (&inst.env_mod, Color::Red),
         ],
     );
     plot_panel(

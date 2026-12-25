@@ -1,0 +1,132 @@
+(
+    format: "synth-project",
+    version: 4,
+    project: (
+        meta: (
+            title: "",
+            author: "",
+            notes: "",
+        ),
+        timing: (
+            ppq: 960,
+            tempo: [
+                (
+                    tick: 0,
+                    bpm: 131.0,
+                ),
+            ],
+            time_signature: (4, 4),
+        ),
+        loop_region: Some((
+            start: 0,
+            end: 3840,
+        )),
+        patches: [
+            (
+                id: 6,
+                name: "Saw Lead",
+                voices: 1,
+                legato: true,
+                glide_ms: 40.0,
+                oscs: [
+                    (wave: Saw, level: 0.5, semis: 0.0, cents: -8.0, pulse_width: 0.5),
+                    (wave: Saw, level: 0.5, semis: 0.0, cents: 8.0, pulse_width: 0.5),
+                ],
+                noise: (
+                    kind: White,
+                    level: 0.0,
+                ),
+                filter: (
+                    mode: LowPass,
+                    cutoff_hz: 2500.0,
+                    resonance: 0.25,
+                    keytrack: 0.5,
+                    drive: 0.0,
+                ),
+                amp_env: (
+                    attack_s: 0.01,
+                    decay_s: 0.2,
+                    sustain: 0.8,
+                    release_s: 0.2,
+                ),
+                filter_env: (
+                    attack_s: 0.01,
+                    decay_s: 0.3,
+                    sustain: 0.4,
+                    release_s: 0.2,
+                ),
+                lfo: (
+                    wave: Sine,
+                    rate_hz: 5.5,
+                    retrigger: true,
+                    fade_s: 0.4,
+                ),
+                routing: (
+                    filter_env_oct: 1.5,
+                    lfo_to_pitch_semis: 0.15,
+                    lfo_to_cutoff_oct: 0.0,
+                    lfo_to_amp: 0.0,
+                    lfo_to_pw: 0.0,
+                    vel_to_cutoff_oct: 0.5,
+                ),
+                pan: 0.0,
+                vel_sens: 0.5,
+                trim_db: -3.0,
+            ),
+        ],
+        patterns: [
+            (
+                id: 2,
+                name: "Bar",
+                length: 3840,
+                swing: 0.0,
+                notes: [
+                    (start: 0, length: 1500, pitch: 48, velocity: 100),
+                    (start: 485, length: 900, pitch: 55, velocity: 80),
+                    (start: 1451, length: 1200, pitch: 60, velocity: 127),
+                    (start: 2893, length: 800, pitch: 51, velocity: 100),
+                ],
+            ),
+        ],
+        tracks: [
+            (
+                id: 3,
+                name: "One",
+                color: 0,
+                instrument: Synth(6),
+                clips: [
+                    (pattern: 2, start: 0, length: 3840, offset: 0, muted: false),
+                ],
+                strip: (
+                    trim_db: 0.0,
+                    fader_db: 0.0,
+                    pan: 0.0,
+                    mute: false,
+                    solo: false,
+                    output: Master,
+                    inserts: [],
+                    sends: [],
+                ),
+                armed: false,
+                automation: {
+                    Strip(Pan): (points: [(tick: 0, value: -0.5), (tick: 3840, value: 0.5)]),
+                    Sound(pad: None, param: 6): (points: [(tick: 0, value: 0.0), (tick: 3840, value: 0.2)]),
+                    Sound(pad: None, param: 33): (points: [(tick: 0, value: 300.0), (tick: 1920, value: 6000.0), (tick: 3840, value: 800.0)]),
+                    Sound(pad: None, param: 73): (points: [(tick: 960, value: 0.0), (tick: 2880, value: 1.0)]),
+                },
+            ),
+        ],
+        mixer: (
+            pan_law: Minus3dB,
+            returns: [],
+            master: (
+                fader_db: 0.0,
+                inserts: [],
+                limiter: (
+                    ceiling_db: -1.0,
+                    release_ms: 80.0,
+                ),
+            ),
+        ),
+    ),
+)

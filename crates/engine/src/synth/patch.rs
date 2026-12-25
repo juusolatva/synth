@@ -1,6 +1,8 @@
 //! The synth's runtime patch. M4 adds the serde `PatchSpec` in `project` and
 //! `compile_patch`, which produces this (PLAN.md 3.7).
 
+mod depth;
+
 use std::ops::RangeInclusive;
 
 use dsp::adsr::{AdsrParams, MAX_STAGE_S, MIN_ATTACK_S, MIN_DECAY_S};
@@ -8,10 +10,14 @@ use dsp::lfo::{LfoWave, MAX_LFO_HZ, MIN_LFO_HZ};
 use dsp::osc::{PW_MAX, PW_MIN, Waveform};
 use dsp::svf::{FilterMode, MAX_RESONANCE};
 use project::ids::synth as p;
-use project::patch::DEFAULT_NOISE_FM_RATE_HZ;
+use project::patch::{
+    DEFAULT_NOISE_FM_RATE_HZ, DEFAULT_UNISON_SPREAD, LfoSync, ModSlots, NoiseKind,
+};
 use project::patch_param::log_or_off;
 
 use super::noise_fm::{MAX_FM_DEPTH, MAX_FM_HZ, MIN_FM_HZ};
+use depth::DEFAULT_UNI_DETUNE_CENTS;
+pub use depth::MAX_UNISON;
 
 /// Voices per instrument (PLAN.md 2.2). Allocated once.
 pub const MAX_VOICES: usize = 16;
@@ -58,6 +64,9 @@ pub struct OscSettings {
     pub fixed_freq_hz: f32,
     /// One-shot level decay (0 = off).
     pub env_decay_s: f32,
+    /// Detuned copies, 1..=8.
+    pub unison_voices: u8,
+    pub uni_detune_cents: f32,
 }
 
 impl Default for OscSettings {
@@ -70,6 +79,8 @@ impl Default for OscSettings {
             pulse_width: 0.5,
             fixed_freq_hz: 0.0,
             env_decay_s: 0.0,
+            unison_voices: 1,
+            uni_detune_cents: DEFAULT_UNI_DETUNE_CENTS,
         }
     }
 }
@@ -108,6 +119,8 @@ pub struct LfoSettings {
     pub retrigger: bool,
     /// The modulation fades in over this long after a note starts.
     pub fade_s: f32,
+    /// Takes the rate from the tempo instead of `rate_hz`.
+    pub sync: LfoSync,
 }
 
 impl Default for LfoSettings {
@@ -117,6 +130,7 @@ impl Default for LfoSettings {
             rate_hz: 5.0,
             retrigger: false,
             fade_s: 0.0,
+            sync: LfoSync::Off,
         }
     }
 }
@@ -186,6 +200,14 @@ pub struct SynthPatch {
     /// -1..1, balance law (centre is unity on both sides).
     pub pan: f32,
     pub trim_db: f32,
+    pub noise_kind: NoiseKind,
+    /// Stereo spread of the unison copies, 0..=1.
+    pub unison_spread: f32,
+    /// Acts only through `mods`, as `mod_env` does.
+    pub lfo2: LfoSettings,
+    pub mod_env: AdsrParams,
+    /// Every slot by position, in use or not.
+    pub mods: ModSlots,
 }
 
 impl Default for SynthPatch {
@@ -241,6 +263,17 @@ impl Default for SynthPatch {
             vel_sens: 0.6,
             pan: 0.0,
             trim_db: -3.0,
+            noise_kind: NoiseKind::White,
+            unison_spread: DEFAULT_UNISON_SPREAD,
+            lfo2: LfoSettings::default(),
+            // As `AdsrSpec::default()`, the amp envelope's.
+            mod_env: AdsrParams {
+                attack_s: 0.005,
+                decay_s: 0.3,
+                sustain: 0.6,
+                release_s: 0.25,
+            },
+            mods: ModSlots::default(),
         }
     }
 }
@@ -317,6 +350,7 @@ impl SynthPatch {
         }
         self.noise_level = clamp_or(self.noise_level, 0.0, 1.0, 0.0);
         self.sanitize_percussion();
+        self.sanitize_depth();
         self.amp_env = self.amp_env.sanitized();
         self.filter_env = self.filter_env.sanitized();
         let f = &mut self.filter;
@@ -458,9 +492,14 @@ impl SynthPatch {
             p::LFO_TO_AMP => self.routing.lfo_to_amp = v,
             p::LFO_TO_PW => self.routing.lfo_to_pw = v,
             p::VEL_TO_CUTOFF_OCT => self.routing.vel_to_cutoff_oct = v,
-            _ => return self.set_osc(param, Raw(v)) || self.set_percussion(param, Raw(v)),
+            _ => return self.set_grouped(param, raw),
         }
         true
+    }
+
+    /// Applies a parameter of one of the groups that have their own setter.
+    fn set_grouped(&mut self, param: u16, raw: Raw) -> bool {
+        self.set_osc(param, raw) || self.set_percussion(param, raw) || self.set_depth(param, raw)
     }
 
     /// Applies one per-oscillator parameter. False for any other index.
@@ -482,6 +521,12 @@ impl SynthPatch {
             p::OSC_PULSE_WIDTH => o.pulse_width = v,
             p::OSC_FIXED_HZ => o.fixed_freq_hz = v,
             p::OSC_ENV_DECAY_S => o.env_decay_s = v,
+            p::OSC_UNISON => {
+                if let Some(n) = raw.whole() {
+                    o.unison_voices = n.clamp(1.0, f32::from(MAX_UNISON)) as u8;
+                }
+            }
+            p::OSC_UNI_DETUNE => o.uni_detune_cents = v,
             _ => return false,
         }
         true
@@ -655,9 +700,8 @@ mod tests {
         let mut s = SynthPatch::default();
         assert!(s.set(p::FILTER_MODE, 2.4));
         assert_eq!(s.filter.mode, FilterMode::BandPass);
-        assert!(s.set(p::FILTER_MODE, 9.0));
-        assert!(s.set(p::FILTER_MODE, f32::NAN));
-        assert!(s.set(p::FILTER_MODE, -1.0));
+        let bad = [9.0, f32::NAN, -1.0];
+        assert!(bad.iter().all(|&v| s.set(p::FILTER_MODE, v)));
         assert_eq!(s.filter.mode, FilterMode::BandPass, "invalid ignored");
         assert!(s.set(p::FILTER_CUTOFF_HZ, 500.0));
         assert!(s.set(p::FILTER_RESONANCE, 0.7));
@@ -697,7 +741,8 @@ mod tests {
                 wave: LfoWave::SampleAndHold,
                 rate_hz: 7.0,
                 retrigger: true,
-                fade_s: 2.0
+                fade_s: 2.0,
+                ..LfoSettings::default()
             }
         );
         assert!(s.set(p::LFO_RETRIGGER, f32::NAN));

@@ -90,7 +90,7 @@ fn off_values_are_not_written_and_the_version_stays_one() {
 #[test]
 fn each_field_round_trips_and_makes_the_file_version_two() {
     // Version 3 is for instrument channels; percussion alone stays 2.
-    assert_eq!(PROJECT_VERSION, 4);
+    assert_eq!(PROJECT_VERSION, 5);
     for spec in one_field_each() {
         assert!(spec.uses_percussion());
         let text = project_to_ron(&project_with(spec.clone()));

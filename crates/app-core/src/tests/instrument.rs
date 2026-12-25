@@ -4,7 +4,7 @@
 use engine::Command;
 use project::ids::{ParamId, PatchId, synth};
 use project::patch::PatchSpec;
-use project::patch_param::{PatchParamId, desc};
+use project::patch_param::{PATCH_PARAMS, PatchParamId, desc};
 
 use super::{cleanup, press, sent, temp_path, type_command};
 use crate::instrument_view::prompt;
@@ -26,7 +26,7 @@ pub(super) fn on_instrument() -> App {
 /// Moves the selection to the row labelled `label`.
 pub(super) fn select_row(app: &mut App, label: &str) {
     app.ui.instrument.row = 0;
-    for _ in 0..80 {
+    for _ in 0..PATCH_PARAMS.len() {
         let v = app.view().instrument.expect("the Instrument screen");
         if v.rows[v.selected].label == label {
             return;
@@ -294,12 +294,12 @@ fn revalidate_after_undo_clamps_row() {
     let one = crate::Action::PickerOpen;
     app.dispatch(one);
     app.ui.picker.as_mut().unwrap().purpose =
-        crate::ui_model::PickerPurpose::Patch(vec![crate::ui_model::PickChoice::Patch(
+        crate::ui_model::PickerPurpose::Patch(vec![crate::ui_model::PickChoice::Patch(Box::new(
             PatchSpec {
                 name: "One".into(),
                 ..one_osc
             },
-        )]);
+        ))]);
     press(&mut app, "enter");
     let v = app.view().instrument.unwrap();
     assert!(v.rows.len() < full, "hidden oscillator rows");

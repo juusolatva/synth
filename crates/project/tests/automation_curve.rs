@@ -61,7 +61,11 @@ fn every_automatable_parameter_goes_to_its_axis_and_back() {
     for desc in PATCH_PARAMS {
         let target = sound(None, desc.id.0);
         let Some(param) = param_info(&target, None) else {
-            assert_eq!(desc.id.0, synth::VOICES, "{}", desc.name);
+            let wiring = desc
+                .id
+                .mod_slot()
+                .is_some_and(|(_, f)| f != synth::ModField::Amount);
+            assert!(desc.id.0 == synth::VOICES || wiring, "{}", desc.name);
             continue;
         };
         check_inverse(desc.name, &param);
@@ -71,7 +75,9 @@ fn every_automatable_parameter_goes_to_its_axis_and_back() {
         }
         seen += 1;
     }
-    assert_eq!(seen, PATCH_PARAMS.len() - 1);
+    // Not the voice count, nor the `from`, `to` and `via` of each mod slot.
+    let fixed = 1 + 3 * usize::from(synth::MOD_SLOTS);
+    assert_eq!(seen, PATCH_PARAMS.len() - fixed);
     for kind in KINDS {
         for desc in param_descs(kind) {
             let param = param_info(&of_insert(0, desc.key), Some(kind)).expect(desc.key);
