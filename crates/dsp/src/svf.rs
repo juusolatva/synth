@@ -118,6 +118,18 @@ impl Svf {
         };
     }
 
+    /// Takes `other`'s coefficients, mode and drive and keeps the own state:
+    /// the second channel of a pair, without working them out twice.
+    #[inline]
+    pub fn follow(&mut self, other: &Self) {
+        self.mode = other.mode;
+        self.drive = other.drive;
+        self.k = other.k;
+        self.a1 = other.a1;
+        self.a2 = other.a2;
+        self.a3 = other.a3;
+    }
+
     /// Clears the state.
     pub fn reset(&mut self) {
         self.ic1eq = 0.0;

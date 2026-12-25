@@ -19,7 +19,7 @@ pub const PW_MAX: f32 = 0.98;
 
 /// Highest frequency, as a fraction of the sample rate. Keeps `dt < 0.5`, which
 /// PolyBLEP assumes.
-const MAX_FREQ_RATIO: f64 = 0.45;
+pub(crate) const MAX_FREQ_RATIO: f64 = 0.45;
 
 /// One sine cycle plus a guard point, so interpolation never wraps.
 static SINE_TABLE: LazyLock<[f32; TABLE_SIZE + 1]> = LazyLock::new(|| {
@@ -32,7 +32,7 @@ static SINE_TABLE: LazyLock<[f32; TABLE_SIZE + 1]> = LazyLock::new(|| {
 
 /// Linear-interpolated table sine for a phase in `0..1`.
 #[inline]
-fn table_sine(phase: f64) -> f32 {
+pub(crate) fn table_sine(phase: f64) -> f32 {
     let pos = phase * TABLE_SIZE as f64;
     let i = (pos as usize).min(TABLE_SIZE - 1);
     let frac = (pos - i as f64) as f32;
@@ -92,11 +92,12 @@ impl Waveform {
 /// A band-limited (where it matters) oscillator with an `f64` phase.
 #[derive(Debug, Clone)]
 pub struct Osc {
-    phase: f64, // 0..1
-    inc: f64,
+    // The unison bank plays in this oscillator's place, from the same settings.
+    pub(crate) phase: f64, // 0..1
+    pub(crate) inc: f64,
     sample_rate: f64,
-    wave: Waveform,
-    pulse_width: f64,
+    pub(crate) wave: Waveform,
+    pub(crate) pulse_width: f64,
 }
 
 impl Osc {
