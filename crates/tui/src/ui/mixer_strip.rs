@@ -11,6 +11,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
 use super::glyphs::{hbar_cell, vbar_cell};
+use super::instrument::{AUTO_MARK, mark_style};
 use super::palette::{LABEL_FG, track_colour};
 
 /// Fader over 0 dB: an own colour, not in the track palette.
@@ -28,6 +29,8 @@ const ADD_INSERT: &str = "+ insert";
 const ADD_SEND: &str = "+ send";
 /// The first column of a send's level bar.
 const SEND_BAR: u16 = 7;
+/// The column of an automated fader's mark, after its value.
+const FADER_MARK: u16 = 5;
 const FADER_TRACK: &str = "\u{2502}";
 const FADER_CAP: &str = "\u{25c6}";
 const ZERO_TICK: &str = "\u{2508}";
@@ -156,6 +159,15 @@ fn draw_db(canvas: &mut Canvas, strip: &StripView, layout: &MixerLayout) {
     let pan: String = strip.pan_text.chars().take(4).collect();
     let start = layout.strip_width - u16::try_from(pan.chars().count()).unwrap_or(0);
     canvas.text((start, row), &pan, PLAIN);
+    // Each mark by its value, in the cells between the two; a blank before
+    // the pan's value where there is room for one.
+    let pan_col = start.saturating_sub(2).max(FADER_MARK + 1);
+    let marks = [(strip.fader_mark, FADER_MARK), (strip.pan_mark, pan_col)];
+    for (mark, col) in marks {
+        if let Some(mark) = mark {
+            canvas.put((col, row), AUTO_MARK, mark_style(mark));
+        }
+    }
 }
 
 /// The `+n` mark of hidden slots, at the end of the last row of a block.
@@ -223,8 +235,13 @@ fn draw_send(canvas: &mut Canvas, row: u16, send: &SendView) {
     }
     canvas.text((0, row), &format!("{:<3}", send.name), name);
     canvas.text((3, row), &send.level_text, level);
-    // The bar takes the columns after the name and the level.
-    let cells = canvas.width.saturating_sub(SEND_BAR);
+    // The bar takes the columns after the name and the level, less one for
+    // the mark of an automated send.
+    let mut cells = canvas.width.saturating_sub(SEND_BAR);
+    if let Some(mark) = send.mark {
+        cells = cells.saturating_sub(1);
+        canvas.put((SEND_BAR + cells, row), AUTO_MARK, mark_style(mark));
+    }
     let eighths = (send.fill.clamp(0.0, 1.0) * f32::from(cells * 8)).round() as u16;
     for cell in 0..cells {
         let lit = eighths.saturating_sub(cell * 8).min(8);

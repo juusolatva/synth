@@ -79,8 +79,19 @@ const ARRANGEMENT: &[Hint] = &[
 const AUTOMATION: &[Hint] = &[
     (&[Action::AutoLeft, Action::AutoRight], "move"),
     (&[Action::AutoPrevPoint, Action::AutoNextPoint], "point"),
+    (&[Action::AutoDown, Action::AutoUp], "value"),
+    (&[Action::AutoPick], "parameter"),
+    (&[Action::AutoDelete], "delete"),
+    (&[Action::AutoBack], "clips"),
+    (&[Action::AutoType], "type"),
+    (&[Action::AutoHold], "hold"),
     (&[Action::AutoPrevLane, Action::AutoNextLane], "lane"),
     (&[Action::AutoSnapNext, Action::AutoSnapPrev], "snap"),
+    (&[Action::AutoToggle], "close"),
+];
+/// The panel of a track without lanes.
+const NO_AUTOMATION: &[Hint] = &[
+    (&[Action::AutoPick], "choose a parameter"),
     (&[Action::AutoBack], "clips"),
     (&[Action::AutoToggle], "close"),
 ];
@@ -301,12 +312,20 @@ impl App {
         match (self.ui.screen, self.ui.mode) {
             // Typed entry and the command line take every key themselves.
             (_, Mode::Text | Mode::Command) => Vec::new(),
-            (Screen::Arrangement, _) if self.auto_focused() => AUTOMATION.to_vec(),
+            (Screen::Arrangement, _) if self.auto_focused() => self.auto_hints().to_vec(),
             (Screen::Arrangement, _) => ARRANGEMENT.to_vec(),
             (Screen::Pattern, _) => self.pattern_hints().to_vec(),
             (Screen::Instrument, _) => self.instrument_hints().to_vec(),
             (Screen::Mixer, _) if self.ui.mixer.editor.is_some() => MIXER_EDITOR.to_vec(),
             (Screen::Mixer, _) => self.mixer_hints(),
+        }
+    }
+
+    fn auto_hints(&self) -> &'static [Hint] {
+        if self.auto_track().is_some_and(|t| t.has_lanes()) {
+            AUTOMATION
+        } else {
+            NO_AUTOMATION
         }
     }
 

@@ -2,7 +2,7 @@
 //! plots (envelopes, filter response, waveform) on the right.
 
 use app_core::{
-    BAR_CELLS, ChannelRowView, ChannelView, Curve, InstGeom, InstrumentView, LABEL_CHARS,
+    AutoMark, BAR_CELLS, ChannelRowView, ChannelView, Curve, InstGeom, InstrumentView, LABEL_CHARS,
     PAD_ARROWS, ParamRowView, VALUE_CHARS, ViewSnapshot, note_name, page_title,
 };
 use ratatui::Frame;
@@ -164,7 +164,24 @@ pub(super) fn row_line(row: &ParamRowView, selected: bool) -> Line<'static> {
         (false, true) => Style::new(),
         (false, false) => Style::new().add_modifier(Modifier::BOLD),
     };
-    Line::from(Span::styled(text, style))
+    let mut line = vec![Span::styled(text, style)];
+    if let Some(mark) = row.mark {
+        line.push(Span::raw(" "));
+        line.push(Span::styled(AUTO_MARK, mark_style(mark)));
+    }
+    Line::from(line)
+}
+
+/// Beside a parameter that its track automates.
+pub(super) const AUTO_MARK: &str = "A";
+
+/// Yellow, or dim while the lane is off.
+pub(super) fn mark_style(mark: AutoMark) -> Style {
+    let colour = match mark {
+        AutoMark::On => Color::Yellow,
+        AutoMark::Off => Color::DarkGray,
+    };
+    Style::new().fg(colour)
 }
 
 fn draw_plots(frame: &mut Frame, area: Rect, inst: &InstrumentView) {

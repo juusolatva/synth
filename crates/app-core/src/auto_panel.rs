@@ -18,6 +18,9 @@ use crate::view::Screen;
 impl App {
     /// Carries out the panel's own actions, and the one that opens it.
     pub(crate) fn dispatch_automation(&mut self, action: Action) {
+        if action == Action::AutoKnob {
+            return self.auto_knob();
+        }
         // Only the Arrangement has the panel.
         if self.ui.screen != Screen::Arrangement {
             return;
@@ -44,7 +47,7 @@ impl App {
             Action::AutoNextLane => self.auto_change_lane(1),
             Action::AutoSnapNext => self.auto_change_snap(true),
             Action::AutoSnapPrev => self.auto_change_snap(false),
-            _ => {}
+            _ => self.auto_edit_action(action),
         }
     }
 

@@ -6,7 +6,7 @@ use project::automation::{AutoLane, AutoPoint, BYPASS_KEY, LaneTarget, TrackPara
 use project::dirty::StripParam;
 use project::effect_param::param_descs;
 use project::ids::{ReturnId, synth};
-use project::model::{EffectKind, InsertModel, ReturnModel, SendModel, Track};
+use project::model::{EffectKind, InsertModel, Project, ReturnModel, SendModel, Track};
 use project::patch_param::{PATCH_PARAMS, PatchParamId};
 
 use super::drum_grid::drum_app;
@@ -20,7 +20,7 @@ use crate::{
     App, ArrGeom, AutoGeom, AutomationView, Button, Modifiers, Pointer, PointerKind, Scope, Wheel,
 };
 
-const HALL: ReturnId = ReturnId(500);
+pub(super) const HALL: ReturnId = ReturnId(500);
 
 pub(super) fn point(tick: i64, value: f32) -> AutoPoint {
     AutoPoint {
@@ -30,33 +30,33 @@ pub(super) fn point(tick: i64, value: f32) -> AutoPoint {
     }
 }
 
-fn lane(points: &[(i64, f32)]) -> AutoLane {
+pub(super) fn lane(points: &[(i64, f32)]) -> AutoLane {
     AutoLane {
         muted: false,
         points: points.iter().map(|&(t, v)| point(t, v)).collect(),
     }
 }
 
-fn strip(param: StripParam) -> LaneTarget {
+pub(super) fn strip(param: StripParam) -> LaneTarget {
     LaneTarget::Track(TrackParam::Strip(param))
 }
 
-fn sound(pad: Option<u8>, id: u16) -> LaneTarget {
+pub(super) fn sound(pad: Option<u8>, id: u16) -> LaneTarget {
     let param = PatchParamId(id);
     LaneTarget::Track(TrackParam::Sound { pad, param })
 }
 
-fn send() -> LaneTarget {
+pub(super) fn send() -> LaneTarget {
     LaneTarget::Track(TrackParam::Send(HALL))
 }
 
-fn of_insert(key: &str) -> LaneTarget {
+pub(super) fn of_insert(key: &str) -> LaneTarget {
     let key = key.to_owned();
     LaneTarget::Insert { index: 0, key }
 }
 
 /// Puts `lanes` on track 0 as a load would have left them.
-fn add_lanes(app: &mut App, lanes: &[(LaneTarget, AutoLane)]) {
+pub(super) fn add_lanes(app: &mut App, lanes: &[(LaneTarget, AutoLane)]) {
     let track = &mut app.project.tracks[0];
     for (target, lane) in lanes {
         match target {
@@ -73,7 +73,7 @@ fn add_lanes(app: &mut App, lanes: &[(LaneTarget, AutoLane)]) {
 
 /// A song with one clip and a second track, on a `w` x `h` Arrangement, its
 /// first track with a Filter insert and a send.
-fn app_of((w, h): (u16, u16)) -> App {
+pub(super) fn app_of((w, h): (u16, u16)) -> App {
     let mut project = song(vec![clip(9, 0, BAR)]);
     project.mixer.returns.push(ReturnModel {
         id: HALL,
@@ -101,7 +101,7 @@ fn app_of((w, h): (u16, u16)) -> App {
 
 /// [`app_of`] the minimum size with a fader lane of three points and a cutoff
 /// lane.
-fn with_lanes() -> App {
+pub(super) fn with_lanes() -> App {
     let mut app = app_of((100, 30));
     let fader = lane(&[(0, 0.0), (1200, 6.0), (BAR, -120.0)]);
     let cutoff = lane(&[(0, 1000.0)]);
@@ -115,7 +115,7 @@ fn with_lanes() -> App {
     app
 }
 
-fn panel(app: &App) -> AutomationView {
+pub(super) fn panel(app: &App) -> AutomationView {
     let arr = app.view().arrangement.expect("the Arrangement");
     arr.automation.expect("the panel is open")
 }
@@ -124,7 +124,7 @@ fn geom(app: &App) -> AutoGeom {
     app.arr_geom().automation().expect("the panel is open")
 }
 
-fn cursor(app: &App) -> i64 {
+pub(super) fn cursor(app: &App) -> i64 {
     app.ui.arr.cursor_tick
 }
 
@@ -245,6 +245,17 @@ fn a_press_on_the_graph_or_the_names_keeps_the_focus() {
     }
 }
 
+fn without_lanes(project: &Project) -> Project {
+    let mut project = project.clone();
+    for track in &mut project.tracks {
+        track.automation.clear();
+        for insert in &mut track.strip.inserts {
+            insert.automation.clear();
+        }
+    }
+    project
+}
+
 #[test]
 fn clip_keys_do_not_act_from_the_panel() {
     let mut app = with_lanes();
@@ -255,7 +266,9 @@ fn clip_keys_do_not_act_from_the_panel() {
     ] {
         press(&mut app, key);
     }
-    assert_eq!(app.project, before);
+    // `n`, `x`, `<`, `>`, `m`, `c`, `j` and `k` edit the lane here, so only
+    // the lanes may differ.
+    assert_eq!(without_lanes(&app.project), without_lanes(&before));
     assert_eq!(app.ui.arr.row, 0);
 }
 

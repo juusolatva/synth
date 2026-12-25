@@ -2,11 +2,13 @@
 //! insert being edited, with the Instrument screen's row type.
 
 use engine::effects::param_descs;
+use project::automation::LaneTarget;
 use project::ids::StripId;
 use project::model::Tap;
 
 use crate::ParamSection;
 use crate::app::App;
+use crate::auto_marks::mark_of;
 use crate::mixer_inserts::{InsertAt, ParamTarget};
 use crate::mixer_view::kind_name;
 use crate::param_list::EntryTarget;
@@ -39,6 +41,12 @@ impl App {
             index: editor.index,
         };
         let insert = self.insert_model(at)?;
+        let track = self.strip_track(at.strip);
+        let mark = |key: &str| {
+            let key = key.to_owned();
+            let index = usize::from(at.index);
+            mark_of(track?, &LaneTarget::Insert { index, key })
+        };
         let rows = param_descs(insert.kind)
             .iter()
             .map(|desc| {
@@ -51,6 +59,7 @@ impl App {
                     fill: fill(&row, stored),
                     is_default: is_default(&row, stored),
                     header: false,
+                    mark: mark(desc.key),
                 }
             })
             .collect();

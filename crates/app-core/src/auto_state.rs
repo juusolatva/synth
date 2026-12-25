@@ -3,6 +3,7 @@
 
 use project::automation::LaneTarget;
 use project::ids::TrackId;
+use project::timing::Tick;
 
 use crate::snap::DEFAULT_SNAP_INDEX;
 
@@ -17,6 +18,21 @@ pub(crate) enum AutoPanel {
     Open,
 }
 
+/// A point of a lane, by where it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PointAt {
+    pub track: TrackId,
+    pub target: LaneTarget,
+    pub tick: Tick,
+}
+
+/// The point last moved: from where, and where it is now.
+#[derive(Debug, Clone)]
+pub(crate) struct Moved {
+    pub from: Tick,
+    pub to: PointAt,
+}
+
 #[derive(Debug)]
 pub(crate) struct AutoUi {
     pub panel: AutoPanel,
@@ -25,6 +41,10 @@ pub(crate) struct AutoUi {
     pub selected: Option<(TrackId, LaneTarget)>,
     /// Index into [`crate::SNAPS`], the panel's own snap.
     pub snap_index: usize,
+    /// Moves that go on from where the last ended are one undo step.
+    pub moved: Option<Moved>,
+    /// The point whose value is being typed.
+    pub typing: Option<PointAt>,
 }
 
 impl Default for AutoUi {
@@ -33,6 +53,8 @@ impl Default for AutoUi {
             panel: AutoPanel::Closed,
             selected: None,
             snap_index: DEFAULT_SNAP_INDEX,
+            moved: None,
+            typing: None,
         }
     }
 }

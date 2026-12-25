@@ -396,12 +396,11 @@ impl App {
         self.keymap.lookup(mode, before, chord).is_some()
     }
 
-    /// The sidechain key of the shared editor table, which a channel has
-    /// not.
+    /// What a channel has not: the sidechain key of the shared editor table,
+    /// and automation.
     fn inert_here(&self, scope: Scope, action: Action) -> bool {
-        self.channel_patch().is_some()
-            && scope == Scope::MixerEditor
-            && action == Action::MixerSidechain
+        let editor = scope == Scope::MixerEditor && action == Action::MixerSidechain;
+        self.channel_patch().is_some() && (editor || action == Action::AutoKnob)
     }
 
     /// `tab:page j/k:scroll esc:close`, with the chords of the keymap.

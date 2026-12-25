@@ -196,6 +196,27 @@ pub enum Action {
     /// Automation panel: the next finer snap of its own list.
     AutoSnapNext,
     AutoSnapPrev,
+    /// Automation panel: the value of the point at the cursor up a step; a
+    /// point is added where there is none.
+    AutoUp,
+    AutoDown,
+    AutoFineUp,
+    AutoFineDown,
+    /// Automation panel: opens typed entry for the value at the cursor.
+    AutoType,
+    AutoAdd,
+    AutoDelete,
+    AutoMoveEarlier,
+    AutoMoveLater,
+    /// Automation panel: the point holds its value until the next one, or
+    /// moves in a line to it.
+    AutoHold,
+    /// Automation panel: the picker of a parameter to automate.
+    AutoPick,
+    AutoMute,
+    AutoRemoveLane,
+    /// Opens the automation of the selected parameter of another screen.
+    AutoKnob,
     /// Scrolls the view up three rows, without moving the cursor (the
     /// wheel's keyboard equivalent).
     ViewScrollUp,
@@ -258,7 +279,7 @@ pub(crate) enum ActionKind {
 
 /// `(action, TOML name, description for the help overlay)`, in declaration
 /// order. The Mixer actions are in `action_mixer::MIXER_TABLE`, which follows.
-const TABLE: [(Action, &str, &str); 135] = [
+const TABLE: [(Action, &str, &str); 149] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -586,6 +607,40 @@ const TABLE: [(Action, &str, &str); 135] = [
     (Action::AutoNextLane, "automation.next_lane", "Next lane"),
     (Action::AutoSnapNext, "automation.snap_next", "Snap finer"),
     (Action::AutoSnapPrev, "automation.snap_prev", "Snap coarser"),
+    (Action::AutoUp, "automation.value_up", "Value up"),
+    (Action::AutoDown, "automation.value_down", "Value down"),
+    (Action::AutoFineUp, "automation.fine_up", "Value up, fine"),
+    (
+        Action::AutoFineDown,
+        "automation.fine_down",
+        "Value down, fine",
+    ),
+    (Action::AutoType, "automation.enter_value", "Type the value"),
+    (Action::AutoAdd, "automation.add_point", "Add a point"),
+    (
+        Action::AutoDelete,
+        "automation.delete_point",
+        "Delete the point",
+    ),
+    (
+        Action::AutoMoveEarlier,
+        "automation.move_earlier",
+        "Point earlier",
+    ),
+    (
+        Action::AutoMoveLater,
+        "automation.move_later",
+        "Point later",
+    ),
+    (Action::AutoHold, "automation.hold", "Hold / line"),
+    (Action::AutoPick, "automation.choose", "Choose parameter"),
+    (Action::AutoMute, "automation.mute_lane", "Lane off / on"),
+    (
+        Action::AutoRemoveLane,
+        "automation.delete_lane",
+        "Delete the lane",
+    ),
+    (Action::AutoKnob, "automation.knob", "Automate this"),
     (Action::ViewScrollUp, "view.scroll_up", "Scroll the view up"),
     (
         Action::ViewScrollDown,
@@ -670,7 +725,7 @@ impl Action {
     /// (`App::dispatch_automation`).
     #[must_use]
     pub const fn is_automation(self) -> bool {
-        self as usize >= Self::AutoToggle as usize && self as usize <= Self::AutoSnapPrev as usize
+        self as usize >= Self::AutoToggle as usize && self as usize <= Self::AutoKnob as usize
     }
 
     /// The handler that carries the action out.

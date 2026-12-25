@@ -147,7 +147,11 @@ impl App {
         };
         view.empty = None;
         view.lanes = self.lane_list(track, panel.rows());
-        view.title = self.auto_title(Some((track, &target)), width);
+        view.title = match self.auto_entry_text() {
+            // Typed entry takes the title's place.
+            Some(text) => cut(&format!("Automation  {text}_"), width.saturating_sub(4)),
+            None => self.auto_title(Some((track, &target)), width),
+        };
         view.dim = lane.muted || !drives_a_parameter(&self.project, track, &target);
         // A lane of an unknown effect parameter has no range to draw it in.
         if let Some(curve) = compile_lane(&self.project, track, &target) {

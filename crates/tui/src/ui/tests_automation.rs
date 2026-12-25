@@ -193,3 +193,108 @@ fn a_long_title_cuts_the_name_only() {
     let names = panel_of(size).lanes();
     assert_eq!(text(&buf, names, 1), ">Send xxxxxxx\u{2026} ");
 }
+
+/// The default song with a return, an effect, a send and lanes made by the
+/// keys: fader, send, the effect's bypass, pan and filter cutoff.
+fn automated(size: (u16, u16)) -> App {
+    let mut app = arr(plain(), size);
+    press(&mut app, "4 R h J a enter J a enter K K A");
+    press(&mut app, "4 J J A 4 J A 4 J e j A");
+    // Pan and the filter cutoff through the picker.
+    for down in [1, 3] {
+        press(&mut app, "a");
+        press(&mut app, &"k ".repeat(80));
+        press(&mut app, &"j ".repeat(down));
+        press(&mut app, "enter");
+    }
+    let lanes = app.view().arrangement.unwrap().automation.unwrap().lanes;
+    assert!(lanes.len() >= 5, "{lanes:?}");
+    app
+}
+
+/// The foreground colours of the cells that read `A` alone.
+fn marks(buf: &Buffer) -> Vec<(u16, u16, Color)> {
+    // Under the tabs and above the status line.
+    let area = *buf.area();
+    let lone = |x: u16, y: u16| {
+        let at = |x: u16| buf[(x, y)].symbol();
+        let word = |x: u16| at(x).chars().all(char::is_alphabetic);
+        at(x) == "A" && !word(x - 1) && !word(x + 1)
+    };
+    (area.top() + 4..area.bottom() - 1)
+        .flat_map(|y| (area.left() + 1..area.right() - 1).map(move |x| (x, y)))
+        .filter(|&(x, y)| lone(x, y))
+        .map(|(x, y)| (x, y, buf[(x, y)].fg))
+        .collect()
+}
+
+#[test]
+fn automated_knobs_carry_a_yellow_a_that_dims_while_the_lane_is_off() {
+    for size in SIZES {
+        let mut app = automated(size);
+        press(&mut app, "4 h h h");
+        // The fader, the pan and the send of the first strip.
+        let buf = draw(&app, size);
+        let found = marks(&buf);
+        assert_eq!(found.len(), 3, "{size:?}: {:?}", rows(&buf));
+        assert!(found.iter().all(|m| m.2 == Color::Yellow));
+        let db = rows(&buf)[usize::from(found[0].1)].clone();
+        assert!(db.contains("0.0  A  A C"), "{db}");
+
+        press(&mut app, "3");
+        let selected = |app: &App| {
+            let inst = app.view().instrument.unwrap();
+            inst.rows[inst.selected].label.clone()
+        };
+        while selected(&app) != "Cutoff" {
+            press(&mut app, "j");
+        }
+        let buf = draw(&app, size);
+        let found = marks(&buf);
+        assert_eq!(found.len(), 1, "the cutoff row: {:?}", rows(&buf));
+        assert!(rows(&buf)[usize::from(found[0].1)].contains("Cutoff"));
+
+        press(&mut app, "4 J e");
+        let buf = draw(&app, size);
+        let editor: Vec<_> = marks(&buf)
+            .into_iter()
+            .filter(|m| m.0 > size.0 / 3)
+            .collect();
+        assert_eq!(editor.len(), 1, "{:?}", rows(&buf));
+        // The lane last picked is the cutoff's: turn it off.
+        press(&mut app, "esc 1 A m esc 3");
+        let buf = draw(&app, size);
+        assert!(
+            marks(&buf).iter().any(|m| m.2 == Color::DarkGray),
+            "{size:?}"
+        );
+        assert_named_colours(&buf);
+    }
+}
+
+#[test]
+fn the_picker_shows_whole_names() {
+    for size in SIZES {
+        let mut app = automated(size);
+        press(&mut app, "a");
+        let picker = app.view().picker.expect("the picker");
+        let out = rows(&draw(&app, size)).join("\n");
+        assert!(out.contains("Param  enter:choose esc:cancel"), "{out}");
+        let selected = &picker.items[picker.selected];
+        assert!(out.contains(&format!("> {selected}")), "{selected}: {out}");
+        for item in &picker.items {
+            assert!(item.chars().count() <= 32, "{item}");
+        }
+    }
+}
+
+#[test]
+fn a_typed_value_takes_the_title_s_place() {
+    for size in SIZES {
+        let mut app = arr(song(), size);
+        press(&mut app, "A enter - 1 2");
+        let buf = draw(&app, size);
+        let title = text(&buf, panel_of(size).title(), 0);
+        assert!(title.contains("Automation  Fader (dB)> -12_"), "{title}");
+    }
+}

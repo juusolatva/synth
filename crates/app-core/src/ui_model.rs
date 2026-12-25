@@ -1,6 +1,7 @@
 //! UI-only state: what is shown and where the cursor is. Never saved.
 
 use crate::recover::Offers;
+use project::automation::LaneTarget;
 use project::ids::{PatternId, StripId, TrackId};
 use project::patch::PatchSpec;
 
@@ -44,6 +45,12 @@ pub(crate) enum PickerPurpose {
     SendTarget(StripId),
     /// The key source of the compressor at `index` on the strip.
     Sidechain { strip: StripId, index: u8 },
+    /// The parameter of a track to automate; one target per item, in item
+    /// order.
+    Automation {
+        track: TrackId,
+        targets: Vec<LaneTarget>,
+    },
 }
 
 impl PickerPurpose {
@@ -57,6 +64,7 @@ impl PickerPurpose {
             Self::InsertKind(_) => "Insert",
             Self::SendTarget(_) => "Send to",
             Self::Sidechain { .. } => "Key",
+            Self::Automation { .. } => "Param",
         }
     }
 }

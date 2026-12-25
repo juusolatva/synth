@@ -69,7 +69,7 @@ impl App {
     }
 
     /// The selected insert of the cursor strip, or the refusal in the status line.
-    fn selected_insert(&mut self) -> Option<InsertAt> {
+    pub(crate) fn selected_insert(&mut self) -> Option<InsertAt> {
         let cursor = self.chain_cursor();
         if self.insert_count(cursor.strip) == 0 {
             self.set_status(NO_INSERT);

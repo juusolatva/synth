@@ -451,6 +451,8 @@ pub(crate) enum EntryTarget {
         strip: StripId,
         to: ReturnId,
     },
+    /// The value of the automation point in `ui.auto.typing`.
+    AutoValue,
 }
 
 /// The typed entry in progress; `ui.entry` is `Some` exactly while the mode
@@ -513,6 +515,7 @@ impl App {
                 })
                 .map(|p| p.row),
             EntryTarget::SendLevel { .. } => Some(crate::mixer_sends::SEND_ROW),
+            EntryTarget::AutoValue => self.auto_typing_row(),
         }
     }
 
@@ -520,10 +523,13 @@ impl App {
         let Some(target) = self.ui.entry.as_ref().map(|e| e.target) else {
             return;
         };
-        let Some(row) = self.entry_row(target) else {
-            return;
+        let takes = match target {
+            EntryTarget::AutoValue => self.auto_typing_takes(c),
+            _ => self
+                .entry_row(target)
+                .is_some_and(|row| entry_accepts(&row, c)),
         };
-        if !entry_accepts(&row, c) {
+        if !takes {
             return;
         }
         if let Some(entry) = self.ui.entry.as_mut()
@@ -552,6 +558,7 @@ impl App {
                 self.insert_entry_commit(ParamTarget { at, param }, &entry.text);
             }
             EntryTarget::SendLevel { strip, to } => self.send_entry_commit(strip, to, &entry.text),
+            EntryTarget::AutoValue => self.auto_entry_commit(&entry.text),
         }
     }
 }

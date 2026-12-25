@@ -3,7 +3,7 @@
 
 use project::edit::Edit;
 use project::ids::PatchId;
-use project::patch_param::PatchParamDesc;
+use project::patch_param::{PatchParamDesc, PatchParamId};
 
 use crate::action::Action;
 use crate::app::{App, AuditionReq};
@@ -23,6 +23,13 @@ pub(crate) struct Selected {
     desc: &'static PatchParamDesc,
     pub(crate) row: ParamRow,
     pub(crate) value: f32,
+}
+
+impl Selected {
+    /// The id of the parameter.
+    pub(crate) fn row_id(&self) -> PatchParamId {
+        self.desc.id
+    }
 }
 
 impl App {

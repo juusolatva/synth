@@ -499,6 +499,11 @@ impl App {
                 let at = InsertAt { strip, index };
                 self.mixer_sidechain_picked(at, picker.selected);
             }
+            PickerPurpose::Automation { track, targets } => {
+                if let Some(target) = targets.into_iter().nth(picker.selected) {
+                    self.auto_picked(track, target);
+                }
+            }
         }
     }
 

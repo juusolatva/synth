@@ -156,7 +156,9 @@ impl App {
             EntryTarget::Fader(_) => prompt("Level", &crate::mixer_edit::FADER_ROW),
             EntryTarget::Pan(_) => "Pan (-100..100, left is negative)> ".to_owned(),
             EntryTarget::SendLevel { .. } => prompt("Send", &crate::mixer_sends::SEND_ROW),
-            EntryTarget::PatchParam | EntryTarget::InsertParam { .. } => return None,
+            EntryTarget::PatchParam | EntryTarget::InsertParam { .. } | EntryTarget::AutoValue => {
+                return None;
+            }
         };
         Some(format!("{lead}{}", entry.text))
     }
