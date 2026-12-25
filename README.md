@@ -91,7 +91,7 @@ The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar patter
 | Channel page | the effects of the pad or synth sound, and a pad's level, pan, mute and sends: `j k` row, `h l` `H L` level, pan or send level, `0` 0 dB or centre, `Enter` type a value, open an effect, add one or toggle mute, `i` add effect, `e` edit effect, `x` remove, `b` bypass, `<` `>` move, `m` mute, `S` add send, `p` pre/post, `R` new return with a reverb, `a` audition, `K J` pad, `f` back. In the effect editor `j k` row, `h l` `H L` step, `0` default, `Enter` type a value, `b` bypass, `a` audition, `e` or `Esc` close |
 | `Space` | play / stop (stop returns to the play start); `P` plays from the cursor; `Home` to the start (bar 1) |
 | `Ctrl-l` | loop on / off |
-| `p` | patch picker (Init, the factory presets and `Drum Kit`; on a drum track the pad's sound and `Synth track`); `{` `}` switch pattern |
+| `p` | patch picker (Init, the factory presets and `Drum Kit`; on a drum track the pad's sound and `Synth track`); a preset with effects puts them on the sound's effect list, and one without takes away only effects still set as a preset brought them; `{` `}` switch pattern |
 | Drum track | on the Pattern screen `h l` step, `H L` bar, `j k` pad, `K J` top / bottom pad, `Enter` toggle a hit, `x` delete, `[ ]` velocity, `Shift`+arrows move, `v` select, `Ctrl-p` paste; on the Instrument screen `K J` next / previous pad and `a` plays it |
 | `u` / `Ctrl-r` | undo / redo |
 | `1`-`4`, `Tab` | switch screen (Arrangement, Pattern, Instrument and Mixer) |

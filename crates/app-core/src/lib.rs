@@ -89,6 +89,7 @@ mod pointer_inst;
 mod pointer_mixer;
 mod pointer_picker;
 mod pointer_roll;
+mod preset_load;
 mod quantize;
 mod quit;
 mod record;
