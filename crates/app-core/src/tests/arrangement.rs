@@ -415,7 +415,7 @@ fn moving_to_a_track_with_a_smaller_patch_keeps_a_parameter_selected() {
     type_command(&mut app, "track");
     app.project.patches[1].oscs.truncate(1);
     press(&mut app, "k");
-    let rows = project::patch_param::rows_for(&app.project.patches[0]).count();
+    let rows = app.edited_rows().count();
     app.ui.instrument.row = rows - 1;
     assert!(app.selected_param().is_some());
     press(&mut app, "j");

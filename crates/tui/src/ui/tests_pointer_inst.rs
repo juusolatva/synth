@@ -15,7 +15,14 @@ fn inst_app(size: Size, label: &str) -> App {
     let mut app = App::new();
     app.set_viewport(viewport_for(size));
     app.dispatch(Action::ScreenInstrument);
-    for _ in 0..80 {
+    // Once for each row of the list, headers included.
+    let rows = app
+        .view()
+        .instrument
+        .expect("the Instrument screen")
+        .rows
+        .len();
+    for _ in 0..rows {
         let v = app.view().instrument.expect("the Instrument screen");
         if v.rows[v.selected].label == label {
             return app;

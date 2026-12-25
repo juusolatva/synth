@@ -17,6 +17,7 @@ mod channel_sessions;
 mod channel_song;
 mod command_line;
 mod compose_song;
+mod depth_params;
 mod drum_grid;
 mod drum_grid_edges;
 mod drum_song;

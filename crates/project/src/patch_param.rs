@@ -10,9 +10,10 @@
 //! engine takes. Other times are seconds here and shown in milliseconds by
 //! the UI ([`ParamUnit::Ms`]). Ranges are literal because `project` cannot depend on
 //! `engine`; an engine test walks [`PATCH_PARAMS`] and checks them against
-//! `SynthPatch`. Fields without a `ParamId` (name, oscillator count, noise
-//! kind) are not in the table.
+//! `SynthPatch`. Fields without a `ParamId` (name, oscillator count) are not
+//! in the table.
 
+mod depth;
 mod percussion;
 
 use std::ops::RangeInclusive;
@@ -46,7 +47,10 @@ pub enum Section {
     Filter,
     Env,
     Lfo,
+    Lfo2,
     Mod,
+    /// The mod slots, slot by slot.
+    Matrix,
 }
 
 /// How steps and typed values map onto the range.
@@ -90,6 +94,8 @@ pub enum ParamUnit {
     Semis,
     Octaves,
     Cents,
+    /// Shown and typed x100; the value is a fraction.
+    Percent,
     /// A whole number indexing the names.
     Choice(&'static [&'static str]),
     Toggle,
@@ -317,13 +323,15 @@ macro_rules! osc_rows {
             .on_osc($i),
             percussion::fixed_freq($i),
             percussion::level_decay($i),
+            depth::unison(PatchParamId(p::osc($i, p::OSC_UNISON))).on_osc($i),
+            depth::uni_detune(PatchParamId(p::osc($i, p::OSC_UNI_DETUNE))).on_osc($i),
         ]
     };
 }
 
-const OSC_0: [PatchParamDesc; 7] = osc_rows!(0, wave 2.0, level 0.5, semis 0.0, cents -7.0);
-const OSC_1: [PatchParamDesc; 7] = osc_rows!(1, wave 2.0, level 0.5, semis 0.0, cents 7.0);
-const OSC_2: [PatchParamDesc; 7] = osc_rows!(2, wave 3.0, level 0.3, semis -12.0, cents 0.0);
+const OSC_0: [PatchParamDesc; 9] = osc_rows!(0, wave 2.0, level 0.5, semis 0.0, cents -7.0);
+const OSC_1: [PatchParamDesc; 9] = osc_rows!(1, wave 2.0, level 0.5, semis 0.0, cents 7.0);
+const OSC_2: [PatchParamDesc; 9] = osc_rows!(2, wave 3.0, level 0.3, semis -12.0, cents 0.0);
 
 /// A routing amount in octaves.
 const fn oct(id: PatchParamId, name: &'static str, default: f32) -> PatchParamDesc {
@@ -523,7 +531,7 @@ const ENV_ROWS: [PatchParamDesc; 8] = [
     ),
 ];
 
-const LFO_ROWS: [PatchParamDesc; 4] = [
+const LFO_ROWS: [PatchParamDesc; 5] = [
     choice(
         (PatchParamId(p::LFO_WAVE), Section::Lfo, "Wave"),
         LFO_WAVES,
@@ -553,6 +561,7 @@ const LFO_ROWS: [PatchParamDesc; 4] = [
         max: 10.0,
         default: 0.0,
     }),
+    depth::sync(PatchParamId(p::LFO_SYNC), Section::Lfo),
 ];
 
 const MOD_ROWS: [PatchParamDesc; 6] = [
@@ -623,35 +632,41 @@ const NOISE_ROWS: [PatchParamDesc; 6] = [
     percussion::PITCH_NOISE_ROWS[1],
 ];
 
-const TABLE_LEN: usize = GLOBAL_ROWS.len()
-    + 3 * OSC_0.len()
-    + NOISE_ROWS.len()
-    + FILTER_ROWS.len()
-    + ENV_ROWS.len()
-    + percussion::PITCH_ROWS.len()
-    + LFO_ROWS.len()
-    + MOD_ROWS.len();
+/// The row groups before the mod slots, in display order.
+const GROUPS: [&[PatchParamDesc]; 14] = [
+    &GLOBAL_ROWS,
+    &OSC_0,
+    &OSC_1,
+    &OSC_2,
+    &depth::SPREAD_ROWS,
+    &NOISE_ROWS,
+    &FILTER_ROWS,
+    &ENV_ROWS,
+    &depth::MOD_ENV_ROWS,
+    &percussion::PITCH_ROWS,
+    &LFO_ROWS,
+    &depth::LFO2_ROWS,
+    &MOD_ROWS,
+    depth::SLOT_ROWS.as_flattened(),
+];
 
-/// Concatenates the row groups, in display order.
+const TABLE_LEN: usize = {
+    let (mut len, mut g) = (0, 0);
+    while g < GROUPS.len() {
+        len += GROUPS[g].len();
+        g += 1;
+    }
+    len
+};
+
+/// Concatenates the row groups.
 const fn build_table() -> [PatchParamDesc; TABLE_LEN] {
-    let groups: [&[PatchParamDesc]; 10] = [
-        &GLOBAL_ROWS,
-        &OSC_0,
-        &OSC_1,
-        &OSC_2,
-        &NOISE_ROWS,
-        &FILTER_ROWS,
-        &ENV_ROWS,
-        &percussion::PITCH_ROWS,
-        &LFO_ROWS,
-        &MOD_ROWS,
-    ];
     let mut out = [NOISE_ROW; TABLE_LEN];
     let (mut at, mut g) = (0, 0);
-    while g < groups.len() {
+    while g < GROUPS.len() {
         let mut i = 0;
-        while i < groups[g].len() {
-            out[at] = groups[g][i];
+        while i < GROUPS[g].len() {
+            out[at] = GROUPS[g][i];
             at += 1;
             i += 1;
         }
@@ -742,10 +757,15 @@ fn flag(on: bool) -> f32 {
 /// A reference to every parameter stored as a plain `f32`, shared and
 /// mutable (`$get_osc` is the matching `Vec` accessor).
 macro_rules! f32_slot {
-    ($name:ident, $get_osc:ident $(, $m:tt)?) => {
+    ($name:ident, ($get_osc:ident, $amount:ident) $(, $m:tt)?) => {
         fn $name(&$($m)? self, id: u16) -> Option<&$($m)? f32> {
+            // Before the fields below are borrowed.
+            if PatchParamId(id).mod_slot().is_some() {
+                return self.$amount(PatchParamId(id));
+            }
             let (f, a, e) = (&$($m)? self.filter, &$($m)? self.amp_env, &$($m)? self.filter_env);
             let (l, r) = (&$($m)? self.lfo, &$($m)? self.routing);
+            let (l2, m) = (&$($m)? self.lfo2, &$($m)? self.mod_env);
             if let Some((i, field)) = p::split_osc(id) {
                 let o = self.oscs.$get_osc(usize::from(i))?;
                 return match field {
@@ -755,6 +775,7 @@ macro_rules! f32_slot {
                     p::OSC_PULSE_WIDTH => Some(&$($m)? o.pulse_width),
                     p::OSC_FIXED_HZ => Some(&$($m)? o.fixed_freq_hz),
                     p::OSC_ENV_DECAY_S => Some(&$($m)? o.level_env.decay_s),
+                    p::OSC_UNI_DETUNE => Some(&$($m)? o.unison.detune_cents),
                     _ => None,
                 };
             }
@@ -791,6 +812,13 @@ macro_rules! f32_slot {
                 p::LFO_TO_AMP => &$($m)? r.lfo_to_amp,
                 p::LFO_TO_PW => &$($m)? r.lfo_to_pw,
                 p::VEL_TO_CUTOFF_OCT => &$($m)? r.vel_to_cutoff_oct,
+                p::UNISON_SPREAD => &$($m)? self.unison_spread,
+                p::MOD_ATTACK_S => &$($m)? m.attack_s,
+                p::MOD_DECAY_S => &$($m)? m.decay_s,
+                p::MOD_SUSTAIN => &$($m)? m.sustain,
+                p::MOD_RELEASE_S => &$($m)? m.release_s,
+                p::LFO2_RATE_HZ => &$($m)? l2.rate_hz,
+                p::LFO2_FADE_S => &$($m)? l2.fade_s,
                 _ => return None,
             })
         }
@@ -798,8 +826,8 @@ macro_rules! f32_slot {
 }
 
 impl PatchSpec {
-    f32_slot!(f32_ref, get);
-    f32_slot!(f32_mut, get_mut, mut);
+    f32_slot!(f32_ref, (get, amount_ref));
+    f32_slot!(f32_mut, (get_mut, amount_mut), mut);
 
     /// The value of parameter `id`, in `ids::synth` units. `None` for an
     /// unknown id or an oscillator the patch does not have.
@@ -822,7 +850,7 @@ impl PatchSpec {
             p::FILTER_MODE => Some(mode_index(self.filter.mode)),
             p::LFO_WAVE => Some(lfo_index(self.lfo.wave)),
             p::LFO_RETRIGGER => Some(flag(self.lfo.retrigger)),
-            _ => None,
+            _ => self.depth_index(PatchParamId(id)),
         }
     }
 
@@ -867,7 +895,7 @@ impl PatchSpec {
             p::FILTER_MODE => self.filter.mode = mode_from(v),
             p::LFO_WAVE => self.lfo.wave = lfo_from(v),
             p::LFO_RETRIGGER => self.lfo.retrigger = v != 0.0,
-            _ => {}
+            _ => self.store_depth(PatchParamId(id), depth::Clamped(v)),
         }
     }
 }

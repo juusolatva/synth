@@ -14,7 +14,14 @@ fn instrument_app() -> App {
 /// Moves the selection to the row whose label starts with `label`.
 #[track_caller]
 fn select_row(app: &mut App, label: &str) {
-    for _ in 0..80 {
+    // Once for each row of the list, headers included.
+    let rows = app
+        .view()
+        .instrument
+        .expect("the Instrument screen")
+        .rows
+        .len();
+    for _ in 0..rows {
         let view = app.view();
         let inst = view.instrument.expect("instrument screen");
         if inst.rows[inst.selected].label.starts_with(label) {

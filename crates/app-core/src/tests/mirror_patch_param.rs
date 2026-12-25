@@ -8,7 +8,7 @@ use project::edit::Edit;
 use project::ids::{PatchId, Slot, TrackId, synth};
 use project::model::{InstrumentRef, Track};
 use project::patch::{PatchSpec, presets};
-use project::patch_param::{PatchParamId, rows_for};
+use project::patch_param::{PATCH_PARAMS, PatchParamId, rows_for};
 use proptest::prelude::*;
 
 use super::lane_actions::{LaneAction, check_mirrored, lane_action, lane_edit};
@@ -40,7 +40,7 @@ enum Op {
 
 fn op() -> impl Strategy<Value = Op> {
     prop_oneof![
-        8 => (0usize..64, prop_oneof![-0.5f32..1.5, Just(f32::NAN)])
+        8 => (0..PATCH_PARAMS.len(), prop_oneof![-0.5f32..1.5, Just(f32::NAN)])
             .prop_map(|(row, at)| Op::Knob { row, at }),
         6 => prop_oneof![
             Just("j"), Just("k"), Just("l"), Just("h"), Just("L"), Just("H"), Just("0")

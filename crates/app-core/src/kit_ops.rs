@@ -11,7 +11,7 @@ use project::patch_param::PatchParamDesc;
 use project::timing::Tick;
 
 use crate::app::App;
-use crate::instrument_view::shown_rows;
+use crate::instrument_view::sound_rows;
 use crate::names::first_unused_name;
 use crate::song::{DEFAULT_PATTERN_BARS, INIT_PATCH_NAME};
 use crate::ui_model::{PickChoice, Picker, PickerItem, PickerPurpose};
@@ -145,7 +145,7 @@ impl App {
         let pad = self.edited_kit().is_some();
         self.edited_patch_spec()
             .into_iter()
-            .flat_map(move |patch| shown_rows(patch, pad))
+            .flat_map(move |patch| sound_rows(patch, pad))
     }
 
     // ---- the picker -------------------------------------------------------
@@ -165,7 +165,10 @@ impl App {
                 p.name == current.name
             }
         });
-        let mut choices: Vec<PickChoice> = specs.into_iter().map(PickChoice::Patch).collect();
+        let mut choices: Vec<PickChoice> = specs
+            .into_iter()
+            .map(|p| PickChoice::Patch(Box::new(p)))
+            .collect();
         choices.push(if on_kit {
             PickChoice::Synth
         } else {
@@ -204,7 +207,7 @@ impl App {
             return;
         }
         match choices.swap_remove(selected) {
-            PickChoice::Patch(patch) => self.load_patch(patch),
+            PickChoice::Patch(patch) => self.load_patch(*patch),
             PickChoice::DrumKit => self.switch_to_kit(),
             PickChoice::Synth => self.switch_to_synth(),
         }

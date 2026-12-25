@@ -212,7 +212,7 @@ impl Project {
         match instrument {
             InstrumentRef::Synth(id) => InstrumentSnapshot::Synth {
                 id,
-                patch: self.patch(id).cloned(),
+                patch: self.patch(id).cloned().map(Box::new),
             },
             InstrumentRef::DrumKit(id) => InstrumentSnapshot::Kit {
                 id,

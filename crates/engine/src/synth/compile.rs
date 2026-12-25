@@ -45,6 +45,18 @@ fn osc(o: &spec::OscSpec) -> OscSettings {
         pulse_width: o.pulse_width,
         fixed_freq_hz: o.fixed_freq_hz,
         env_decay_s: o.level_env.decay_s,
+        unison_voices: o.unison.voices,
+        uni_detune_cents: o.unison.detune_cents,
+    }
+}
+
+fn lfo(l: &spec::LfoSpec) -> LfoSettings {
+    LfoSettings {
+        wave: lfo_wave(l.wave),
+        rate_hz: l.rate_hz,
+        retrigger: l.retrigger,
+        fade_s: l.fade_s,
+        sync: l.sync,
     }
 }
 
@@ -71,7 +83,6 @@ pub fn compile_patch(spec: &spec::PatchSpec) -> SynthPatch {
         *slot = osc(o);
     }
     let f = &spec.filter;
-    let l = &spec.lfo;
     let r = &spec.routing;
     SynthPatch {
         voices: spec.voices,
@@ -95,12 +106,7 @@ pub fn compile_patch(spec: &spec::PatchSpec) -> SynthPatch {
         },
         amp_env: adsr(&spec.amp_env),
         filter_env: adsr(&spec.filter_env),
-        lfo: LfoSettings {
-            wave: lfo_wave(l.wave),
-            rate_hz: l.rate_hz,
-            retrigger: l.retrigger,
-            fade_s: l.fade_s,
-        },
+        lfo: lfo(&spec.lfo),
         routing: FixedRouting {
             filter_env_oct: r.filter_env_oct,
             lfo_to_pitch_semis: r.lfo_to_pitch_semis,
@@ -112,6 +118,11 @@ pub fn compile_patch(spec: &spec::PatchSpec) -> SynthPatch {
         vel_sens: spec.vel_sens,
         pan: spec.pan,
         trim_db: spec.trim_db,
+        noise_kind: spec.noise.kind,
+        unison_spread: spec.unison_spread,
+        lfo2: lfo(&spec.lfo2),
+        mod_env: adsr(&spec.mod_env),
+        mods: spec.mods,
     }
     .sanitized()
 }
@@ -231,6 +242,10 @@ mod tests {
             pulse_width: 0.15 + k / 10.0,
             fixed_freq_hz: 100.0 + k,
             level_env: spec::LevelEnvSpec { decay_s: 0.4 + k },
+            unison: spec::UnisonSpec {
+                voices: 3,
+                detune_cents: 20.0 + k,
+            },
         }
     }
 
@@ -244,12 +259,15 @@ mod tests {
             pulse_width: from.pulse_width,
             fixed_freq_hz: from.fixed_freq_hz,
             env_decay_s: from.level_env.decay_s,
+            unison_voices: from.unison.voices,
+            uni_detune_cents: from.unison.detune_cents,
         }
     }
 
     /// A project noise source with every field set.
     fn spec_noise() -> spec::NoiseSpec {
         spec::NoiseSpec {
+            kind: spec::NoiseKind::Pink,
             level: 0.13,
             level_env: spec::NoiseEnvSpec {
                 decay_s: 0.6,
@@ -258,7 +276,6 @@ mod tests {
             },
             fm_depth: 0.21,
             fm_rate_hz: 640.0,
-            ..spec::NoiseSpec::default()
         }
     }
 
@@ -307,6 +324,7 @@ mod tests {
                 rate_hz: 7.7,
                 retrigger: true,
                 fade_s: 0.6,
+                sync: spec::LfoSync::N1_8T,
             },
             routing: spec::FixedRouting {
                 filter_env_oct: -1.1,
@@ -323,8 +341,43 @@ mod tests {
                 amount_semis: -9.0,
                 decay_s: 0.3,
             },
+            ..full_depth()
+        }
+    }
+
+    /// The patch-wide fields of unison and the mod slots, all off default.
+    fn full_depth() -> PatchSpec {
+        PatchSpec {
+            unison_spread: 0.8,
+            lfo2: spec::LfoSpec {
+                wave: spec::LfoWave::Square,
+                rate_hz: 0.4,
+                retrigger: true,
+                fade_s: 1.5,
+                sync: spec::LfoSync::N2_1,
+            },
+            mod_env: spec::AdsrSpec {
+                attack_s: 0.41,
+                decay_s: 0.52,
+                sustain: 0.63,
+                release_s: 0.74,
+            },
+            mods: full_mods(),
             ..PatchSpec::default()
         }
+    }
+
+    /// The first and the last slot set, the last only in part.
+    fn full_mods() -> spec::ModSlots {
+        let mut mods = spec::ModSlots::default();
+        mods.0[0] = spec::ModSlot {
+            from: spec::ModSource::ModEnv,
+            to: spec::ModDest::Lfo2Rate,
+            amount: -0.75,
+            via: spec::ModSource::Key,
+        };
+        mods.0[7].amount = 0.25;
+        mods
     }
 
     /// What [`full_spec`] compiles to.
@@ -360,6 +413,7 @@ mod tests {
                 rate_hz: 7.7,
                 retrigger: true,
                 fade_s: 0.6,
+                sync: spec::LfoSync::N1_8T,
             },
             routing: FixedRouting {
                 filter_env_oct: -1.1,
@@ -372,6 +426,17 @@ mod tests {
             vel_sens: 0.15,
             pan: -0.3,
             trim_db: -7.7,
+            noise_kind: spec::NoiseKind::Pink,
+            unison_spread: 0.8,
+            lfo2: LfoSettings {
+                wave: LfoWave::Square,
+                rate_hz: 0.4,
+                retrigger: true,
+                fade_s: 1.5,
+                sync: spec::LfoSync::N2_1,
+            },
+            mod_env: params(0.41, 0.52, 0.63, 0.74),
+            mods: full_mods(),
         }
     }
 

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use crate::automation::TrackParam;
 use crate::model::{Project, Track};
 use crate::patch::PatchSpec;
 use crate::validate::validate_and_normalize;
@@ -16,8 +17,8 @@ use crate::validate::validate_and_normalize;
 /// The `format` value of a project file.
 pub const PROJECT_FORMAT: &str = "synth-project";
 /// The newest file version this build reads. It writes this one only for a
-/// project that needs it, else version 3, 2 or 1 (see [`project_to_ron`]).
-pub const PROJECT_VERSION: u32 = 4;
+/// project that needs it, else version 4, 3, 2 or 1 (see [`project_to_ron`]).
+pub const PROJECT_VERSION: u32 = 5;
 
 /// The first thing read from a file. serde skips every other field, so this
 /// works even when `project` has a shape this build does not know. It is named
@@ -96,11 +97,12 @@ impl std::error::Error for ProjectError {
 /// nothing here yet. Version 2 exists so that an older build reports a
 /// percussion project (a drum kit or a percussion field) as too new instead of
 /// dropping the new fields or failing to parse. Version 3 does the same for
-/// instrument channels and version 4 for automation lanes.
+/// instrument channels, version 4 for automation lanes and version 5 for
+/// unison, pink noise, LFO sync, LFO 2, the mod envelope and the mod slots.
 pub mod legacy {}
 
 /// Turns the text of a file of `version` (1..=[`PROJECT_VERSION`]) into the
-/// current model. Versions 1 to 4 are all read directly.
+/// current model. Versions 1 to 5 are all read directly.
 fn migrate(version: u32, text: &str) -> Result<Project, ProjectError> {
     debug_assert!((1..=PROJECT_VERSION).contains(&version));
     let file: ProjectFile = ron::from_str(text).map_err(|e| ProjectError::Parse(e.to_string()))?;
@@ -133,11 +135,26 @@ pub fn project_from_ron(text: &str) -> Result<Project, ProjectError> {
     Ok(project)
 }
 
-/// The version `project` is saved as: 4 if it has an automation lane, else 3
+/// Whether a patch uses a field, or a lane names a parameter, that needs
+/// version 5. A version 4 build would call such a lane invalid instead of too
+/// new, so the lane counts even while the patch is at its defaults.
+fn needs_version_five(project: &Project) -> bool {
+    project.patches.iter().any(PatchSpec::uses_depth)
+        || project.tracks.iter().any(|t| {
+            t.automation
+                .keys()
+                .any(|target| matches!(target, TrackParam::Sound { param, .. } if param.is_depth()))
+        })
+}
+
+/// The version `project` is saved as: 5 if [`needs_version_five`], else 4 if
+/// it has an automation lane, else 3
 /// if it has an instrument channel, else 2 if it has a drum kit or a patch uses
 /// a percussion field, else 1, so that older builds still open it.
 fn file_version(project: &Project) -> u32 {
-    if project.tracks.iter().any(Track::has_lanes) {
+    if needs_version_five(project) {
+        5
+    } else if project.tracks.iter().any(Track::has_lanes) {
         4
     } else if !project.channels.is_empty() {
         3

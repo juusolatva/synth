@@ -6,6 +6,8 @@
 //! times), dB, semitones, cents, octaves. The curves are in model units; the
 //! frontend draws them.
 
+use std::ops::RangeInclusive;
+
 use dsp::adsr::{self, AdsrParams};
 use dsp::svf::{self, MagnitudeQuery};
 use project::ids::synth as ids;
@@ -42,31 +44,65 @@ fn section_label(section: ParamSection) -> &'static str {
         ParamSection::Filter => "FILTER",
         ParamSection::Env => "ENV",
         ParamSection::Lfo => "LFO",
+        ParamSection::Lfo2 => "LFO 2",
         ParamSection::Mod => "MOD",
+        ParamSection::Matrix => "MATRIX",
     }
 }
 
-/// The name of a row: oscillator rows start with `Osc N`.
+/// The name of a row where no section header is above it: oscillator rows
+/// start with `Osc N`, those of the second LFO with `LFO 2`.
 pub(crate) fn row_label(row: &PatchParamDesc) -> String {
     match row.osc {
         Some(i) => format!("Osc {} {}", i + 1, row.name),
+        None if row.section == ParamSection::Lfo2 => {
+            format!("LFO 2 {}", row.name.to_lowercase())
+        }
         None => row.name.to_owned(),
     }
 }
+
+/// The name of a row in the list, under its section's header.
+fn list_label(row: &PatchParamDesc) -> String {
+    if row.section == ParamSection::Lfo2 {
+        row.name.to_owned()
+    } else {
+        row_label(row)
+    }
+}
+
+/// LFO 2, the mod envelope and the mod slots act only through the slots,
+/// which no screen can set yet, so these rows are not offered.
+const WITHOUT_MOD_PAGE: [RangeInclusive<u16>; 3] = [
+    ids::MOD_ATTACK_S..=ids::MOD_RELEASE_S,
+    ids::LFO2_WAVE..=ids::LFO2_SYNC,
+    ids::MOD_SLOT_BASE..=ids::mod_slot(ids::MOD_SLOTS - 1, ids::ModField::Via),
+];
 
 /// The typed-entry prompt of a patch row, e.g. `Cutoff (Hz)> `.
 pub(crate) fn prompt(row: &PatchParamDesc) -> String {
     param_list::prompt(&row_label(row), &ParamRow::from_patch(row))
 }
 
-/// The parameters listed for `patch`. On a drum pad the voice settings are
+/// The parameters offered for `patch`. On a drum pad the voice settings are
 /// left out: they do nothing there.
 pub(crate) fn shown_rows(
     patch: &PatchSpec,
     pad: bool,
 ) -> impl Iterator<Item = &'static PatchParamDesc> {
     const NOT_ON_PADS: [u16; 3] = [ids::VOICES, ids::LEGATO, ids::GLIDE_S];
-    rows_for(patch).filter(move |d| !(pad && NOT_ON_PADS.contains(&d.id.0)))
+    rows_for(patch).filter(move |d| {
+        let hidden = WITHOUT_MOD_PAGE.iter().any(|r| r.contains(&d.id.0));
+        !(hidden || pad && NOT_ON_PADS.contains(&d.id.0))
+    })
+}
+
+/// The parameters of the Sound page's list: the mod slots are not in it.
+pub(crate) fn sound_rows(
+    patch: &PatchSpec,
+    pad: bool,
+) -> impl Iterator<Item = &'static PatchParamDesc> {
+    shown_rows(patch, pad).filter(|d| d.section != ParamSection::Matrix)
 }
 
 /// How many list rows (headers included) `params` of the patch make, and the
@@ -111,7 +147,7 @@ fn param_rows(
         }
         rows.push(ParamRowView {
             section: row.section,
-            label: row_label(row),
+            label: list_label(row),
             value_text: format_value(&shown, stored),
             fill: fill(&shown, stored),
             is_default: is_default(&shown, stored),

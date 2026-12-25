@@ -32,7 +32,8 @@ pub enum StripFlag {
 pub enum InstrumentSnapshot {
     Synth {
         id: PatchId,
-        patch: Option<PatchSpec>,
+        /// Boxed to keep the ops small.
+        patch: Option<Box<PatchSpec>>,
     },
     /// Each pad with its patch, in the kit's pad order.
     Kit {

@@ -31,6 +31,7 @@ pub fn tremolo() -> PatchSpec {
             rate_hz: 6.3,
             retrigger: true,
             fade_s: 0.3,
+            ..LfoSpec::default()
         },
         FixedRouting {
             lfo_to_amp: 0.8,

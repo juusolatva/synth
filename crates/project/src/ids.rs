@@ -213,7 +213,7 @@ pub mod synth {
     /// -1 (left) to 1 (right).
     pub const PAN: u16 = 0x0004;
     pub const TRIM_DB: u16 = 0x0005;
-    /// White noise level 0..1.
+    /// Noise level 0..1.
     pub const NOISE_LEVEL: u16 = 0x0006;
     /// One-shot decay of the noise level in seconds, 0..=30 (0 = off).
     pub const NOISE_ENV_DECAY_S: u16 = 0x0007;
@@ -228,6 +228,8 @@ pub mod synth {
     pub const NOISE_FM_DEPTH: u16 = 0x000A;
     /// Low-pass corner of that noise in Hz, 10..=5000.
     pub const NOISE_FM_RATE_HZ: u16 = 0x000B;
+    /// Noise colour, an index in `White, Pink`.
+    pub const NOISE_KIND: u16 = 0x000C;
 
     pub const AMP_ATTACK_S: u16 = 0x0010;
     pub const AMP_DECAY_S: u16 = 0x0011;
@@ -250,6 +252,12 @@ pub mod synth {
     pub const FILTER_SUSTAIN: u16 = 0x0032;
     pub const FILTER_RELEASE_S: u16 = 0x0033;
 
+    /// The mod envelope, which acts only through the mod slots.
+    pub const MOD_ATTACK_S: u16 = 0x0038;
+    pub const MOD_DECAY_S: u16 = 0x0039;
+    pub const MOD_SUSTAIN: u16 = 0x003A;
+    pub const MOD_RELEASE_S: u16 = 0x003B;
+
     /// LFO shape, an index in `Sine, Triangle, Saw, Square, SampleAndHold`.
     pub const LFO_WAVE: u16 = 0x0040;
     /// LFO rate in Hz, 0.01..=50.
@@ -258,6 +266,9 @@ pub mod synth {
     pub const LFO_RETRIGGER: u16 = 0x0042;
     /// LFO fade-in time in seconds, 0..=10 (0 = none).
     pub const LFO_FADE_S: u16 = 0x0043;
+    /// Tempo sync of the LFO, an index in
+    /// [`LfoSync::ALL`](crate::patch::LfoSync::ALL) (0 = off).
+    pub const LFO_SYNC: u16 = 0x0044;
 
     /// Filter envelope to cutoff, in octaves at full envelope, -5..=5.
     pub const FILTER_ENV_OCT: u16 = 0x0048;
@@ -277,6 +288,46 @@ pub mod synth {
     /// Pitch envelope decay to -60 dB in seconds, 0.001..=4.
     pub const PITCH_ENV_DECAY_S: u16 = 0x0051;
 
+    /// Stereo spread of the unison copies of every oscillator, 0..=1.
+    pub const UNISON_SPREAD: u16 = 0x0060;
+
+    /// The second LFO, as the first; it acts only through the mod slots.
+    pub const LFO2_WAVE: u16 = 0x0070;
+    pub const LFO2_RATE_HZ: u16 = 0x0071;
+    pub const LFO2_RETRIGGER: u16 = 0x0072;
+    pub const LFO2_FADE_S: u16 = 0x0073;
+    pub const LFO2_SYNC: u16 = 0x0074;
+
+    /// Number of mod slots of a patch.
+    pub const MOD_SLOTS: u8 = 8;
+    /// The first id of the mod slots; [`mod_slot`] makes the rest.
+    pub const MOD_SLOT_BASE: u16 = 0x0200;
+    const MOD_SLOT_STRIDE: u16 = ModField::ALL.len() as u16;
+    /// A field of a mod slot, in id order.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ModField {
+        /// Indexes [`ModSource::ALL`](crate::patch::ModSource::ALL).
+        From,
+        /// Indexes [`ModDest::ALL`](crate::patch::ModDest::ALL).
+        To,
+        /// -1..=1.
+        Amount,
+        /// Indexes [`ModSource::ALL`](crate::patch::ModSource::ALL).
+        Via,
+    }
+
+    impl ModField {
+        /// Every field, by its place in a slot's ids.
+        pub const ALL: [Self; 4] = [Self::From, Self::To, Self::Amount, Self::Via];
+    }
+
+    /// The parameter id of `field` of mod slot `slot`.
+    #[must_use]
+    pub const fn mod_slot(slot: u8, field: ModField) -> u16 {
+        assert!(slot < MOD_SLOTS, "mod slot out of range");
+        MOD_SLOT_BASE + slot as u16 * MOD_SLOT_STRIDE + field as u16
+    }
+
     /// Number of oscillators per voice.
     pub const OSCS: u8 = 3;
     const OSC_BASE: u16 = 0x0100;
@@ -291,6 +342,10 @@ pub mod synth {
     pub const OSC_FIXED_HZ: u16 = 5;
     /// One-shot decay of the oscillator level in seconds, 0..=30 (0 = off).
     pub const OSC_ENV_DECAY_S: u16 = 6;
+    /// Unison copies, 1..=8.
+    pub const OSC_UNISON: u16 = 7;
+    /// How far the outermost unison copies sit from the note, 0..=100 cents.
+    pub const OSC_UNI_DETUNE: u16 = 8;
 
     /// A drum kit pad's parameters are a synth index with the pad number
     /// above [`PAD_SHIFT`] bits.
@@ -469,6 +524,7 @@ impl From<u16> for ParamIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::patch_param::PatchParamId;
 
     #[test]
     fn round_trip() {
@@ -594,6 +650,35 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), n, "duplicate synth param id");
+    }
+
+    #[test]
+    fn unison_modulation_and_sync_ids_are_pinned() {
+        let table: [(u16, u16); 15] = [
+            (synth::NOISE_KIND, 0x000C),
+            (synth::MOD_ATTACK_S, 0x0038),
+            (synth::MOD_DECAY_S, 0x0039),
+            (synth::MOD_SUSTAIN, 0x003A),
+            (synth::MOD_RELEASE_S, 0x003B),
+            (synth::LFO_SYNC, 0x0044),
+            (synth::UNISON_SPREAD, 0x0060),
+            (synth::LFO2_WAVE, 0x0070),
+            (synth::LFO2_RATE_HZ, 0x0071),
+            (synth::LFO2_RETRIGGER, 0x0072),
+            (synth::LFO2_FADE_S, 0x0073),
+            (synth::LFO2_SYNC, 0x0074),
+            (synth::mod_slot(0, synth::ModField::From), 0x0200),
+            (synth::mod_slot(7, synth::ModField::Via), 0x021F),
+            (synth::osc(2, synth::OSC_UNI_DETUNE), 0x0128),
+        ];
+        for (got, want) in table {
+            assert_eq!(got, want, "{want:#06x}");
+            assert!(got < 1 << synth::PAD_SHIFT, "the pad bits are free");
+        }
+        assert_eq!((synth::OSC_UNISON, synth::OSC_UNI_DETUNE), (7, 8));
+        let split = |id| PatchParamId(id).mod_slot();
+        assert_eq!(split(0x0206), Some((1, synth::ModField::Amount)));
+        assert_eq!(split(0x0220), None);
     }
 
     #[test]

@@ -26,7 +26,8 @@ pub const STATUS_MS: u64 = 4000;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PickChoice {
     /// Load this patch: onto the synth, or onto the current pad.
-    Patch(PatchSpec),
+    /// Boxed: the other entries carry nothing.
+    Patch(Box<PatchSpec>),
     /// Make the track a drum track.
     DrumKit,
     /// Make the drum track a synth track.

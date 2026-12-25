@@ -7,7 +7,7 @@ use project::edit::Edit;
 use project::ids::{KitId, PatchId, Slot, TrackId};
 use project::model::{InstrumentRef, Track};
 use project::patch::{PatchSpec, presets};
-use project::patch_param::rows_for;
+use project::patch_param::{PATCH_PARAMS, rows_for};
 use proptest::prelude::*;
 
 use super::lane_actions::{LaneAction, check_mirrored, lane_action, lane_edit};
@@ -56,7 +56,7 @@ fn op() -> impl Strategy<Value = Op> {
     prop_oneof![
         3 => (0usize..2).prop_map(Op::ToKit),
         3 => (0usize..2, 0usize..16).prop_map(|(track, patch)| Op::ToSynth { track, patch }),
-        5 => (0usize..16, 0usize..64, 0.0f32..1.0)
+        5 => (0usize..16, 0..PATCH_PARAMS.len(), 0.0f32..1.0)
             .prop_map(|(patch, row, at)| Op::Knob { patch, row, at }),
         2 => (0usize..16, 0usize..8).prop_map(|(patch, preset)| Op::Preset { patch, preset }),
         1 => (0usize..2, 0usize..8)

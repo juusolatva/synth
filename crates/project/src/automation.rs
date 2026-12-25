@@ -231,10 +231,13 @@ fn strip_info(param: StripParam) -> AutoParam {
     }
 }
 
-/// `None` for the voice count (changing it releases the held notes) and an
-/// unknown id.
+/// `None` for the voice count (changing it releases the held notes), for
+/// what a mod slot connects (only its amount moves) and for an unknown id.
 fn sound_info(param: PatchParamId) -> Option<AutoParam> {
-    if param.0 == synth::VOICES {
+    let wiring = param
+        .mod_slot()
+        .is_some_and(|(_, f)| f != synth::ModField::Amount);
+    if param.0 == synth::VOICES || wiring {
         return None;
     }
     let desc = patch_param::desc(param)?;
