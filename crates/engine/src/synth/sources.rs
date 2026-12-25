@@ -1,0 +1,229 @@
+//! The sound sources of a voice: the oscillators and the noise, each under
+//! its level envelope (PLAN.md 3.2).
+
+use dsp::adsr::{Adsr, AdsrParams, MIN_ATTACK_S, MIN_RELEASE_S, Stage};
+use dsp::noise::WhiteNoise;
+use dsp::osc::Osc;
+use dsp::pitch::midi_to_hz;
+
+use super::noise_fm::FmState;
+use super::patch::OSCS;
+use super::voice::BlockParams;
+
+/// Sound sources with a level envelope: the oscillators, then the noise.
+pub(crate) const SOURCES: usize = OSCS + 1;
+
+/// The level envelope settings of the sources.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LevelSettings {
+    /// Level decay per source (0 = off).
+    pub(crate) decays_s: [f32; SOURCES],
+    /// Time the noise stays full before its decay (0 = none).
+    pub(crate) noise_hold_s: f32,
+    /// Attack time of the noise envelope (0 = the shortest, as the others).
+    pub(crate) noise_attack_s: f32,
+}
+
+impl LevelSettings {
+    /// Whether source `k` gets an envelope that it did not have in `old`.
+    fn turns_on(&self, k: usize, old: &Self) -> bool {
+        old.decays_s[k] == 0.0 && self.decays_s[k] > 0.0
+    }
+
+    /// The one-shot envelope of each source: an attack and a decay to silence.
+    fn envelopes(&self) -> [AdsrParams; SOURCES] {
+        std::array::from_fn(|k| AdsrParams {
+            attack_s: if k == OSCS {
+                self.noise_attack_s.max(MIN_ATTACK_S)
+            } else {
+                MIN_ATTACK_S
+            },
+            decay_s: self.decays_s[k],
+            sustain: 0.0,
+            release_s: MIN_RELEASE_S,
+        })
+    }
+}
+
+/// Holds the noise level envelope at its peak between attack and decay.
+#[derive(Debug, Default)]
+struct Hold {
+    /// The length of the hold.
+    frames: u32,
+    /// Frames held since the last attack; the maximum once the decay runs, so
+    /// a longer hold set later does not stop it.
+    held: u32,
+}
+
+impl Hold {
+    fn set(&mut self, hold_s: f32, sample_rate: f32) {
+        self.frames = (hold_s * sample_rate).round() as u32;
+    }
+
+    fn restart(&mut self) {
+        self.held = 0;
+    }
+
+    /// The next frame of `env`, which stays at its peak while held.
+    #[inline]
+    fn next(&mut self, env: &mut Adsr) -> f32 {
+        if env.stage() == Stage::Decay {
+            if self.held < self.frames {
+                self.held += 1;
+                return env.level();
+            }
+            self.held = u32::MAX;
+        }
+        env.next_value()
+    }
+}
+
+/// A source's sample under its level envelope, if it has one.
+#[inline]
+fn shaped(sample: f32, env_on: bool, env: f32) -> f32 {
+    if env_on { sample * env } else { sample }
+}
+
+#[derive(Debug)]
+pub(super) struct Sources {
+    oscs: [Osc; OSCS],
+    noise: WhiteNoise,
+    fm_state: FmState,
+    /// One-shot level envelopes of the sources.
+    level_envs: [Adsr; SOURCES],
+    noise_hold: Hold,
+    sample_rate: f32,
+}
+
+impl Sources {
+    pub(super) fn new(index: u32, levels: LevelSettings, sample_rate: f32) -> Self {
+        let mut noise_hold = Hold::default();
+        noise_hold.set(levels.noise_hold_s, sample_rate);
+        Self {
+            oscs: std::array::from_fn(|_| Osc::new(sample_rate)),
+            noise: WhiteNoise::new(index),
+            fm_state: FmState::default(),
+            level_envs: levels.envelopes().map(|p| Adsr::new(p, sample_rate)),
+            noise_hold,
+            sample_rate,
+        }
+    }
+
+    /// Before a note from silence: phases at 0 and no state from the last
+    /// note. The noise runs on.
+    pub(super) fn reset(&mut self) {
+        for o in &mut self.oscs {
+            o.reset_phase();
+        }
+        self.fm_state = FmState::default();
+        self.level_envs.iter_mut().for_each(Adsr::reset);
+    }
+
+    pub(super) fn retrigger(&mut self) {
+        self.level_envs.iter_mut().for_each(Adsr::note_on);
+        self.noise_hold.restart();
+    }
+
+    /// Switches the level envelopes from the settings `old` to `levels`. A
+    /// source without an envelope sounds at full level, so one turned on while
+    /// it sounds decays from there: starting at zero would click.
+    pub(super) fn set_level_envs(
+        &mut self,
+        old: LevelSettings,
+        levels: LevelSettings,
+        sounding: bool,
+    ) {
+        for (k, params) in levels.envelopes().into_iter().enumerate() {
+            let env = &mut self.level_envs[k];
+            env.set_params(params);
+            if sounding && levels.turns_on(k, &old) {
+                env.start_decay();
+            }
+        }
+        self.noise_hold.set(levels.noise_hold_s, self.sample_rate);
+    }
+
+    pub(super) fn set_waves(&mut self, bp: &BlockParams) {
+        for (o, wave) in self.oscs.iter_mut().zip(bp.waves) {
+            o.set_wave(wave);
+        }
+    }
+
+    pub(super) fn set_pulse_width(&mut self, k: usize, width: f32) {
+        self.oscs[k].set_pulse_width(width);
+    }
+
+    /// Sets each oscillator to the note `pitch`, or a fixed one to its own
+    /// frequency moved by `offset` semitones.
+    pub(super) fn set_freqs(&mut self, bp: &BlockParams, pitch: f32, offset: f32) {
+        for ((o, d), fixed) in self.oscs.iter_mut().zip(bp.detune).zip(bp.fixed_hz) {
+            if fixed > 0.0 {
+                o.set_freq(fixed * (offset / 12.0).exp2());
+            } else {
+                o.set_freq(midi_to_hz(pitch + d));
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn freq(&self, k: usize) -> f32 {
+        self.oscs[k].freq()
+    }
+
+    #[cfg(test)]
+    pub(super) fn fm_is_clean(&self) -> bool {
+        self.fm_state == FmState::default()
+    }
+
+    /// The next value of each source's level envelope (1 without one). An
+    /// envelope keeps time while its source is turned down.
+    #[inline]
+    fn next_level_envs(&mut self, env_on: [bool; SOURCES]) -> [f32; SOURCES] {
+        let mut envs = [1.0; SOURCES];
+        let sources = envs.iter_mut().zip(&mut self.level_envs).zip(env_on);
+        for (k, ((g, env), on)) in sources.enumerate() {
+            if on {
+                *g = if k == OSCS {
+                    self.noise_hold.next(env)
+                } else {
+                    env.next_value()
+                };
+            }
+        }
+        envs
+    }
+
+    /// The oscillators and noise at frame `i`, under their level envelopes.
+    #[inline]
+    pub(super) fn next_sample(
+        &mut self,
+        bp: &BlockParams,
+        active: &[bool; SOURCES],
+        i: usize,
+    ) -> f32 {
+        let envs = self.next_level_envs(bp.env_on);
+        // One noise sample per frame, for the source and the pitch noise.
+        let fm_on = bp.noise_fm.is_on();
+        let white = if active[OSCS] || fm_on {
+            self.noise.next_sample()
+        } else {
+            0.0
+        };
+        let bend = fm_on.then(|| self.fm_state.bend(bp.noise_fm, white));
+        let mut s = 0.0;
+        for (k, o) in self.oscs.iter_mut().enumerate() {
+            if active[k] {
+                let x = match bend {
+                    Some(bend) => o.next_bent(bend),
+                    None => o.next_sample(),
+                };
+                s += shaped(x * bp.levels[k].at(i), bp.env_on[k], envs[k]);
+            }
+        }
+        if active[OSCS] {
+            let noise = white * bp.levels[OSCS].at(i);
+            s += shaped(noise, bp.env_on[OSCS], envs[OSCS]);
+        }
+        s
+    }
+}

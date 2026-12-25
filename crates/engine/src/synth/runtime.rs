@@ -8,7 +8,8 @@ use dsp::{BLOCK, StereoBuf};
 use super::VOICE_GAIN;
 use super::noise_fm::NoiseFm;
 use super::patch::{OSCS, SynthPatch};
-use super::voice::{BlockParams, LevelSettings, Ramp, Voice, VoiceConfig};
+use super::sources::LevelSettings;
+use super::voice::{BlockParams, Ramp, Voice, VoiceConfig};
 use crate::instrument::{Instrument, TimedEvent};
 
 /// Time constant of level, pan and trim changes (applied per block).

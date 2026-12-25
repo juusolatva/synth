@@ -4,10 +4,12 @@
 mod compile;
 mod drum;
 mod layer;
+mod modulation;
 mod noise_fm;
 mod note_stack;
 mod patch;
 mod runtime;
+mod sources;
 mod voice;
 
 #[cfg(test)]
