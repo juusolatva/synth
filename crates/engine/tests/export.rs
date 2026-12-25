@@ -319,6 +319,22 @@ fn a_tail_waits_out_the_quiet_half_of_a_slow_tremolo() {
 
 /// The rate, sync, depth and mode may each come from a lane over the knob.
 #[test]
+fn a_tail_waits_out_a_delay_and_a_tremolo_one_after_the_other() {
+    // Echoes 3.05 s apart under a 4 s tremolo: the first two fall in its quiet
+    // half, so nothing is heard from the end of the range to the third.
+    let delay = echoed(3050.0, 0.6).tracks[0].strip.inserts.remove(0);
+    let long = RenderOptions {
+        max_tail_s: 40.0,
+        ..opts()
+    };
+    let (samples, _) = render_vec(&trembling(delay, SLOW), &long);
+    for quiet_s in [3.05, 6.1] {
+        assert!(peak_at(&samples, quiet_s) < 1e-3, "trough at {quiet_s} s");
+    }
+    assert!(peak_at(&samples, 9.15) > 1e-3, "the tail is cut");
+}
+
+#[test]
 fn a_tail_waits_out_a_tremolo_set_by_its_lanes() {
     let delay = echoed(250.0, 0.9).tracks[0].strip.inserts.remove(0);
     let cases: [(&str, f32, f32); 4] = [

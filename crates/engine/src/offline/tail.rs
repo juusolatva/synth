@@ -357,6 +357,22 @@ mod tests {
     }
 
     #[test]
+    fn a_synced_tremolo_counts_at_the_slowest_tempo() {
+        use project::model::TempoPoint;
+        let mut p = Project::default();
+        p.timing.tempo = [(0, 120.0), (3840, 60.0), (7680, 240.0)]
+            .map(|(tick, bpm)| TempoPoint { tick, bpm })
+            .to_vec();
+        p.mixer.master.inserts.push(InsertModel {
+            kind: EffectKind::Tremolo,
+            // 1/1, 4 s at 60 bpm.
+            params: [("depth".to_owned(), 1.0), ("sync".to_owned(), 3.0)].into(),
+            ..InsertModel::default()
+        });
+        assert_eq!(longest_tremolo_s(&p), 4.0);
+    }
+
+    #[test]
     fn the_fade_covers_the_last_50_ms_and_ends_at_zero() {
         let mut t = Tail::new(1000, 0.2);
         let gains: Vec<f32> = (0..200)
