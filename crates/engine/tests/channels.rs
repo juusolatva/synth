@@ -482,6 +482,7 @@ fn every_parameter_index_fits_below_the_sub_bits() {
         EffectKind::Cabinet,
         EffectKind::Chorus,
         EffectKind::Phaser,
+        EffectKind::Tremolo,
     ];
     let most = effects
         .iter()

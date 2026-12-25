@@ -40,7 +40,7 @@ use crate::synth::{SynthPatch, compile_patch};
 use crate::{Command, Engine, EngineConfig, TransportCmd};
 
 pub use file::{ExportWatch, check_wav_export, render_project_to_wav, write_wav};
-use tail::{Tail, longest_delay_s};
+use tail::{Tail, longest_delay_s, longest_tremolo_s};
 
 /// Renders `frames` frames of interleaved stereo by calling
 /// [`Engine::process`] with buffers of `callback_frames` frames (the last call
@@ -465,7 +465,8 @@ fn setup_batch(
 /// loop start for [`RenderRange::Loop`]) before the first `process` call. It
 /// then calls `process` with 512 frames at a time until the range end, and
 /// goes on until the output has stayed below -80 dBFS for 0.5 s (longer than
-/// the longest delay time of the project, by a tenth, if that is more) or
+/// the longest delay time and deep tremolo cycle of the project together, by a
+/// tenth, if that is more) or
 /// `max_tail_s` is reached, where it is faded out. For a loop render the score is cut at the loop
 /// end: later notes are removed and sounding ones end there. The first [`Engine::latency_frames`] frames (the
 /// limiter lookahead) are discarded, so the audio lines up with the song and
@@ -509,8 +510,9 @@ pub fn render_project(
 
     let mut buf = vec![0.0f32; RENDER_CHUNK_FRAMES * 2];
     let mut to_discard = engine.latency_frames();
-    let mut tail = Tail::new(options.sample_rate, options.max_tail_s)
-        .outlast_echoes(options.sample_rate, longest_delay_s(project));
+    let gap_s = longest_delay_s(project) + longest_tremolo_s(project);
+    let mut tail =
+        Tail::new(options.sample_rate, options.max_tail_s).outlast_gaps(options.sample_rate, gap_s);
     let mut totals = Totals {
         range_frames,
         written: 0,

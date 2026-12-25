@@ -11,6 +11,7 @@ use engine::offline::{
     BitDepth, ExportWatch, RenderError, RenderOptions, RenderRange, RenderStats, VecSink,
     check_wav_export, render_project, render_project_to_wav, write_wav,
 };
+use project::automation::{AutoLane, AutoPoint};
 use project::model::{EffectKind, InsertModel, Project};
 
 /// Frames of the fade at the end of a tail that is cut.
@@ -271,4 +272,81 @@ fn a_tail_cut_at_its_maximum_is_faded_out() {
     }
     assert!(longer[faded * 2..frames * 2].iter().any(|x| x.abs() > 1e-3));
     assert_eq!(cut[cut.len() - 2..], [0.0, 0.0]);
+}
+
+/// A square tremolo at full depth, silent from 2 s to 4 s.
+const SLOW: &[(&str, f32)] = &[("rate_hz", 0.25), ("depth", 1.0), ("shape", 2.0)];
+
+/// [`blip`] through `first` (a delay or reverb) and a tremolo at `params`.
+fn trembling(first: InsertModel, params: &[(&str, f32)]) -> Project {
+    let mut p = blip();
+    let tremolo = InsertModel {
+        kind: EffectKind::Tremolo,
+        params: params.iter().map(|&(k, v)| (k.to_owned(), v)).collect(),
+        ..InsertModel::default()
+    };
+    p.tracks[0].strip.inserts = vec![first, tremolo];
+    p
+}
+
+/// The tail of `p` is still there after the tremolo's first quiet half.
+fn assert_heard_after_the_trough(p: &Project, what: &str) {
+    // Room for the whole ring, so that only the quiet rule can end it.
+    let long = RenderOptions {
+        max_tail_s: 40.0,
+        ..opts()
+    };
+    let (samples, stats) = render_vec(p, &long);
+    assert!(peak_at(&samples, 2.5) < 1e-4, "{what}: the quiet half");
+    assert!(peak_at(&samples, 4.0) > 1e-3, "{what}: the tail is cut");
+    assert!(!stats.tail_capped, "{what}");
+}
+
+#[test]
+fn a_tail_waits_out_the_quiet_half_of_a_slow_tremolo() {
+    let delay = echoed(250.0, 0.9).tracks[0].strip.inserts.remove(0);
+    let reverb = InsertModel {
+        kind: EffectKind::Reverb,
+        params: [("size".to_owned(), 1.0), ("damping".to_owned(), 0.0)].into(),
+        ..InsertModel::default()
+    };
+    assert_heard_after_the_trough(&trembling(delay.clone(), SLOW), "delay");
+    assert_heard_after_the_trough(&trembling(reverb, SLOW), "reverb");
+    // The same cycle from the tempo: 2/1 at 120 bpm is 4 s.
+    let synced = [("sync", 2.0), ("depth", 1.0), ("shape", 2.0)];
+    assert_heard_after_the_trough(&trembling(delay, &synced), "synced");
+}
+
+/// The rate, sync, depth and mode may each come from a lane over the knob.
+#[test]
+fn a_tail_waits_out_a_tremolo_set_by_its_lanes() {
+    let delay = echoed(250.0, 0.9).tracks[0].strip.inserts.remove(0);
+    let cases: [(&str, f32, f32); 4] = [
+        ("rate_hz", 5.0, 0.25),
+        ("sync", 0.0, 2.0),
+        ("depth", 0.0, 1.0),
+        ("mode", 1.0, 0.0),
+    ];
+    for (key, knob, value) in cases {
+        let mut params = SLOW.to_vec();
+        params.retain(|(k, _)| *k != key);
+        params.push((key, knob));
+        if key == "sync" {
+            // A fast free rate, so that only the lane's cycle is slow.
+            params.retain(|(k, _)| *k != "rate_hz");
+        }
+        let mut p = trembling(delay.clone(), &params);
+        let point = AutoPoint {
+            tick: 0,
+            value,
+            hold: false,
+        };
+        let lane = AutoLane {
+            muted: false,
+            points: vec![point],
+        };
+        let tremolo = &mut p.tracks[0].strip.inserts[1];
+        tremolo.automation.insert(key.to_owned(), lane);
+        assert_heard_after_the_trough(&p, key);
+    }
 }

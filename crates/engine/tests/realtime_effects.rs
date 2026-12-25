@@ -40,7 +40,9 @@ const HOSTILE: [f32; 9] = [
 /// Every strip with its inserts, compressors first (the key table names
 /// position 0). Every kind appears on a track, a return and the master.
 fn layout() -> [(StripRef, &'static [EffectKind]); 4] {
-    use EffectKind::{Cabinet, Chorus, Compressor, Delay, Drive, Eq, Filter, Phaser, Reverb};
+    use EffectKind::{
+        Cabinet, Chorus, Compressor, Delay, Drive, Eq, Filter, Phaser, Reverb, Tremolo,
+    };
     [
         (
             StripRef::Track(0),
@@ -48,15 +50,17 @@ fn layout() -> [(StripRef, &'static [EffectKind]); 4] {
         ),
         (
             StripRef::Track(1),
-            &[Compressor, Drive, Delay, Chorus, Phaser],
+            &[Compressor, Drive, Delay, Chorus, Phaser, Tremolo],
         ),
         (
             StripRef::Return(0),
-            &[Compressor, Reverb, Delay, Cabinet, Chorus],
+            &[Compressor, Reverb, Delay, Cabinet, Chorus, Phaser, Tremolo],
         ),
         (
             StripRef::Master,
-            &[Compressor, Drive, Eq, Reverb, Cabinet, Phaser],
+            &[
+                Compressor, Drive, Eq, Reverb, Cabinet, Chorus, Phaser, Tremolo,
+            ],
         ),
     ]
 }
@@ -188,6 +192,7 @@ fn ninth_insert_rejected_and_retired_for_new_kinds() {
         EffectKind::Cabinet,
         EffectKind::Chorus,
         EffectKind::Phaser,
+        EffectKind::Tremolo,
     ];
     for kind in rejected {
         let freed = send_and_process(

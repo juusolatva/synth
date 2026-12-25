@@ -543,15 +543,9 @@ fn sidechain_from(p: &Project, op: &Op) -> Option<SidechainModel> {
 }
 
 fn insert_from(p: &Project, op: &Op) -> InsertModel {
+    use EffectKind::{Cabinet, Chorus, Compressor, Delay, Eq, Filter, Phaser, Tremolo};
     let kinds = [
-        EffectKind::Eq,
-        EffectKind::Filter,
-        EffectKind::Compressor,
-        EffectKind::Compressor,
-        EffectKind::Delay,
-        EffectKind::Cabinet,
-        EffectKind::Chorus,
-        EffectKind::Phaser,
+        Eq, Filter, Compressor, Compressor, Delay, Cabinet, Chorus, Phaser, Tremolo,
     ];
     let mut params = BTreeMap::new();
     params.insert("k".to_string(), op.fv);

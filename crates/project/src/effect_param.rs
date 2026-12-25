@@ -394,6 +394,28 @@ static PHASER_PARAMS: [ParamDesc; 8] = [
     pct("mix", "Mix", 0.5),
 ];
 
+const TREMOLO_SHAPES: &[&str] = &["Sine", "Triangle", "Square", "Ramp"];
+const TREMOLO_MODES: &[&str] = &["Tremolo", "Pan"];
+
+/// Tremolo parameter table (index == `u16` id).
+static TREMOLO_PARAMS: [ParamDesc; 5] = [
+    hz("rate_hz", "Rate", (0.1, 20.0, 5.0)).stepped(0.1),
+    SYNC,
+    pct("depth", "Depth", 0.5),
+    desc(
+        ("shape", "Shape"),
+        ParamUnit::Choice(TREMOLO_SHAPES),
+        (0.0, 3.0, 0.0),
+        ParamScale::Stepped,
+    ),
+    desc(
+        ("mode", "Mode"),
+        ParamUnit::Choice(TREMOLO_MODES),
+        (0.0, 1.0, 0.0),
+        ParamScale::Stepped,
+    ),
+];
+
 /// The parameters of `kind`.
 #[must_use]
 pub fn param_descs(kind: EffectKind) -> &'static [ParamDesc] {
@@ -407,6 +429,7 @@ pub fn param_descs(kind: EffectKind) -> &'static [ParamDesc] {
         EffectKind::Cabinet => &CABINET_PARAMS,
         EffectKind::Chorus => &CHORUS_PARAMS,
         EffectKind::Phaser => &PHASER_PARAMS,
+        EffectKind::Tremolo => &TREMOLO_PARAMS,
     }
 }
 

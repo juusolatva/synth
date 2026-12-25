@@ -1,7 +1,7 @@
 //! Insert effects (PLAN.md 5.3): the [`Effect`] trait, parameter descriptions
 //! and the constructors. Every [`EffectKind`] has a real implementation:
 //! [`Eq`], [`FilterFx`], [`Compressor`], [`Delay`], [`Reverb`], [`Drive`],
-//! [`Cabinet`], [`Chorus`] and [`Phaser`].
+//! [`Cabinet`], [`Chorus`], [`Phaser`] and [`Tremolo`].
 
 use std::collections::BTreeMap;
 
@@ -24,6 +24,7 @@ mod reverb;
 pub mod sweep;
 #[cfg(test)]
 mod test_util;
+mod tremolo;
 
 pub use cabinet::Cabinet;
 pub use chorus::Chorus;
@@ -37,6 +38,7 @@ pub use project::effect_param::{
     MAX_EFFECT_PARAMS, ParamDesc, ParamScale, ParamUnit, param_descs, param_index,
 };
 pub use reverb::Reverb;
+pub use tremolo::Tremolo;
 
 /// Per-block context handed to [`Effect::process`].
 #[derive(Debug, Clone, Copy)]
@@ -84,7 +86,8 @@ pub fn is_implemented(kind: EffectKind) -> bool {
         | EffectKind::Drive
         | EffectKind::Cabinet
         | EffectKind::Chorus
-        | EffectKind::Phaser => true,
+        | EffectKind::Phaser
+        | EffectKind::Tremolo => true,
     }
 }
 
@@ -111,6 +114,7 @@ pub fn create(kind: EffectKind, sample_rate: f32) -> Box<dyn Effect> {
         EffectKind::Cabinet => Box::new(Cabinet::new(sample_rate)),
         EffectKind::Chorus => Box::new(Chorus::new(sample_rate)),
         EffectKind::Phaser => Box::new(Phaser::new(sample_rate)),
+        EffectKind::Tremolo => Box::new(Tremolo::new(sample_rate)),
     };
     fx.prepare(sample_rate, crate::BLOCK_FRAMES);
     fx
@@ -153,7 +157,7 @@ pub fn create_configured(
 mod tests {
     use super::*;
 
-    const ALL: [EffectKind; 9] = [
+    const ALL: [EffectKind; 10] = [
         EffectKind::Eq,
         EffectKind::Filter,
         EffectKind::Compressor,
@@ -163,6 +167,7 @@ mod tests {
         EffectKind::Cabinet,
         EffectKind::Chorus,
         EffectKind::Phaser,
+        EffectKind::Tremolo,
     ];
 
     #[test]
@@ -234,6 +239,7 @@ mod tests {
             EffectKind::Cabinet => 6,
             EffectKind::Chorus => 7,
             EffectKind::Phaser => 8,
+            EffectKind::Tremolo => 9,
         }
     }
 

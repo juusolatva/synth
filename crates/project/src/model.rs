@@ -295,6 +295,7 @@ pub enum EffectKind {
     Cabinet,
     Chorus,
     Phaser,
+    Tremolo,
 }
 
 impl EffectKind {

@@ -5,7 +5,7 @@ use project::model::{EffectKind, InsertModel, ReturnModel, StripModel, Track};
 use project::patch::{SoundModel, presets};
 use project::{PROJECT_VERSION, Project, ProjectError, project_from_ron, project_to_ron};
 
-const KINDS: [EffectKind; 2] = [EffectKind::Chorus, EffectKind::Phaser];
+const KINDS: [EffectKind; 3] = [EffectKind::Chorus, EffectKind::Phaser, EffectKind::Tremolo];
 
 /// Where the effect goes: a track, a return, the master or a channel.
 const STRIPS: [&str; 4] = ["track", "return", "master", "channel"];

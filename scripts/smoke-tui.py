@@ -428,23 +428,23 @@ def run_mixer_save_reload(label):
         fd = app[1]
         os.write(fd, b"4R")
         expect_on_screen(app, cap, "Reverb")
-        os.write(fd, b"ll")  # return, then the master
+        # The cursor is on the new return.
+        for down, label_ in ((7, "CH"), (8, "PH"), (9, "TR")):  # the modulation effects
+            os.write(fd, b"a" + b"j" * down + b"\r")
+            expect_on_screen(app, cap, label_)
+        os.write(fd, b"l")  # the master
         os.write(fd, b"a\r")  # an EQ
         os.write(fd, b"a" + b"j" * 2 + b"\r")  # a compressor
         expect_on_screen(app, cap, "CP")
         os.write(fd, b"a" + b"j" * 6 + b"\r")  # a cabinet
         expect_on_screen(app, cap, "CB")
-        os.write(fd, b"a" + b"j" * 7 + b"\r")  # a chorus
-        expect_on_screen(app, cap, "CH")
-        os.write(fd, b"a" + b"j" * 8 + b"\r")  # a phaser
-        expect_on_screen(app, cap, "PH")
 
     def reopen(app, cap):
         os.write(app[1], b"4")
-        for text in ("Reverb", "Master", "EQ", "CP", "CB", "CH", "PH"):
+        for text in ("Reverb", "Master", "EQ", "CP", "CB", "CH", "PH", "TR"):
             expect_on_screen(app, cap, text)
 
-    run_save_reload(label, first, reopen, "saved a return and a master chain with a cabinet and a chorus, reopened them from the argument")
+    run_save_reload(label, first, reopen, "saved a return and a master chain with a cabinet and the modulation effects, reopened them from the argument")
 
 
 def run_matrix(label):

@@ -93,8 +93,16 @@ const PHASER: [Key; 8] = [
     ("mix", 0.0, 1.0),
 ];
 
+const TREMOLO: [Key; 5] = [
+    ("rate_hz", 0.1, 20.0),
+    ("sync", 0.0, 15.0),
+    ("depth", 0.0, 1.0),
+    ("shape", 0.0, 3.0),
+    ("mode", 0.0, 1.0),
+];
+
 /// Every kind with its parameter keys, in table order.
-pub const KEYS: [(EffectKind, &[Key]); 9] = [
+pub const KEYS: [(EffectKind, &[Key]); 10] = [
     (EffectKind::Eq, &EQ),
     (EffectKind::Filter, &FILTER),
     (EffectKind::Compressor, &COMPRESSOR),
@@ -104,6 +112,7 @@ pub const KEYS: [(EffectKind, &[Key]); 9] = [
     (EffectKind::Cabinet, &CABINET),
     (EffectKind::Chorus, &CHORUS),
     (EffectKind::Phaser, &PHASER),
+    (EffectKind::Tremolo, &TREMOLO),
 ];
 
 /// The keys of `kind`.

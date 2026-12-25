@@ -3,25 +3,30 @@
 
 use project::automation::{AutoLane, BYPASS_KEY};
 use project::model::{EffectKind, InsertModel, Project};
+use project::note_len::NOTE_LENGTHS;
+use project::timing::PPQ;
 
 use crate::effects::param_descs;
 
 /// A tail ends when the output stays below this (-80 dBFS) ...
 const TAIL_SILENCE_PEAK: f32 = 1e-4;
 
-/// ... for this many seconds, or for longer than the gaps between the echoes
-/// of the project's delays.
+/// ... for this many seconds, or for longer than the gaps that the project's
+/// delays and tremolos leave.
 const TAIL_SILENCE_S: f32 = 0.5;
 
-/// The quiet needed is this many times the longest delay time, if that is more.
-const TAIL_DELAY_MARGIN: f64 = 1.1;
+/// The quiet needed is this many times the longest gap, if that is more.
+const TAIL_GAP_MARGIN: f64 = 1.1;
 
 /// A tail that reaches its maximum is faded out over this many seconds.
 const TAIL_FADE_S: f64 = 0.05;
 
-/// The longest time of a delay that sounds, on any strip, in seconds (0 without
-/// one), with what automation lanes make of it.
-pub(super) fn longest_delay_s(project: &Project) -> f64 {
+/// A tremolo at least this deep can hold a tail below the silence threshold
+/// for part of its cycle (its trough is 20 dB down or more).
+const DEEP_TREMOLO: f32 = 0.9;
+
+/// Every insert of every strip that sounds at some time.
+fn sounding_inserts(project: &Project) -> impl Iterator<Item = &InsertModel> {
     let strips = project.tracks.iter().map(|t| &t.strip);
     let returns = project.mixer.returns.iter().map(|r| &r.strip);
     strips
@@ -29,8 +34,67 @@ pub(super) fn longest_delay_s(project: &Project) -> f64 {
         .chain(project.channels.values())
         .flat_map(|strip| &strip.inserts)
         .chain(&project.mixer.master.inserts)
+        .filter(|insert| sounds(insert))
+}
+
+/// The longest time of a delay that sounds, on any strip, in seconds (0 without
+/// one), with what automation lanes make of it.
+pub(super) fn longest_delay_s(project: &Project) -> f64 {
+    sounding_inserts(project)
         .filter_map(delay_s)
         .fold(0.0, f64::max)
+}
+
+/// The longest cycle of a tremolo that sounds and can near silence its strip,
+/// in seconds (0 without one), with what automation lanes make of it.
+pub(super) fn longest_tremolo_s(project: &Project) -> f64 {
+    // A synced cycle is longest at the slowest tempo of the song.
+    let tempo = project.timing.tempo.iter().map(|p| p.bpm);
+    let slowest = tempo.reduce(f32::min).unwrap_or(120.0);
+    sounding_inserts(project)
+        .filter_map(|insert| tremolo_s(insert, slowest))
+        .fold(0.0, f64::max)
+}
+
+/// The least and the most that `key` of `insert` is set to: by its lane in
+/// place of the knob, if it has one. `None` for an unknown key.
+fn range(insert: &InsertModel, key: &str) -> Option<(f32, f32)> {
+    let desc = param_descs(insert.kind).iter().find(|d| d.key == key)?;
+    let (low, high) = match lane(insert, key) {
+        Some(lane) => lane
+            .points
+            .iter()
+            .map(|p| p.value)
+            .fold((desc.max, desc.min), |(low, high), v| {
+                (low.min(v), high.max(v))
+            }),
+        None => {
+            let knob = insert.params.get(key).copied().unwrap_or(desc.default);
+            (knob, knob)
+        }
+    };
+    Some((desc.clamp(low), desc.clamp(high)))
+}
+
+/// The longest cycle of `insert`, if it is a tremolo that is ever deep enough
+/// and not a pan. `bpm` is the tempo of a synced cycle.
+fn tremolo_s(insert: &InsertModel, bpm: f32) -> Option<f64> {
+    if insert.kind != EffectKind::Tremolo {
+        return None;
+    }
+    let (depth, mode) = (range(insert, "depth")?.1, range(insert, "mode")?.0);
+    if depth < DEEP_TREMOLO || mode >= 0.5 {
+        return None;
+    }
+    let (shortest, longest) = range(insert, "sync")?;
+    // A lower index is a longer note.
+    let synced = (longest >= 1.0).then(|| {
+        let ticks = NOTE_LENGTHS[(shortest.max(1.0) as usize - 1).min(NOTE_LENGTHS.len() - 1)].1;
+        ticks as f64 / PPQ as f64 * 60.0 / f64::from(bpm)
+    });
+    let rate_hz = range(insert, "rate_hz")?.0;
+    let free = (shortest < 1.0).then(|| 1.0 / f64::from(rate_hz));
+    synced.into_iter().chain(free).reduce(f64::max)
 }
 
 /// The lane of `key` of `insert` that is followed.
@@ -47,20 +111,12 @@ fn sounds(insert: &InsertModel) -> bool {
     }
 }
 
-/// The longest delay time of `insert`, that of its lane in place of the
-/// knob's, if it is a delay that sounds.
+/// The longest delay time of `insert`, if it is a delay.
 fn delay_s(insert: &InsertModel) -> Option<f64> {
-    if insert.kind != EffectKind::Delay || !sounds(insert) {
+    if insert.kind != EffectKind::Delay {
         return None;
     }
-    let time = param_descs(EffectKind::Delay)
-        .iter()
-        .find(|d| d.key == "time_ms")?;
-    let longest = match lane(insert, time.key) {
-        Some(lane) => lane.points.iter().map(|p| p.value).fold(time.min, f32::max),
-        None => insert.params.get(time.key).copied().unwrap_or(time.default),
-    };
-    Some(f64::from(time.clamp(longest)) / 1000.0)
+    Some(f64::from(range(insert, "time_ms")?.1) / 1000.0)
 }
 
 /// Tracks the tail: where it starts, how long it is and how long the output
@@ -89,10 +145,11 @@ impl Tail {
         }
     }
 
-    /// Waits for more quiet than the echoes of a `delay_s` delay leave
-    /// between them.
-    pub(super) fn outlast_echoes(mut self, sample_rate: u32, delay_s: f64) -> Self {
-        let frames = (f64::from(sample_rate) * delay_s * TAIL_DELAY_MARGIN).ceil() as u64;
+    /// Waits for more quiet than a gap of `gap_s` in a tail that goes on:
+    /// that between the echoes of a delay, or the quiet part of a tremolo's
+    /// cycle, or both one after the other.
+    pub(super) fn outlast_gaps(mut self, sample_rate: u32, gap_s: f64) -> Self {
+        let frames = (f64::from(sample_rate) * gap_s * TAIL_GAP_MARGIN).ceil() as u64;
         self.quiet_needed = self.quiet_needed.max(frames);
         self
     }
@@ -183,7 +240,7 @@ mod tests {
     fn a_delay_longer_than_the_quiet_window_widens_it() {
         let needed = |delay_s| {
             Tail::new(1000, 10.0)
-                .outlast_echoes(1000, delay_s)
+                .outlast_gaps(1000, delay_s)
                 .quiet_needed
         };
         assert_eq!(needed(0.0), 500);
@@ -280,6 +337,23 @@ mod tests {
         assert_eq!(longest(true, &switched(&[1.0])), 0.0);
         assert_eq!(longest(false, &switched(&[1.0])), 0.0, "not the knob's");
         assert_eq!(longest(true, &[]), 0.0);
+    }
+
+    #[test]
+    fn only_a_deep_tremolo_counts_with_its_longest_cycle() {
+        let insert = |params: &[(&str, f32)]| InsertModel {
+            kind: EffectKind::Tremolo,
+            params: params.iter().map(|&(k, v)| (k.to_owned(), v)).collect(),
+            ..InsertModel::default()
+        };
+        let cycle = |params: &[(&str, f32)]| tremolo_s(&insert(params), 60.0);
+        let deep = |key, value| cycle(&[("depth", 1.0), (key, value)]);
+        assert_eq!(deep("rate_hz", 0.5), Some(2.0));
+        // 1/1 at 60 bpm.
+        assert_eq!(deep("sync", 3.0), Some(4.0));
+        assert_eq!(cycle(&[("depth", 0.85), ("rate_hz", 0.1)]), None);
+        assert_eq!(deep("mode", 1.0), None, "a pan");
+        assert_eq!(cycle(&[]), None, "the default depth");
     }
 
     #[test]
