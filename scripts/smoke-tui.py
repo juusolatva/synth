@@ -250,6 +250,8 @@ def run_mixer(label):
 
 
 DRUM_GRID_X = 6  # the border and the five-cell key column
+# In the hint line while a picker is open.
+PICKER_HINT = "enter:choose"
 
 
 def screen_cell(cap, col, row):
@@ -258,19 +260,25 @@ def screen_cell(cap, col, row):
     return lines[row][col : col + 1] or " " if row < len(lines) else " "
 
 
+def pick_drum_kit(app, cap):
+    """Gives the track the Drum Kit, and waits until the step grid is drawn whole:
+    the picker, which lists a "Kick" too, is gone."""
+    os.write(app[1], b"p")
+    expect_on_screen(app, cap, "Drum Kit")
+    os.write(app[1], b"j" * 20 + b"\r")  # the list's last entry
+    expect_on_screen(app, cap, "drums")
+    expect_gone(app, cap, PICKER_HINT)
+
+
 def run_drums(label):
     """Picks "Drum Kit" in the picker: the Pattern screen becomes a step grid
     with a row per pad. `Enter` puts a kick on step 1, a click puts one on step 5,
     and two `u` take both away."""
     pid, fd, cap = start_ui(label, ())
     app = (pid, fd, label)
-    os.write(fd, b"p")
-    expect_on_screen(app, cap, "Drum Kit")
-    os.write(fd, b"j" * 20 + b"\r")  # the list's last entry
-    for text in ("Kick", "Snare", "C Hat", "drums"):
+    pick_drum_kit(app, cap)
+    for text in ("Kick", "Snare", "C Hat"):
         expect_on_screen(app, cap, text)
-    # the picker lists a "Kick" too: the grid's row is there once the frame is whole
-    expect_gone(app, cap, "enter:choose")
     kick = smoke_mouse.pitch_row(cap, "Kick")
     check(kick is not None, label, f"no Kick row; got {cap.describe()}", pid)
     first, fifth = (DRUM_GRID_X, kick), (DRUM_GRID_X + 8, kick)
@@ -301,11 +309,7 @@ def run_ride(label):
     its Mod page says that slots do nothing."""
     pid, fd, cap = start_ui(label, ())
     app = (pid, fd, label)
-    os.write(fd, b"p")
-    expect_on_screen(app, cap, "Drum Kit")
-    os.write(fd, b"j" * 20 + b"\r")  # the list's last entry
-    expect_on_screen(app, cap, "drums")
-    expect_gone(app, cap, "enter:choose")
+    pick_drum_kit(app, cap)
     os.write(fd, b"K3")
     for text in ("pad Ride", "Velocity sens", "Pan", "Trim"):
         expect_on_screen(app, cap, text)
@@ -363,10 +367,7 @@ def run_channel(label):
     opens the list and one on `Drive` adds it."""
     pid, fd, cap = start_ui(label, ())
     app = (pid, fd, label)
-    os.write(fd, b"p")
-    expect_on_screen(app, cap, "Drum Kit")
-    os.write(fd, b"j" * 20 + b"\r")  # the list's last entry
-    expect_on_screen(app, cap, "drums")
+    pick_drum_kit(app, cap)
     os.write(fd, b"3f")
     expect_on_screen(app, cap, "[Channel]")
     os.write(fd, b"i")
@@ -383,12 +384,12 @@ def run_channel(label):
     expect_on_screen(app, cap, "Threshold")
     os.write(fd, b"e")
     expect_gone(app, cap, "Threshold")
-    for text, then in (("+ add effect", "enter:choose"), ("Drive", "2 Drive")):
+    for text, then in (("+ add effect", PICKER_HINT), ("Drive", "2 Drive")):
         at = smoke_mouse.find_glyph(cap, text)
         check(at is not None, label, f"no {text!r} to click; got {cap.describe()}", pid)
         os.write(fd, sgr(0, at) + sgr(0, at, press=False))
         expect_on_screen(app, cap, then)
-    expect_gone(app, cap, "enter:choose")
+    expect_gone(app, cap, PICKER_HINT)
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
     print(f"[{label}] a compressor added to a pad, its editor opened by Enter and by a click, a drive added by mouse, terminal restored")
