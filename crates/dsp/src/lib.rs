@@ -7,6 +7,7 @@
 pub mod adsr;
 pub mod biquad;
 pub mod buf;
+pub mod cab;
 pub mod coeff;
 pub mod comb;
 pub mod db;
