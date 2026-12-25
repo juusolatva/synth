@@ -30,6 +30,8 @@ mod instrument;
 mod instrument_scroll;
 mod instrument_view;
 mod kit_ops;
+mod lane_actions;
+mod lane_hold;
 mod live_edit;
 mod live_sessions;
 mod midi;

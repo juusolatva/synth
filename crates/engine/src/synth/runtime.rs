@@ -73,12 +73,17 @@ impl PatchRuntime {
             gains: [Smoothed::new(0.0, GAIN_SMOOTH_S, block_rate); GAINS],
             bp: BlockParams::default(),
         };
-        let targets = runtime.gain_targets();
-        for (g, target) in runtime.gains.iter_mut().zip(targets) {
-            g.snap(target);
-        }
+        runtime.snap_gains();
         runtime.refresh_discrete();
         runtime
+    }
+
+    /// Puts the smoothed gains straight onto the patch's values.
+    pub(crate) fn snap_gains(&mut self) {
+        let targets = self.gain_targets();
+        for (g, target) in self.gains.iter_mut().zip(targets) {
+            g.snap(target);
+        }
     }
 
     /// A new idle voice for this patch; `index` seeds its noise.

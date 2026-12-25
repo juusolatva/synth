@@ -3,6 +3,7 @@
 
 mod compile;
 mod drum;
+mod layer;
 mod noise_fm;
 mod note_stack;
 mod patch;
@@ -17,6 +18,7 @@ use project::ids::{NO_INSERT, ParamId, ParamKind};
 use crate::instrument::{Instrument, NoteEvent, TimedEvent};
 pub use compile::compile_patch;
 pub use drum::{DrumKit, PadConfig};
+use layer::Layered;
 use note_stack::NoteStack;
 pub use patch::{
     FilterSettings, FixedRouting, LfoSettings, MAX_VOICES, OSCS, OscSettings, SynthPatch,
@@ -31,6 +33,8 @@ pub const VOICE_GAIN: f32 = 0.25;
 #[derive(Debug)]
 pub struct SynthInstrument {
     runtime: PatchRuntime,
+    /// The knobs' patch and the automation over it; `runtime` plays both.
+    layer: Layered,
     voices: Box<[Voice]>,
     next_age: u64,
     held: NoteStack,
@@ -60,6 +64,7 @@ impl SynthInstrument {
         let runtime = PatchRuntime::new(sample_rate, patch);
         let voices = (0..MAX_VOICES as u32).map(|i| runtime.voice(i)).collect();
         Self {
+            layer: Layered::new(runtime.patch),
             runtime,
             voices,
             next_age: 0,
@@ -215,18 +220,33 @@ impl Instrument for SynthInstrument {
         if id.kind() != Some(ParamKind::Synth) || id.insert() != NO_INSERT {
             return;
         }
-        let mut next = self.runtime.patch;
-        if next.set(id.param(), value) {
-            self.apply_patch(next.sanitized());
+        if self.layer.set(id.param(), value) {
+            self.apply_patch(self.layer.played());
         }
     }
 
     fn set_patch(&mut self, patch: &SynthPatch) {
-        self.apply_patch(patch.sanitized());
+        self.layer.replace(patch.sanitized());
+        self.apply_patch(self.layer.played());
     }
 
     fn live_patch(&self) -> Option<SynthPatch> {
-        Some(self.runtime.patch)
+        Some(self.layer.base())
+    }
+
+    fn set_lanes(&mut self, lanes: &[(u16, f32)]) {
+        if !self.layer.set_lanes(lanes.iter().copied()) {
+            return;
+        }
+        self.apply_patch(self.layer.played());
+        // With nothing sounding there is nothing to glide from.
+        if self.voices.iter().all(Voice::is_idle) {
+            self.runtime.snap_gains();
+        }
+    }
+
+    fn lane_value(&self, param: u16) -> Option<f32> {
+        self.layer.lane_value(param)
     }
 
     fn render(&mut self, events: &[TimedEvent], out: &mut StereoBuf) {

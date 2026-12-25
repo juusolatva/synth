@@ -10,6 +10,7 @@ use project::ids::{KitId, PatchId, ReturnId, StripId, TrackId};
 use project::model::{InsertModel, InstrumentRef, PanLaw, Project, ReturnModel, SendModel, Track};
 use proptest::prelude::*;
 
+use super::lane_actions::{LaneAction, lane_action, lane_edit};
 use super::mirror::{check, mirror};
 use super::mixer_actions::{KINDS, delete_return_edit};
 use super::press;
@@ -87,6 +88,8 @@ enum Op {
     },
     /// The whole mixer, which resends everything.
     PanLaw(bool),
+    /// A lane of a track, which the channel edits must leave alone.
+    Lane(LaneAction),
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +97,9 @@ enum Step {
     One(Op),
     Group(Vec<Op>),
     Key(&'static str),
+    /// Starts or stops the song, and lets a turned knob go.
+    Play,
+    LetGo,
     /// The engine gets the whole project again, as after a load.
     Resync,
     Block,
@@ -138,6 +144,7 @@ fn song_op() -> impl Strategy<Value = Op> {
         1 => t.clone().prop_map(Op::RemoveTrack),
         1 => (t, value()).prop_map(|(t, v)| Op::TrackFader { t, v }),
         1 => any::<bool>().prop_map(Op::PanLaw),
+        5 => lane_action().prop_map(Op::Lane),
     ]
 }
 
@@ -152,6 +159,8 @@ fn step() -> impl Strategy<Value = Step> {
         3 => Just(Step::Key("u")),
         3 => Just(Step::Key("ctrl-r")),
         1 => Just(Step::Resync),
+        3 => Just(Step::Play),
+        4 => Just(Step::LetGo),
         1 => Just(Step::Block),
         1 => Just(Step::Unblock),
     ]
@@ -373,6 +382,7 @@ fn edit_of(p: &Project, kit: KitId, op: &Op) -> Option<Edit> {
     let track_ids: Vec<_> = p.tracks.iter().map(|t| t.id).collect();
     match *op {
         Op::AddReturn => add_return(p),
+        Op::Lane(lane) => lane_edit(p, lane),
         Op::DeleteReturn(n) => delete_return(p, n),
         Op::ToKit(t) => switch(p, t, InstrumentRef::DrumKit(kit)),
         Op::ToSynth { t, p: n } => switch(p, t, InstrumentRef::Synth(pool(p, n)?)),
@@ -422,6 +432,8 @@ fn run(app: &mut App, kit: KitId, step: &Step) {
             app.edit("Group", edit, None);
         }
         Step::Key(key) => press(app, key),
+        Step::Play => press(app, "space"),
+        Step::LetGo => app.tick(app.now_ms + 1_200),
         Step::Resync => app.sync_engine(),
         Step::Block => app.recorder.as_mut().unwrap().room = 0,
         Step::Unblock => app.recorder.as_mut().unwrap().room = usize::MAX,

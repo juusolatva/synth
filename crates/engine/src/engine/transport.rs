@@ -30,6 +30,7 @@ impl Engine {
                 }
             }
             TransportCmd::Stop => {
+                self.automation.follow_all();
                 if self.playing {
                     self.halt();
                     self.set_position(self.play_start);
@@ -48,6 +49,7 @@ impl Engine {
             return;
         }
         self.playing = true;
+        self.automation.follow_all();
         self.play_start = self.sequencer.position();
         let frames = frame_of(count_in.clamp(0, MAX_TICK), &[self.count_in_tempo()]);
         // Whole blocks, so the song's first event is on its exact frame.
@@ -56,6 +58,7 @@ impl Engine {
 
     fn seek(&mut self, tick: Tick) {
         self.end_recording();
+        self.automation.follow_all();
         self.count_in_left = 0;
         // Bounded like every tick in a project, so the frame math cannot
         // overflow whatever a caller sends.

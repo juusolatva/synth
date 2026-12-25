@@ -18,13 +18,16 @@
 //!   1-tick pattern looped over 2^40 ticks must not exhaust memory); later
 //!   events are cut.
 //! * `song_end` is the latest clip end over all tracks (0 if none), counting
-//!   muted clips too.
+//!   muted clips too. Automation lanes do not count.
+//! * A track's automation lanes are compiled with their address, except the
+//!   muted and the inert ones (see [`crate::automation`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::automation::{AutoParam, Curve, compile_lanes};
 use crate::dirty::Dirty;
-use crate::ids::{MAX_TRACKS, TrackId};
+use crate::ids::{MAX_TRACKS, ParamId, TrackId};
 use crate::model::{Clip, Pattern, Project, Track};
 use crate::timing::{PPQ, TempoSeg, Tick, snap_floor, tempo_segments};
 use crate::validate::find_pattern;
@@ -47,11 +50,112 @@ pub struct ScoreEvent {
     pub len_ticks: u32,
 }
 
-/// One track's compiled events, sorted by `(tick, pitch)`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// One track's compiled events, sorted by `(tick, pitch)`, and lanes.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct TrackScore {
     /// The events.
     pub events: Box<[ScoreEvent]>,
+    /// The automation lanes that drive something.
+    pub lanes: Box<[ScoreLane]>,
+}
+
+/// A point of a compiled lane.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScorePoint {
+    pub tick: Tick,
+    /// The value on the axis of the straight lines ([`AutoParam::to_pos`]).
+    pub pos: f32,
+    /// The stored value, which a point gives back exactly.
+    pub value: f32,
+    /// The value stays until the next point.
+    pub hold: bool,
+}
+
+/// A compiled automation lane.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScoreLane {
+    /// The parameter it drives.
+    pub id: ParamId,
+    pub param: AutoParam,
+    /// Turns a stored value into the engine's unit.
+    pub scale: f32,
+    /// At least one, strictly increasing in tick.
+    pub points: Box<[ScorePoint]>,
+}
+
+/// `pos` at `tick` on the straight line from `a` to `b`.
+fn pos_between(a: &ScorePoint, b: &ScorePoint, tick: f64) -> f32 {
+    let part = (tick - a.tick as f64) / (b.tick - a.tick) as f64;
+    (f64::from(a.pos) + f64::from(b.pos - a.pos) * part) as f32
+}
+
+impl ScoreLane {
+    /// Whether the value of `a` stays until `b`.
+    fn is_flat(&self, a: &ScorePoint, b: &ScorePoint) -> bool {
+        let off = matches!(self.param.curve, Curve::LogOrOff { .. })
+            && (a.value <= 0.0 || b.value <= 0.0);
+        a.hold || self.param.stepped || off || a.value == b.value
+    }
+
+    /// The value at `tick` in the engine's unit: the first point's before it,
+    /// the last one's after it. No state and no allocation; finite for any
+    /// input.
+    #[must_use]
+    pub fn value_at(&self, tick: f64) -> f32 {
+        let after = self.points.partition_point(|p| p.tick as f64 <= tick);
+        let Some(a) = self.points.get(after.saturating_sub(1)) else {
+            return self.param.default * self.scale;
+        };
+        let value = match self.points.get(after) {
+            // Before the first point `a` and `b` are the same one: flat.
+            Some(b) if tick > a.tick as f64 && !self.is_flat(a, b) => {
+                self.param.from_pos(pos_between(a, b, tick))
+            }
+            _ => a.value,
+        };
+        self.param.clamp(value) * self.scale
+    }
+
+    /// The point at `end` that keeps the curve up to there, when point `next`
+    /// is the first one at or after it.
+    fn limit_before(&self, next: usize, end: Tick) -> ScorePoint {
+        let b = self.points[next];
+        let last = next.checked_sub(1).map(|i| self.points[i]);
+        let at_end = |point: ScorePoint| ScorePoint {
+            tick: end,
+            hold: false,
+            ..point
+        };
+        match last {
+            None => at_end(self.points[0]),
+            Some(a) if self.is_flat(&a, &b) => at_end(a),
+            Some(_) if b.tick == end => at_end(b),
+            Some(a) => {
+                let pos = pos_between(&a, &b, end as f64);
+                at_end(ScorePoint {
+                    pos,
+                    value: self.param.from_pos(pos),
+                    ..a
+                })
+            }
+        }
+    }
+
+    /// The lane as a loop that ends at `end` plays it: nothing at or after
+    /// `end` is left, and the value from `end` on is the limit from the left.
+    #[must_use]
+    pub fn cut_at(&self, end: Tick) -> ScoreLane {
+        let next = self.points.partition_point(|p| p.tick < end);
+        if next == self.points.len() {
+            return self.clone();
+        }
+        let mut points = self.points[..next].to_vec();
+        points.push(self.limit_before(next, end));
+        ScoreLane {
+            points: points.into_boxed_slice(),
+            ..*self
+        }
+    }
 }
 
 /// Everything the engine needs to play a song.
@@ -67,6 +171,16 @@ pub struct Score {
     pub song_end: Tick,
     /// Increases with every compile of one [`Compiler`].
     pub version: u64,
+}
+
+impl Score {
+    /// Whether a lane of this score drives `id`.
+    #[must_use]
+    pub fn drives(&self, id: ParamId) -> bool {
+        let track = self.tracks.get(usize::from(id.slot()));
+        let lanes = track.and_then(Option::as_deref).map(|t| &t.lanes);
+        lanes.is_some_and(|lanes| lanes.iter().any(|l| l.id == id))
+    }
 }
 
 /// How much later than written a note at pattern position `start` plays.
@@ -141,6 +255,7 @@ pub fn compile_track(project: &Project, track: &Track) -> TrackScore {
     events.sort_unstable();
     TrackScore {
         events: events.into_boxed_slice(),
+        lanes: compile_lanes(project, track),
     }
 }
 

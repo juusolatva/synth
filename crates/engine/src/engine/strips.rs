@@ -179,19 +179,21 @@ impl Engine {
     }
 
     /// A strip knob (`insert == NO_INSERT`) or a parameter of one insert.
-    /// `value` is not NaN.
-    pub(super) fn set_strip_param(&mut self, target: StripRef, id: ParamId, value: f32) {
+    /// `value` is not NaN. True if the knob's value changed.
+    pub(super) fn set_strip_param(&mut self, target: StripRef, id: ParamId, value: f32) -> bool {
         let Some(strip) = self.mixer.strip_mut(target) else {
-            return;
+            return false;
         };
         if id.insert() == NO_INSERT {
-            strip.set_param(id.param(), value);
-        } else if let Some(slot) = strip.insert_mut(usize::from(id.insert())) {
-            if id.param() == project::ids::insert::BYPASS {
-                slot.set_bypass(value != 0.0);
-            } else {
-                slot.set_param(id.param(), value);
-            }
+            return strip.set_param(id.param(), value);
+        }
+        let Some(slot) = strip.insert_mut(usize::from(id.insert())) else {
+            return false;
+        };
+        if id.param() == project::ids::insert::BYPASS {
+            slot.set_bypass(value != 0.0)
+        } else {
+            slot.set_param(id.param(), value)
         }
     }
 

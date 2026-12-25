@@ -140,27 +140,27 @@ fn a_refused_push_is_put_back_at_the_front() {
 fn set_param_coalesces_per_id_in_place() {
     let mut ob = Outbox::new();
     ob.push(param(1, 1.0));
-    ob.push(play());
+    ob.push(Command::Panic);
     ob.push(param(2, 5.0));
     ob.push(param(1, 2.0));
     ob.push(param(1, 3.0));
     assert_eq!(ob.len(), 3);
     let mut sink = Recorder::unlimited();
     ob.flush(&mut sink);
-    assert_eq!(sink.sent, [param(1, 3.0), play(), param(2, 5.0)]);
+    assert_eq!(sink.sent, [param(1, 3.0), Command::Panic, param(2, 5.0)]);
 }
 
 #[test]
 fn set_param_coalesces_into_a_queued_batch_too() {
     let mut ob = Outbox::new();
-    ob.push_batch(vec![param(1, 1.0), play()]);
+    ob.push_batch(vec![param(1, 1.0), Command::Panic]);
     ob.push(param(1, 9.0));
     assert_eq!(
         flushed(ob),
         [
             Command::BatchBegin,
             param(1, 9.0),
-            play(),
+            Command::Panic,
             Command::BatchEnd
         ]
     );
@@ -533,6 +533,12 @@ fn every_structural_mixer_command_is_a_barrier() {
             strip: None,
         })),
         Command::RemoveStrip(strip),
+        Command::FollowLanes,
+        // These end the hold a `SetParam` starts.
+        play(),
+        Command::Transport(TransportCmd::PlayAfter(960)),
+        seek(0),
+        Command::Transport(TransportCmd::Stop),
         Command::InsertEffect(Box::new(InsertSwap {
             strip,
             slot: 0,

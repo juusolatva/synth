@@ -3,7 +3,6 @@
 //! [`App::tick`] once per frame and draw from [`App::view`].
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use engine::{Command, EngineHandle, TransportCmd};
 use project::compile::Compiler;
@@ -18,6 +17,7 @@ use crate::autosave::Autosave;
 use crate::export::ExportJob;
 use crate::key::{Key, KeyChord};
 use crate::keymap::{Keymap, Mode, Scope};
+use crate::lane_hold::LaneHold;
 use crate::meter_state::{LiveSlots, MeterState};
 use crate::midi::MidiState;
 use crate::outbox::Outbox;
@@ -155,6 +155,8 @@ pub struct App {
     pub(crate) piano: Piano,
     pub(crate) midi: MidiState,
     pub(crate) rec: Recording,
+    /// The knobs turned under an automation lane.
+    pub(crate) lane_hold: LaneHold,
     pub(crate) export: Option<ExportJob>,
     /// How long `a` on the Instrument screen sounds, in ms.
     pub(crate) gate_ms: u32,
@@ -210,6 +212,7 @@ impl App {
             piano: Piano::default(),
             midi: MidiState::default(),
             rec: Recording::default(),
+            lane_hold: LaneHold::default(),
             export: None,
             gate_ms: DEFAULT_GATE_MS,
             policy: RecoveryPolicy::default(),
@@ -305,6 +308,8 @@ impl App {
 
     /// [`App::sync_engine`] with `lead` at the start of the same batch.
     pub(crate) fn sync_engine_after(&mut self, mut cmds: Vec<Command>) {
+        // A resync ends every hold.
+        self.lane_hold.release();
         let Some(sample_rate) = self.engine_rate() else {
             return;
         };
@@ -321,7 +326,7 @@ impl App {
             ..Dirty::default()
         };
         let score = self.compiler.compile(&self.project, &dirty, sample_rate);
-        cmds.push(Command::SetScore(Arc::new(score)));
+        cmds.push(self.lane_hold.score_command(score));
         self.outbox.push_batch(cmds);
     }
 
@@ -533,10 +538,10 @@ impl App {
             self.end_take();
             self.end_live_auditions_before_all_off();
             self.playing = false;
-            self.outbox.push(Command::Transport(TransportCmd::Stop));
+            self.send_transport(TransportCmd::Stop);
         } else {
             self.start_playing();
-            self.outbox.push(Command::Transport(TransportCmd::Play));
+            self.send_transport(TransportCmd::Play);
         }
     }
 
@@ -585,10 +590,10 @@ impl App {
         };
         self.finish_take();
         self.end_live_auditions_before_all_off();
-        let mut cmds = vec![Command::Transport(TransportCmd::Seek(tick))];
+        let mut cmds = vec![self.lane_hold.transport_command(TransportCmd::Seek(tick))];
         if !self.playing {
             self.start_playing();
-            cmds.push(Command::Transport(TransportCmd::Play));
+            cmds.push(self.lane_hold.transport_command(TransportCmd::Play));
         }
         self.outbox.push_batch(cmds);
     }
@@ -603,7 +608,7 @@ impl App {
             self.finish_take();
             self.resume_from_start();
             self.end_live_auditions_before_all_off();
-            self.outbox.push(Command::Transport(TransportCmd::Seek(0)));
+            self.send_transport(TransportCmd::Seek(0));
         }
     }
 
@@ -617,6 +622,7 @@ impl App {
         self.last_tick_ms = self.last_tick_ms.max(now_ms);
         self.now_ms = self.now_ms.max(now_ms);
         self.apply_pending_drag();
+        self.let_go_of_knobs();
         self.end_auditions(self.now_ms);
         self.end_keys_if_not_taken();
         self.follow_playhead();

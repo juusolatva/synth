@@ -17,6 +17,9 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use crate::automation::{
+    AutoLane, LaneTarget, check_no_lanes, check_track_lanes, normalize_track_lanes,
+};
 use crate::dirty::{Dirty, MixerOp, StripFlag, StripParam};
 use crate::edit_kit::TrackProps;
 use crate::ids::{
@@ -245,6 +248,13 @@ pub enum Edit {
     SetMasterLimiter {
         limiter: LimiterModel,
     },
+    /// Replaces the automation lane of `target` on a track; `None` removes
+    /// it. See [`crate::automation`].
+    SetLane {
+        track: TrackId,
+        target: LaneTarget,
+        lane: Option<AutoLane>,
+    },
     /// Applied in order; all or nothing.
     Group(Vec<Edit>),
 }
@@ -268,6 +278,13 @@ const RESERVED_ID: u32 = u32::MAX;
 
 fn reject_reserved_id(edit: &Edit) -> Result<(), EditError> {
     let (kind, id) = match edit {
+        Edit::AddTrack { track, .. } if track.lane_returns().any(|r| r.0 == RESERVED_ID) => {
+            ("return", RESERVED_ID)
+        }
+        Edit::SetLane {
+            target: LaneTarget::Track(param),
+            ..
+        } => ("return", param.send().map_or(0, |r| r.0)),
         Edit::AddTrack { track, .. } => ("track", track.id.0),
         Edit::AddPattern { pattern } => ("pattern", pattern.id.0),
         Edit::AddPatch { patch } => ("patch", patch.id.0),
@@ -361,7 +378,9 @@ impl Project {
                 instrument,
                 armed,
             }),
-            Edit::SetStrip { track, strip } => self.routed(|p| p.set_strip(track, strip)),
+            Edit::SetStrip { track, strip } => {
+                self.marking_lanes(|p| p.routed(|p| p.set_strip(track, strip)))
+            }
             Edit::AddPatch { patch } => self.add_patch(patch),
             Edit::RemovePatch { id } => self.remove_patch(id),
             Edit::SetPatch { patch } => self.set_patch(patch),
@@ -375,8 +394,21 @@ impl Project {
                 let old = std::mem::replace(&mut self.meta, meta);
                 Ok((Edit::SetMeta { meta: old }, Dirty::default()))
             }
-            Edit::SetMixer { mixer } => self.set_mixer(mixer),
+            Edit::SetMixer { mixer } => self.marking_lanes(|p| p.set_mixer(mixer)),
+            Edit::SetLane {
+                track,
+                target,
+                lane,
+            } => self.set_lane(track, target, lane),
             Edit::Group(edits) => self.apply_group(edits),
+            moving @ (Edit::AddInsert { .. }
+            | Edit::RemoveInsert { .. }
+            | Edit::MoveInsert { .. }
+            | Edit::AddSend { .. }
+            | Edit::RemoveSend { .. }
+            | Edit::SetSend { .. }
+            | Edit::AddReturn { .. }
+            | Edit::RemoveReturn { .. }) => self.marking_lanes(|p| p.apply_mixer(moving)),
             mixer_edit => self.apply_mixer(mixer_edit),
         }
     }
@@ -682,6 +714,7 @@ impl Project {
         self.check_track_placement(index, &track)?;
 
         clamp_strip(&mut track.strip);
+        normalize_track_lanes(&mut track.automation);
         track.clips.iter_mut().for_each(clamp_clip);
         track.clips.sort_by_key(|c| c.start);
         let mut problems = Vec::new();
@@ -699,6 +732,8 @@ impl Project {
         let owner = format!("track \"{}\"", track.name);
         check_strip_refs(&owner, &track.strip, &returns, &tracks, &mut problems);
         check_strip_limits(&owner, &track.strip, &mut problems);
+        let lanes = (&track.automation, track.strip.inserts.as_slice());
+        check_track_lanes(&owner, lanes, &mut problems);
         problems_to_result(problems)?;
         let mut seen = BTreeSet::new();
         for c in &track.clips {
@@ -709,8 +744,10 @@ impl Project {
 
         let id = track.id;
         let max_clip = track.clips.iter().map(|c| c.id.0).max();
+        let lane_returns: Vec<ReturnId> = track.lane_returns().collect();
         self.tracks.insert(index, track);
         self.bump_id(id.0);
+        lane_returns.into_iter().for_each(|r| self.bump_id(r.0));
         if let Some(m) = max_clip {
             self.bump_session_id(m);
         }
@@ -781,6 +818,8 @@ impl Project {
         let owner = format!("track \"{}\"", self.tracks[ti].name);
         check_strip_refs(&owner, &strip, &returns, &tracks, &mut problems);
         check_strip_limits(&owner, &strip, &mut problems);
+        let lanes = (&self.tracks[ti].automation, strip.inserts.as_slice());
+        check_track_lanes(&owner, lanes, &mut problems);
         problems_to_result(problems)?;
         let old = std::mem::replace(&mut self.tracks[ti].strip, strip);
         let mut dirty = Dirty {
@@ -819,7 +858,12 @@ impl Project {
         let pi = self.patch_index(patch.id)?;
         let id = patch.id;
         let old = std::mem::replace(&mut self.patches[pi], patch);
-        Ok((Edit::SetPatch { patch: old }, patch_dirty(id)))
+        let mut dirty = patch_dirty(id);
+        // A lane of an oscillator that comes or goes starts or stops driving.
+        if old.oscs.len() != self.patches[pi].oscs.len() {
+            dirty.tracks.extend(self.tracks_with_lanes());
+        }
+        Ok((Edit::SetPatch { patch: old }, dirty))
     }
 
     // ---- timing, loop, mixer ----
@@ -904,6 +948,7 @@ impl Project {
         let mut problems = Vec::new();
         check_return_rules(&mixer.returns, &mut problems);
         check_insert_count("master", &mixer.master.inserts, &mut problems);
+        check_no_lanes("master", &mixer.master.inserts, &mut problems);
         for r in &mixer.returns {
             check_strip_limits(&format!("return \"{}\"", r.name), &r.strip, &mut problems);
         }

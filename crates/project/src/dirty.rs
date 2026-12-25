@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+
 use crate::ids::{KitId, PatchId, ReturnId, Slot, StripId, TrackId};
 use crate::model::{
     EffectKind, InsertModel, InstrumentRef, LimiterModel, MasterModel, PadSpec, PanLaw, SendModel,
@@ -11,7 +13,7 @@ use crate::patch::PatchSpec;
 use crate::patch_param::PatchParamId;
 
 /// A numeric strip parameter that edits address directly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum StripParam {
     TrimDb,
     FaderDb,
@@ -143,6 +145,9 @@ pub enum MixerOp {
         to: ReturnId,
         slot: Slot,
         send: Option<SendModel>,
+        /// A `SetSend` that changed nothing but the level (the knob, not the
+        /// pre/post switch).
+        level_only: bool,
     },
     ReturnAdded(Box<StripSnapshot>),
     ReturnRemoved {
@@ -208,6 +213,9 @@ pub struct Dirty {
     pub mixer_ops: Vec<MixerOp>,
     /// The loop region.
     pub loop_region: bool,
+    /// An automation lane was made, changed or removed (its track is in
+    /// `tracks`).
+    pub lanes: bool,
 }
 
 impl Dirty {
@@ -220,6 +228,7 @@ impl Dirty {
         self.mixer |= other.mixer;
         self.mixer_ops.extend(other.mixer_ops);
         self.loop_region |= other.loop_region;
+        self.lanes |= other.lanes;
     }
 
     /// A `Dirty` for one mixer op.
@@ -298,11 +307,12 @@ mod tests {
     #[test]
     fn merge_keeps_flags_already_set() {
         type Set = fn(&mut Dirty);
-        let setters: [Set; 4] = [
+        let setters: [Set; 5] = [
             |d| d.all_tracks = true,
             |d| d.track_list = true,
             |d| d.mixer = true,
             |d| d.loop_region = true,
+            |d| d.lanes = true,
         ];
         for set in setters {
             let mut a = Dirty::default();

@@ -137,6 +137,7 @@ fn strip_from(p: &Project, op: &Op) -> StripModel {
             bypass: op.c & 8 == 8,
             params,
             sidechain,
+            ..InsertModel::default()
         });
     }
     s
@@ -556,6 +557,7 @@ fn insert_from(p: &Project, op: &Op) -> InsertModel {
         bypass: op.d & 1 == 1,
         params,
         sidechain: sidechain_from(p, op),
+        ..InsertModel::default()
     }
 }
 
@@ -1125,6 +1127,7 @@ impl MixerShadow {
             to,
             slot,
             send,
+            ..
         } = op
         else {
             unreachable!("apply_send takes SendSet");

@@ -96,18 +96,19 @@ fn send_edits_emit_ops_with_the_return_slot() {
             send: send_to(ReturnId(7), 100.0),
         },
     );
-    let op = |send| MixerOp::SendSet {
+    let op = |send, level_only| MixerOp::SendSet {
         target: T5,
         to: ReturnId(7),
         slot: Slot(0),
         send,
+        level_only,
     };
     assert_eq!(
         [added, removed, changed],
         [
-            vec![op(Some(send_to(ReturnId(7), -6.0)))],
-            vec![op(None)],
-            vec![op(Some(send_to(ReturnId(7), 6.0)))],
+            vec![op(Some(send_to(ReturnId(7), -6.0)), false)],
+            vec![op(None, false)],
+            vec![op(Some(send_to(ReturnId(7), 6.0)), true)],
         ]
     );
 }

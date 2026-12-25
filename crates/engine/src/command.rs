@@ -109,6 +109,12 @@ pub enum Command {
         id: ParamId,
         value: f32,
     },
+    /// Lets the automation lanes drive again the parameters that a knob took
+    /// over. A `SetParam` for a parameter a lane of the installed score drives
+    /// holds that lane off, so the knob is heard, until this command; `Play`,
+    /// `Seek`, `Stop` and the commands that change what a slot or an insert
+    /// position addresses end the hold too.
+    FollowLanes,
     /// Replaces a track's whole patch (structural change or preset load). In
     /// order with the notes around it. Ignored when the track has no
     /// instrument; the box is retired either way.
@@ -179,6 +185,24 @@ pub enum Command {
     BatchBegin,
     /// Closes the batch opened by `BatchBegin`. Does nothing outside a batch.
     BatchEnd,
+}
+
+impl Command {
+    /// Whether this changes what a slot or an insert position addresses, so
+    /// that a held id could name something else: the engine then ends every
+    /// hold.
+    #[must_use]
+    pub fn renumbers(&self) -> bool {
+        matches!(
+            self,
+            Self::SetInstrument(_)
+                | Self::AddStrip(_)
+                | Self::RemoveStrip(_)
+                | Self::InsertEffect(_)
+                | Self::RemoveInsert { .. }
+                | Self::MoveInsert { .. }
+        )
+    }
 }
 
 #[cfg(test)]

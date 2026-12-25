@@ -188,6 +188,22 @@ pub fn tick_of(frame: i64, segs: &[TempoSeg]) -> Tick {
     t
 }
 
+/// The fractional tick at `frame`, for reading a value that changes along the
+/// song. It is computed from the tempo segment's origin each time, so nothing
+/// accumulates, and it is never below `tick_of(frame)`: [`frame_of`] rounds,
+/// and every tick with `frame_of(tick) <= frame` counts as reached. Returns 0
+/// for an empty list.
+#[must_use]
+pub fn tick_at(frame: i64, segs: &[TempoSeg]) -> f64 {
+    let i = segs.partition_point(|s| s.start_frame <= frame);
+    let Some(seg) = segs.get(i.saturating_sub(1)) else {
+        return 0.0;
+    };
+    let ticks =
+        frame.saturating_sub(seg.start_frame) as f64 / frames_per_tick(seg.bpm, seg.sample_rate);
+    (seg.tick as f64 + ticks).max(tick_of(frame, segs) as f64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +327,29 @@ mod tests {
         let direct = (t_end as f64 * 60.0 * 48_000.0 / (137.0 * PPQ as f64)).round() as i64;
         let diff = (frame_of(t_end, &segs) - direct).abs();
         assert!(diff <= 1, "drift {diff}");
+    }
+
+    #[test]
+    fn tick_at_has_reached_every_tick_whose_frame_has_come() {
+        let segs = tempo_segments(&pts(&[(0, 130.0)]), 48_000);
+        assert_eq!(frame_of(240, &segs), 5538, "rounded down from 5538.46");
+        assert_eq!(tick_at(5538, &segs), 240.0);
+        let before = tick_at(5537, &segs);
+        assert!(before > 239.9 && before < 240.0, "{before}");
+        assert_eq!(tick_at(100, &[]), 0.0);
+    }
+
+    #[test]
+    fn tick_at_is_fractional_monotonic_and_follows_tempo_changes() {
+        let segs = tempo_segments(&pts(&[(0, 130.0), (1000, 77.7), (5000, 999.0)]), 44_100);
+        let mut prev = tick_at(-500, &segs);
+        for frame in -499..200_000 {
+            let tick = tick_at(frame, &segs);
+            let whole = tick_of(frame, &segs);
+            assert!(tick > prev, "frame {frame}");
+            assert!(tick >= whole as f64 && tick < (whole + 1) as f64 + 0.05);
+            prev = tick;
+        }
     }
 
     #[test]

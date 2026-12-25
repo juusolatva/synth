@@ -1,5 +1,6 @@
 use dsp::BLOCK;
 use project::ids::synth as p;
+use project::ids::synth::PAD_SHIFT;
 
 use super::*;
 
@@ -269,4 +270,24 @@ fn a_choked_voice_keeps_a_release_as_long_as_the_choke_through_a_patch_change() 
     kit.set_pad_patch(0, &one_shot()); // its release is 2 s
     run(&mut kit, &[], 0.01);
     assert_eq!(kit.active_voices(), 1, "only the choking pad is left");
+}
+
+#[test]
+fn lanes_play_over_their_own_pad() {
+    let mut kit = kit(&[(0, one_shot()), (0, one_shot())]);
+    let cutoff = (1 << PAD_SHIFT) | p::FILTER_CUTOFF_HZ;
+    let knob = one_shot().filter.cutoff_hz;
+    kit.set_lanes(&[(cutoff, 300.0)]);
+    let played = |kit: &DrumKit| [0, 1].map(|i: usize| kit.pads[i].runtime.patch.filter.cutoff_hz);
+    assert_eq!(played(&kit), [knob, 300.0]);
+    assert_eq!(
+        kit.live_pad_patch(1).map(|p| p.filter.cutoff_hz),
+        Some(knob)
+    );
+    assert_eq!(kit.lane_value(cutoff), Some(300.0));
+    assert_eq!(kit.lane_value(p::FILTER_CUTOFF_HZ), None);
+    kit.set_pad_patch(1, &one_shot());
+    assert_eq!(played(&kit), [knob, 300.0]);
+    kit.set_lanes(&[]);
+    assert_eq!(played(&kit), [knob, knob]);
 }

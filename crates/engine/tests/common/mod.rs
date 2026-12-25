@@ -85,6 +85,7 @@ pub fn raw_score(
     for (slot, events) in tracks {
         slots[slot] = Some(Arc::new(TrackScore {
             events: events.into_boxed_slice(),
+            lanes: Box::default(),
         }));
     }
     Arc::new(Score {
@@ -190,5 +191,6 @@ pub fn with_bpm(score: &Arc<Score>, bpm: f32) -> Arc<Score> {
 }
 
 pub mod clock;
+pub mod lanes;
 pub mod mixer_util;
 pub mod rig;

@@ -242,8 +242,9 @@ impl App {
         match self.history.undo(&mut self.project) {
             None => self.set_status("Nothing to undo"),
             Some(Ok(dirty)) => {
-                self.project_changed(&dirty);
+                // First, so that a lane the step takes over is said instead.
                 self.set_status(format!("Undo: {}", label.unwrap_or_default()));
+                self.project_changed(&dirty);
             }
             Some(Err(e)) => self.set_error(format!("Undo failed: {e}")),
         }
@@ -258,9 +259,9 @@ impl App {
         match self.history.redo(&mut self.project) {
             None => self.set_status("Nothing to redo"),
             Some(Ok(dirty)) => {
+                self.set_status(format!("Redo: {}", label.unwrap_or_default()));
                 self.project_changed(&dirty);
                 self.select_restored_drum_pattern(&patterns);
-                self.set_status(format!("Redo: {}", label.unwrap_or_default()));
             }
             Some(Err(e)) => self.set_error(format!("Redo failed: {e}")),
         }

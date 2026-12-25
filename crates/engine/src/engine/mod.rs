@@ -26,11 +26,13 @@ use crate::{
 
 mod apply;
 mod events;
+mod lanes;
 mod notes;
 mod strips;
 mod transport;
 
 use events::{LiveEvent, ScoreEvents, fill_track_events};
+use lanes::Automation;
 use transport::Recorder;
 
 /// Tempo used for seeks while no score is installed.
@@ -94,6 +96,8 @@ pub struct Engine {
     /// Whether the sequencer advanced in this block: only then are its events
     /// this block's.
     sequencing: bool,
+    /// What the lanes of the score need kept from block to block.
+    automation: Automation,
     recorder: Recorder,
     metronome: Metronome,
     master: MasterChain,
@@ -191,6 +195,7 @@ impl Engine {
             play_start: 0,
             count_in_left: 0,
             sequencing: false,
+            automation: Automation::new(),
             recorder: Recorder::default(),
             metronome: Metronome::new(sr, latency),
             master,
@@ -264,6 +269,7 @@ impl Engine {
         self.drain_live();
         self.roll();
         self.publish_transport();
+        self.apply_lanes();
         self.render_mixer();
     }
 

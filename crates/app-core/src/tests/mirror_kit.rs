@@ -10,6 +10,7 @@ use project::patch::{PatchSpec, presets};
 use project::patch_param::rows_for;
 use proptest::prelude::*;
 
+use super::lane_actions::{LaneAction, check_mirrored, lane_action, lane_edit};
 use super::mirror::{mirror, settle};
 use super::press;
 use super::translate_kit::{add_basic_kit, set_instrument};
@@ -44,6 +45,10 @@ enum Op {
     ThirdTrack,
     /// Moves the current pad.
     Cursor(u8),
+    Lane(LaneAction),
+    /// Starts or stops the song, and lets a turned knob go.
+    Play,
+    LetGo,
     Key(&'static str),
 }
 
@@ -57,6 +62,9 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (0usize..2, 0usize..8)
             .prop_map(|(track, preset)| Op::SwapAndPreset { track, preset }),
         1 => Just(Op::ThirdTrack),
+        10 => lane_action().prop_map(Op::Lane),
+        4 => Just(Op::Play),
+        5 => Just(Op::LetGo),
         2 => prop_oneof![Just(36u8), Just(38), Just(42), Just(46), Just(49)].prop_map(Op::Cursor),
         4 => prop_oneof![
             Just("j"), Just("k"), Just("l"), Just("h"), Just("u"), Just("u"), Just("ctrl-r")
@@ -145,6 +153,7 @@ fn edit_of(app: &App, kit: KitId, op: &Op) -> Option<Edit> {
             ])
         }
         Op::ThirdTrack => third_track(app, kit),
+        Op::Lane(lane) => lane_edit(&app.project, lane)?,
         _ => return None,
     })
 }
@@ -153,6 +162,8 @@ fn run(app: &mut App, kit: KitId, op: &Op) {
     match *op {
         Op::Cursor(pitch) => app.ui.roll.cursor_pitch = pitch,
         Op::Key(key) => press(app, key),
+        Op::Play => press(app, "space"),
+        Op::LetGo => app.tick(app.now_ms + 1_200),
         _ => {
             if let Some(edit) = edit_of(app, kit, op) {
                 app.edit("Op", edit, None);
@@ -207,6 +218,7 @@ fn check_live(app: &mut App) {
             p.slot
         );
     }
+    check_mirrored(app);
 }
 
 proptest! {

@@ -9,6 +9,7 @@ use project::ids::{MAX_INSERTS, MAX_RETURNS, strip};
 use project::model::{EffectKind, Tap};
 use project::routing::KeyRoute;
 
+use super::lane_slots::LaneSlots;
 use super::level::{clamp_level_db, clamp_pan, clamp_trim_db, fader_gain, send_gain, trim_gain};
 use super::swap::EffectBox;
 use super::taps::{Bus, key_for};
@@ -21,6 +22,23 @@ const GAIN_SMOOTH_S: f32 = 0.010;
 const MUTE_RAMP_S: f32 = 0.005;
 /// Length of the bypass crossfade.
 const BYPASS_RAMP_S: f32 = 0.005;
+
+/// The send `param` addresses in the group starting at `base`.
+fn send_index(param: u16, base: u16) -> Option<usize> {
+    let r = usize::from(param.checked_sub(base)?);
+    (r < MAX_RETURNS).then_some(r)
+}
+
+/// Stores `new` in `old` and tells whether that changed it.
+fn update<T: PartialEq>(old: &mut T, new: T) -> bool {
+    let changed = *old != new;
+    *old = new;
+    changed
+}
+
+mod automation;
+
+use automation::{PAN_SLOT, SEND_SLOT, STRIP_SLOTS, lane_slot};
 
 /// The send buses a track strip adds into.
 pub(crate) type ReturnBank = [Option<Box<Strip>>; MAX_RETURNS];
@@ -116,13 +134,8 @@ impl SendState {
         Some(std::array::from_fn(|i| level[i] * w[i]))
     }
 
-    fn set_level_db(&mut self, db: f32) {
-        self.level_db = clamp_level_db(db);
-        self.level.set_target(send_gain(self.level_db));
-    }
-
     fn snap_level_db(&mut self, db: f32) {
-        self.set_level_db(db);
+        self.level_db = clamp_level_db(db);
         self.level.snap(send_gain(self.level_db));
     }
 
@@ -162,6 +175,8 @@ pub struct InsertSlot {
     ramps_with_latency: bool,
     was_bypassed: bool,
     pub(crate) params: [f32; MAX_EFFECT_PARAMS],
+    /// Automation over `params` and `bypass`, which stay the knobs' values.
+    lanes: LaneSlots<{ MAX_EFFECT_PARAMS + 1 }>,
     /// The key route last applied to this insert; it moves with the insert.
     key: Option<KeyRoute>,
 }
@@ -192,6 +207,7 @@ impl InsertSlot {
             wet: LinearRamp::new(wet, BYPASS_RAMP_S, sample_rate),
             was_bypassed: bypass,
             params,
+            lanes: LaneSlots::NEW,
             key: None,
         }
     }
@@ -201,23 +217,29 @@ impl InsertSlot {
         self.effect
     }
 
-    pub(crate) fn set_bypass(&mut self, bypass: bool) {
-        self.bypass = bypass;
-        self.wet.set_target(if bypass { 0.0 } else { 1.0 });
+    /// Sets the bypass switch. True if it was not set so already.
+    pub(crate) fn set_bypass(&mut self, bypass: bool) -> bool {
+        let changed = update(&mut self.bypass, bypass);
+        self.aim_wet();
+        changed
     }
 
-    /// Stores and applies parameter `id` (clamped to its description). Unknown
-    /// ids are ignored. `value` is not NaN.
-    pub(crate) fn set_param(&mut self, id: u16, value: f32) {
+    /// Stores parameter `id` (clamped to its description) and applies it
+    /// unless a lane is over it. Unknown ids are ignored. `value` is not NaN.
+    /// True if the stored value changed.
+    pub(crate) fn set_param(&mut self, id: u16, value: f32) -> bool {
         let Some(desc) = param_descs(self.kind).get(usize::from(id)) else {
-            return;
+            return false;
         };
         let Some(stored) = self.params.get_mut(usize::from(id)) else {
-            return;
+            return false;
         };
         let v = desc.clamp(value);
-        *stored = v;
-        self.effect.0.set_param(id, v);
+        let changed = update(stored, v);
+        if self.lanes.get(usize::from(id)).is_none() {
+            self.effect.0.set_param(id, v);
+        }
+        changed
     }
 
     fn accepts_sidechain(&self) -> bool {
@@ -363,6 +385,9 @@ pub struct Strip {
     pub(crate) solo: bool,
     pub(crate) solo_safe: bool,
     mute_gain: LinearRamp,
+    /// Automation over trim, fader, pan and send levels, whose fields stay the
+    /// knobs' values.
+    lanes: LaneSlots<STRIP_SLOTS>,
     pub(crate) sends: [SendState; MAX_RETURNS],
     pub(crate) meter: MeterAcc,
 }
@@ -402,6 +427,7 @@ impl Strip {
             solo: init.solo,
             solo_safe: init.solo_safe,
             mute_gain: LinearRamp::new(if init.mute { 0.0 } else { 1.0 }, MUTE_RAMP_S, sample_rate),
+            lanes: LaneSlots::NEW,
             sends: std::array::from_fn(|_| SendState::new(sample_rate)),
             meter: MeterAcc::default(),
         });
@@ -435,6 +461,8 @@ impl Strip {
 
     /// Puts `slot` at position `at` (clamped to the count); later inserts
     /// shift up. Hands the slot back when the strip is full.
+    // By value: a box would be allocated and freed on the audio thread.
+    #[allow(clippy::result_large_err)]
     pub(crate) fn add_insert(&mut self, at: usize, slot: InsertSlot) -> Result<(), InsertSlot> {
         let n = self.insert_count();
         if n >= MAX_INSERTS {
@@ -486,46 +514,44 @@ impl Strip {
     }
 
     /// Sets a strip parameter (`strip::*`). Trim, pan and sends are not
-    /// available on the master strip. `value` is not NaN.
-    pub(crate) fn set_param(&mut self, param: u16, value: f32) {
+    /// available on the master strip. `value` is not NaN. True if the stored
+    /// value changed.
+    pub(crate) fn set_param(&mut self, param: u16, value: f32) -> bool {
         if self.kind == StripKind::Master {
-            return;
+            return false;
         }
-        match param {
-            strip::FADER_DB => {
-                self.fader_db = clamp_level_db(value);
-                self.fader.set_target(fader_gain(self.fader_db));
-            }
-            strip::TRIM_DB => {
-                self.trim_db = clamp_trim_db(value);
-                self.trim.set_target(trim_gain(self.trim_db));
-            }
-            strip::PAN => self.pan = clamp_pan(value),
-            p => self.set_send_param(p, value),
+        let changed = match param {
+            strip::FADER_DB => update(&mut self.fader_db, clamp_level_db(value)),
+            strip::TRIM_DB => update(&mut self.trim_db, clamp_trim_db(value)),
+            strip::PAN => update(&mut self.pan, clamp_pan(value)),
+            p => return self.set_send_param(p, value),
+        };
+        if let Some(slot) = lane_slot(param) {
+            self.retarget(slot);
         }
+        changed
     }
 
-    fn set_send_param(&mut self, param: u16, value: f32) {
+    fn set_send_param(&mut self, param: u16, value: f32) -> bool {
         if !matches!(self.kind, StripKind::Track | StripKind::Channel) {
-            return;
+            return false;
         }
-        let send = |base: u16| {
-            param
-                .checked_sub(base)
-                .filter(|&r| usize::from(r) < MAX_RETURNS)
-        };
-        if let Some(r) = send(strip::SEND_LEVEL_DB_BASE) {
-            self.sends[usize::from(r)].set_level_db(value);
-        } else if let Some(r) = send(strip::SEND_PRE_BASE) {
-            self.sends[usize::from(r)].set_pre_fader(value != 0.0);
+        if let Some(r) = send_index(param, strip::SEND_LEVEL_DB_BASE) {
+            let changed = update(&mut self.sends[r].level_db, clamp_level_db(value));
+            self.retarget(SEND_SLOT + r);
+            return changed;
         }
+        if let Some(r) = send_index(param, strip::SEND_PRE_BASE) {
+            self.sends[r].set_pre_fader(value != 0.0);
+        }
+        false
     }
 
     /// Starts a block: mute target, pan targets for `law`, and this block's
     /// spans of every ramp.
     pub(crate) fn begin_block(&mut self, law: PanLaw, audible: bool) {
         self.mute_gain.set_target(if audible { 1.0 } else { 0.0 });
-        let (gl, gr) = pan_gains(law, self.pan);
+        let (gl, gr) = pan_gains(law, self.sounding(PAN_SLOT, self.pan));
         self.pan_l.set_target(gl);
         self.pan_r.set_target(gr);
         self.spans = Spans {
@@ -543,7 +569,7 @@ impl Strip {
     /// Puts the pan ramps straight onto `law` (a strip that was built without
     /// knowing the engine's law).
     pub(crate) fn snap_pan(&mut self, law: PanLaw) {
-        let (gl, gr) = pan_gains(law, self.pan);
+        let (gl, gr) = pan_gains(law, self.sounding(PAN_SLOT, self.pan));
         self.pan_l.snap(gl);
         self.pan_r.snap(gr);
     }

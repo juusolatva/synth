@@ -366,7 +366,9 @@ pub fn slot0_patch(project: &Project) -> SynthPatch {
 
 /// Cuts every track of `score` at `end`: events starting at or after it are
 /// removed and longer notes end there, so a loop render releases its notes at
-/// the loop end instead of playing on into the song after the loop.
+/// the loop end instead of playing on into the song after the loop. Lanes stay
+/// at the value they reach there, so the tail does not run into the automation
+/// behind the loop.
 fn cut_score_at(score: &mut Score, end: Tick) {
     for slot in score.tracks.iter_mut().flatten() {
         let events: Box<[ScoreEvent]> = slot
@@ -381,7 +383,8 @@ fn cut_score_at(score: &mut Score, end: Tick) {
                 }
             })
             .collect();
-        *slot = Arc::new(TrackScore { events });
+        let lanes = slot.lanes.iter().map(|l| l.cut_at(end)).collect();
+        *slot = Arc::new(TrackScore { events, lanes });
     }
 }
 

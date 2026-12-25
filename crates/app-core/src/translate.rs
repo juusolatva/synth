@@ -5,7 +5,6 @@
 //! channel is several engine strips (see `translate_channel`).
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 use engine::build::{self, strip_ref};
 use engine::effects::{param_descs, param_index};
@@ -28,6 +27,9 @@ pub(crate) struct Translation {
     pub routing: bool,
     /// A whole mixer was rebuilt: end the batch with `SettleMixer`.
     pub settle: bool,
+    /// The holds of the lanes end within the batch, and only the knobs of the
+    /// ops from this one on are still held after it.
+    pub renumbered: Option<usize>,
 }
 
 /// The engine address of a strip, from the end-state project. `None` when
@@ -437,8 +439,12 @@ pub(crate) fn ops_to_commands(project: &Project, sr: u32, dirty: &Dirty) -> Tran
         whole_patches: &dirty.patches,
         out: Translation::default(),
     };
-    for op in &dirty.mixer_ops {
+    for (i, op) in dirty.mixer_ops.iter().enumerate() {
+        let sent = t.out.cmds.len();
         t.op(op);
+        if t.out.cmds[sent..].iter().any(Command::renumbers) {
+            t.out.renumbered = Some(i + 1);
+        }
     }
     t.out
 }
@@ -451,6 +457,7 @@ impl App {
             return;
         };
         let mut t = ops_to_commands(&self.project, sample_rate, dirty);
+        let before = self.lane_hold.score();
         for cmd in self.patch_commands(dirty) {
             if !is_last_instrument_command(&t.cmds, &cmd) {
                 t.cmds.push(cmd);
@@ -464,8 +471,11 @@ impl App {
         }
         if dirty.affects_score() {
             let score = self.compiler.compile(&self.project, dirty, sample_rate);
-            t.cmds.push(Command::SetScore(Arc::new(score)));
+            t.cmds.push(self.lane_hold.score_command(score));
         }
+        t.cmds
+            .extend(self.hold_or_follow(before.as_deref(), dirty, t.renumbered));
+        self.lane_hold.note_strays(&t.cmds);
         let reset = reset_tracks(&self.project, &t.cmds);
         self.outbox.push_batch(t.cmds);
         // After the batch, so the note-off follows the command that reset the

@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 pub mod fx;
+pub mod lanes;
 
 use std::collections::BTreeSet;
 

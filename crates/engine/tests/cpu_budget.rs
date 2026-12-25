@@ -24,7 +24,10 @@
 //! alike) over the reference plus the plain kit. The same with a reverb on
 //! every pad's channel is printed and only held to the total. Only
 //! `Engine::process` is timed: the UI's CPU figure is a per-callback peak that
-//! also includes `write_frames` and the clock reads.
+//! also includes `write_frames` and the clock reads. The lanes gate
+//! (`reference_plus_lanes_within_budget`, M16) is the same comparison for the
+//! reference with four moving automation lanes on every track: the total
+//! under `SYNTH_FX_CPU_BUDGET` and the added load under 0.02, scaled alike.
 //!
 //! The timing tests share one process and one thread pool, so they would
 //! inflate each other's wall-clock figures. Every measurement therefore holds
@@ -61,6 +64,9 @@ const DEFAULT_KIT_DELTA: f64 = 0.05;
 /// The most the pads' channels may add to the reference plus the kit (PLAN.md
 /// section 10), scaled like [`DEFAULT_FX_DELTA`].
 const DEFAULT_CHANNEL_DELTA: f64 = 0.06;
+/// The most four moving lanes on every track may add to the reference load
+/// (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
+const DEFAULT_LANE_DELTA: f64 = 0.02;
 const P99_LIMIT: f64 = 0.60;
 const SOUNDING_PEAK: f32 = 0.01;
 
@@ -172,6 +178,24 @@ fn reference_plus_channels_projects_differ_from_the_plain_kit() {
             .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
         assert!(diff > 0.01, "{reverb:?}: {diff}");
     }
+}
+
+#[test]
+fn reference_plus_lanes_project_drives_every_lane() {
+    let project = load::reference_plus_lanes_project(REFERENCE);
+    let (mut engine, mut handle) = load::rig(&project, SR);
+    assert!(render_all_finite(&mut engine, &mut handle, 200));
+    let score = engine.score().expect("installed").clone();
+    let tracks = score.tracks.iter().flatten();
+    let lanes: Vec<_> = tracks.flat_map(|t| &t.lanes).collect();
+    assert_eq!(lanes.len(), 4 * REFERENCE.tracks);
+    let at = |engine: &Engine| -> Vec<Option<f32>> {
+        lanes.iter().map(|l| engine.lane_value(l.id)).collect()
+    };
+    let before = at(&engine);
+    assert!(render_all_finite(&mut engine, &mut handle, 100));
+    let moved = before.iter().zip(at(&engine));
+    assert!(moved.into_iter().all(|(a, b)| a.is_some() && *a != b));
 }
 
 /// Per-window, per-call load figures.
@@ -423,6 +447,20 @@ fn reference_plus_channels_within_budget() {
     let project = load::reference_plus_channels_project(REFERENCE, PadReverb::Shared);
     let name = "reference+kit+channels/64";
     assert_adds_little(name, &kit, &project, DEFAULT_CHANNEL_DELTA);
+}
+
+/// The M16 gate: automation on every track, all of it moving.
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_plus_lanes_within_budget() {
+    let project = load::reference_plus_lanes_project(REFERENCE);
+    let reference = load::reference_project(REFERENCE);
+    assert_adds_little(
+        "reference+lanes/64",
+        &reference,
+        &project,
+        DEFAULT_LANE_DELTA,
+    );
 }
 
 #[test]
