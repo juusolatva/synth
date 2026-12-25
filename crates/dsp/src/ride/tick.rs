@@ -94,3 +94,19 @@ fn low(sample_rate: f32) -> Chain<2> {
         biquad(sample_rate, BiquadKind::LowPass, 3200.0, 0.7),
     ])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A difference of neighbouring samples gets weaker as the rate goes up.
+    #[test]
+    fn the_common_part_is_as_strong_at_every_sample_rate() {
+        let strength = |rate: f32| Tick::new(rate).common_gain * (PI * MATCH_HZ / rate).sin();
+        assert_eq!(Tick::new(REFERENCE_RATE).common_gain, 1.0);
+        for rate in [44_100.0, 96_000.0, 192_000.0] {
+            let ratio = strength(rate) / strength(REFERENCE_RATE);
+            assert!((ratio - 1.0).abs() < 1e-4, "{rate}: {ratio}");
+        }
+    }
+}

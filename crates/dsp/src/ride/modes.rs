@@ -150,3 +150,36 @@ fn t60_s(f: f32) -> f32 {
     }
     p.1
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each mode's frequency, read at a rate that holds them all, and its gains.
+    fn modes_at(sample_rate: f32) -> Vec<(f32, [f32; 4])> {
+        let modes = Modes::new(sample_rate, &mut WhiteNoise::new(17));
+        modes
+            .groups
+            .iter()
+            .flat_map(|g| {
+                (0..4).map(move |i| {
+                    let hz = g.s[i].atan2(g.c[i]) * sample_rate / TAU;
+                    (hz, [g.lx[i], g.ly[i], g.rx[i], g.ry[i]])
+                })
+            })
+            .collect()
+    }
+
+    /// A mode the rate cannot hold would fold back as a wrong tone. It still
+    /// takes its random draws, so the others stay the same.
+    #[test]
+    fn modes_too_high_for_the_rate_are_muted_and_the_rest_unchanged() {
+        let (all, low) = (modes_at(48_000.0), modes_at(8000.0));
+        let limit = MAX_FREQ_RATIO * 8000.0;
+        assert!(all.iter().any(|m| m.0 > limit));
+        for (&(hz, gains), &(_, got)) in all.iter().zip(&low) {
+            let want = if hz < limit { gains } else { [0.0; 4] };
+            assert_eq!(got, want, "{hz} Hz");
+        }
+    }
+}

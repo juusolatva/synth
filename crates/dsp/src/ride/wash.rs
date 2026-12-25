@@ -150,3 +150,22 @@ fn eq(sample_rate: f32) -> Chain<6> {
         band(HighShelf { gain_db: 0.0 }, 9000.0, 0.7),
     ])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// At low rates the two fit frequencies would land on or past Nyquist and
+    /// give a filter that is not a loss.
+    #[test]
+    fn loss_filters_are_stable_at_low_sample_rates() {
+        for sample_rate in [8000.0, 16_000.0, 22_050.0] {
+            let len = lengths(sample_rate, &mut WhiteNoise::new(17));
+            let (g, a) = losses(sample_rate, &len);
+            for (&g, &a) in g.iter().zip(&a) {
+                assert!(g.is_finite() && g > 0.0, "{sample_rate}: gain {g}");
+                assert!((0.0..1.0).contains(&a), "{sample_rate}: pole {a}");
+            }
+        }
+    }
+}
