@@ -254,8 +254,9 @@ pub struct MatrixView {
     pub sentence: String,
     /// Why the selected slot is not heard, if something it names is dead.
     pub reason: Option<String>,
-    /// The fixed routings that are on, one line each.
-    pub always_on: Vec<String>,
+    /// The fixed routings that are on, one line each; `None` for a sound that
+    /// has none to set.
+    pub always_on: Option<Vec<String>>,
 }
 
 /// The Instrument screen (built only while it is shown).

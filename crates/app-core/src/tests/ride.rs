@@ -107,7 +107,7 @@ fn the_mod_page_says_that_slots_do_nothing_on_a_ride() {
         page.reason.as_deref(),
         Some("Mod slots do nothing on this sound")
     );
-    assert!(page.always_on.is_empty());
+    assert_eq!(page.always_on, None);
 }
 
 #[test]

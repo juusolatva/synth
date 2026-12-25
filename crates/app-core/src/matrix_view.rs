@@ -308,7 +308,7 @@ impl App {
             selected,
             sentence: sentence(selected.slot + 1, slot, automated),
             reason,
-            always_on: if ride { Vec::new() } else { always_on(patch) },
+            always_on: (!ride).then(|| always_on(patch)),
         }
     }
 }

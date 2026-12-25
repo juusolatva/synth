@@ -270,20 +270,42 @@ fn a_hit_cuts_the_voices_of_an_earlier_sound() {
 }
 
 #[test]
+fn a_pad_hit_cuts_the_voices_of_an_earlier_sound() {
+    let mut kit = kit();
+    kit.set_pad_patch(0, &SynthPatch::sine());
+    render(&mut kit, &[(0, on(RIDE))], 4800);
+    assert_eq!(kit.active_voices(), 1);
+    kit.set_pad_patch(0, &ride());
+    render(&mut kit, &[(0, on(RIDE))], 4800);
+    assert_eq!(kit.active_voices(), 0);
+}
+
+#[test]
 fn a_trim_lane_jumps_a_silent_ride_and_glides_a_ringing_one() {
+    assert_trim_lane_jumps_and_glides(|| SynthInstrument::new(SR, ride()), on(60));
+}
+
+#[test]
+fn a_trim_lane_does_the_same_to_a_ride_pad() {
+    assert_trim_lane_jumps_and_glides(kit, on(RIDE));
+}
+
+/// A trim lane of -20 dB on the ride that `hit` plays: at once while it is
+/// silent, gliding while it rings.
+fn assert_trim_lane_jumps_and_glides<I: Instrument>(make: impl Fn() -> I, hit: NoteEvent) {
     let full = cymbal(&[(0, Some(0.0))], 9600);
     let quiet = [(p::TRIM_DB, -20.0)];
-    let mut silent = SynthInstrument::new(SR, ride());
+    let mut silent = make();
     silent.set_lanes(&quiet);
-    let got = render(&mut silent, &[(0, on(60))], 9600);
+    let got = render(&mut silent, &[(0, hit)], 9600);
     for (g, f) in got.iter().zip(&full) {
         assert!(
             (g[0] - 0.1 * f[0]).abs() < 1e-6,
             "quiet from the first frame"
         );
     }
-    let mut ringing = SynthInstrument::new(SR, ride());
-    render(&mut ringing, &[(0, on(60))], 4800);
+    let mut ringing = make();
+    render(&mut ringing, &[(0, hit)], 4800);
     ringing.set_lanes(&quiet);
     let got = render(&mut ringing, &[], 4800);
     assert!((got[0][0] - full[4800][0]).abs() < 1e-6, "no jump");
