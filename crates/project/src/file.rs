@@ -185,19 +185,28 @@ fn needs_version_eight(insert: &InsertModel) -> bool {
     )
 }
 
-/// The version `project` is saved as, the newest that anything in it needs: 8
-/// if an insert [`needs_version_eight`], else 7 if one [`needs_version_seven`],
-/// else 6 if a patch has another [`SoundModel`]
+/// The version an insert of `project` needs, if any does: 8 before 7.
+fn insert_version(project: &Project) -> Option<u32> {
+    if inserts(project).any(needs_version_eight) {
+        Some(8)
+    } else if inserts(project).any(needs_version_seven) {
+        Some(7)
+    } else {
+        None
+    }
+}
+
+/// The version `project` is saved as, the newest that anything in it needs: what
+/// [`insert_version`] says, else 6 if a patch has another [`SoundModel`]
 /// than the synth, which an older build would silently play as a synth, else 5
 /// if [`needs_version_five`], else 4 if it has an automation lane, else 3 if
 /// it has an instrument channel, else 2 if it has a drum kit or a patch uses a
 /// percussion field, else 1, so that older builds still open it.
 fn file_version(project: &Project) -> u32 {
-    // Newest first: a check for a version above 8 goes before these.
-    if inserts(project).any(needs_version_eight) {
-        8
-    } else if inserts(project).any(needs_version_seven) {
-        7
+    // Newest first: a check for a version above 8 goes into `insert_version`,
+    // or before it.
+    if let Some(version) = insert_version(project) {
+        version
     } else if project.patches.iter().any(|p| p.model != SoundModel::Synth) {
         6
     } else if needs_version_five(project) {

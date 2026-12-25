@@ -43,6 +43,11 @@ impl Declick {
         }
     }
 
+    /// A fade from the chain's input is due or running.
+    fn fades_from_input(&self) -> bool {
+        self.from_input && (self.armed || self.left > 0)
+    }
+
     /// The chain changed: fade from where the signal is now. A strip that has
     /// not run yet has no signal to fade from.
     pub(super) fn arm(&mut self) {
@@ -65,7 +70,7 @@ impl Declick {
 
     /// Takes the chain's input of one block, before the inserts change it.
     pub(super) fn keep_input(&mut self, buf: &StereoBuf) {
-        if self.from_input && (self.armed || self.left > 0) {
+        if self.fades_from_input() {
             self.dry = *buf;
         }
     }
