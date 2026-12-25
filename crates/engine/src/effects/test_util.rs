@@ -23,6 +23,17 @@ pub(super) fn run(
     frames: usize,
     signal: impl Fn(usize) -> (f32, f32),
 ) -> (Vec<f32>, Vec<f32>) {
+    run_at(fx, frames, signal, |_| BeatClock::default())
+}
+
+/// As [`run`], with the song position of each block from `clock`, which is
+/// given the block's first frame.
+pub(super) fn run_at(
+    fx: &mut dyn Effect,
+    frames: usize,
+    signal: impl Fn(usize) -> (f32, f32),
+    clock: impl Fn(usize) -> BeatClock,
+) -> (Vec<f32>, Vec<f32>) {
     let (mut left, mut right) = (Vec::new(), Vec::new());
     for start in (0..frames).step_by(BLOCK) {
         let n = BLOCK.min(frames - start);
@@ -30,7 +41,11 @@ pub(super) fn run(
         for i in 0..n {
             (buf.l[i], buf.r[i]) = signal(start + i);
         }
-        fx.process(&mut buf, &ctx(), n);
+        let at = ProcessCtx {
+            clock: clock(start),
+            ..ctx()
+        };
+        fx.process(&mut buf, &at, n);
         left.extend_from_slice(&buf.l[..n]);
         right.extend_from_slice(&buf.r[..n]);
     }

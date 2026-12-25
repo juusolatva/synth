@@ -32,6 +32,9 @@ const SLEW: f32 = 0.5;
 const TIME_SMOOTH_S: f32 = 0.05;
 /// Mix, stereo spread and the voices' gains.
 const SMOOTH_S: f32 = 0.005;
+/// The input of an empty line fades in over this time, so that a voice does not
+/// start in the middle of the signal when it reaches its first samples.
+const FADE_IN_S: f32 = 0.005;
 
 /// One channel: the line and the read position of each voice in samples.
 #[derive(Debug, Clone)]
@@ -131,6 +134,8 @@ pub struct Chorus {
     knobs: Knobs,
     /// The sine of each voice, left then right.
     waves: Glide<{ 2 * MAX_VOICES }>,
+    /// How far the fade-in of the input has come, `0..=1`.
+    fade: f32,
     fresh: bool,
 }
 
@@ -158,6 +163,7 @@ impl Chorus {
             sweep: Sweep::new(sample_rate, rate),
             knobs: Knobs::new(sample_rate),
             waves: Glide::new(),
+            fade: 0.0,
             fresh: true,
         }
     }
@@ -197,8 +203,10 @@ impl Chorus {
             *gain = voice.next_value();
         }
         let [left, right] = self.positions(&waves, times);
-        let wl = self.channels[0].step(*l, left, &gains);
-        let wr = self.channels[1].step(*r, right, &gains);
+        let fade = self.fade;
+        self.fade = (fade + 1.0 / (FADE_IN_S * self.sr)).min(1.0);
+        let wl = self.channels[0].step(*l * fade, left, &gains);
+        let wr = self.channels[1].step(*r * fade, right, &gains);
         *l = *l * (1.0 - mix) + wl * mix;
         *r = *r * (1.0 - mix) + wr * mix;
     }
@@ -229,6 +237,7 @@ impl Effect for Chorus {
         for knob in self.knobs.all() {
             knob.snap(knob.target());
         }
+        self.fade = 0.0;
         self.fresh = true;
     }
 
@@ -278,8 +287,9 @@ impl Effect for Chorus {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{SR, max_step, run, sine};
+    use super::super::test_util::{SR, max_step, run, run_at, sine};
     use super::*;
+    use crate::instrument::BeatClock;
 
     fn chorus(params: &[(u16, f32)]) -> Chorus {
         let mut fx = Chorus::new(SR);
@@ -294,8 +304,10 @@ mod tests {
         let mut fx = chorus(&[(DEPTH, 0.0), (DELAY, 10.0), (VOICES, 1.0), (MIX, 1.0)]);
         let signal = sine(330.0);
         let (l, r) = run(&mut fx, 4000, &signal);
-        for i in 0..4000 {
-            let want = if i < 480 { 0.0 } else { signal(i - 480).0 };
+        assert!(l[..480].iter().all(|x| *x == 0.0));
+        // The first 5 ms of the input fade in.
+        for i in 480 + 241..4000 {
+            let want = signal(i - 480).0;
             assert_eq!((l[i], r[i]), (want, want), "frame {i}");
         }
         assert_eq!(fx.tail_samples(), 480);
@@ -353,6 +365,54 @@ mod tests {
         }
         // A 220 Hz sine of amplitude 1 steps by 0.029 at most.
         assert!(max_step(&all[4800..]) < 0.05, "{}", max_step(&all[4800..]));
+    }
+
+    #[test]
+    fn a_restart_under_a_sounding_note_does_not_click() {
+        let mut fx = chorus(&[(MIX, 1.0), (VOICES, 4.0)]);
+        let signal = sine(400.0);
+        run(&mut fx, 4800, &signal);
+        fx.reset();
+        // Start at a crest of the sine.
+        let (l, _) = run(&mut fx, 4800, |i| signal(i + 30));
+        let all: Vec<f32> = std::iter::once(0.0).chain(l).collect();
+        // Four voices in step pass twice the input, which steps by 0.026.
+        assert!(max_step(&all) < 0.07, "{}", max_step(&all));
+    }
+
+    /// A clock that runs at 120 bpm and wraps to tick 0 every quarter.
+    fn looping(frame: usize) -> BeatClock {
+        let tick = (frame as f64 * 0.04) % 960.0;
+        let left = ((960.0 - tick) / 0.04).ceil() as usize;
+        BeatClock {
+            running: true,
+            tick,
+            ticks_per_frame: 0.04,
+            wrap: (left < dsp::BLOCK).then_some((left as u16, 0.0)),
+            ..BeatClock::default()
+        }
+    }
+
+    #[test]
+    fn a_jump_of_the_synced_sweep_does_not_click() {
+        // A loop of a quarter wraps a cycle of 1/1 from its crest and one of
+        // 2/1 from an eighth of the cycle.
+        for sync in [2.0, 3.0] {
+            let mut fx = chorus(&[(DEPTH, 10.0), (MIX, 1.0), (VOICES, 1.0), (SYNC, sync)]);
+            let (l, _) = run_at(&mut fx, 220_000, sine(220.0), looping);
+            // The input steps by 0.0144; a read position that jumped would
+            // step by many times that.
+            let step = max_step(&l[4800..]);
+            assert!(step < 0.03, "{sync}: {step}");
+        }
+        let mut fx = chorus(&[(DEPTH, 10.0), (MIX, 1.0), (VOICES, 1.0), (RATE, 5.0)]);
+        let signal = sine(220.0);
+        let at = |from: usize| move |i: usize| looping(from + i);
+        let mut all = run_at(&mut fx, 9600, &signal, at(5000)).0;
+        fx.set_param(SYNC, 2.0);
+        all.extend(run_at(&mut fx, 9600, |i| signal(9600 + i), at(14_600)).0);
+        let step = max_step(&all[4800..]);
+        assert!(step < 0.03, "sync on: {step}");
     }
 
     #[test]
