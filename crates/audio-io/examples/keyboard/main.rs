@@ -15,7 +15,8 @@
 //! `[` `]` filter cutoff (a quarter octave), `,` `.` resonance (0.05), `9` filter
 //! mode, `0` LFO-to-cutoff depth (0, 1, 2, 4 octaves), `c` filter-envelope depth
 //! (0, 2, 4 octaves), `-` and `=` or `+` fader, space panic. `v` loads the next
-//! preset (Init, then the factory presets in the order of the program's sound list) with a live `SetPatch`; the other keys
+//! preset (Init, then the factory presets in the order of the program's sound list,
+//! without those that have effects) with a live `SetPatch`; the other keys
 //! then continue from that preset's values (a value that is not one of a key's steps is shown as it is, and the
 //! next press goes to the next step above it). The status line shows all of it.
 //!
@@ -122,7 +123,9 @@ impl Settings {
 }
 
 /// The presets `v` cycles through: Init (the engine's starting patch), then
-/// the factory presets. Compiled once, up front.
+/// the factory presets that have no effects: this example has no mixer to
+/// play a preset's effects with, so those are left out rather than played
+/// without them. Compiled once, up front.
 #[derive(Debug)]
 struct PresetBank {
     presets: Vec<(String, SynthPatch)>,
@@ -133,9 +136,10 @@ impl PresetBank {
     fn new() -> Self {
         let mut presets = vec![("Init".to_string(), SynthPatch::default())];
         presets.extend(
-            project::patch::presets::factory()
+            project::patch::presets::with_effects()
                 .iter()
-                .map(|spec| (spec.name.clone(), compile_patch(spec))),
+                .filter(|preset| preset.effects.is_empty())
+                .map(|preset| (preset.patch.name.clone(), compile_patch(&preset.patch))),
         );
         Self {
             presets,
