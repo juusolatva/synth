@@ -97,6 +97,7 @@ impl Engine {
         if let Some(strip) = swap.strip.take() {
             match self.mixer.install(swap.target, strip) {
                 Ok(Some(mut old)) => {
+                    self.take_over_channel(swap.target, &old);
                     Mixer::publish_retired(swap.target, &mut old, &self.shared.meters);
                     self.garbage
                         .retire(Garbage::Strip(Retire::new(old)), &self.shared);
@@ -107,6 +108,16 @@ impl Engine {
         }
         self.garbage
             .retire(Garbage::StripSwap(Retire::new(swap)), &self.shared);
+    }
+
+    /// A channel without settings is dropped from the project, but its strip
+    /// plays on until a new one replaces it: that one carries on its signal.
+    fn take_over_channel(&mut self, target: StripRef, old: &crate::mixer::Strip) {
+        if matches!(target, StripRef::Sub { .. })
+            && let Some(new) = self.mixer.strip_mut(target)
+        {
+            new.take_over(old);
+        }
     }
 
     /// Removes a track, return or channel strip; a track's instrument and

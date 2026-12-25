@@ -37,8 +37,10 @@ fn update<T: PartialEq>(old: &mut T, new: T) -> bool {
 }
 
 mod automation;
+mod declick;
 
 use automation::{PAN_SLOT, SEND_SLOT, STRIP_SLOTS, lane_slot};
+use declick::Declick;
 
 /// The send buses a track strip adds into.
 pub(crate) type ReturnBank = [Option<Box<Strip>>; MAX_RETURNS];
@@ -373,6 +375,8 @@ pub struct Strip {
     /// Compact: `0..insert_count` are `Some`.
     inserts: [Option<InsertSlot>; MAX_INSERTS],
     insert_count: u8,
+    /// Fades over a change of the chain.
+    declick: Declick,
     pub(crate) trim_db: f32,
     pub(crate) fader_db: f32,
     pub(crate) pan: f32,
@@ -415,6 +419,7 @@ impl Strip {
             input: StereoBuf::SILENT,
             inserts: std::array::from_fn(|_| None),
             insert_count: 0,
+            declick: Declick::new(sample_rate),
             trim_db: clamp_trim_db(init.trim_db),
             fader_db: clamp_level_db(init.fader_db),
             pan: clamp_pan(init.pan),
@@ -451,6 +456,13 @@ impl Strip {
             .is_ok()
     }
 
+    /// Goes on from the signal of `old`, the strip this one takes the place
+    /// of, so that the change of chain does not step.
+    pub(crate) fn take_over(&mut self, old: &Strip) {
+        self.declick = old.declick;
+        self.declick.arm();
+    }
+
     pub(crate) fn insert_count(&self) -> usize {
         usize::from(self.insert_count)
     }
@@ -472,6 +484,7 @@ impl Strip {
         self.inserts[n] = Some(slot);
         self.inserts[at..=n].rotate_right(1);
         self.insert_count += 1;
+        self.declick.arm();
         Ok(())
     }
 
@@ -483,6 +496,7 @@ impl Strip {
         }
         self.inserts[at..n].rotate_left(1);
         self.insert_count -= 1;
+        self.declick.arm();
         self.inserts[n - 1].take()
     }
 
@@ -497,6 +511,7 @@ impl Strip {
         } else {
             self.inserts[to..=from].rotate_right(1);
         }
+        self.declick.arm();
         true
     }
 
@@ -670,6 +685,7 @@ impl Strip {
                 self.meter.note_gr_db(gr);
             }
         }
+        self.declick.apply(&mut self.input);
         bad
     }
 

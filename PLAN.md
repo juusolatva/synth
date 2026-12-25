@@ -707,6 +707,7 @@ pad voices -> channel strip (inserts, pre sends, fader, mute+pan, post sends) ->
 - A choke cuts voices only: a choked hat still rings in its own delay or reverb. Stop, pause and panic keep tails. A change of instrument, a resync or an audio rebuild cuts them.
 - Channel strips are not in the routing table: no sidechain to or from them.
 - `MixerState::subs` lists the channel strips that are not neutral.
+- **Changing a chain (M17b).** Adding, removing or moving an insert, on any strip, would step the signal. So the strip keeps the last sample that left its inserts, and after a change it adds the difference to the new chain's output, fading to nothing over 5 ms (`mixer/strip/declick.rs`). A tail of a removed effect ends with the same fade. A channel whose settings are all default leaves the project but not the engine; the neutral strip that a later edit puts in its place takes over that signal.
 
 ---
 
