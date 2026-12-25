@@ -51,6 +51,20 @@ fn a_value_sent_again_holds_nothing() {
 }
 
 #[test]
+fn a_bypass_sent_again_holds_nothing() {
+    let target = of_insert(0, "bypass");
+    let p = with_insert(song(), EffectKind::Drive);
+    let mut song = Song::new(with_lane(p, &target, constant(1.0)));
+    song.blocks(1);
+    song.param(&target, 0.0);
+    song.blocks(1);
+    assert_eq!(song.value(&target), Some(1.0));
+    song.param(&target, 1.0);
+    song.blocks(1);
+    assert_eq!(song.value(&target), None, "a turned switch is held");
+}
+
+#[test]
 fn an_automated_sound_parameter_is_held_whatever_is_sent() {
     let p = with_lane(song(), &cutoff(), constant(300.0));
     let mut song = Song::new(p);

@@ -25,7 +25,7 @@ mod tests;
 
 use std::collections::VecDeque;
 
-use engine::{Command, EngineHandle};
+use engine::{Command, EngineHandle, TransportCmd};
 use project::ids::ParamId;
 
 #[cfg(test)]
@@ -204,7 +204,7 @@ impl Outbox {
     /// The target of the newest queued `Seek`, if any.
     pub fn last_seek(&self) -> Option<project::timing::Tick> {
         self.queue.iter().rev().find_map(|c| match c {
-            Command::Transport(engine::TransportCmd::Seek(tick)) => Some(*tick),
+            Command::Transport(TransportCmd::Seek(tick)) => Some(*tick),
             _ => None,
         })
     }
@@ -288,6 +288,7 @@ fn same_slot(a: &Command, b: &Command) -> bool {
 /// into a `SetParam` queued before it would be overwritten by the older
 /// patch. `SetPadPatch` does the same for one drum pad. A `SetParam` holds an
 /// automated parameter until `FollowLanes`, so a later one must stay behind it.
+/// Starting, seeking and stopping end that hold too.
 fn is_structural(cmd: &Command) -> bool {
     matches!(
         cmd,
@@ -301,6 +302,12 @@ fn is_structural(cmd: &Command) -> bool {
             | Command::RemoveStrip(_)
             | Command::SetInstrument(_)
             | Command::FollowLanes
+            | Command::Transport(
+                TransportCmd::Play
+                    | TransportCmd::PlayAfter(_)
+                    | TransportCmd::Seek(_)
+                    | TransportCmd::Stop
+            )
     )
 }
 

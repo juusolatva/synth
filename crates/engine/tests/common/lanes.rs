@@ -70,6 +70,10 @@ pub fn fader() -> LaneTarget {
     LaneTarget::Track(TrackParam::Strip(StripParam::FaderDb))
 }
 
+pub fn trim() -> LaneTarget {
+    LaneTarget::Track(TrackParam::Strip(StripParam::TrimDb))
+}
+
 pub fn pan() -> LaneTarget {
     LaneTarget::Track(TrackParam::Strip(StripParam::Pan))
 }
