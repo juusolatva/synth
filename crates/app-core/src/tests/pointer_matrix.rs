@@ -52,7 +52,7 @@ fn a_click_selects_a_cell_and_a_second_one_on_a_name_opens_its_picker() {
     for (field, title) in [
         (ModField::From, "From"),
         (ModField::To, "To"),
-        (ModField::Via, "Via"),
+        (ModField::Via, "Scaled by"),
     ] {
         let mut app = mod_app();
         let at = name_cell(&app, 2, field);

@@ -242,6 +242,9 @@ fn leaving_by_mouse_closes_the_editor() {
         Target::PageName {
             page: InstPage::Sound,
         },
+        Target::PageName {
+            page: InstPage::Mod,
+        },
         Target::PadArrow { next: true },
     ] {
         let mut app = editing();

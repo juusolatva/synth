@@ -2,8 +2,10 @@
 //! change and what it says about a slot.
 
 use engine::Command;
+use project::automation::{AutoLane, TrackParam};
 use project::ids::{ParamId, synth};
 use project::patch::{LfoSync, ModDest, ModSlot, ModSource, PatchSpec, Wave};
+use project::patch_param::PatchParamId;
 
 use super::instrument::{on_instrument, type_text};
 use super::{cleanup, press, sent, status, temp_path, type_command};
@@ -171,6 +173,11 @@ fn the_sentence_says_what_the_slot_does_in_the_destination_units() {
             1.0,
             "Osc 2 pitch by up to 12.00 semitones",
         ),
+        (
+            ModDest::Osc3Pitch,
+            -0.5,
+            "Osc 3 pitch by up to -6.00 semitones",
+        ),
         (ModDest::PulseWidth, 0.5, "Pulse width by up to 20.0 %"),
         (ModDest::Resonance, 0.3, "Resonance by up to 30.0 %"),
         (ModDest::Pan, -1.0, "Pan by up to -100.0 %"),
@@ -219,7 +226,8 @@ fn a_destination_that_does_nothing_says_why() {
         p.lfo.sync = LfoSync::N1_4;
         p.lfo2.sync = LfoSync::N1_8;
     };
-    assert_eq!(reason(ModDest::Lfo1Rate, |_| {}), None);
+    let vibrato = |p: &mut PatchSpec| p.routing.lfo_to_pitch_semis = 0.2;
+    assert_eq!(reason(ModDest::Lfo1Rate, vibrato), None);
     assert_eq!(
         reason(ModDest::Lfo1Rate, synced).unwrap(),
         "LFO 1 rate has no effect while LFO 1 is synced"
@@ -245,6 +253,19 @@ fn a_destination_that_does_nothing_says_why() {
         reason(ModDest::Osc2Pitch, |p| p.oscs[1].level = 0.0).unwrap(),
         "oscillator 2 has level 0, so its pitch is not heard"
     );
+    // Nothing raises oscillator 2, but this slot is about its level.
+    let lowered = ModSlot {
+        from: ModSource::AmpEnv,
+        ..wired(ModDest::Osc2Level, -0.5)
+    };
+    let app = with_slot(lowered, |p| p.oscs[1].level = 0.0);
+    assert_eq!(page(&app).reason, None);
+    let silent = |p: &mut PatchSpec| p.oscs.iter_mut().for_each(|o| o.level = 0.0);
+    assert_eq!(
+        reason(ModDest::Pitch, silent).unwrap(),
+        "no oscillator sounds, so the pitch is not heard"
+    );
+    assert_eq!(reason(ModDest::Pitch, |_| {}), None);
     // A slot that moves the level makes the pitch heard.
     let raised = |p: &mut PatchSpec| {
         p.oscs[1].level = 0.0;
@@ -257,7 +278,73 @@ fn a_destination_that_does_nothing_says_why() {
             .unwrap()
             .contains("square")
     );
+    let silent_square = |p: &mut PatchSpec| {
+        p.oscs.iter_mut().for_each(|o| o.wave = Wave::Saw);
+        (p.oscs[1].wave, p.oscs[1].level) = (Wave::Square, 0.0);
+    };
+    assert!(reason(ModDest::PulseWidth, silent_square).is_some());
     assert_eq!(reason(ModDest::PulseWidth, |_| {}), None);
+}
+
+#[test]
+fn the_rate_of_an_lfo_that_nothing_uses_says_so() {
+    use ModSource::{Lfo1, Lfo2, Velocity};
+    let from_velocity = |to| ModSlot {
+        from: Velocity,
+        ..wired(to, 0.5)
+    };
+    let reason = |to, second: ModSlot| {
+        let set = |p: &mut PatchSpec| p.mods.0[1] = second;
+        page(&with_slot(from_velocity(to), set)).reason
+    };
+    let unused = |n: u8| Some(format!("nothing uses LFO {n}, so its rate is not heard"));
+    let cutoff = |from, via| ModSlot {
+        from,
+        via,
+        ..wired(ModDest::Cutoff, 0.5)
+    };
+    for (n, lfo, rate) in [(1, Lfo1, ModDest::Lfo1Rate), (2, Lfo2, ModDest::Lfo2Rate)] {
+        assert_eq!(reason(rate, ModSlot::default()), unused(n));
+        assert_eq!(reason(rate, cutoff(lfo, ModSource::Off)), None);
+        assert_eq!(reason(rate, cutoff(Velocity, lfo)), None);
+        // Moving its own rate is no use, nor is a slot without a destination.
+        let own = ModSlot {
+            from: lfo,
+            ..wired(rate, 0.5)
+        };
+        assert_eq!(reason(rate, own), unused(n));
+        let to_nothing = ModSlot {
+            from: lfo,
+            ..wired(ModDest::Off, 0.5)
+        };
+        assert_eq!(reason(rate, to_nothing), unused(n));
+    }
+}
+
+/// The page with `slot` and an unmuted lane on the patch row `id`.
+fn reason_with_lane(slot: ModSlot, id: u16, change: fn(&mut PatchSpec)) -> Option<String> {
+    let mut app = with_slot(slot, change);
+    let param = PatchParamId(id);
+    let target = TrackParam::Sound { pad: None, param };
+    let lanes = &mut app.project.tracks[0].automation;
+    lanes.insert(target, AutoLane::default());
+    page(&app).reason
+}
+
+#[test]
+fn a_lane_on_a_wave_a_sync_or_a_routing_may_make_a_slot_heard() {
+    let width = wired(ModDest::PulseWidth, 0.5);
+    let saws = |p: &mut PatchSpec| p.oscs.iter_mut().for_each(|o| o.wave = Wave::Saw);
+    let wave = synth::osc(0, synth::OSC_WAVE);
+    assert_eq!(reason_with_lane(width, wave, saws), None);
+    let rate = wired(ModDest::Lfo1Rate, 0.5);
+    let synced = |p: &mut PatchSpec| {
+        p.lfo.sync = LfoSync::N1_4;
+        p.routing.lfo_to_amp = 0.5;
+    };
+    assert_eq!(reason_with_lane(rate, synth::LFO_SYNC, synced), None);
+    assert_eq!(reason_with_lane(rate, synth::LFO_TO_AMP, |_| {}), None);
+    assert!(reason_with_lane(rate, synth::PAN, |_| {}).is_some());
 }
 
 #[test]
@@ -475,7 +562,7 @@ fn enter_on_a_name_picks_it_from_a_list() {
     assert_eq!(cells(&app, 1), ["-", "Osc 1 pitch", "0.0 %", "LFO 1"]);
     // The list opens on what the cell holds, and closing it changes nothing.
     press(&mut app, "enter");
-    assert_eq!((picker(&app).0, picker(&app).2), ("Via", 1));
+    assert_eq!((picker(&app).0, picker(&app).2), ("Scaled by", 1));
     let before = app.project.clone();
     keys(&mut app, "j esc");
     assert!(app.view().picker.is_none());

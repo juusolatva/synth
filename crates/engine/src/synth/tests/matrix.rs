@@ -146,6 +146,29 @@ fn a_level_slot_does_not_bring_in_an_oscillator_the_sound_lacks() {
 }
 
 #[test]
+fn a_change_of_the_number_of_oscillators_alone_reaches_the_slots() {
+    let mut spec = project::patch::PatchSpec::default();
+    spec.oscs.truncate(2);
+    let raise = [slot(ModSource::Velocity, ModDest::Osc3Level, 0.8)];
+    let two = with_slots(compile_patch(&spec), &raise);
+    // A third one that sounds like the silent stand-in of a missing one.
+    spec.oscs.push(project::patch::OscSpec {
+        level: 0.0,
+        ..Default::default()
+    });
+    let three = with_slots(compile_patch(&spec), &raise);
+    assert_eq!(two.oscs, three.oscs);
+    for (from, to) in [(two, three), (three, two)] {
+        let mut swapped = synth(from);
+        swapped.set_patch(&to);
+        let note = [on(LOW_A.note, LOW_A.vel)];
+        let got = run(&mut swapped, &note, 20);
+        assert_eq!(got, run(&mut synth(to), &note, 20));
+        assert_ne!(got, run(&mut synth(from), &note, 20));
+    }
+}
+
+#[test]
 fn a_fixed_frequency_oscillator_follows_the_pitch_slots() {
     let mut patch = SynthPatch::sine();
     patch.oscs[0].fixed_freq_hz = 500.0;

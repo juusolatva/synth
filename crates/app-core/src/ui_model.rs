@@ -72,8 +72,7 @@ impl PickerPurpose {
             Self::Automation { .. } => "Param",
             Self::ModName(ModField::From) => "From",
             Self::ModName(ModField::To) => "To",
-            // Short, so that the keys beside it fit.
-            Self::ModName(_) => "Via",
+            Self::ModName(_) => "Scaled by",
         }
     }
 }

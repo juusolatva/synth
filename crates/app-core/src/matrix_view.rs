@@ -143,21 +143,69 @@ fn dead_oscillator(patch: &PatchSpec, lane: Lanes, k: usize, level: bool) -> Opt
         .then(|| format!("oscillator {n} has level 0, so its pitch is not heard"))
 }
 
+/// Whether anything takes the value of `lfo`: a slot, or a fixed routing of
+/// LFO 1. A slot that only moves the LFO's own rate does not count.
+fn is_read(patch: &PatchSpec, lane: Lanes, lfo: ModSource, rate: ModDest) -> bool {
+    let r = &patch.routing;
+    let fixed = [
+        (ids::LFO_TO_PITCH_SEMIS, r.lfo_to_pitch_semis),
+        (ids::LFO_TO_CUTOFF_OCT, r.lfo_to_cutoff_oct),
+        (ids::LFO_TO_AMP, r.lfo_to_amp),
+        (ids::LFO_TO_PW, r.lfo_to_pw),
+    ];
+    let by_slot = patch.mods.0.iter().any(|s| {
+        let wired = s.from != ModSource::Off && s.to != ModDest::Off;
+        wired && s.to != rate && (s.from == lfo || s.via == lfo)
+    });
+    by_slot || lfo == ModSource::Lfo1 && fixed.iter().any(|&(id, amount)| amount != 0.0 || lane(id))
+}
+
+/// Why a move of the rate of `lfo` (1 or 2) is not heard, if it is not.
+fn dead_rate(patch: &PatchSpec, lane: Lanes, lfo: u8) -> Option<String> {
+    let (sync, sync_id, source, rate) = match lfo {
+        1 => (
+            patch.lfo.sync,
+            ids::LFO_SYNC,
+            ModSource::Lfo1,
+            ModDest::Lfo1Rate,
+        ),
+        _ => (
+            patch.lfo2.sync,
+            ids::LFO2_SYNC,
+            ModSource::Lfo2,
+            ModDest::Lfo2Rate,
+        ),
+    };
+    // A lane may turn the sync off.
+    if sync != LfoSync::Off && !lane(sync_id) {
+        return Some(format!(
+            "LFO {lfo} rate has no effect while LFO {lfo} is synced"
+        ));
+    }
+    (!is_read(patch, lane, source, rate))
+        .then(|| format!("nothing uses LFO {lfo}, so its rate is not heard"))
+}
+
+/// Whether oscillator `k` sounds as a square, or a lane may make it one.
+fn sounds_square(patch: &PatchSpec, lane: Lanes, k: usize) -> bool {
+    let by_lane = u8::try_from(k).is_ok_and(|k| lane(ids::osc(k, ids::OSC_WAVE)));
+    let square = patch.oscs.get(k).is_some_and(|o| o.wave == Wave::Square);
+    sounds(patch, lane, k) && (square || by_lane)
+}
+
 /// Why the destination of `slot` does nothing, if it does not.
 fn no_effect(patch: &PatchSpec, lane: Lanes, slot: ModSlot) -> Option<String> {
     if let Some((k, level)) = oscillator(slot.to) {
         return dead_oscillator(patch, lane, k, level);
     }
-    let synced = |lfo: u8, sync: LfoSync| {
-        (sync != LfoSync::Off)
-            .then(|| format!("LFO {lfo} rate has no effect while LFO {lfo} is synced"))
-    };
-    let square =
-        |k| sounds(patch, lane, k) && patch.oscs.get(k).is_some_and(|o| o.wave == Wave::Square);
+    let all = 0..patch.oscs.len();
     match slot.to {
-        ModDest::Lfo1Rate => synced(1, patch.lfo.sync),
-        ModDest::Lfo2Rate => synced(2, patch.lfo2.sync),
-        ModDest::PulseWidth if !(0..patch.oscs.len()).any(square) => {
+        ModDest::Lfo1Rate => dead_rate(patch, lane, 1),
+        ModDest::Lfo2Rate => dead_rate(patch, lane, 2),
+        ModDest::Pitch if !all.clone().any(|k| sounds(patch, lane, k)) => {
+            Some("no oscillator sounds, so the pitch is not heard".to_owned())
+        }
+        ModDest::PulseWidth if !all.clone().any(|k| sounds_square(patch, lane, k)) => {
             Some("no square oscillator sounds, so the pulse width is not heard".to_owned())
         }
         _ => None,
