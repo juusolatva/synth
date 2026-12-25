@@ -6,6 +6,7 @@ What still has to be tried by a person. The automated tests cover the rest.
 |---|---|---|---|
 | [A](#a-automation) | Automation lanes | kitty, mouse, speakers | M16 |
 | [U](#u-unison-tempo-sync-pink-noise-and-mod-slots) | Unison, tempo sync, pink noise, mod slots | stereo speakers or headphones, mouse | M17 |
+| [V](#v-the-ride-cymbal) | The ride cymbal | speakers or headphones | M17 |
 | [P](#p-playing-live) | Playing live | kitty, speakers | M14 |
 | [R](#r-recording) | Recording | kitty, headphones | M14 |
 | [X](#x-export) | Export | kitty, speakers | M14 |
@@ -52,13 +53,24 @@ The new rows are in the list on the Instrument screen, and the mod slots are on 
 13. [ ] **U13 Without looking it up.** Set up one slot of your own choice in piano mode, while you play the sound → you can do it without leaving piano mode. **Write down** anything on the Mod page that you had to guess, or that is named in a way you did not expect.
 14. [ ] **U14 The new sounds.** Load Wide Lead, Hollow Lead, Wobble Bass, Growl Bass, Drift Pad and Breath Pad from the sound list and play each in a song, next to the older ones → each is about as loud as the older ones. **Write down** which are too loud or too quiet, the two basses in particular.
 
+## V The ride cymbal
+
+The Drum Kit now has a Ride as its top row. Use a new song, because older songs keep their old kit.
+
+1. [ ] **V1 In a beat.** Make a simple rock beat with kick and snare, and let the ride play eighth notes, harder on the beats → it sounds like one cymbal that keeps ringing, you hear the accents, and nothing clicks or breaks off. **Write down** if it is too loud or too soft beside the other drums.
+2. [ ] **V2 Stopping it.** Stop the song while the ride rings, then start again at once → it ends quickly without a click, and the first hit sounds as it should.
+3. [ ] **V3 On a synth track.** Choose the Ride sound for a synth track and play it in piano mode, soft and fast, also two keys at once → every key is the same cymbal, two keys at once are one hit, and letting go does not stop it.
+4. [ ] **V4 Its tone.** Make the ride darker, then brighter, with an effect on its own channel, and move it to one side → it does what you expect. **Write down** if you miss a setting on the sound itself.
+5. [ ] **V5 The screens.** Look at the Ride pad's sound, its Mod page and the help page `instrument` → you can tell what acts on the sound and what does not.
+6. [ ] **V6 Export and load.** Export a song that ends on a ride hit and play the file → the ride rings out as in the song. **Write down** the CPU figure with the beat playing, on the slow laptop in particular.
+
 ## P Playing live
 
 In kitty, without tmux. Piano mode is `Ctrl-k`; the letter keys then play notes.
 
 1. [ ] **P1 Held notes.** In piano mode, hold a note for a few seconds, then play a chord and let go of its keys one at a time → each note lasts exactly as long as its key is held, and there is no message about a kitty-capable terminal.
 2. [ ] **P2 Octave.** Change the octave (`z` `x`) while holding a note → the held note does not change or hang, and the next one is in the new octave.
-3. [ ] **P3 Drum pads.** Add a track with the Drum Kit and play it in piano mode → `a` `s` `d` `f` `g` are kick, snare, closed hat, open hat and crash, and the closed hat cuts the open one.
+3. [ ] **P3 Drum pads.** Add a track with the Drum Kit and play it in piano mode → `a` `s` `d` `f` `g` `h` are kick, snare, closed hat, open hat, crash and ride, and the closed hat cuts the open one.
 4. [ ] **P4 Losing the window.** Hold a note and switch to another window → the note ends. Come back → nothing hangs, and notes play as before.
 5. [ ] **P5 Typing in piano mode.** Rename the pattern to `a[1]{2}@b` with `:name` → every character arrives and no note sounds. Open the help and the effect list on the Mixer, and move around in them → no note sounds. Close them → notes play again.
 6. [ ] **P6 Playing along.** Make a one-bar pattern at 60 BPM with the same note on beats 1 and 3, start it, and hold that note yourself for a few rounds → your note never stops, also not where the loop restarts. Let go just after a song note has started → the song note still lasts its full length.
@@ -95,7 +107,7 @@ With any saved song that has drums, for example the one from R.
 ## K MIDI keyboard
 
 1. [ ] **K1 Connect and play.** Start the program, then plug the keyboard in → `MIDI: (its name) connected`. Playing harder is louder, chords work, and notes last as long as you hold them. **Write down** whether the delay between key and sound disturbs you.
-2. [ ] **K2 Tracks.** Select other tracks and play → you hear the selected track's sound. On a Drum Kit track, the drums are on C2, D2, F♯2, A♯2 and C♯3 (middle C is C4).
+2. [ ] **K2 Tracks.** Select other tracks and play → you hear the selected track's sound. On a Drum Kit track, the drums are on C2, D2, F♯2, A♯2, C♯3 and D♯3 (middle C is C4).
 3. [ ] **K3 Unplug.** Hold a key and pull the cable → the note ends within a second or two, and a message says it is disconnected. Plug it back in → it plays again.
 4. [ ] **K4 Turn MIDI off.** Hold a key and type `:midi off` → the note ends and the keyboard is silent. `:midi on` → it plays again. Started with `--no-midi`, the program ignores the keyboard until `:midi on`.
 5. [ ] **K5 Record.** Record a few bars, some notes softer and some harder → they come back as you played them, soft and hard. Then record one note on every click → on playback it is on the click. If not, change `:latency` as in R2 and **write down** the number.

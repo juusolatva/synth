@@ -303,7 +303,7 @@ def run_ride(label):
     app = (pid, fd, label)
     os.write(fd, b"p")
     expect_on_screen(app, cap, "Drum Kit")
-    os.write(fd, b"j" * 10 + b"\r")  # the list's last entry
+    os.write(fd, b"j" * 20 + b"\r")  # the list's last entry
     expect_on_screen(app, cap, "drums")
     expect_gone(app, cap, "enter:choose")
     os.write(fd, b"K3")

@@ -3,7 +3,7 @@
 A small music-making app written in Rust:
 
 - **Synthesizer**: sine, square, saw and triangle oscillators with unison, white or pink noise, a state-variable filter, envelopes, two LFOs that can follow the tempo and 8 mod slots, used to build instrument patches (bass, lead, pad, drums).
-- **Drum kits**: synthesized kick, snare, closed and open hi-hat and crash (the hats choke each other), a step grid to program them, and every pad's sound editable like any patch.
+- **Drum kits**: synthesized kick, snare, closed and open hi-hat, crash and ride cymbal (the hats choke each other), a step grid to program them, and every pad's sound editable like any patch.
 - **Sequencer**: a horizontal arrangement timeline of clips on tracks, with a piano-roll / step pattern editor, looping, undo and WAV export.
 - **Live playing and recording**: the computer keyboard as a piano, MIDI keyboards, step-by-step note entry, and recording into clips with a count-in and a metronome.
 - **Automation**: lanes of points that move a sound parameter, the fader, pan, a send or an effect over the song, edited under the arrangement with keys or the mouse.
@@ -14,7 +14,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync and pink noise); its ride cymbal is still to come. [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
+M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -35,7 +35,7 @@ M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b
 - M14: piano mode (`Ctrl-k`), MIDI keyboards, Insert mode (`i`), quantize (`Q`), recording with count-in and metronome (`r`), and `:export`.
 - M15: autosave and recovery of unsaved changes, and a help overlay in scrolling pages that lists every key, `:` command and mouse gesture.
 - M16: automation lanes, their panel on the Arrangement (keys and mouse), and `A` on a parameter of another screen.
-- M17: unison, tempo-synced LFOs, pink noise, a second LFO, a mod envelope and 8 mod slots on the Instrument screen's Mod page, and six presets that use them (two leads, two basses, two pads).
+- M17: unison, tempo-synced LFOs, pink noise, a second LFO, a mod envelope, 8 mod slots on the Instrument screen's Mod page, six presets that use them (two leads, two basses, two pads), and a ride cymbal.
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
@@ -205,13 +205,21 @@ These last for the session. Recording needs audio. If recorded notes sit late or
 In a new song (`cargo run --release -p tui`):
 
 1. `:track` then Enter: a new, empty track.
-2. `p`, press `j` down to the last entry, `Drum Kit`, then Enter. The Pattern screen is now a step grid, in a new one-bar pattern `Drums 1` that repeats over the loop. The cursor is on the Kick, step 1.
+2. `p`, press `j` down to the last entry, `Drum Kit`, then Enter. The Pattern screen is now a step grid, in a new one-bar pattern `Drums 1` that repeats over the loop. The cursor is on the Kick, step 1; the top row is the Ride.
 3. Kick on beats 1 and 3: `Enter`, then `l` eight times and `Enter`.
 4. Snare on beats 2 and 4: `k` (up to the Snare), `H` (back to step 1), `l` four times, `Enter`, `l` eight times, `Enter`.
 5. Closed hi-hat on every eighth: `k`, `H`, then `Enter` `l` `l` eight times.
 6. `Space` plays it.
 
 `3` opens the pad's sound (`K` `J` choose the pad, `a` plays it), and `4` the mixer, where the whole kit is one strip; a single pad's effects, level, pan and sends are on the Instrument screen's Channel page (`f`).
+
+### The ride cymbal
+
+The Basic Kit has it as its sixth pad (note 51, `h` in piano mode), and `p` offers `Ride` for any pad or synth track. Hits add to what already rings, so fast playing builds up a wash, and a harder hit is brighter as well as louder. Notes of a chord count as one hit, and every key plays the same cymbal. It rings for several seconds; stop cuts it off with a short fade.
+
+Only velocity, pan and trim act on it (and their lanes): pitch, pad tune, note length, envelopes, filter, LFOs, mod slots and unison do nothing. Shape its tone with an EQ on the Channel page (`f`).
+
+A song with a ride sound, so also every song given a Basic Kit from now on, is saved as file version 6, which older builds refuse to open. A song made earlier keeps its kit of five pads; to add a ride there, put the `Ride` sound on a synth track.
 
 ### Give the snare its own reverb
 
