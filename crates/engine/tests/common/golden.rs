@@ -263,6 +263,11 @@ pub const DRIVE_TURN_BACK: (i64, i64) = (3 * BEAT, 3 * BEAT + 6);
 
 /// One bar of a held saw note through `drive` as the track's insert.
 fn held_into(drive: InsertModel) -> Project {
+    held_into_chain(vec![drive])
+}
+
+/// One bar of a held saw note through `inserts` on the track.
+fn held_into_chain(inserts: Vec<InsertModel>) -> Project {
     // Patch 2 is the Saw Lead, which sustains while its note is held.
     let mut p = drum_project(InstrumentRef::Synth(PatchId(2)));
     p.timing.tempo = vec![TempoPoint {
@@ -271,7 +276,7 @@ fn held_into(drive: InsertModel) -> Project {
     }];
     p.patterns = vec![pattern(1, BAR, 0.0, vec![note(0, BAR - BEAT / 4, 45, 110)])];
     p.tracks[0].clips = vec![clip(1, 0, BAR, 0)];
-    p.tracks[0].strip.inserts = vec![drive];
+    p.tracks[0].strip.inserts = inserts;
     looped(p, (0, BAR))
 }
 
@@ -357,4 +362,41 @@ pub fn fuzz() -> Project {
 
 pub fn octave_fuzz() -> Project {
     pedal(5.0)
+}
+
+/// A Cabinet of `ty` with `amp`.
+fn cabinet(ty: f32, amp: f32) -> InsertModel {
+    InsertModel {
+        kind: EffectKind::Cabinet,
+        params: [("type".to_owned(), ty), ("amp".to_owned(), amp)].into(),
+        ..InsertModel::default()
+    }
+}
+
+/// The Clean amp into the 2x12 on the held note.
+pub fn clean_amp() -> Project {
+    held_into(cabinet(2.0, 1.0))
+}
+
+/// The Crunch amp into the 1x12.
+pub fn crunch_amp() -> Project {
+    held_into(cabinet(1.0, 2.0))
+}
+
+/// The Modern amp into the 4x12, after a Distortion pedal.
+pub fn modern_amp() -> Project {
+    let drive = InsertModel {
+        kind: EffectKind::Drive,
+        params: [("mode".to_owned(), 3.0)].into(),
+        ..InsertModel::default()
+    };
+    held_into_chain(vec![drive, cabinet(3.0, 3.0)])
+}
+
+/// A Cabinet whose lane goes through none and every amp under the held note.
+pub fn amp_switch() -> Project {
+    let mut insert = cabinet(1.0, 0.0);
+    let amps = [(0, 0.0), (BEAT, 1.0), (2 * BEAT, 2.0), (3 * BEAT, 3.0)];
+    insert.automation = [("amp".to_owned(), points(&amps))].into();
+    held_into(insert)
 }

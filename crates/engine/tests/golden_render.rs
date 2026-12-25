@@ -46,7 +46,7 @@ const SAMPLE_RATES: [SampleRate; 2] = [SampleRate(44_100), SampleRate(48_000)];
 const PRESETS: [&str; 3] = ["Sub Pluck Bass", "Saw Lead", "Warm Pad"];
 
 /// Hash of every sample's bits, in the order of [`scenes`].
-const HASHES: [(&str, u64); 52] = [
+const HASHES: [(&str, u64); 60] = [
     ("Sub Pluck Bass @ 44100", 0xe3cb_856c_31e6_f449),
     ("Sub Pluck Bass @ 48000", 0x3524_697f_b2ea_0ad5),
     ("Saw Lead @ 44100", 0xc3d1_f5b0_7be0_ce95),
@@ -99,6 +99,14 @@ const HASHES: [(&str, u64); 52] = [
     ("fuzz @ 48000", 0xdcd6_3ef2_a64c_8a1d),
     ("octave fuzz @ 44100", 0xce4a_f25d_728d_1dbd),
     ("octave fuzz @ 48000", 0xec45_4566_91c5_4241),
+    ("clean amp @ 44100", 0x2f17_e928_7e3c_e3e9),
+    ("clean amp @ 48000", 0x2b96_aaa6_6ac0_0065),
+    ("crunch amp @ 44100", 0xf263_258f_7178_fa59),
+    ("crunch amp @ 48000", 0xb1f6_8cc6_db7b_fa11),
+    ("modern amp @ 44100", 0xa8cc_42dd_f550_4a49),
+    ("modern amp @ 48000", 0x523e_3426_b0ab_f5f9),
+    ("amp switch @ 44100", 0x3732_559e_2a0f_5aa1),
+    ("amp switch @ 48000", 0x9ee9_1679_559b_65a5),
 ];
 
 /// Saved songs of the file versions after the first, each looping its first
@@ -149,6 +157,14 @@ const PEDAL_SONGS: [SongScene; 4] = [
     ("distortion", golden::distortion),
     ("fuzz", golden::fuzz),
     ("octave fuzz", golden::octave_fuzz),
+];
+
+/// Songs with an amp in a Cabinet.
+const AMP_SONGS: [SongScene; 4] = [
+    ("clean amp", golden::clean_amp),
+    ("crunch amp", golden::crunch_amp),
+    ("modern amp", golden::modern_amp),
+    ("amp switch", golden::amp_switch),
 ];
 
 /// Frames between two dumped frames. A prime, so the dump does not stay in
@@ -439,7 +455,8 @@ fn scenes() -> Vec<Scene> {
         .find(|p| p.name == "Ride")
         .expect("a factory preset");
     scenes.extend(at_both_rates("ride", |sr| render_preset(ride, sr)));
-    for (name, song) in DRIVE_SONGS.into_iter().chain(PEDAL_SONGS) {
+    let drive_songs = DRIVE_SONGS.into_iter().chain(PEDAL_SONGS);
+    for (name, song) in drive_songs.chain(AMP_SONGS) {
         let song = song();
         scenes.extend(at_both_rates(name, |sr| render_loop(&song, sr)));
     }
