@@ -134,6 +134,18 @@ fn lanes_of_what_the_track_does_not_have_are_kept() {
 }
 
 #[test]
+fn an_added_track_reserves_the_returns_its_lanes_name() {
+    let mut p = base();
+    let mut track = p.tracks[0].clone();
+    p.apply(Edit::RemoveTrack { id: T }).unwrap();
+    if let LaneTarget::Track(param) = send(ReturnId(900)) {
+        track.automation.insert(param, lane(&[(0, 0.0)]));
+    }
+    p.apply(Edit::AddTrack { index: 0, track }).unwrap();
+    assert_eq!(p.alloc_id(), 901);
+}
+
+#[test]
 fn a_changed_instrument_keeps_the_sound_lanes() {
     let mut p = with_kit();
     p.apply(set_lane(T, cutoff(), lane(&[(0, 500.0)]))).unwrap();
