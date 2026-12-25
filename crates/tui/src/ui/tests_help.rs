@@ -62,6 +62,19 @@ fn the_mixer_help_lists_its_entries_at_the_minimum_size() {
 }
 
 #[test]
+fn the_mod_pages_own_keys_are_drawn_whole_on_here() {
+    let mut app = App::new();
+    app.set_viewport(viewport(Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT)));
+    for chord in ["3", "m", "?"] {
+        press(&mut app, chord);
+    }
+    let out = screen(&app);
+    for text in ["Previous column", "Next column", "Clear the slot"] {
+        assert!(out.contains(text), "{text}\n{out}");
+    }
+}
+
+#[test]
 fn help_columns_are_separated_by_a_blank_gutter() {
     for screen in SCREENS {
         let (_, buffer) = help_of(screen, MIN_WIDTH, MIN_HEIGHT);
@@ -261,8 +274,8 @@ fn assert_draws_bindings(page: &Page, group: &HelpGroup) -> usize {
             .iter()
             .find(|e| e.action == *action && e.chords.split('/').any(|c| c == chord))
             .unwrap_or_else(|| panic!("{chord} {action} is not listed for {:?}", group.scope));
-        // The Channel page has its own texts for the keys it shares.
-        if group.scope != Scope::Channel {
+        // The Channel and Mod pages word their own tables.
+        if !matches!(group.scope, Scope::Channel | Scope::Matrix) {
             assert_eq!(entry.description, action.description());
         }
         let chords = entry.short_chords();

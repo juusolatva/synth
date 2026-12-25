@@ -9,6 +9,8 @@ BY_KEYS = "1 LFO 1 Cutoff 5.0 %"
 BY_MOUSE = "2 Mod env Resonance"
 # The bar starts this many cells into the amount's column.
 BAR_X = 9
+# Slot 2's line as the drag left it, to be found again in the saved song.
+DRAGGED = []
 
 
 def table_row(cap, number):
@@ -77,6 +79,7 @@ def set_by_mouse(app, cap):
     drag_cells(app, cap, (amount_x + BAR_X + 3, row), (amount_x + BAR_X + 7, row))
     expect_row(app, cap, (2, BY_MOUSE + " 0.0 %"), there=False)
     dragged = table_row(cap, 2)
+    DRAGGED.append(dragged)
     os.write(fd, b"u")
     expect_row(app, cap, (2, BY_MOUSE + " 0.0 %"))
     os.write(fd, b"\x12")  # ctrl-r
@@ -91,4 +94,4 @@ def first(app, cap):
 def reopen(app, cap):
     os.write(app[1], b"3m")
     expect_row(app, cap, (1, BY_KEYS))
-    expect_row(app, cap, (2, BY_MOUSE))
+    expect_row(app, cap, (2, DRAGGED[-1]))

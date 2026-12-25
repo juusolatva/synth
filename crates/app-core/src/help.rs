@@ -285,7 +285,7 @@ impl App {
     }
 
     /// Whole tables, as they are bound: nothing is left out for the current
-    /// state, and only the Channel page's table has its own texts.
+    /// state, and the tables of the Channel and Mod pages have their own texts.
     fn table_groups(&self, tables: &[(Mode, Scope)]) -> Vec<HelpGroup> {
         tables
             .iter()
@@ -293,12 +293,12 @@ impl App {
                 scope,
                 mode,
                 entries: entries(self.keymap.bindings(mode, scope), |action| {
-                    if scope == Scope::Channel
-                        && let Some(text) = channel_description(action)
-                    {
-                        return text;
-                    }
-                    action.description()
+                    let own = match scope {
+                        Scope::Channel => channel_description(action),
+                        Scope::Matrix => matrix_description(action),
+                        _ => None,
+                    };
+                    own.unwrap_or_else(|| action.description())
                 }),
             })
             .collect()
@@ -314,13 +314,12 @@ impl App {
         let mut groups = self.table_groups(&[(Mode::Normal, Scope::Matrix)]);
         add_notes(&mut groups, &MATRIX_NOTES);
         let mut shared = self.keymap.bindings(Mode::Normal, Scope::Instrument);
-        shared.retain(|(_, action)| matrix_description(*action).is_some());
+        let text = |action| matrix_description(action).or_else(|| kept_description(action));
+        shared.retain(|(_, action)| text(*action).is_some());
         groups.push(HelpGroup {
             scope: Scope::Instrument,
             mode: Mode::Normal,
-            entries: entries(shared, |action| {
-                matrix_description(action).unwrap_or_default()
-            }),
+            entries: entries(shared, |action| text(action).unwrap_or_default()),
         });
         groups
     }
@@ -392,7 +391,8 @@ impl App {
         if channel && let Some(text) = channel_description(action) {
             return Some(text);
         }
-        let matrix = scope == Scope::Instrument && self.shows_page(crate::view::InstPage::Mod);
+        let matrix = matches!(scope, Scope::Matrix | Scope::Instrument)
+            && self.shows_page(crate::view::InstPage::Mod);
         matrix.then(|| matrix_description(action)).flatten()
     }
 
@@ -533,11 +533,15 @@ fn mouse_page() -> Vec<HelpGroup> {
 }
 
 /// Rows of the named pages that no key stands behind.
-const INSTRUMENT_NOTES: [(&str, &str); 1] = [("Unison", "more voices, more work: costs CPU")];
-const MATRIX_NOTES: [(&str, &str); 3] = [
+const INSTRUMENT_NOTES: [(&str, &str); 2] = [
+    ("Unison", "more voices, more work: costs CPU"),
+    ("Uni spread", "and big chords cost the most"),
+];
+const MATRIX_NOTES: [(&str, &str); 4] = [
     ("a slot", "From moves To by the Amount"),
     ("Scaled by", "a second source scales the move"),
-    ("piano mode", "arrows move, backspace clears"),
+    ("piano mode", "up/down slot, left/right change"),
+    ("piano mode", "[ ] column, bksp clears"),
 ];
 
 /// Puts `notes` after the entries of the first of `groups`.
@@ -548,7 +552,7 @@ fn add_notes(groups: &mut [HelpGroup], notes: &[(&'static str, &'static str)]) {
     }
 }
 
-/// What a key of the Sound page does on the Mod page.
+/// What a key of the Mod page, its own or one of the Sound page, does there.
 fn matrix_description(action: Action) -> Option<&'static str> {
     Some(match action {
         Action::ParamNext => "Next slot",
@@ -563,6 +567,22 @@ fn matrix_description(action: Action) -> Option<&'static str> {
         Action::InstrumentAudition => "Audition",
         Action::InstrumentModPage => "Back to Sound",
         Action::InstrumentPage => "Channel page",
+        Action::ModColumnPrev => "Previous column",
+        Action::ModColumnNext => "Next column",
+        Action::ModClear => "Clear the slot",
+        _ => return None,
+    })
+}
+
+/// The other Sound keys that work on the Mod page. Only its named page needs
+/// these texts: "here" has its own for a drum track.
+fn kept_description(action: Action) -> Option<&'static str> {
+    Some(match action {
+        Action::CursorOctaveUp => "Next pad or octave up",
+        Action::CursorOctaveDown => "Previous pad or octave",
+        Action::PickerOpen => "Choose the sound",
+        Action::PatternPrev => "Previous pattern",
+        Action::PatternNext => "Next pattern",
         _ => return None,
     })
 }

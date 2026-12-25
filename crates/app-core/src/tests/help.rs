@@ -154,7 +154,16 @@ fn the_mod_page_has_the_keys_it_shares_with_sound_in_its_own_words() {
         ("enter", "Pick a name or type %"),
         ("A", "Automate the amount"),
         ("m", "Back to Sound"),
-        ("piano mode", "arrows move, backspace clears"),
+        ("[", "Previous column"),
+        ("]", "Next column"),
+        ("backspace/delete/x", "Clear the slot"),
+        ("K", "Next pad or octave up"),
+        ("J", "Previous pad or octave"),
+        ("p", "Choose the sound"),
+        ("{", "Previous pattern"),
+        ("}", "Next pattern"),
+        ("piano mode", "up/down slot, left/right change"),
+        ("piano mode", "[ ] column, bksp clears"),
     ] {
         assert!(rows.contains(&row), "{row:?} in {rows:?}");
     }
@@ -162,9 +171,15 @@ fn the_mod_page_has_the_keys_it_shares_with_sound_in_its_own_words() {
     let notes: Vec<_> = open(&app).groups[0]
         .entries
         .iter()
-        .map(|e| e.chords.clone())
+        .rev()
+        .take(2)
+        .map(|e| (e.chords.clone(), e.description))
         .collect();
-    assert_eq!(notes.last().map(String::as_str), Some("Unison"));
+    let unison = [
+        ("Uni spread".to_owned(), "and big chords cost the most"),
+        ("Unison".to_owned(), "more voices, more work: costs CPU"),
+    ];
+    assert_eq!(notes, unison);
 }
 
 #[test]
@@ -183,6 +198,9 @@ fn here_on_the_mod_page_names_what_the_keys_do_there() {
         .collect();
     assert!(texts.contains(&"Next slot"), "{texts:?}");
     assert!(!texts.contains(&"Next parameter"), "{texts:?}");
+    for own in ["Previous column", "Next column", "Clear the slot"] {
+        assert!(texts.contains(&own), "{own} in {texts:?}");
+    }
 }
 
 #[test]

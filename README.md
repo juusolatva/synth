@@ -2,7 +2,7 @@
 
 A small music-making app written in Rust:
 
-- **Synthesizer**: sine, square, saw and triangle oscillators with unison, white or pink noise, a state-variable filter, envelopes two LFOs that can follow the tempo and 8 mod slots, used to build instrument patches (bass, lead, pad, drums).
+- **Synthesizer**: sine, square, saw and triangle oscillators with unison, white or pink noise, a state-variable filter, envelopes, two LFOs that can follow the tempo and 8 mod slots, used to build instrument patches (bass, lead, pad, drums).
 - **Drum kits**: synthesized kick, snare, closed and open hi-hat and crash (the hats choke each other), a step grid to program them, and every pad's sound editable like any patch.
 - **Sequencer**: a horizontal arrangement timeline of clips on tracks, with a piano-roll / step pattern editor, looping, undo and WAV export.
 - **Live playing and recording**: the computer keyboard as a piano, MIDI keyboards, step-by-step note entry, and recording into clips with a count-in and a metronome.
@@ -138,7 +138,7 @@ These are rows of the Instrument screen's Sound list, on synth sounds and drum p
 
 - **Sources:** `LFO 1`, `LFO 2`, `Amp env`, `Filter env`, `Mod env`, `Velocity` and `Key` (the note played). LFO 2 and the mod envelope act only through the slots; their rows are the `LFO 2` section and the `Mod attack` to `Mod release` rows of the Sound page.
 - **Destinations, and what 100 % is:** pitch and each oscillator's pitch 12 semitones, cutoff 5 octaves, LFO rates 4 octaves, pulse width 40 %, resonance, levels, volume and pan the whole range.
-- **Keys.** `j k` pick the slot and `[ ]` the column, `h l` `H L` change the cell, `0` sets its default, `Enter` picks a name from a list or takes a typed percent, and `x`, `Backspace` or `Delete` empties the slot in one undo step. In piano mode the letters play notes: use the arrows, `[ ]` and `Backspace`.
+- **Keys.** `j k` pick the slot and `[ ]` the column, `h l` `H L` change the cell, `0` sets its default, `Enter` picks a name from a list or takes a typed percent, and `x`, `Backspace` or `Delete` empties the slot in one undo step. In piano mode the letters play notes: up and down pick the slot and `[ ]` the column, left and right change the cell, and `Backspace` empties the slot.
 - **What it says.** Below the table a sentence says what the selected slot does, another line says why it is not heard if it is not, and the fixed routings of the Sound page's `MOD` section are listed under "Always on".
 - **Lanes.** Only amounts can be automated (`A`). Clearing a slot keeps its lane.
 
