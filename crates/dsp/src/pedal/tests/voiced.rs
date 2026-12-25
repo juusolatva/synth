@@ -2,6 +2,7 @@
 //! its gate, its level and the movement of its Drive.
 
 use super::*;
+use crate::pedal::voicing::First;
 use crate::shaper::{Shape, shape};
 
 /// The app's nominal level of one instrument, dBFS RMS.
@@ -176,8 +177,30 @@ fn response_and_clip_onset_are_the_chosen_ones() {
     }
 }
 
-/// Distortion and Fuzz are clearly clipped at every Drive: a note 12 dB above
-/// a nominal one comes out less than 2 dB louder.
+/// The gain into a pedal's clippers, all of them together, in dB.
+fn gain_into_the_clippers(kind: PedalKind, drive: f32) -> f32 {
+    let voicing = kind.voicing(drive);
+    let first = match voicing.first {
+        First::Clip(clip) => clip.gain_db,
+        First::Rectify => 0.0,
+    };
+    first + voicing.second.map_or(0.0, |clip| clip.gain_db)
+}
+
+/// Above the high setting the same curves go on: the top of Drive puts 6 to
+/// 11 dB more into the clippers than the 27 dB the high sound was chosen at.
+#[test]
+fn the_top_of_drive_goes_beyond_the_high_setting() {
+    for kind in PedalKind::ALL {
+        let more = gain_into_the_clippers(kind, 36.0) - gain_into_the_clippers(kind, 27.0);
+        assert!((6.0..=11.0).contains(&more), "{kind:?}: {more}");
+    }
+}
+
+/// Distortion and Fuzz are clearly clipped at every Drive on a note at 440 Hz:
+/// one 12 dB above a nominal one comes out less than 2 dB louder. The
+/// Distortion cuts the deep end before it clips, so this does not hold for a
+/// soft bass note.
 #[test]
 fn distortion_and_fuzz_are_clipped_at_every_drive() {
     for kind in [PedalKind::Distortion, PedalKind::Fuzz] {

@@ -289,3 +289,60 @@ impl Chain {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pedal::PedalKind;
+
+    /// The numbers of a setting that move with the knob.
+    fn numbers(set: &Setting) -> Vec<f64> {
+        let filters = set.coeffs.iter();
+        let filters = filters.flat_map(|c| [c.b0, c.b1, c.b2, c.a1, c.a2]);
+        let knees = set.knees.iter().flat_map(|knee| {
+            let gap = match knee.curve {
+                Curve::Fuzz { gap } => f64::from(gap),
+                Curve::Soft | Curve::Hard => 0.0,
+            };
+            [knee.gain, knee.bias, gap]
+        });
+        let rest = [f64::from(set.clean), f64::from(set.level)];
+        filters.chain(knees).chain(rest).collect()
+    }
+
+    /// `got` is `share` of the way from `from` to `to` in every number.
+    fn assert_on_the_line([from, to, got]: [&Setting; 3], share: f64, what: &str) {
+        let ends = numbers(from).into_iter().zip(numbers(to));
+        for (i, ((a, b), y)) in ends.zip(numbers(got)).enumerate() {
+            let want = a + share * (b - a);
+            let slack = 1e-5 * (1.0 + a.abs() + b.abs());
+            assert!(
+                (y - want).abs() <= slack,
+                "{what}, number {i}: {y}, not {want}"
+            );
+        }
+    }
+
+    /// A turned knob is taken up at the next control period and then followed
+    /// in a line: every number, the filters' too, moves by an even share of the
+    /// way at each sample.
+    #[test]
+    fn a_turned_knob_moves_every_number_in_a_line() {
+        for kind in PedalKind::ALL {
+            let mut chain = Chain::new(Voice::Pedal(kind), 192_000.0);
+            chain.control(0.0);
+            let from = chain.now;
+            let to = Setting::of(&chain.kind.voicing(36.0), chain.rate);
+            for _ in 1..CONTROL {
+                chain.control(36.0);
+                assert_on_the_line([&from, &to, &chain.now], 0.0, "before");
+            }
+            for i in 1..=CONTROL {
+                chain.control(36.0);
+                let share = f64::from(i) / f64::from(CONTROL);
+                let what = format!("{kind:?} at sample {i}");
+                assert_on_the_line([&from, &to, &chain.now], share, &what);
+            }
+        }
+    }
+}
