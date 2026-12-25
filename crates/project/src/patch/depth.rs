@@ -80,6 +80,20 @@ pub enum ModDest {
 }
 
 impl ModDest {
+    /// What an amount of 1 moves the destination by: semitones for a pitch,
+    /// octaves for the cutoff and an LFO's rate, else the destination's own
+    /// 0..=1 (the pulse width moves less).
+    #[must_use]
+    pub const fn full_scale(self) -> f32 {
+        match self {
+            Self::Pitch | Self::Osc1Pitch | Self::Osc2Pitch | Self::Osc3Pitch => 12.0,
+            Self::Cutoff => 5.0,
+            Self::PulseWidth => 0.4,
+            Self::Lfo1Rate | Self::Lfo2Rate => 4.0,
+            _ => 1.0,
+        }
+    }
+
     /// Every variant, by wire value.
     pub const ALL: [Self; 16] = [
         Self::Off,

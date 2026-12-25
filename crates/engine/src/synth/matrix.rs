@@ -7,11 +7,10 @@ use super::modulation::Tick;
 use super::patch::OSCS;
 use super::sources::SOURCES;
 
-/// Full scale of each destination, at an amount of 1.
-const PITCH_SEMIS: f32 = 12.0;
-const CUTOFF_OCT: f32 = 5.0;
-const PULSE_WIDTH: f32 = 0.4;
-const RATE_OCT: f32 = 4.0;
+const PITCH_SEMIS: f32 = ModDest::Pitch.full_scale();
+const CUTOFF_OCT: f32 = ModDest::Cutoff.full_scale();
+const PULSE_WIDTH: f32 = ModDest::PulseWidth.full_scale();
+const RATE_OCT: f32 = ModDest::Lfo1Rate.full_scale();
 
 /// The slots that are wired up, packed to the front.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
