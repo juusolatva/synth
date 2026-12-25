@@ -7,13 +7,15 @@ use common::lanes::*;
 use common::*;
 use project::Edit;
 use project::automation::{
-    AutoParam, BYPASS_KEY, Curve, LaneTarget, NO_ADDRESS, TrackParam, compile_lane, param_info,
+    AutoParam, BYPASS_KEY, Curve, LaneTarget, NO_ADDRESS, TrackParam, compile_lane,
+    drives_a_parameter, param_info,
 };
 use project::compile::{ScoreLane, compile_all};
 use project::dirty::StripParam;
 use project::effect_param::param_descs;
-use project::ids::{ParamId, insert, strip, synth};
-use project::model::EffectKind;
+use project::ids::{ParamId, PatchId, TrackId, insert, strip, synth};
+use project::model::{EffectKind, Project};
+use project::patch::SoundModel;
 use project::patch_param::{PATCH_PARAMS, PatchParamId};
 use project::validate::{clamp_fader_db, clamp_pan, clamp_send_db, clamp_trim_db};
 
@@ -304,6 +306,30 @@ fn addresses_follow_the_slot_the_pad_and_the_insert_position() {
     ] {
         assert_eq!(id(&p, track, target.clone()), NO_ADDRESS, "{target:?}");
     }
+}
+
+/// Lanes that a ride ignores stop driving, and come back with the synth sound.
+/// The edit says so, or the engine would keep the old score.
+#[test]
+fn on_a_ride_only_the_lanes_that_act_on_it_drive() {
+    let mut p = base();
+    let targets = [synth::FILTER_CUTOFF_HZ, synth::PAN].map(|id| sound(None, id));
+    let drives = |p: &Project| {
+        targets
+            .clone()
+            .map(|t| drives_a_parameter(p, &p.tracks[1], &t))
+    };
+    assert_eq!(drives(&p), [true, true]);
+    let mut patch = p.patch(PatchId(2)).unwrap().clone();
+    patch.model = SoundModel::Ride;
+    let (inverse, dirty) = p.apply(Edit::SetPatch { patch }).unwrap();
+    assert_eq!(drives(&p), [false, true]);
+    let set = set_lane(TrackId(6), targets[0].clone(), lane(&[(0, 500.0)]));
+    p.apply(set).unwrap();
+    assert!(dirty.tracks.is_empty(), "no track had a lane");
+    let (_, dirty) = p.apply(inverse).unwrap();
+    assert_eq!(drives(&p), [true, true]);
+    assert!(dirty.tracks.contains(&TrackId(6)));
 }
 
 #[test]

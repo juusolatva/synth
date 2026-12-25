@@ -142,7 +142,7 @@ These are rows of the Instrument screen's Sound list, on synth sounds and drum p
 - **What it says.** Below the table a sentence says what the selected slot does, another line says why it is not heard if it is not, and the fixed routings of the Sound page's `MOD` section are listed under "Always on".
 - **Lanes.** Only amounts can be automated (`A`). Clearing a slot keeps its lane.
 
-A song whose sounds use any of unison, the slots, LFO 2, the mod envelope, tempo sync or pink noise, or whose lanes move one, is saved as file version 5, which older builds refuse to open. Other songs are saved as before.
+A song whose sounds use any of unison, the slots, LFO 2, the mod envelope, tempo sync or pink noise, or whose lanes move one, is saved as file version 5 or later, which older builds refuse to open. Other songs are saved as before.
 
 ### Automation
 

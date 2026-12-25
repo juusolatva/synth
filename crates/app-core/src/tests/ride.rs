@@ -1,8 +1,11 @@
 //! The screens of a ride sound: it offers only what acts on it.
 
+use project::automation::{LaneTarget, TrackParam};
+use project::ids::synth;
 use project::patch::{PatchSpec, SoundModel};
 use project::patch_param::PatchParamId;
 
+use super::automation_panel::{add_lanes, app_of, lane, panel};
 use super::drum_grid::drum_app;
 use super::instrument::on_instrument;
 use super::kit_ops::choose;
@@ -96,6 +99,26 @@ fn the_lane_picker_offers_only_what_acts_on_a_ride() {
     ];
     let got: Vec<&str> = items.iter().map(|i| i.trim()).collect();
     assert_eq!(got, want);
+}
+
+/// A lane from before the ride stays, dimmed, and drives again after an undo.
+#[test]
+fn a_lane_that_a_ride_ignores_is_dimmed_and_says_why() {
+    let mut app = app_of((100, 30));
+    let param = PatchParamId(synth::FILTER_CUTOFF_HZ);
+    let cutoff = LaneTarget::Track(TrackParam::Sound { pad: None, param });
+    add_lanes(&mut app, &[(cutoff, lane(&[(0, 500.0)]))]);
+    press(&mut app, "3");
+    choose(&mut app, "Ride");
+    press(&mut app, "1");
+    press(&mut app, "A");
+    let shown = |app: &App| {
+        let panel = panel(app);
+        (panel.dim, panel.title.ends_with("not in this sound"))
+    };
+    assert_eq!(shown(&app), (true, true));
+    press(&mut app, "u");
+    assert_eq!(shown(&app), (false, false));
 }
 
 #[test]

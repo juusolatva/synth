@@ -12,7 +12,9 @@ use project::ids::synth as ids;
 use project::patch::{
     AdsrSpec, FilterMode, LfoSync, ModDest, ModSource, OscSpec, PatchSpec, SoundModel, Wave,
 };
-use project::patch_param::{PatchParamDesc, PatchParamId, Section as ParamSection, rows_for};
+use project::patch_param::{
+    PatchParamDesc, PatchParamId, Section as ParamSection, acts_on, rows_for,
+};
 
 use crate::app::App;
 use crate::auto_marks::AutoMark;
@@ -83,15 +85,8 @@ pub(crate) fn shown_rows(
     pad: bool,
 ) -> impl Iterator<Item = &'static PatchParamDesc> {
     const NOT_ON_PADS: [u16; 3] = [ids::VOICES, ids::LEGATO, ids::GLIDE_S];
-    const ON_A_RIDE: [u16; 3] = [ids::VEL_SENS, ids::PAN, ids::TRIM_DB];
-    let ride = patch.model == SoundModel::Ride;
-    rows_for(patch).filter(move |d| {
-        if ride {
-            ON_A_RIDE.contains(&d.id.0)
-        } else {
-            !(pad && NOT_ON_PADS.contains(&d.id.0))
-        }
-    })
+    let model = patch.model;
+    rows_for(patch).filter(move |d| acts_on(model, d.id) && !(pad && NOT_ON_PADS.contains(&d.id.0)))
 }
 
 /// The envelope, filter and wave plots of the Sound page.

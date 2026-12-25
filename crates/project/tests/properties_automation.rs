@@ -11,6 +11,7 @@ use project::compile::{Compiler, compile_all};
 use project::history::History;
 use project::ids::{KitId, synth};
 use project::model::{EffectKind, InstrumentRef, MixerModel, Project, ReturnModel, StripModel};
+use project::patch::SoundModel;
 use project::{project_from_ron, project_to_ron};
 use proptest::prelude::*;
 
@@ -46,7 +47,7 @@ fn target(op: &Op) -> LaneTarget {
     let params = [
         synth::FILTER_CUTOFF_HZ,
         synth::GLIDE_S,
-        synth::VOICES,
+        synth::PAN,
         synth::osc(2, synth::OSC_LEVEL),
     ];
     match op.b % 6 {
@@ -178,10 +179,15 @@ fn instrument_edit(p: &Project, op: &Op) -> Edit {
     }
 }
 
-/// Gives a patch one or three oscillators.
+/// Gives a patch one or three oscillators, or makes it a ride and back.
 fn osc_edit(p: &Project, op: &Op) -> Edit {
     let mut patch = p.patches[op.a % p.patches.len()].clone();
-    if patch.oscs.len() > 1 {
+    if op.b.is_multiple_of(3) {
+        patch.model = match patch.model {
+            SoundModel::Synth => SoundModel::Ride,
+            SoundModel::Ride => SoundModel::Synth,
+        };
+    } else if patch.oscs.len() > 1 {
         patch.oscs.truncate(1);
     } else {
         let osc = patch.oscs[0].clone();

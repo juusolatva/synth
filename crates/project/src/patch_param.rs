@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::PatchId;
 use crate::ids::synth as p;
-use crate::patch::{FilterMode, LfoWave, PatchSpec, Wave};
+use crate::patch::{FilterMode, LfoWave, PatchSpec, SoundModel, Wave};
 
 /// The value of an `ids::synth` constant (so ids are not contiguous).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash, Serialize, Deserialize)]
@@ -692,6 +692,16 @@ pub fn rows_for(patch: &PatchSpec) -> impl Iterator<Item = &'static PatchParamDe
     PATCH_PARAMS
         .iter()
         .filter(move |d| d.osc.is_none_or(|i| usize::from(i) < oscs))
+}
+
+/// Whether the parameter `id` acts on a sound of `model`. A ride has nothing
+/// that most of them could move.
+#[must_use]
+pub fn acts_on(model: SoundModel, id: PatchParamId) -> bool {
+    match model {
+        SoundModel::Synth => true,
+        SoundModel::Ride => [p::VEL_SENS, p::PAN, p::TRIM_DB].contains(&id.0),
+    }
 }
 
 fn wave_index(w: Wave) -> f32 {
