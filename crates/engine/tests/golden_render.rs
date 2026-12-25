@@ -46,7 +46,7 @@ const SAMPLE_RATES: [SampleRate; 2] = [SampleRate(44_100), SampleRate(48_000)];
 const PRESETS: [&str; 3] = ["Sub Pluck Bass", "Saw Lead", "Warm Pad"];
 
 /// Hash of every sample's bits, in the order of [`scenes`].
-const HASHES: [(&str, u64); 38] = [
+const HASHES: [(&str, u64); 42] = [
     ("Sub Pluck Bass @ 44100", 0xe3cb_856c_31e6_f449),
     ("Sub Pluck Bass @ 48000", 0x3524_697f_b2ea_0ad5),
     ("Saw Lead @ 44100", 0xc3d1_f5b0_7be0_ce95),
@@ -85,6 +85,10 @@ const HASHES: [(&str, u64); 38] = [
     ("unison @ 48000", 0xef4c_580e_402c_5d24),
     ("ride @ 44100", 0x8f46_b8ce_b90e_4f09),
     ("ride @ 48000", 0xa9c9_21ff_aee1_6c3a),
+    ("drive clip @ 44100", 0xc0c3_79c3_2471_38e1),
+    ("drive clip @ 48000", 0xb2a6_f2f0_9d5d_7c79),
+    ("drive switch @ 44100", 0xe978_6dc5_552c_dedd),
+    ("drive switch @ 48000", 0x9191_a185_b95f_3769),
 ];
 
 /// Saved songs of the file versions after the first, each looping its first
@@ -115,6 +119,16 @@ const EXTRA_PATCHES: [PatchScene; 5] = [
     ("mono legato", golden::mono_legato),
     ("pitch envelope", golden::pitch_envelope),
     ("pitch noise", golden::pitch_noise),
+];
+
+/// A song of [`golden`] under its scene's name.
+type SongScene = (&'static str, fn() -> Project);
+
+/// Songs with a Drive insert, for what no other scene reaches: hard clip, the
+/// tone filter, a mix below 1 and mode changes under a held note.
+const DRIVE_SONGS: [SongScene; 2] = [
+    ("drive clip", golden::drive_clip),
+    ("drive switch", golden::drive_switch),
 ];
 
 /// Frames between two dumped frames. A prime, so the dump does not stay in
@@ -405,6 +419,10 @@ fn scenes() -> Vec<Scene> {
         .find(|p| p.name == "Ride")
         .expect("a factory preset");
     scenes.extend(at_both_rates("ride", |sr| render_preset(ride, sr)));
+    for (name, song) in DRIVE_SONGS {
+        let song = song();
+        scenes.extend(at_both_rates(name, |sr| render_loop(&song, sr)));
+    }
     for scene in &scenes {
         let peak = scene.audio.peak();
         assert!(peak > 0.05, "{} is silent: peak {peak}", scene.name);
@@ -453,6 +471,20 @@ fn the_split_scene_has_its_notes_inside_blocks() {
         let track = score.tracks[0].as_ref().expect("the track has a score");
         let inside = |tick| frame_of(tick, &score.tempo) % BLOCK_FRAMES as i64 != 0;
         assert!(track.events.iter().all(|e| inside(e.tick)));
+    }
+}
+
+#[test]
+fn the_drive_scene_turns_back_inside_a_fade() {
+    let project = golden::drive_switch();
+    let (there, back) = golden::DRIVE_TURN_BACK;
+    for SampleRate(sr) in SAMPLE_RATES {
+        let tempo = compile_all(&project, sr).tempo;
+        let apart = frame_of(back, &tempo) - frame_of(there, &tempo);
+        // The lane is read once a block, so the change back may come a block
+        // late and must still be inside the 5 ms.
+        let (block, fade) = (BLOCK_FRAMES as i64, i64::from(sr / 200));
+        assert!((block..fade - block).contains(&apart), "{sr}: {apart}");
     }
 }
 

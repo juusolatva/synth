@@ -1,20 +1,21 @@
 //! Patches and a song for the golden render, for what the factory presets do
 //! not reach: tremolo, sample and hold, mono legato, the pitch envelope, pitch
-//! noise, notes that start inside a block, the mod slots, synced LFOs and unison.
+//! noise, notes that start inside a block, the mod slots, synced LFOs, unison
+//! and the Drive insert.
 #![allow(dead_code)] // each test binary uses a different subset
 
 use project::automation::{AutoLane, AutoPoint, TrackParam};
 use project::ids::{PatchId, synth};
-use project::model::{InstrumentRef, Project, TempoPoint};
+use project::model::{EffectKind, InsertModel, InstrumentRef, Project, TempoPoint};
 use project::patch::{
     AdsrSpec, FixedRouting, LfoSpec, LfoSync, LfoWave, ModDest, ModSlot, ModSource, NoiseKind,
     NoiseSpec, OscSpec, PatchSpec, PitchEnvSpec, UnisonSpec, Wave,
 };
 use project::patch_param::PatchParamId;
 
-use super::lanes::looped;
+use super::lanes::{lane as points, looped};
 use super::rig::drum_project;
-use super::{BAR, clip, note, pattern};
+use super::{BAR, BEAT, clip, note, pattern};
 
 fn lfo_patch(lfo: LfoSpec, routing: FixedRouting) -> PatchSpec {
     PatchSpec {
@@ -254,4 +255,63 @@ pub fn unison() -> PatchSpec {
         },
         ..PatchSpec::default()
     }
+}
+
+/// Ticks between the two mode changes of [`drive_switch`] that fall inside one
+/// 5 ms crossfade: about two engine blocks at its tempo.
+pub const DRIVE_TURN_BACK: (i64, i64) = (3 * BEAT, 3 * BEAT + 6);
+
+/// One bar of a held saw note through `drive` as the track's insert.
+fn held_into(drive: InsertModel) -> Project {
+    // Patch 2 is the Saw Lead, which sustains while its note is held.
+    let mut p = drum_project(InstrumentRef::Synth(PatchId(2)));
+    p.timing.tempo = vec![TempoPoint {
+        tick: 0,
+        bpm: 133.0,
+    }];
+    p.patterns = vec![pattern(1, BAR, 0.0, vec![note(0, BAR - BEAT / 4, 45, 110)])];
+    p.tracks[0].clips = vec![clip(1, 0, BAR, 0)];
+    p.tracks[0].strip.inserts = vec![drive];
+    looped(p, (0, BAR))
+}
+
+/// A hard-clip Drive with a drive, tone, output and mix that are not the
+/// defaults.
+fn hard_clip() -> InsertModel {
+    let params = [
+        ("mode", 1.0),
+        ("drive_db", 24.0),
+        ("tone_hz", 2500.0),
+        ("output_db", -3.0),
+        ("mix", 0.7),
+    ];
+    InsertModel {
+        kind: EffectKind::Drive,
+        params: params.map(|(k, v)| (k.to_owned(), v)).into(),
+        ..InsertModel::default()
+    }
+}
+
+/// [`hard_clip`] as it is from the start to the end.
+pub fn drive_clip() -> Project {
+    held_into(hard_clip())
+}
+
+/// [`hard_clip`] with lanes that change the mode under the held note, both
+/// ways and then back again before the crossfade has ended, and the drive.
+pub fn drive_switch() -> Project {
+    let mut drive = hard_clip();
+    let (there, back) = DRIVE_TURN_BACK;
+    let modes = [
+        (0, 0.0),
+        (BEAT, 1.0),
+        (2 * BEAT, 0.0),
+        (there, 1.0),
+        (back, 0.0),
+    ];
+    let drives = [(0, 18.0), (2 * BEAT + BEAT / 2, 30.0)];
+    drive.automation = [("mode", points(&modes)), ("drive_db", points(&drives))]
+        .map(|(k, l)| (k.to_owned(), l))
+        .into();
+    held_into(drive)
 }
