@@ -85,6 +85,7 @@ pub fn compile_patch(spec: &spec::PatchSpec) -> SynthPatch {
     let f = &spec.filter;
     let r = &spec.routing;
     SynthPatch {
+        model: spec.model,
         voices: spec.voices,
         legato: spec.legato,
         glide_s: spec.glide_ms / 1000.0,
@@ -292,6 +293,7 @@ mod tests {
     /// A project patch with every field set.
     fn full_spec() -> PatchSpec {
         PatchSpec {
+            model: spec::SoundModel::Ride,
             voices: 5,
             legato: true,
             glide_ms: 123.0,
@@ -384,6 +386,7 @@ mod tests {
     /// What [`full_spec`] compiles to.
     fn full_patch() -> SynthPatch {
         SynthPatch {
+            model: spec::SoundModel::Ride,
             voices: 5,
             legato: true,
             glide_s: 0.123,

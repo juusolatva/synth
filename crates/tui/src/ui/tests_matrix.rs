@@ -133,6 +133,23 @@ fn an_empty_slot_with_a_lane_fits_in_two_lines() {
 }
 
 #[test]
+fn a_ride_has_no_fixed_routings_to_show() {
+    for size in SIZES {
+        let mut app = App::new();
+        // A kit, and its last pad.
+        keys(&mut app, "3 p");
+        keys(&mut app, &"j ".repeat(20));
+        keys(&mut app, "enter K K K K K m");
+        let out = text(&draw(&mut app, size));
+        assert_shows(
+            &out,
+            &["pad Ride", "[Mod]", "Mod slots do nothing on this sound"],
+        );
+        assert!(!out.contains("Always on"), "{out}");
+    }
+}
+
+#[test]
 fn a_drum_pad_and_piano_mode_show_the_same_table() {
     for size in SIZES {
         let mut app = mod_page();

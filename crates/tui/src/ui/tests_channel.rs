@@ -63,7 +63,7 @@ fn a_full_pad_page_shows_every_row_with_aligned_bars() {
         assert_shows(
             &out,
             &[
-                "pad Snare  muted  2 effects  (note 38, 2 of 5)  kit Basic Kit",
+                "pad Snare  muted  2 effects  (note 38, 2 of 6)  kit Basic Kit",
                 "  Sound   Mod  [Channel*] ",
                 "LEVEL",
                 "Level after effects      0.0 dB",

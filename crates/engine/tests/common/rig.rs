@@ -260,7 +260,8 @@ pub fn max_step(x: &[f32]) -> f32 {
 }
 
 /// The notes the pads of the test kit sit on, in the factory kit's order
-/// (Kick, Snare, the two hi-hats, Crash). `song_a` plays the first four.
+/// (Kick, Snare, the two hi-hats, Crash): the kit's ride is left out. `song_a`
+/// plays the first four.
 const TEST_PAD_NOTES: [u8; 5] = [60, 62, 64, 65, 67];
 const TEST_KIT: KitId = KitId(100);
 const TEST_TRACK: TrackId = TrackId(101);

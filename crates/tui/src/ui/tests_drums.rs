@@ -44,7 +44,7 @@ fn the_pads_sit_at_the_top_with_hits_beats_and_bars() {
         let buffer = render_buffer(&view, w, h);
         assert_named_colours(&buffer);
         let text = rows(&buffer);
-        for (row, name) in ["Crash", "O Hat", "C Hat", "Snare", "Kick "]
+        for (row, name) in ["Ride ", "Crash", "O Hat", "C Hat", "Snare", "Kick "]
             .iter()
             .enumerate()
         {
@@ -52,25 +52,25 @@ fn the_pads_sit_at_the_top_with_hits_beats_and_bars() {
             assert!(line.starts_with(&format!("\u{2502}{name}")), "{w}: {line}");
         }
         // Nothing under the last pad but the border, down to the lane.
-        let below = &text[usize::from(TOP) + 5];
+        let below = &text[usize::from(TOP) + 6];
         assert_eq!(below.trim_matches(['\u{2502}', ' ']), "", "{w}");
         let symbol = |col: u16, row: u16| buffer[(LEFT + col, TOP + row)].symbol().to_owned();
-        assert_eq!(symbol(0, 4), HIT);
-        assert_eq!(symbol(1, 4), " ", "a hit is one column, however long");
-        assert_eq!(symbol(2, 4), "\u{b7}", "the next step");
+        assert_eq!(symbol(0, 5), HIT);
+        assert_eq!(symbol(1, 5), " ", "a hit is one column, however long");
+        assert_eq!(symbol(2, 5), "\u{b7}", "the next step");
         assert_eq!(symbol(0, 0), "\u{2503}", "bar line");
         assert_eq!(symbol(8, 0), "\u{2502}", "beat line");
         assert_eq!(symbol(32, 0), "\u{2503}", "the second bar");
         // Dots on every row's steps.
-        for row in 0..5 {
+        for row in 0..6 {
             assert_eq!(symbol(2, row), "\u{b7}", "row {row}");
         }
         // No black-key styling on the names (C#2 would be a black key).
         let names = |row: u16| (buffer[(1, TOP + row)].fg, buffer[(1, TOP + row)].bg);
-        assert!((0..4).all(|row| names(row) == (Color::Black, Color::Gray)));
+        assert!((0..5).all(|row| names(row) == (Color::Black, Color::Gray)));
         // The cursor is the hit's one column, reversed.
         let reversed = |col: u16| {
-            let cell = &buffer[(LEFT + col, TOP + 4)];
+            let cell = &buffer[(LEFT + col, TOP + 5)];
             cell.modifier.contains(Modifier::REVERSED)
         };
         assert_eq!([7, 8, 9].map(reversed), [false, true, false]);
@@ -110,7 +110,7 @@ fn the_playhead_column_and_a_scrolled_pattern_show() {
         let mut view = app.view();
         view.roll.playhead_col = Some(5);
         let buffer = render_buffer(&view, w, h);
-        for row in 0..5 {
+        for row in 0..6 {
             assert_eq!(buffer[(LEFT + 5, TOP + row)].bg, Color::DarkGray);
         }
         // Zoomed in, four bars do not fit: the cursor at the end scrolls.
@@ -123,8 +123,8 @@ fn the_playhead_column_and_a_scrolled_pattern_show() {
         assert!(view.roll.scroll_tick > 0);
         let col = view.roll.cursor.col.expect("cursor in view");
         let buffer = render_buffer(&view, w, h);
-        assert_eq!(buffer[(LEFT + col, TOP + 4)].symbol(), "\u{2592}");
-        assert!(rows(&buffer)[usize::from(TOP) + 4].contains("Kick"));
+        assert_eq!(buffer[(LEFT + col, TOP + 5)].symbol(), "\u{2592}");
+        assert!(rows(&buffer)[usize::from(TOP) + 5].contains("Kick"));
     }
 }
 

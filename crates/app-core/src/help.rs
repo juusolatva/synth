@@ -533,7 +533,9 @@ fn mouse_page() -> Vec<HelpGroup> {
 }
 
 /// Rows of the named pages that no key stands behind.
-const INSTRUMENT_NOTES: [(&str, &str); 2] = [
+const INSTRUMENT_NOTES: [(&str, &str); 4] = [
+    ("Ride", "only velocity, pan and trim"),
+    ("Ride tone", "use an EQ on the Channel page"),
     ("Unison", "more voices, more work: costs CPU"),
     ("Uni spread", "and big chords cost the most"),
 ];

@@ -9,6 +9,7 @@ mod modulation;
 mod noise_fm;
 mod note_stack;
 mod patch;
+mod ride;
 mod runtime;
 mod sources;
 mod voice;
@@ -17,6 +18,7 @@ mod voice;
 use dsp::BLOCK;
 use dsp::StereoBuf;
 use project::ids::{NO_INSERT, ParamId, ParamKind};
+use project::patch::SoundModel;
 
 use crate::instrument::{BeatClock, Instrument, NoteEvent, TimedEvent};
 pub use compile::compile_patch;
@@ -27,6 +29,7 @@ pub use patch::{
     FilterSettings, FixedRouting, LfoSettings, MAX_VOICES, OSCS, OscSettings, SynthPatch,
 };
 pub use project::model::MAX_PADS;
+use ride::RideSound;
 use runtime::{BlockRender, PatchRuntime, render_block};
 use voice::Voice;
 
@@ -41,6 +44,8 @@ pub struct SynthInstrument {
     voices: Box<[Voice]>,
     next_age: u64,
     held: NoteStack,
+    /// Always there, so that a live change to a ride allocates nothing.
+    ride: RideSound,
 }
 
 /// The unit tests look at the patch and the block parameters directly.
@@ -61,7 +66,7 @@ impl std::ops::DerefMut for SynthInstrument {
 }
 
 impl SynthInstrument {
-    /// Allocates the voice pool. Call off the audio thread.
+    /// Allocates the voice pool and the ride. Call off the audio thread.
     #[must_use]
     pub fn new(sample_rate: f32, patch: SynthPatch) -> Self {
         let runtime = PatchRuntime::new(sample_rate, patch);
@@ -72,6 +77,7 @@ impl SynthInstrument {
             voices,
             next_age: 0,
             held: NoteStack::default(),
+            ride: RideSound::new(sample_rate),
         }
     }
 
@@ -97,6 +103,10 @@ impl SynthInstrument {
 
     fn note_on(&mut self, pitch: u8, vel: u8) {
         let gain = self.runtime.vel_gain(vel);
+        if self.runtime.patch.model == SoundModel::Ride {
+            self.strike(gain);
+            return;
+        }
         let vel_norm = PatchRuntime::vel_norm(vel);
         let age = self.take_age();
         if self.is_mono() {
@@ -125,6 +135,17 @@ impl SynthInstrument {
                     .map_or(0, |(i, _)| i)
             });
         self.voices[index].start(pitch, gain, vel_norm, age, false, &self.runtime.bp);
+    }
+
+    /// Hits the ride at any pitch. Voices left from an earlier sound are cut.
+    // Out of line for the same reason as `render_ride`.
+    #[cold]
+    #[inline(never)]
+    fn strike(&mut self, gain: f32) {
+        for v in self.voices.iter_mut().filter(|v| !v.is_idle()) {
+            v.choke();
+        }
+        self.ride.hit(gain);
     }
 
     fn note_off(&mut self, pitch: u8) {
@@ -191,15 +212,29 @@ impl SynthInstrument {
     }
 }
 
+impl SynthInstrument {
+    // Marked cold although it may run every block: with the call in the usual
+    // place the voices of a synth sound render about 2 % slower.
+    #[cold]
+    #[inline(never)]
+    fn render_ride(&mut self, out: &mut StereoBuf, from: usize, to: usize) {
+        self.ride.render(&self.runtime.bp, out, from..to);
+    }
+}
+
 impl BlockRender for SynthInstrument {
     fn start_ramps(&mut self) {
         self.runtime.start_ramps();
+        self.ride.housekeeping();
     }
 
     fn render_range(&mut self, out: &mut StereoBuf, from: usize, to: usize) {
         if from < to {
             for v in self.voices.iter_mut() {
                 v.render(&self.runtime.bp, out, from..to);
+            }
+            if self.ride.is_ringing() {
+                self.render_ride(out, from, to);
             }
         }
     }
@@ -243,7 +278,7 @@ impl Instrument for SynthInstrument {
         }
         self.apply_patch(self.layer.played());
         // With nothing sounding there is nothing to glide from.
-        if self.voices.iter().all(Voice::is_idle) {
+        if self.voices.iter().all(Voice::is_idle) && !self.ride.is_ringing() {
             self.runtime.snap_gains();
         }
     }
@@ -265,6 +300,7 @@ impl Instrument for SynthInstrument {
         for v in self.voices.iter_mut() {
             v.kill();
         }
+        self.ride.stop();
     }
 }
 

@@ -348,7 +348,7 @@ fn muted_and_effect_marks_show_outside_the_page() {
     keys(&mut app, "2");
     let view = app.view();
     let muted: Vec<bool> = view.roll.row_list.iter().map(|r| r.muted).collect();
-    assert_eq!(muted, [false, false, false, true, false]);
+    assert_eq!(muted, [false, false, false, false, true, false]);
     assert!(view.status.contains("Snare (muted)"), "{}", view.status);
 }
 

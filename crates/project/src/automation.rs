@@ -298,7 +298,8 @@ fn send_address(project: &Project, track: &Track, to: ReturnId) -> Option<Addres
     Some(address(ParamId::track_strip(track.slot, param)))
 }
 
-/// `None` if the track's instrument has no such parameter now.
+/// `None` if the track's instrument has no such parameter now, or its sound
+/// does nothing with it.
 fn sound_address(
     project: &Project,
     track: &Track,
@@ -314,7 +315,11 @@ fn sound_address(
         }
         _ => return None,
     };
-    project.patch(patch)?.get_param(param)?;
+    let patch = project.patch(patch)?;
+    patch.get_param(param)?;
+    if !patch_param::acts_on(patch.model, param) {
+        return None;
+    }
     Some(Address {
         id: ParamId::synth(track.slot, index),
         scale: patch_param::desc(param)?.engine_value(1.0),

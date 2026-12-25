@@ -226,6 +226,9 @@ pub fn reference_plus_fx_project(load: Load, returns: usize) -> Project {
 const KIT_ID: u32 = 100;
 const FIRST_PAD_PATCH: u32 = 101;
 
+/// The note of the factory kit's ride pad.
+const RIDE_NOTE: u8 = 51;
+
 /// A pattern that hits every one of `pads` on every 1/16.
 fn sixteenths(pads: &[PadSpec]) -> Pattern {
     let length = bar_ticks(4, 4) * PATTERN_BARS;
@@ -254,6 +257,39 @@ fn sixteenths(pads: &[PadSpec]) -> Pattern {
 /// every pad on every 1/16 (M13).
 #[must_use]
 pub fn reference_plus_kit_project(load: Load) -> Project {
+    kit_on_reference(load, sixteenths)
+}
+
+/// [`reference_plus_kit_project`] with the ride silent, or hit on every 1/8.
+#[must_use]
+pub fn reference_plus_ride_project(load: Load, ride_hits: bool) -> Project {
+    kit_on_reference(load, |pads| {
+        let ride = pads
+            .iter()
+            .position(|p| p.note == RIDE_NOTE)
+            .expect("a ride");
+        let mut others = pads.to_vec();
+        others.remove(ride);
+        let mut pattern = sixteenths(&others);
+        if ride_hits {
+            let step = bar_ticks(4, 4) / 8;
+            let hits = (0..PATTERN_BARS * 8).map(|i| Note {
+                start: i * step,
+                length: step,
+                pitch: RIDE_NOTE,
+                velocity: 100,
+                ..Note::default()
+            });
+            pattern.notes.extend(hits);
+            pattern.notes.sort_by_key(|n| n.start);
+        }
+        pattern
+    })
+}
+
+/// The reference project plus a track of the factory drum kit that plays what
+/// `pattern_of` its pads gives.
+fn kit_on_reference(load: Load, pattern_of: impl Fn(&[PadSpec]) -> Pattern) -> Project {
     let mut project = reference_project(load);
     let mut pads = Vec::new();
     for (id, (pad, preset)) in (FIRST_PAD_PATCH..).zip(presets::basic_kit()) {
@@ -264,7 +300,7 @@ pub fn reference_plus_kit_project(load: Load) -> Project {
             ..pad
         });
     }
-    let pattern = sixteenths(&pads);
+    let pattern = pattern_of(&pads);
     project.drum_kits.push(KitSpec {
         id: KitId(KIT_ID),
         name: presets::BASIC_KIT_NAME.to_owned(),

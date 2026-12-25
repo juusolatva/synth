@@ -365,7 +365,7 @@ fn a_lane_on_a_wave_a_sync_or_a_routing_may_make_a_slot_heard() {
 fn the_fixed_routings_that_are_on_are_listed() {
     let mut app = on_mod_page();
     assert_eq!(
-        page(&app).always_on,
+        page(&app).always_on.unwrap(),
         [
             "Filter env moves Cutoff by 2.00 oct",
             "Velocity moves Cutoff by 1.00 oct"
@@ -374,7 +374,7 @@ fn the_fixed_routings_that_are_on_are_listed() {
     let routing = &mut app.project.patches[0].routing;
     routing.filter_env_oct = 0.0;
     routing.vel_to_cutoff_oct = 0.0;
-    assert!(page(&app).always_on.is_empty());
+    assert_eq!(page(&app).always_on, Some(Vec::new()));
     let routing = &mut app.project.patches[0].routing;
     routing.filter_env_oct = 1.0;
     routing.lfo_to_pitch_semis = 2.0;
@@ -384,7 +384,7 @@ fn the_fixed_routings_that_are_on_are_listed() {
     routing.vel_to_cutoff_oct = 4.0;
     // As the Sound page's MOD section writes them.
     assert_eq!(
-        page(&app).always_on,
+        page(&app).always_on.unwrap(),
         [
             "Filter env moves Cutoff by 1.00 oct",
             "LFO 1 moves Pitch by 2.0 st",

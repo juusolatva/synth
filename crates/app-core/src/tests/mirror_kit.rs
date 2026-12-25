@@ -65,7 +65,8 @@ fn op() -> impl Strategy<Value = Op> {
         10 => lane_action().prop_map(Op::Lane),
         4 => Just(Op::Play),
         5 => Just(Op::LetGo),
-        2 => prop_oneof![Just(36u8), Just(38), Just(42), Just(46), Just(49)].prop_map(Op::Cursor),
+        2 => prop_oneof![Just(36u8), Just(38), Just(42), Just(46), Just(49), Just(51)]
+            .prop_map(Op::Cursor),
         4 => prop_oneof![
             Just("j"), Just("k"), Just("l"), Just("h"), Just("u"), Just("u"), Just("ctrl-r")
         ].prop_map(Op::Key),
@@ -146,7 +147,7 @@ fn edit_of(app: &App, kit: KitId, op: &Op) -> Option<Edit> {
         }
         Op::Preset { patch, preset } => preset_onto(pool_patch(app, patch), preset),
         Op::SwapAndPreset { track, preset } if track < tracks => {
-            let patch = app.project.kit(kit)?.pads[preset % 5].patch();
+            let patch = app.project.kit(kit)?.pads[preset % 6].patch();
             Edit::Group(vec![
                 set_instrument(app, track, InstrumentRef::DrumKit(kit)),
                 preset_onto(patch, preset),

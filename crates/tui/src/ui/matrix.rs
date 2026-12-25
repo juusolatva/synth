@@ -74,9 +74,12 @@ fn draw_slot(frame: &mut Frame, geom: MatrixGeom, page: &MatrixView, slot: u8) {
 }
 
 fn draw_always_on(frame: &mut Frame, geom: MatrixGeom, page: &MatrixView) {
+    let Some(routings) = &page.always_on else {
+        return;
+    };
     let title = Line::styled("Always on (section MOD of the Sound page)", heading());
-    let none = page.always_on.is_empty().then(|| Line::from("nothing"));
-    let lines = page.always_on.iter().map(|l| Line::from(l.as_str()));
+    let none = routings.is_empty().then(|| Line::from("nothing"));
+    let lines = routings.iter().map(|l| Line::from(l.as_str()));
     let lines: Vec<Line> = std::iter::once(title).chain(none).chain(lines).collect();
     frame.render_widget(Paragraph::new(lines), rect_of(geom.always_on()));
 }

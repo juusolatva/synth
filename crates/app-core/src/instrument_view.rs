@@ -9,8 +9,12 @@
 use dsp::adsr::{self, AdsrParams};
 use dsp::svf::{self, MagnitudeQuery};
 use project::ids::synth as ids;
-use project::patch::{AdsrSpec, FilterMode, LfoSync, ModDest, ModSource, OscSpec, PatchSpec, Wave};
-use project::patch_param::{PatchParamDesc, PatchParamId, Section as ParamSection, rows_for};
+use project::patch::{
+    AdsrSpec, FilterMode, LfoSync, ModDest, ModSource, OscSpec, PatchSpec, SoundModel, Wave,
+};
+use project::patch_param::{
+    PatchParamDesc, PatchParamId, Section as ParamSection, acts_on, rows_for,
+};
 
 use crate::app::App;
 use crate::auto_marks::AutoMark;
@@ -75,13 +79,41 @@ pub(crate) fn prompt(row: &PatchParamDesc) -> String {
 }
 
 /// The parameters offered for `patch`. On a drum pad the voice settings are
-/// left out: they do nothing there.
+/// left out: they do nothing there. A ride offers the few that act on it.
 pub(crate) fn shown_rows(
     patch: &PatchSpec,
     pad: bool,
 ) -> impl Iterator<Item = &'static PatchParamDesc> {
     const NOT_ON_PADS: [u16; 3] = [ids::VOICES, ids::LEGATO, ids::GLIDE_S];
-    rows_for(patch).filter(move |d| !(pad && NOT_ON_PADS.contains(&d.id.0)))
+    let model = patch.model;
+    rows_for(patch).filter(move |d| acts_on(model, d.id) && !(pad && NOT_ON_PADS.contains(&d.id.0)))
+}
+
+/// The envelope, filter and wave plots of the Sound page.
+#[derive(Default)]
+struct Plots {
+    env_amp: Curve,
+    env_filter: Curve,
+    env_mod: Curve,
+    filter: Curve,
+    wave: Curve,
+}
+
+/// The plots of `patch` with parameter `current` selected. They draw what a
+/// synth sound is made of, so a ride has none.
+fn plots(patch: &PatchSpec, current: Option<&PatchParamDesc>, sample_rate: u32) -> Plots {
+    if patch.model == SoundModel::Ride {
+        return Plots::default();
+    }
+    let mod_env = shows_mod_env(patch, current.map(|r| r.id)).then_some(&patch.mod_env);
+    let (env_amp, env_filter, env_mod) = env_curves(&patch.amp_env, &patch.filter_env, mod_env);
+    Plots {
+        env_amp,
+        env_filter,
+        env_mod,
+        filter: filter_curve(patch, sample_rate),
+        wave: wave_curve(patch, current.and_then(|r| r.osc)),
+    }
 }
 
 /// The parameters of the Sound page's list: the mod slots are not in it.
@@ -338,8 +370,8 @@ impl App {
             .filter(|e| e.target == EntryTarget::PatchParam)
             .zip(current)
             .map(|(e, row)| format!("{}{}", prompt(row), e.text));
-        let mod_env = shows_mod_env(patch, current.map(|r| r.id)).then_some(&patch.mod_env);
-        let (env_amp, env_filter, env_mod) = env_curves(&patch.amp_env, &patch.filter_env, mod_env);
+        let sample_rate = self.engine_rate().unwrap_or(DISPLAY_SAMPLE_RATE);
+        let plots = plots(patch, current, sample_rate);
         let channel = self.channel_patch().map(|id| self.channel_view(id));
         // The other pages replace the parameter list.
         let (rows, selected, first) = match ui.page {
@@ -357,11 +389,11 @@ impl App {
             entry: entry.or_else(|| self.channel_entry_text()),
             audition: self.sounding_audition(),
             gate_ms: self.gate_ms,
-            env_amp,
-            env_filter,
-            env_mod,
-            filter: filter_curve(patch, self.engine_rate().unwrap_or(DISPLAY_SAMPLE_RATE)),
-            wave: wave_curve(patch, current.and_then(|r| r.osc)),
+            env_amp: plots.env_amp,
+            env_filter: plots.env_filter,
+            env_mod: plots.env_mod,
+            filter: plots.filter,
+            wave: plots.wave,
             shared_by_tracks: self.tracks_using(patch.id),
             pad: self.pad_header(),
             marks: self.channel_marks(patch.id),
