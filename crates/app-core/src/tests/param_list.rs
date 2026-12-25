@@ -51,9 +51,10 @@ fn param_row_from_effect_percent_and_choice() {
     assert_eq!(mode.unit, UnitKind::Choice);
     assert_eq!(format_value(&mode, 1.0), "HardClip");
     assert_eq!(parse_entry(&mode, "hard"), Ok(1.0));
-    let names = [2.0, 3.0, 4.0].map(|v| format_value(&mode, v));
-    assert_eq!(names, ["Overdrive", "Distortion", "Fuzz"]);
+    let names = [2.0, 3.0, 4.0, 5.0].map(|v| format_value(&mode, v));
+    assert_eq!(names, ["Overdrive", "Distortion", "Fuzz", "OctaveFuzz"]);
     assert_eq!(parse_entry(&mode, "fuzz"), Ok(4.0));
+    assert_eq!(parse_entry(&mode, "oct"), Ok(5.0));
     let speaker = effect_row(EffectKind::Cabinet, "type");
     assert_eq!(format_value(&speaker, 1.0), "1x12");
     assert_eq!(parse_entry(&speaker, "4x12"), Ok(3.0));
@@ -110,7 +111,7 @@ fn stepped_value_log_and_linear_effect_rows() {
     let mode = effect_row(EffectKind::Drive, "mode");
     assert_eq!(stepped_value(&mode, 0.0, StepSize::Fine, 1.0), 1.0);
     assert_eq!(stepped_value(&mode, 1.0, StepSize::Coarse, 1.0), 2.0);
-    assert_eq!(stepped_value(&mode, 4.0, StepSize::Coarse, 1.0), 4.0);
+    assert_eq!(stepped_value(&mode, 5.0, StepSize::Coarse, 1.0), 5.0);
 }
 
 #[test]

@@ -1,20 +1,32 @@
 //! The three transfer curves and their antiderivatives. Each curve is 0 at 0,
 //! bounded by 1 and uses only `+ - * /` and `sqrt`.
 
-use super::PedalKind;
-use super::voicing::{DISTORTION_KNEE, FUZZ_BOTTOM, FUZZ_GAP, FUZZ_TOP, OVERDRIVE_NEG_KNEE};
+use super::voicing::{FUZZ_BOTTOM, FUZZ_TOP, HARD_KNEE, SOFT_NEG_KNEE};
 
-impl PedalKind {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Curve {
+    /// `u / sqrt(1 + (u/k)^2)`, with its own `k` on each side.
+    Soft,
+    /// Linear, a quadratic knee, then 1.
+    Hard,
+    /// Nothing up to `gap`, then linear up to a rail of its own on each side.
+    Fuzz { gap: f32 },
+}
+
+impl Curve {
     /// The curve at `u`.
     #[inline]
     pub(super) fn value(self, u: f64) -> f64 {
         match self {
-            Self::Overdrive => {
-                let v = u / soft_knee(u);
-                soft_knee(u) * v / (1.0 + v * v).sqrt()
+            Self::Soft => {
+                let k = soft_knee(u);
+                let v = u / k;
+                k * v / (1.0 + v * v).sqrt()
             }
-            Self::Distortion => hard(u.abs()).copysign(u),
-            Self::Fuzz => (u.abs() - FUZZ_GAP).clamp(0.0, fuzz_rail(u)).copysign(u),
+            Self::Hard => hard(u.abs()).copysign(u),
+            Self::Fuzz { gap } => (u.abs() - f64::from(gap))
+                .clamp(0.0, fuzz_rail(u))
+                .copysign(u),
         }
     }
 
@@ -22,15 +34,15 @@ impl PedalKind {
     #[inline]
     pub(super) fn integral(self, u: f64) -> f64 {
         match self {
-            Self::Overdrive => {
+            Self::Soft => {
                 let k = soft_knee(u);
                 let v = u / k;
                 k * k * ((1.0 + v * v).sqrt() - 1.0)
             }
-            Self::Distortion => hard_integral(u.abs()),
-            Self::Fuzz => {
+            Self::Hard => hard_integral(u.abs()),
+            Self::Fuzz { gap } => {
                 let top = fuzz_rail(u);
-                let s = (u.abs() - FUZZ_GAP).max(0.0);
+                let s = (u.abs() - f64::from(gap)).max(0.0);
                 if s <= top {
                     0.5 * s * s
                 } else {
@@ -41,17 +53,16 @@ impl PedalKind {
     }
 }
 
-/// Overdrive: `u / sqrt(1 + (u/k)^2)`, with its own `k` on each side. The
-/// slope at 0 is 1 on both.
+/// The slope at 0 is 1 on both sides.
 #[inline]
 fn soft_knee(u: f64) -> f64 {
-    if u >= 0.0 { 1.0 } else { OVERDRIVE_NEG_KNEE }
+    if u >= 0.0 { 1.0 } else { SOFT_NEG_KNEE }
 }
 
-/// Distortion, for `a >= 0`: linear, a quadratic knee, then 1.
+/// For `a >= 0`.
 #[inline]
 fn hard(a: f64) -> f64 {
-    const W: f64 = DISTORTION_KNEE;
+    const W: f64 = HARD_KNEE;
     if a <= 1.0 - W {
         a
     } else if a < 1.0 + W {
@@ -64,7 +75,7 @@ fn hard(a: f64) -> f64 {
 
 #[inline]
 fn hard_integral(a: f64) -> f64 {
-    const W: f64 = DISTORTION_KNEE;
+    const W: f64 = HARD_KNEE;
     if a <= 1.0 - W {
         0.5 * a * a
     } else if a < 1.0 + W {

@@ -1,6 +1,6 @@
 //! Drive insert (PLAN.md 5.3): a waveshaper or a pedal with a tone low-pass,
 //! output trim and dry/wet mix. Modes 0 and 1 are a tanh and a hard clip at
-//! the sample rate ([`shaper`]); modes 2 to 4 are the oversampled pedals of
+//! the sample rate ([`shaper`]); modes 2 to 5 are the oversampled pedals of
 //! `dsp` ([`pedals`]). The drive amount, trim and mix are smoothed and a mode
 //! change crossfades over 5 ms, so no edit steps.
 

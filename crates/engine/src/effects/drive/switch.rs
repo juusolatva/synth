@@ -23,6 +23,7 @@ impl Source {
             2 => Self::Pedal(PedalKind::Overdrive),
             3 => Self::Pedal(PedalKind::Distortion),
             4 => Self::Pedal(PedalKind::Fuzz),
+            5 => Self::Pedal(PedalKind::OctaveFuzz),
             _ => Self::Shaper,
         }
     }

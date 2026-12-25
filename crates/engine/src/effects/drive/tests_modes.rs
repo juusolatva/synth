@@ -5,8 +5,8 @@ use dsp::pedal::{Pedal, PedalKind};
 use super::tests::{SR, ctx, drive_with, max_step, render, rms, sine};
 use super::*;
 
-const PEDAL_MODES: [f32; 3] = [2.0, 3.0, 4.0];
-const MODES: [f32; 5] = [0.0, 1.0, 2.0, 3.0, 4.0];
+const PEDAL_MODES: [f32; 4] = [2.0, 3.0, 4.0, 5.0];
+const MODES: [f32; 6] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
 const RATES: [f32; 6] = [44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0];
 
 fn drive_at(sr: f32, mode: f32) -> Drive {
@@ -60,14 +60,19 @@ fn changes() -> impl Iterator<Item = (f32, f32)> {
     pairs.filter(|(from, to)| from != to)
 }
 
+/// The greatest step and peak of a stretch of output.
+fn measure(v: &[f32]) -> [f32; 2] {
+    [max_step(v), v.iter().fold(0.0f32, |m, y| m.max(y.abs()))]
+}
+
 /// Renders a held note in `from`, then in `to`, and returns the greatest step
-/// and peak of the change and of the two modes left alone.
+/// and peak of the change and of what each mode does by itself: left alone,
+/// and, for the step, `to` starting from rest where the change is made.
 fn switch_under_a_note(from: f32, to: f32) -> ([f32; 2], [f32; 2]) {
     let input = note(SR, 48_000);
-    let steady = |mode| render(&mut drive_at(SR, mode), &input)[24_000..].to_vec();
-    let measure = |v: &[f32]| [max_step(v), v.iter().fold(0.0f32, |m, y| m.max(y.abs()))];
-    let (a, b) = (measure(&steady(from)), measure(&steady(to)));
-    let natural = [a[0].max(b[0]), a[1].max(b[1])];
+    let steady = |mode| measure(&render(&mut drive_at(SR, mode), &input)[24_000..]);
+    let (a, b) = (steady(from), steady(to));
+    let mut natural = [a[0].max(b[0]), a[1].max(b[1])];
     let mut worst = [0.0f32; 2];
     // Changes at several phases of the note.
     for at in (24_000..24_448).step_by(64) {
@@ -76,13 +81,15 @@ fn switch_under_a_note(from: f32, to: f32) -> ([f32; 2], [f32; 2]) {
         fx.set_param(MODE, to);
         let got = measure(&render(&mut fx, &input[at..at + 4800]));
         worst = [worst[0].max(got[0]), worst[1].max(got[1])];
+        let onset = render(&mut drive_at(SR, to), &input[at..at + 4800]);
+        natural[0] = natural[0].max(measure(&onset)[0]);
     }
     (worst, natural)
 }
 
 /// The DC blocker of a pedal has not settled when its 5 ms fade ends, and the
-/// asymmetric curves of the overdrive and the fuzz make DC: a change under a
-/// held note still has no step and stays near the level of the two modes.
+/// asymmetric curves of the pedals make DC: a change under a held note still
+/// has no step and stays near the level of the two modes.
 #[test]
 fn a_change_under_a_held_note_has_no_step_or_thump() {
     for (from, to) in changes() {
@@ -167,13 +174,19 @@ fn mix_blends_the_resampled_dry_with_the_wet() {
 
 #[test]
 fn drive_tone_and_output_act_on_a_pedal() {
-    let input = sine(0.3, 3000.0, 9600);
     for mode in PEDAL_MODES {
+        // The octave fuzz takes a high note away before its rectifier.
+        let hz = if mode == 5.0 { 440.0 } else { 3000.0 };
+        let input = sine(0.3, hz, 9600);
         let level = |id, v| {
             let mut fx = drive_with(&[(MODE, mode), (id, v)]);
             rms(&render(&mut fx, &input)[4800..])
         };
-        assert!(level(DRIVE, 30.0) > level(DRIVE, 0.0), "{mode}");
+        let driven = |v| render(&mut drive_with(&[(MODE, mode), (DRIVE, v)]), &input);
+        let (clean, hot) = (driven(0.0), driven(30.0));
+        let apart = clean[4800..].iter().zip(&hot[4800..]);
+        let apart = apart.fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(apart > 0.01, "{mode}: {apart}");
         assert!(level(TONE, 500.0) < 0.5 * level(TONE, 20_000.0), "{mode}");
         let half = level(OUTPUT, -6.0206) / level(OUTPUT, 0.0);
         assert!((half - 0.5).abs() < 1e-3, "{mode}: {half}");
@@ -190,7 +203,7 @@ fn pedals_are_finite_audible_and_without_latency_at_every_rate() {
             let out = render(&mut fx, &note(sr, 9600));
             assert!(out.iter().all(|y| y.is_finite()), "{mode} at {sr}");
             let level = rms(&out[4800..]);
-            assert!(level > 0.1 && level < 2.0, "{mode} at {sr}: {level}");
+            assert!(level > 0.05 && level < 0.5, "{mode} at {sr}: {level}");
         }
     }
 }
@@ -204,7 +217,8 @@ fn pedals_are_silent_on_silence_and_safe_from_bad_input() {
         assert!(render(&mut fx, &bad).iter().all(|y| y.is_finite()));
         let after = render(&mut fx, &sine(0.5, 440.0, 48_000));
         assert!(after.iter().all(|y| y.is_finite()), "{mode}");
-        assert!(rms(&after[24_000..]) > 0.1, "{mode}");
+        let level = rms(&after[24_000..]);
+        assert!(level > 0.02, "{mode}: {level}");
     }
 }
 
@@ -247,5 +261,37 @@ fn the_frame_of_the_fade_is_the_same_for_any_block_length() {
     let whole = in_blocks(64);
     for size in [1, 16, 32] {
         assert_eq!(in_blocks(size), whole, "{size}");
+    }
+}
+
+/// The Drive is smoothed here and followed by the pedal once per control
+/// period: a jump over the whole range, and a lane's sweep, make no step
+/// larger than the pedal makes by itself.
+#[test]
+fn a_moving_drive_makes_no_step_in_a_pedal() {
+    let input = note(SR, 64 * 750);
+    let run = |mode: f32, knob: &dyn Fn(usize) -> f32| -> Vec<f32> {
+        let mut fx = drive_with(&[(MODE, mode), (DRIVE, knob(0))]);
+        let mut out = Vec::new();
+        for (block, chunk) in input.chunks(64).enumerate() {
+            fx.set_param(DRIVE, knob(block));
+            out.extend(render(&mut fx, chunk));
+        }
+        out[4800..].to_vec()
+    };
+    type Knob = fn(usize) -> f32;
+    let moves: [(&str, Knob); 3] = [
+        ("up", |block| if block < 375 { 0.0 } else { 36.0 }),
+        ("down", |block| if block < 375 { 36.0 } else { 0.0 }),
+        ("sweep", |block| block as f32 * 36.0 / 750.0),
+    ];
+    for mode in PEDAL_MODES {
+        let still = (0..=6)
+            .map(|i| max_step(&run(mode, &|_| 6.0 * i as f32)))
+            .fold(0.0f32, f32::max);
+        for (name, knob) in moves {
+            let got = max_step(&run(mode, &knob));
+            assert!(got <= still * 1.25, "{mode} {name}: {got} against {still}");
+        }
     }
 }

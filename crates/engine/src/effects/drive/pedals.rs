@@ -1,8 +1,7 @@
-//! Modes 2 to 4: a stereo pedal of each kind, each with its tone filter, so
+//! Modes 2 to 5: a stereo pedal of each kind, each with its tone filter, so
 //! that two can run while one fades into the other. Their sound is set in
 //! `dsp::pedal::voicing`.
 
-use dsp::db::db_to_gain;
 use dsp::pedal::{Pedal, PedalKind};
 
 use super::Frame;
@@ -37,17 +36,13 @@ impl Channels {
 #[derive(Debug)]
 pub(super) struct Pedals {
     /// In the order of [`PedalKind::ALL`].
-    all: [Channels; 3],
-    /// The last drive in dB and its factor: the conversion is not repeated
-    /// while the drive stands still.
-    gain: (f32, f32),
+    all: [Channels; 4],
 }
 
 impl Pedals {
     pub(super) fn new(sr: f32) -> Self {
         Self {
             all: PedalKind::ALL.map(|kind| Channels::new(kind, sr)),
-            gain: (0.0, 1.0),
         }
     }
 
@@ -65,11 +60,12 @@ impl Pedals {
     }
 
     fn channels(&mut self, kind: PedalKind) -> &mut Channels {
-        let [overdrive, distortion, fuzz] = &mut self.all;
+        let [overdrive, distortion, fuzz, octave] = &mut self.all;
         match kind {
             PedalKind::Overdrive => overdrive,
             PedalKind::Distortion => distortion,
             PedalKind::Fuzz => fuzz,
+            PedalKind::OctaveFuzz => octave,
         }
     }
 
@@ -86,13 +82,9 @@ impl Pedals {
 
     #[inline]
     pub(super) fn process(&mut self, kind: PedalKind, f: &Frame) -> [f32; 2] {
-        if f.drive_db != self.gain.0 {
-            self.gain = (f.drive_db, db_to_gain(f.drive_db));
-        }
-        let gain = self.gain.1;
         let channels = self.channels(kind);
         [0, 1].map(|ch| {
-            let out = channels.pedal[ch].process(f.x[ch], gain);
+            let out = channels.pedal[ch].process(f.x[ch], f.drive_db);
             let wet = channels.tone[ch].process(out.wet);
             f.blend(out.dry, wet)
         })

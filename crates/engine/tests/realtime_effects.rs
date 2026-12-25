@@ -349,7 +349,7 @@ fn set_first_param(h: &mut EngineHandle, kind: EffectKind, value: f32) {
     }
 }
 
-/// Every Drive goes through all five modes and every Cabinet through all four
+/// Every Drive goes through all six modes and every Cabinet through all four
 /// types, a block or a few apart, so changes meet running crossfades: both
 /// sides are built beforehand, and a change allocates nothing.
 #[test]
@@ -358,7 +358,7 @@ fn drive_mode_and_cabinet_type_changes_never_allocate() {
     let mut buf = vec![0.0f32; 2 * 4096];
     let before = violations();
     for i in 0..400 {
-        set_first_param(&mut h, EffectKind::Drive, ((i * 3) % 5) as f32);
+        set_first_param(&mut h, EffectKind::Drive, ((i * 5) % 6) as f32);
         set_first_param(&mut h, EffectKind::Cabinet, ((i * 3) % 4) as f32);
         e.process(&mut buf[..2 * SIZES[i % SIZES.len()]]);
         h.collect_garbage();

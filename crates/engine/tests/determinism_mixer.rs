@@ -286,6 +286,10 @@ fn pedal_script() -> Vec<(usize, Command)> {
         let id = ParamId::track_insert(0, 3, 0);
         (block, Command::SetParam { id, value })
     };
+    let drive = |block, value| {
+        let id = ParamId::track_insert(0, 3, 1);
+        (block, Command::SetParam { id, value })
+    };
     vec![
         mode(50, 2.0),
         mode(120, 3.0),
@@ -297,6 +301,10 @@ fn pedal_script() -> Vec<(usize, Command)> {
         mode(362, 4.0),
         mode(440, 1.0),
         mode(520, 3.0),
+        drive(560, 36.0),
+        mode(600, 5.0),
+        drive(640, 3.0),
+        drive(641, 30.0),
     ]
 }
 
