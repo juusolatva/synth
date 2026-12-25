@@ -184,3 +184,41 @@ fn pads_with_unison_and_mod_slots_never_allocate() {
     }
     assert_eq!(violations() - before, 0, "allocated or freed in process");
 }
+
+/// The ride hit, faded by its choke group and by a panic, hit while fading,
+/// swapped off its pad and back while it rings, and left until it goes idle.
+#[test]
+fn a_ride_never_allocates() {
+    let mut rig = Rig::new();
+    let before = violations();
+    rig.step(vec![kit_cmd()], 64);
+    let (ride, kick) = (pad_preset(Pad(5)), pad_preset(Pad(0)));
+    // The closed hi-hat's pad, so that the open one chokes it.
+    rig.step(vec![pad_patch_cmd(Pad(2), ride)], 64);
+    for round in 0..24 {
+        let size = SIZES[round % 4];
+        assert!(rig.step(vec![note(64)], size) > 0.01);
+        rig.step(vec![note(65)], size);
+        rig.step(vec![note(64), Command::Panic, note(64)], size);
+        rig.step(vec![pad_patch_cmd(Pad(2), kick)], size);
+        rig.step(vec![pad_patch_cmd(Pad(2), ride)], size);
+    }
+    // 10 s and more without a hit
+    for _ in 0..250 {
+        rig.step(Vec::new(), 1021);
+    }
+    assert_eq!(rig.step(Vec::new(), 64), 0.0, "idle");
+    assert!(rig.step(vec![note(64)], 64) > 0.01);
+    // A synth track playing it, and away from it again.
+    let (synth_cmd, patch) = preset_synth(1);
+    rig.step(vec![synth_cmd], 64);
+    for swap in [ride, patch] {
+        let swap = Box::new(engine::PatchSwap {
+            track: 0,
+            patch: swap,
+        });
+        assert!(rig.step(vec![Command::SetPatch(swap), note(48)], 17) > 0.01);
+    }
+    assert_eq!(violations() - before, 0, "allocated or freed in process");
+    assert_eq!(rig.handle.shared.leaked_garbage(), 0);
+}

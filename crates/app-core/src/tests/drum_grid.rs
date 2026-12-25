@@ -16,6 +16,7 @@ const SNARE: u8 = 38;
 const CLOSED: u8 = 42;
 const OPEN: u8 = 46;
 const CRASH: u8 = 49;
+const RIDE: u8 = 51;
 
 /// A drum track over a 4-bar pattern holding `notes`, on a `size` terminal.
 fn drum_app_sized(notes: Vec<Note>, size: (u16, u16)) -> App {
@@ -76,6 +77,7 @@ fn the_rows_are_the_pads_highest_first_and_a_synth_track_keeps_the_piano_roll() 
     assert_eq!(
         rows,
         [
+            (RIDE, "Ride"),
             (CRASH, "Crash"),
             (OPEN, "O Hat"),
             (CLOSED, "C Hat"),
@@ -83,14 +85,14 @@ fn the_rows_are_the_pads_highest_first_and_a_synth_track_keeps_the_piano_roll() 
             (KICK, "Kick")
         ]
     );
-    assert_eq!(roll.pitch_top, CRASH);
+    assert_eq!(roll.pitch_top, RIDE);
     let drum = roll.drum.expect("the grid");
     assert_eq!((drum.no_clip, drum.outside), (false, 1));
     // A hit is one column at its start, however long the note is.
     let [hit] = roll.notes.as_slice() else {
         panic!("{:?}", roll.notes);
     };
-    assert_eq!((hit.col, hit.width_cols, hit.row), (0, 1, 4));
+    assert_eq!((hit.col, hit.width_cols, hit.row), (0, 1, 5));
 
     let mut app = App::recording(crate::default_song());
     let synth = app.view().roll;
@@ -130,8 +132,8 @@ fn h_l_j_k_walk_steps_and_pads_and_shift_jumps_to_the_ends() {
         ("k", (240, SNARE)),
         ("k", (240, CLOSED)),
         ("j", (240, SNARE)),
-        ("K", (240, CRASH)),
-        ("k", (240, CRASH)),
+        ("K", (240, RIDE)),
+        ("k", (240, RIDE)),
         ("J", (240, KICK)),
         ("j", (240, KICK)),
         ("L", (4080, KICK)),
@@ -182,17 +184,17 @@ fn keys_act_on_the_hit_of_the_step_also_off_the_cursor_tick() {
 
 #[test]
 fn a_move_past_the_first_or_last_pad_or_step_is_blocked() {
-    let mut app = drum_app(vec![note(1, 0, 240, KICK), note(2, 0, 240, CRASH)]);
+    let mut app = drum_app(vec![note(1, 0, 240, KICK), note(2, 0, 240, RIDE)]);
     for (pitch, key) in [
         (KICK, "shift-down"),
         (KICK, "shift-left"),
-        (CRASH, "shift-up"),
+        (RIDE, "shift-up"),
     ] {
         put_cursor(&mut app, 0, pitch);
         press(&mut app, key);
         assert_eq!(status(&app), "Note blocked", "{key}");
     }
-    assert_eq!(hits(&app), [(0, KICK), (0, CRASH)]);
+    assert_eq!(hits(&app), [(0, KICK), (0, RIDE)]);
 }
 
 #[test]
@@ -409,7 +411,7 @@ fn a_click_below_the_last_pad_or_on_the_names_does_nothing() {
         let grid = RollGeom::new(app.ui.viewport.body, app.ui.viewport.lane_rows).grid();
         let before = cursor(&app);
         for at in [
-            (grid.x, grid.y + 5),
+            (grid.x, grid.y + 6),
             (grid.x + 9, grid.y + grid.h - 1),
             (grid.x - 1, grid.y),
         ] {
@@ -419,7 +421,7 @@ fn a_click_below_the_last_pad_or_on_the_names_does_nothing() {
         assert!(hits(&app).is_empty(), "{size:?}");
         assert_eq!(cursor(&app), before);
         // The last pad's row does take a click.
-        click(&mut app, Button::Left, (grid.x, grid.y + 4));
+        click(&mut app, Button::Left, (grid.x, grid.y + 5));
         assert_eq!(hits(&app), [(0, KICK)]);
     }
 }
@@ -462,8 +464,8 @@ fn the_grid_follows_the_playhead() {
     );
     let roll = app.view().roll;
     assert!(roll.drum.is_some());
-    assert_eq!(roll.row_list.len(), 5);
-    assert_eq!(roll.notes.iter().map(|n| n.row).collect::<Vec<_>>(), [4]);
+    assert_eq!(roll.row_list.len(), 6);
+    assert_eq!(roll.notes.iter().map(|n| n.row).collect::<Vec<_>>(), [5]);
 }
 
 // ---- hints and help ------------------------------------------------------

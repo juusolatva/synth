@@ -305,7 +305,7 @@ fn synth_track_is_one_undo_step_back_to_an_init_patch() {
 fn k_and_j_step_through_every_pad_and_stop_at_the_ends() {
     let mut app = on_pads();
     let mut up = vec![pad_name(&app)];
-    for _ in 0..5 {
+    for _ in 0..6 {
         press(&mut app, "K");
         up.push(pad_name(&app));
     }
@@ -317,15 +317,16 @@ fn k_and_j_step_through_every_pad_and_stop_at_the_ends() {
             "Closed Hi-hat",
             "Open Hi-hat",
             "Crash",
-            "Crash"
+            "Ride",
+            "Ride"
         ]
     );
     let header = app.view().instrument.and_then(|i| i.pad).expect("a pad");
     assert_eq!(
         (header.note, header.number, header.pads, header.kit_name),
-        (49, 5, 5, "Basic Kit".to_owned())
+        (51, 6, 6, "Basic Kit".to_owned())
     );
-    for _ in 0..5 {
+    for _ in 0..6 {
         press(&mut app, "J");
     }
     assert_eq!(pad_name(&app), "Kick");

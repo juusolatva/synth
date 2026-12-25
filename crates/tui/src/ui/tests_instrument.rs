@@ -207,7 +207,7 @@ fn a_drum_pad_shows_its_header_kit_label_and_hints() {
         assert_shows(
             &out,
             &[
-                "pad Closed Hi-hat  (note 42, 3 of 5)  kit Basic Kit",
+                "pad Closed Hi-hat  (note 42, 3 of 6)  kit Basic Kit",
                 "kit: Basic Kit",
                 "K/J:pad",
                 "q:quit",

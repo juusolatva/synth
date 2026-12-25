@@ -693,7 +693,7 @@ mod tests {
     }
 
     /// Every preset, in the order in which `v` loads them.
-    const PRESET_NAMES: [&str; 15] = [
+    const PRESET_NAMES: [&str; 16] = [
         "Init",
         "Sub Pluck Bass",
         "Saw Lead",
@@ -709,6 +709,7 @@ mod tests {
         "Closed Hi-hat",
         "Open Hi-hat",
         "Crash",
+        "Ride",
     ];
 
     #[test]
@@ -760,7 +761,7 @@ mod tests {
         // The engine takes every swap and hands the boxes back.
         let mut out = vec![0.0; 2 * 128];
         engine.process(&mut out);
-        assert_eq!(h.collect_garbage(), 15, "one per preset change");
+        assert_eq!(h.collect_garbage(), 16, "one per preset change");
     }
 
     #[test]

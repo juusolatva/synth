@@ -5,9 +5,11 @@ use dsp::StereoBuf;
 use project::ids::synth::{INDEX_MASK, PAD_SHIFT};
 use project::ids::{NO_INSERT, ParamId, ParamKind};
 use project::model::MAX_PADS;
+use project::patch::SoundModel;
 
 use super::layer::Layered;
 use super::patch::SynthPatch;
+use super::ride::RideSound;
 use super::runtime::{BlockRender, PatchRuntime, render_block};
 use super::voice::Voice;
 use crate::instrument::{BeatClock, Instrument, NoteEvent, TimedEvent};
@@ -35,6 +37,8 @@ struct Pad {
     /// The knobs' patch and the automation over it; `runtime` plays both.
     layer: Layered,
     voices: [Voice; PAD_VOICES],
+    /// Always there, so that a live change to a ride allocates nothing.
+    ride: RideSound,
     tune: u8,
     choke: u8,
 }
@@ -46,6 +50,7 @@ impl Pad {
         let seed = index * PAD_VOICES as u32;
         Self {
             voices: std::array::from_fn(|v| runtime.voice(seed + v as u32)),
+            ride: RideSound::new(sample_rate),
             layer: Layered::new(runtime.patch),
             runtime,
             tune: config.tune.min(127),
@@ -59,8 +64,22 @@ impl Pad {
         }
     }
 
+    /// Another pad of the group was hit.
+    fn choke(&mut self) {
+        self.choke_voices();
+        self.ride.choke();
+    }
+
     /// Starts a hit on an idle voice, else the oldest, and cuts off the other.
+    /// A ride takes the hit itself, on top of what rings.
     fn hit(&mut self, vel: u8, age: u64) {
+        let gain = self.runtime.vel_gain(vel);
+        if self.runtime.patch.model == SoundModel::Ride {
+            // voices of an earlier sound
+            self.choke_voices();
+            self.ride.hit(gain);
+            return;
+        }
         let index = self
             .voices
             .iter()
@@ -68,7 +87,6 @@ impl Pad {
             .or_else(|| (0..PAD_VOICES).min_by_key(|&i| self.voices[i].age()))
             .unwrap_or(0);
         self.choke_voices_except(index);
-        let gain = self.runtime.vel_gain(vel);
         let vel_norm = PatchRuntime::vel_norm(vel);
         self.voices[index].start(self.tune, gain, vel_norm, age, false, &self.runtime.bp);
     }
@@ -118,7 +136,7 @@ impl Pad {
         }
         self.refresh();
         // With nothing sounding there is nothing to glide from.
-        if self.voices.iter().all(Voice::is_idle) {
+        if self.voices.iter().all(Voice::is_idle) && !self.ride.is_ringing() {
             self.runtime.snap_gains();
         }
     }
@@ -151,7 +169,7 @@ pub struct DrumKit {
 }
 
 impl DrumKit {
-    /// Allocates the pads and their voices. Call off the audio thread.
+    /// Allocates the pads, their voices and rides. Call off the audio thread.
     #[must_use]
     pub fn new(sample_rate: f32, pads: &[PadConfig]) -> Self {
         let pads = &pads[..pads.len().min(MAX_PADS)];
@@ -198,7 +216,7 @@ impl DrumKit {
         if group != 0 {
             for (i, pad) in self.pads.iter_mut().enumerate() {
                 if i != hit && pad.choke == group {
-                    pad.choke_voices();
+                    pad.choke();
                 }
             }
         }
@@ -219,6 +237,7 @@ impl BlockRender for DrumKit {
     fn start_ramps(&mut self) {
         for pad in &mut self.pads {
             pad.runtime.start_ramps();
+            pad.ride.housekeeping();
         }
     }
 
@@ -232,6 +251,7 @@ impl BlockRender for DrumKit {
             for v in &mut pad.voices {
                 v.render(&pad.runtime.bp, target, from..to);
             }
+            pad.ride.render(&pad.runtime.bp, target, from..to);
         }
     }
 }
@@ -311,6 +331,7 @@ impl Instrument for DrumKit {
     fn all_notes_off(&mut self) {
         for pad in &mut self.pads {
             pad.voices.iter_mut().for_each(Voice::kill);
+            pad.ride.stop();
         }
     }
 }

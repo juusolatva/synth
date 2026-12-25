@@ -163,3 +163,11 @@ fn the_crash_rings_long_without_a_steady_pitch() {
     let steady = periodicity(ring);
     assert!(steady < 0.5, "crash periodicity {steady}");
 }
+
+/// One hit of the ride. Hits that follow add to what still rings, so a run of
+/// them peaks higher.
+#[test]
+fn a_full_ride_hit_stays_below_minus_6_dbfs() {
+    let peak = peak(&render_hits("Ride", 1));
+    assert!((0.05..0.5).contains(&peak), "peak {peak}");
+}

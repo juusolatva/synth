@@ -81,6 +81,7 @@ mod recover;
 mod recovery;
 mod recovery_resume;
 mod recovery_watchdog;
+mod ride;
 mod roll_edges;
 mod roll_past_end;
 mod roll_review;

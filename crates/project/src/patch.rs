@@ -265,12 +265,25 @@ impl Default for FixedRouting {
     }
 }
 
+/// What makes a patch's sound.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SoundModel {
+    /// The oscillators, noise and filter that the rest of the patch describes.
+    #[default]
+    Synth,
+    /// The built-in ride cymbal. Of the rest of the patch only the velocity
+    /// sensitivity, pan and trim act on it.
+    Ride,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PatchSpec {
     /// Project-local; 0 in preset files, reassigned on import.
     pub id: PatchId,
     pub name: String,
+    #[serde(skip_serializing_if = "is_default")]
+    pub model: SoundModel,
     /// 1..=16; 1 is mono.
     pub voices: u8,
     pub legato: bool,
@@ -346,6 +359,7 @@ impl Default for PatchSpec {
         Self {
             id: PatchId(0),
             name: "Init".to_string(),
+            model: SoundModel::Synth,
             voices: 16,
             legato: false,
             glide_ms: 0.0,
@@ -504,7 +518,7 @@ pub mod presets {
     use crate::model::PadSpec;
 
     /// `(file stem, RON text)` of each factory preset, in menu order.
-    pub const FACTORY: [(&str, &str); 14] = [
+    pub const FACTORY: [(&str, &str); 15] = [
         (
             "sub-pluck-bass",
             include_str!("../../../presets/sub-pluck-bass.ron"),
@@ -540,18 +554,20 @@ pub mod presets {
             include_str!("../../../presets/open-hi-hat.ron"),
         ),
         ("crash", include_str!("../../../presets/crash.ron")),
+        ("ride", include_str!("../../../presets/ride.ron")),
     ];
 
     /// The name of the factory drum kit.
     pub const BASIC_KIT_NAME: &str = "Basic Kit";
 
     /// `(file stem, note, choke group)` of each pad of the factory kit, by note.
-    const BASIC_KIT: [(&str, u8, u8); 5] = [
+    const BASIC_KIT: [(&str, u8, u8); 6] = [
         ("kick", 36, 0),
         ("snare", 38, 0),
         ("closed-hi-hat", 42, 1),
         ("open-hi-hat", 46, 1),
         ("crash", 49, 0),
+        ("ride", 51, 0),
     ];
 
     /// The pads of the factory kit with the preset each plays. A pad's `source`
@@ -847,6 +863,7 @@ mod tests {
             "Closed Hi-hat",
             "Open Hi-hat",
             "Crash",
+            "Ride",
         ];
         let loaded = presets::factory();
         assert_eq!(loaded.len(), names.len());

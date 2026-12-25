@@ -2,7 +2,7 @@
 //! selected slot, why it is not heard if it is not, and the fixed routings.
 
 use project::ids::synth::{self as ids, MOD_SLOTS, ModField};
-use project::patch::{LfoSync, ModDest, ModSlot, ModSource, PatchSpec, Wave};
+use project::patch::{LfoSync, ModDest, ModSlot, ModSource, PatchSpec, SoundModel, Wave};
 use project::patch_param::{PatchParamId, desc};
 
 use crate::app::App;
@@ -294,14 +294,21 @@ impl App {
         // A lane that is turned off moves nothing.
         let lane = |id| self.sound_mark(PatchParamId(id)) == Some(AutoMark::On);
         let automated = lane(ids::mod_slot(selected.slot, ModField::Amount));
+        // A ride has no voices for a slot or a fixed routing to move.
+        let ride = patch.model == SoundModel::Ride;
+        let reason = if ride {
+            Some("Mod slots do nothing on this sound".to_owned())
+        } else {
+            no_effect(patch, &lane, slot)
+        };
         MatrixView {
             slots: (0..MOD_SLOTS)
                 .map(|i| slot_view(patch, i, mark(i)))
                 .collect(),
             selected,
             sentence: sentence(selected.slot + 1, slot, automated),
-            reason: no_effect(patch, &lane, slot),
-            always_on: always_on(patch),
+            reason,
+            always_on: if ride { Vec::new() } else { always_on(patch) },
         }
     }
 }

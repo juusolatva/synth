@@ -95,7 +95,7 @@ fn check_pads(r: &Rig) {
         panic!("not a drum track: {:?}", track.instrument);
     };
     let kit = r.app.project.kit(id).expect("the kit");
-    assert_eq!(kit.pads.len(), 5);
+    assert_eq!(kit.pads.len(), 6);
     for (i, pad) in kit.pads.iter().enumerate() {
         let patch = r.app.project.patch(pad.patch()).expect("the pad's patch");
         assert_eq!(
@@ -240,7 +240,8 @@ fn play_last_step_crash(looped: bool) -> Vec<f32> {
     let mut r = Rig::new();
     r.command("track", 1);
     choose(&mut r.app, "Drum Kit");
-    press_keys(&mut r.app, &format!("2 K {} enter", times("l", 15)));
+    // The crash is the pad below the ride, the top row.
+    press_keys(&mut r.app, &format!("2 K j {} enter", times("l", 15)));
     let mut project = r.app.project;
     let bar = 16 * 240;
     project.loop_region = looped.then_some(LoopRegion { start: 0, end: bar });

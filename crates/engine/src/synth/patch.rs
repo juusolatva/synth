@@ -11,7 +11,7 @@ use dsp::osc::{PW_MAX, PW_MIN, Waveform};
 use dsp::svf::{FilterMode, MAX_RESONANCE};
 use project::ids::synth as p;
 use project::patch::{
-    DEFAULT_NOISE_FM_RATE_HZ, DEFAULT_UNISON_SPREAD, LfoSync, ModSlots, NoiseKind,
+    DEFAULT_NOISE_FM_RATE_HZ, DEFAULT_UNISON_SPREAD, LfoSync, ModSlots, NoiseKind, SoundModel,
 };
 use project::patch_param::log_or_off;
 
@@ -169,6 +169,8 @@ impl Default for FixedRouting {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SynthPatch {
+    /// A ride ignores everything below but `vel_sens`, `pan` and `trim_db`.
+    pub model: SoundModel,
     /// 1..=16. 1 is mono: last-note priority with a note stack.
     pub voices: u8,
     /// Mono only: overlapping notes glide without retriggering the envelope.
@@ -217,6 +219,7 @@ impl Default for SynthPatch {
     /// A detuned two-saw lead with a square sub an octave down.
     fn default() -> Self {
         Self {
+            model: SoundModel::Synth,
             voices: MAX_VOICES as u8,
             legato: false,
             glide_s: 0.0,

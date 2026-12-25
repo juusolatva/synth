@@ -269,6 +269,8 @@ def run_drums(label):
     os.write(fd, b"j" * 20 + b"\r")  # the list's last entry
     for text in ("Kick", "Snare", "C Hat", "drums"):
         expect_on_screen(app, cap, text)
+    # the picker lists a "Kick" too: the grid's row is there once the frame is whole
+    expect_gone(app, cap, "enter:choose")
     kick = smoke_mouse.pitch_row(cap, "Kick")
     check(kick is not None, label, f"no Kick row; got {cap.describe()}", pid)
     first, fifth = (DRUM_GRID_X, kick), (DRUM_GRID_X + 8, kick)

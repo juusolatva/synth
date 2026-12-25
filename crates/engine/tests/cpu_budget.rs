@@ -65,6 +65,8 @@ const DEFAULT_FX_DELTA: f64 = 0.12;
 /// The most one drum kit track may add to the reference load (PLAN.md section
 /// 10), scaled like [`DEFAULT_FX_DELTA`].
 const DEFAULT_KIT_DELTA: f64 = 0.05;
+/// What one ride adds over the rest of the kit.
+const DEFAULT_RIDE_DELTA: f64 = 0.01;
 /// The most the pads' channels may add to the reference plus the kit (PLAN.md
 /// section 10), scaled like [`DEFAULT_FX_DELTA`].
 const DEFAULT_CHANNEL_DELTA: f64 = 0.06;
@@ -186,6 +188,16 @@ fn reference_plus_kit_project_plays_the_kit_track() {
     assert!(render_all_finite(&mut engine, &mut handle, 200));
     let m = handle.shared.meters.track(REFERENCE.tracks).take();
     assert!(m.peak_l.max(m.peak_r) > SOUNDING_PEAK, "{m:?}");
+}
+
+#[test]
+fn reference_plus_ride_projects_differ_only_in_the_ride() {
+    let [silent, ringing] =
+        [false, true].map(|hits| load::reference_plus_ride_project(REFERENCE, hits));
+    let notes = |p: &project::Project| p.patterns.last().map_or(0, |p| p.notes.len());
+    assert_eq!(notes(&ringing) - notes(&silent), 64 * 8);
+    let [silent, ringing] = [silent, ringing].map(|p| render_stereo(&p, 750));
+    assert!(max_difference(&silent, &ringing) > 0.01);
 }
 
 #[test]
@@ -458,6 +470,15 @@ fn reference_plus_fx_within_budget() {
 fn reference_plus_kit_within_budget() {
     let add = load::reference_plus_kit_project;
     assert_adds_to_reference("reference+kit/64", add, DEFAULT_KIT_DELTA);
+}
+
+/// The ride gate: the kit's ride hit on every 1/8, so it never stops ringing.
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_plus_ride_within_budget() {
+    let kit = load::reference_plus_ride_project(REFERENCE, false);
+    let ride = load::reference_plus_ride_project(REFERENCE, true);
+    assert_adds_little("reference+kit+ride/64", &kit, &ride, DEFAULT_RIDE_DELTA);
 }
 
 /// The M13b gate: every pad of that kit through its own channel.

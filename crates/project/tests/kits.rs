@@ -55,7 +55,7 @@ fn to_kit(p: &Project) -> Edit {
 }
 
 #[test]
-fn the_factory_kit_has_five_pads_over_factory_presets() {
+fn the_factory_kit_has_six_pads_over_factory_presets() {
     let pads: Vec<_> = presets::basic_kit()
         .iter()
         .map(|(pad, patch)| (patch.name.clone(), pad.note, pad.tune, pad.choke))
@@ -66,6 +66,7 @@ fn the_factory_kit_has_five_pads_over_factory_presets() {
         ("Closed Hi-hat", 42, 60, 1),
         ("Open Hi-hat", 46, 60, 1),
         ("Crash", 49, 60, 0),
+        ("Ride", 51, 60, 0),
     ];
     assert_eq!(pads, want.map(|(n, a, b, c)| (n.to_owned(), a, b, c)));
 }
