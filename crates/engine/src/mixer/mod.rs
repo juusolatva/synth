@@ -217,6 +217,16 @@ impl Mixer {
         .and_then(Option::as_deref_mut)
     }
 
+    /// Fades in a channel strip that was installed where there was none.
+    pub(crate) fn fade_in_channel(&mut self, target: StripRef) {
+        if let StripRef::Sub { track, sub } = target
+            && let Some(Some(above)) = self.tracks.get(usize::from(track))
+            && let Some(new) = self.subs.get_mut(track, sub)
+        {
+            new.fade_in_beside(above);
+        }
+    }
+
     /// Installs `strip` at `target`. `Ok` holds the strip it replaced; `Err`
     /// gives the strip back when the slot is out of range.
     pub(crate) fn install(

@@ -463,6 +463,15 @@ impl Strip {
         self.declick.arm();
     }
 
+    /// Fades in the inserts of this strip, new between an instrument and the
+    /// strip `track` of its track. Before `track` has run nothing was heard,
+    /// and an export stays as it is.
+    pub(crate) fn fade_in_beside(&mut self, track: &Strip) {
+        if track.declick.is_primed() {
+            self.declick.arm_from_input();
+        }
+    }
+
     pub(crate) fn insert_count(&self) -> usize {
         usize::from(self.insert_count)
     }
@@ -664,6 +673,7 @@ impl Strip {
             index,
         } = bus;
         let mut bad = 0;
+        self.declick.keep_input(&self.input);
         for (pos, slot) in self.inserts[..usize::from(self.insert_count)]
             .iter_mut()
             .flatten()

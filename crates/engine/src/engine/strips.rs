@@ -102,7 +102,10 @@ impl Engine {
                     self.garbage
                         .retire(Garbage::Strip(Retire::new(old)), &self.shared);
                 }
-                Ok(None) => Mixer::clear_slot_levels(swap.target, &self.shared.meters),
+                Ok(None) => {
+                    self.mixer.fade_in_channel(swap.target);
+                    Mixer::clear_slot_levels(swap.target, &self.shared.meters);
+                }
                 Err(rejected) => swap.strip = Some(rejected),
             }
         }
