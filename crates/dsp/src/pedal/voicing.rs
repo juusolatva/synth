@@ -48,7 +48,7 @@ pub(super) const OVERDRIVE: Voicing = Voicing {
 pub(super) const DISTORTION: Voicing = Voicing {
     gain: 4.0,
     trim: 1.0,
-    pre_hp_hz: 120.0,
+    pre_hp_hz: 100.0,
     bleed: 0.0,
     post: PostFilter::Biquad { hz: 5000.0, q: 0.7 },
     dc_hz: 15.0,
