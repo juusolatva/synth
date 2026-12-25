@@ -119,6 +119,41 @@ fn a_sounding_mono_voice_turns_stereo_without_a_step() {
     }
 }
 
+/// The largest step between two samples.
+fn largest_step(x: &[f32]) -> f32 {
+    x.windows(2).fold(0.0, |m, w| m.max((w[1] - w[0]).abs()))
+}
+
+#[test]
+fn a_jump_of_the_spread_does_not_click() {
+    // Sines show a step that a saw's own edges would hide.
+    let mut patch = stacked(7, 0.0);
+    patch.oscs[0].wave = Waveform::Sine;
+    for (from, to) in [(0.0, 1.0), (1.0, 0.0)] {
+        patch.unison_spread = from;
+        for wait in 100..130 {
+            let mut s = synth(patch);
+            let (before, _) = run(&mut s, &[on(48, 127)], wait);
+            let turn = param(p::UNISON_SPREAD, to);
+            let (moving, _) = run(&mut s, &[turn], 20);
+            let (after, _) = run(&mut s, &[], 400);
+            let steady = largest_step(&before).max(largest_step(&after));
+            let join = [before[before.len() - 1], moving[0]];
+            let step = largest_step(&moving).max(largest_step(&join));
+            assert!(step < 1.5 * steady, "{from} to {to}: {step}, not {steady}");
+        }
+    }
+}
+
+#[test]
+fn a_held_note_goes_back_to_one_oscillator() {
+    let mut s = synth(stacked(7, 1.0));
+    run(&mut s, &[on(57, 127)], 200);
+    run(&mut s, &[param(p::osc(0, p::OSC_UNISON), 1.0)], 400);
+    let (left, right) = run(&mut s, &[], 100);
+    assert!(difference(&right, &left) < 1e-3);
+}
+
 #[test]
 fn a_stereo_voice_stays_stereo_until_a_note_from_silence() {
     for turn in [

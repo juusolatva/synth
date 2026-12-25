@@ -37,6 +37,11 @@ const START_PHASES: [[f64; MAX_COPIES / 2]; MAX_COPIES + 1] = [
     [0.3627, 0.8646, 0.4324, 0.7096],
 ];
 
+/// The most a copy's gain moves in one [`Unison::follow`] after a change of the
+/// spread, for a copy that would be at 1 alone. A voice follows every 16
+/// frames, so the furthest move takes about 15 ms at 48 kHz: a jump clicks.
+const GAIN_STEP: f32 = 1.0 / 32.0;
+
 /// How one oscillator is stacked.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Stack {
@@ -127,8 +132,11 @@ pub struct Unison {
     idt: [f32; MAX_COPIES],
     /// Each copy's frequency over the oscillator's.
     ratio: [f64; MAX_COPIES],
+    /// Left and right gain of each copy, and what they are on their way to.
     left: [f32; MAX_COPIES],
     right: [f32; MAX_COPIES],
+    wanted: [[f32; 2]; MAX_COPIES],
+    moving: bool,
 }
 
 impl Default for Unison {
@@ -142,6 +150,8 @@ impl Default for Unison {
             ratio: [1.0; MAX_COPIES],
             left: [0.0; MAX_COPIES],
             right: [0.0; MAX_COPIES],
+            wanted: [[0.0; 2]; MAX_COPIES],
+            moving: false,
         }
     }
 }
@@ -170,10 +180,14 @@ impl Unison {
 
     /// Takes over `stack` and the frequency of `osc`. A change of the number
     /// of copies takes effect at once and carries the oscillator's phase over:
-    /// the copies never all land on one phase, which would be far louder.
+    /// the copies never all land on one phase, which would be far louder. A
+    /// change of the spread moves the copies there over the next calls.
     pub fn follow(&mut self, stack: Stack, osc: &mut Osc) {
         if stack != self.stack {
             self.restack(stack, osc);
+        }
+        if self.moving {
+            self.pan();
         }
         if self.copies > 1 {
             self.tune(osc);
@@ -202,20 +216,47 @@ impl Unison {
         }
         self.stack = stack;
         self.place(stack);
+        if from == to {
+            self.moving = true;
+        } else {
+            self.left = self.wanted.map(|[left, _]| left);
+            self.right = self.wanted.map(|[_, right]| right);
+            self.moving = false;
+        }
     }
 
-    /// Each copy's pitch and gains. The lanes past the last copy are silent.
+    /// Moves the copies' gains one step towards the wanted ones.
+    #[inline(never)]
+    fn pan(&mut self) {
+        let step = GAIN_STEP / (self.copies as f32).sqrt();
+        self.moving = false;
+        for (k, wanted) in self.wanted.iter().enumerate() {
+            for (gain, to) in [&mut self.left[k], &mut self.right[k]]
+                .into_iter()
+                .zip(wanted)
+            {
+                let away = to - *gain;
+                if away.abs() > step {
+                    *gain += step.copysign(away);
+                    self.moving = true;
+                } else {
+                    *gain = *to;
+                }
+            }
+        }
+    }
+
+    /// Each copy's pitch and the gains it is to have. The lanes past the last
+    /// copy are silent.
     fn place(&mut self, stack: Stack) {
         let n = self.copies;
         let octaves = f64::from(stack.detune_cents) / 1200.0;
         for k in 0..MAX_COPIES {
-            let [left, right] = if k < n {
+            self.wanted[k] = if k < n {
                 gains(k, n, stack.spread)
             } else {
                 [0.0; 2]
             };
-            self.left[k] = left;
-            self.right[k] = right;
             self.ratio[k] = if k < n {
                 (spacing(position(k, n)) * octaves).exp2()
             } else {

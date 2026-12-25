@@ -40,6 +40,7 @@ fn power(x: &[f32]) -> f64 {
 fn single(osc: &Osc) -> Unison {
     let mut bank = Unison::default();
     bank.place(stack(1));
+    [bank.left[0], bank.right[0]] = bank.wanted[0];
     bank.tune(osc);
     bank
 }
@@ -176,9 +177,56 @@ fn a_change_of_the_count_keeps_the_oscillators_phase() {
     o.phase = 0.3;
     let mut bank = bank(stack(7), &mut o);
     bank.follow(stack(4), &mut o);
+    // The oscillator stands still while the copies play in its place.
+    play(&mut bank, &o, 1000);
+    let base = bank.phase[0].wrapping_sub(start_phase(0, 4));
     bank.follow(stack(1), &mut o);
     assert_eq!(bank.copies(), 1);
-    assert!((o.phase - 0.3).abs() < 1e-6, "{}", o.phase);
+    let want = f64::from(base) / CYCLE;
+    assert!((o.phase - want).abs() < 1e-6, "{} not {want}", o.phase);
+    assert!((o.phase - 0.3).abs() > 1e-3, "it never moved");
+}
+
+/// `voices` copies panned apart by `spread`.
+fn wide(voices: u8, spread: f32) -> Stack {
+    Stack {
+        spread,
+        ..stack(voices)
+    }
+}
+
+/// Follows `stacked` once and returns how far the furthest gain moved.
+fn moved_by(bank: &mut Unison, stacked: Stack, osc: &mut Osc) -> f32 {
+    let before = [bank.left, bank.right];
+    bank.follow(stacked, osc);
+    let after = [bank.left, bank.right];
+    let pairs = before.iter().flatten().zip(after.iter().flatten());
+    pairs.fold(0.0, |m, (a, b)| m.max((a - b).abs()))
+}
+
+/// Follows `stacked` until the gains rest and returns how far they moved in
+/// each call.
+fn settle(bank: &mut Unison, stacked: Stack, osc: &mut Osc) -> Vec<f32> {
+    std::iter::repeat_with(|| moved_by(bank, stacked, osc))
+        .take_while(|&step| step > 0.0)
+        .collect()
+}
+
+#[test]
+fn a_change_of_the_spread_moves_the_copies_there_in_steps() {
+    for voices in 2..=MAX_COPIES as u8 {
+        let mut o = osc(Waveform::Saw, 220.0);
+        let mut moved = bank(wide(voices, 0.0), &mut o);
+        for spread in [1.0, 0.3, 0.0] {
+            let steps = settle(&mut moved, wide(voices, spread), &mut o);
+            assert!((5..=50).contains(&steps.len()), "{} calls", steps.len());
+            let largest = steps.into_iter().fold(0.0, f32::max);
+            assert!(largest <= 0.04 / f32::from(voices).sqrt(), "{largest}");
+            // It ends exactly where a new note starts.
+            let fresh = bank(wide(voices, spread), &mut o);
+            assert_eq!([moved.left, moved.right], [fresh.left, fresh.right]);
+        }
+    }
 }
 
 #[test]
