@@ -35,7 +35,7 @@ M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b
 - M14: piano mode (`Ctrl-k`), MIDI keyboards, Insert mode (`i`), quantize (`Q`), recording with count-in and metronome (`r`), and `:export`.
 - M15: autosave and recovery of unsaved changes, and a help overlay in scrolling pages that lists every key, `:` command and mouse gesture.
 - M16: automation lanes, their panel on the Arrangement (keys and mouse), and `A` on a parameter of another screen.
-- M17: unison, tempo-synced LFOs, pink noise, a second LFO, a mod envelope and 8 mod slots on the Instrument screen's Mod page.
+- M17: unison, tempo-synced LFOs, pink noise, a second LFO, a mod envelope and 8 mod slots on the Instrument screen's Mod page, and six presets that use them (two leads, two basses, two pads).
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 

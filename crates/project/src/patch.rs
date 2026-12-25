@@ -504,13 +504,31 @@ pub mod presets {
     use crate::model::PadSpec;
 
     /// `(file stem, RON text)` of each factory preset, in menu order.
-    pub const FACTORY: [(&str, &str); 8] = [
+    pub const FACTORY: [(&str, &str); 14] = [
         (
             "sub-pluck-bass",
             include_str!("../../../presets/sub-pluck-bass.ron"),
         ),
         ("saw-lead", include_str!("../../../presets/saw-lead.ron")),
         ("warm-pad", include_str!("../../../presets/warm-pad.ron")),
+        ("wide-lead", include_str!("../../../presets/wide-lead.ron")),
+        (
+            "hollow-lead",
+            include_str!("../../../presets/hollow-lead.ron"),
+        ),
+        (
+            "wobble-bass",
+            include_str!("../../../presets/wobble-bass.ron"),
+        ),
+        (
+            "growl-bass",
+            include_str!("../../../presets/growl-bass.ron"),
+        ),
+        ("drift-pad", include_str!("../../../presets/drift-pad.ron")),
+        (
+            "breath-pad",
+            include_str!("../../../presets/breath-pad.ron"),
+        ),
         ("kick", include_str!("../../../presets/kick.ron")),
         ("snare", include_str!("../../../presets/snare.ron")),
         (
@@ -818,6 +836,12 @@ mod tests {
             "Sub Pluck Bass",
             "Saw Lead",
             "Warm Pad",
+            "Wide Lead",
+            "Hollow Lead",
+            "Wobble Bass",
+            "Growl Bass",
+            "Drift Pad",
+            "Breath Pad",
             "Kick",
             "Snare",
             "Closed Hi-hat",

@@ -266,7 +266,7 @@ def run_drums(label):
     app = (pid, fd, label)
     os.write(fd, b"p")
     expect_on_screen(app, cap, "Drum Kit")
-    os.write(fd, b"j" * 9 + b"\r")  # the list's last entry
+    os.write(fd, b"j" * 20 + b"\r")  # the list's last entry
     for text in ("Kick", "Snare", "C Hat", "drums"):
         expect_on_screen(app, cap, text)
     kick = smoke_mouse.pitch_row(cap, "Kick")
@@ -342,7 +342,7 @@ def run_channel(label):
     app = (pid, fd, label)
     os.write(fd, b"p")
     expect_on_screen(app, cap, "Drum Kit")
-    os.write(fd, b"j" * 9 + b"\r")  # the list's last entry
+    os.write(fd, b"j" * 20 + b"\r")  # the list's last entry
     expect_on_screen(app, cap, "drums")
     os.write(fd, b"3f")
     expect_on_screen(app, cap, "[Channel]")

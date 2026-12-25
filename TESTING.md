@@ -50,6 +50,7 @@ The new rows are in the list on the Instrument screen, and the mod slots are on 
 11. [ ] **U11 A drum by mouse.** On a drum pad, using only the mouse, make the mod envelope bend the pitch of the kick, and shape that envelope on the Sound page → you hear the bend, one undo takes back a whole drag, and the other pads sound as before. Then empty the slot and undo → it is back in one step.
 12. [ ] **U12 An amount over time.** Let the amount of one slot grow over the four bars of the loop with a lane → the line under the table says the amount is automated, an `A` stands beside it, and you hear it grow on every round.
 13. [ ] **U13 Without looking it up.** Set up one slot of your own choice in piano mode, while you play the sound → you can do it without leaving piano mode. **Write down** anything on the Mod page that you had to guess, or that is named in a way you did not expect.
+14. [ ] **U14 The new sounds.** Load Wide Lead, Hollow Lead, Wobble Bass, Growl Bass, Drift Pad and Breath Pad from the sound list and play each in a song, next to the older ones → each is about as loud as the older ones. **Write down** which are too loud or too quiet, the two basses in particular.
 
 ## P Playing live
 

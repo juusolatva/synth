@@ -480,6 +480,8 @@ mod tests {
             );
             h.send(Command::SetPatch(Box::new(PatchSwap { track: 0, patch })))
                 .unwrap();
+            // Let the gain settle: it glides from the default patch's.
+            e.process(&mut vec![0.0f32; 2 * 4_800]);
             // A 4-note chord (C minor 7, two octaves up for the bass).
             for pitch in [48u8, 51, 55, 58] {
                 h.send(Command::NoteOn {

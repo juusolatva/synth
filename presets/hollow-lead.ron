@@ -1,0 +1,66 @@
+(
+    format: "synth-patch",
+    version: 1,
+    patch: (
+        id: 0,
+        name: "Hollow Lead",
+        voices: 8,
+        legato: false,
+        glide_ms: 0.0,
+        oscs: [
+            (wave: Square, level: 0.4, semis: 0.0, cents: 0.0, pulse_width: 0.28, unison: (voices: 5, detune_cents: 34.0)),
+            (wave: Square, level: 0.3, semis: 7.0, cents: 0.0, pulse_width: 0.42, unison: (voices: 3, detune_cents: 18.0)),
+            (wave: Triangle, level: 0.35, semis: -12.0, cents: 0.0, pulse_width: 0.5),
+        ],
+        noise: (
+            kind: White,
+            level: 0.0,
+        ),
+        filter: (
+            mode: LowPass,
+            cutoff_hz: 2600.0,
+            resonance: 0.35,
+            keytrack: 0.6,
+            drive: 0.25,
+        ),
+        amp_env: (
+            attack_s: 0.004,
+            decay_s: 0.35,
+            sustain: 0.55,
+            release_s: 0.35,
+        ),
+        filter_env: (
+            attack_s: 0.002,
+            decay_s: 0.25,
+            sustain: 0.2,
+            release_s: 0.25,
+        ),
+        lfo: (
+            wave: Triangle,
+            rate_hz: 0.7,
+            retrigger: false,
+            fade_s: 0.0,
+        ),
+        routing: (
+            filter_env_oct: 1.8,
+            lfo_to_pitch_semis: 0.0,
+            lfo_to_cutoff_oct: 0.0,
+            lfo_to_amp: 0.0,
+            lfo_to_pw: 0.18,
+            vel_to_cutoff_oct: 0.5,
+        ),
+        pan: 0.0,
+        vel_sens: 0.5,
+        trim_db: -5.4,
+        unison_spread: 0.65,
+        mod_env: (
+            attack_s: 0.001,
+            decay_s: 0.09,
+            sustain: 0.0,
+            release_s: 0.09,
+        ),
+        mods: [
+            (from: ModEnv, to: Pitch, amount: -0.08, via: Off),
+        ],
+    ),
+)

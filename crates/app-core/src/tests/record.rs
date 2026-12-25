@@ -363,7 +363,7 @@ fn a_key_only_drum_track_counts_what_its_kit_has_no_pad_for() {
     let mut s = Studio::new(empty_loop());
     s.press("3");
     s.press("p");
-    for _ in 0..12 {
+    for _ in 0..20 {
         s.press("j");
     }
     s.press("enter");
@@ -492,7 +492,7 @@ fn deleting_or_changing_the_instrument_of_the_track_ends_the_take() {
     s.down(36);
     s.press("3");
     s.press("p");
-    for _ in 0..12 {
+    for _ in 0..20 {
         s.press("j");
     }
     s.press("enter");

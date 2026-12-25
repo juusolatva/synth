@@ -15,8 +15,7 @@
 //! `[` `]` filter cutoff (a quarter octave), `,` `.` resonance (0.05), `9` filter
 //! mode, `0` LFO-to-cutoff depth (0, 1, 2, 4 octaves), `c` filter-envelope depth
 //! (0, 2, 4 octaves), `-` and `=` or `+` fader, space panic. `v` loads the next
-//! preset (Init, then the factory presets Sub Pluck Bass, Saw Lead, Warm Pad,
-//! Kick, Snare, Closed Hi-hat, Open Hi-hat, Crash) with a live `SetPatch`; the other keys
+//! preset (Init, then the factory presets in the order of the program's sound list) with a live `SetPatch`; the other keys
 //! then continue from that preset's values (a value that is not one of a key's steps is shown as it is, and the
 //! next press goes to the next step above it). The status line shows all of it.
 //!
@@ -693,6 +692,25 @@ mod tests {
         assert_eq!(next_step(0.04, &GLIDES_S), 0.1);
     }
 
+    /// Every preset, in the order in which `v` loads them.
+    const PRESET_NAMES: [&str; 15] = [
+        "Init",
+        "Sub Pluck Bass",
+        "Saw Lead",
+        "Warm Pad",
+        "Wide Lead",
+        "Hollow Lead",
+        "Wobble Bass",
+        "Growl Bass",
+        "Drift Pad",
+        "Breath Pad",
+        "Kick",
+        "Snare",
+        "Closed Hi-hat",
+        "Open Hi-hat",
+        "Crash",
+    ];
+
     #[test]
     fn the_preset_key_cycles_and_rederives_the_settings() {
         let (mut engine, mut h) = engine::Engine::new(engine::EngineConfig {
@@ -703,20 +721,7 @@ mod tests {
         let mut b = PresetBank::new();
         let press = |c| key(KeyCode::Char(c), KeyModifiers::NONE, KeyEventKind::Press);
         let names: Vec<&str> = b.presets.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(
-            names,
-            [
-                "Init",
-                "Sub Pluck Bass",
-                "Saw Lead",
-                "Warm Pad",
-                "Kick",
-                "Snare",
-                "Closed Hi-hat",
-                "Open Hi-hat",
-                "Crash",
-            ]
-        );
+        assert_eq!(names, PRESET_NAMES);
         s.fader_db = -6.0;
         assert!(control_key(press('v'), &mut p, &mut s, &mut b, &mut h));
         assert_eq!(b.name(), "Sub Pluck Bass");
@@ -737,9 +742,9 @@ mod tests {
         assert!(control_key(press('v'), &mut p, &mut s, &mut b, &mut h));
         assert_eq!(b.name(), "Warm Pad");
         assert!(!s.mono, "8 voices is poly");
-        for name in ["Kick", "Snare", "Closed Hi-hat", "Open Hi-hat", "Crash"] {
+        for name in &PRESET_NAMES[4..] {
             assert!(control_key(press('v'), &mut p, &mut s, &mut b, &mut h));
-            assert_eq!(b.name(), name);
+            assert_eq!(b.name(), *name);
         }
         assert!(control_key(press('v'), &mut p, &mut s, &mut b, &mut h));
         assert_eq!(
@@ -755,7 +760,7 @@ mod tests {
         // The engine takes every swap and hands the boxes back.
         let mut out = vec![0.0; 2 * 128];
         engine.process(&mut out);
-        assert_eq!(h.collect_garbage(), 9, "one per preset change");
+        assert_eq!(h.collect_garbage(), 15, "one per preset change");
     }
 
     #[test]
