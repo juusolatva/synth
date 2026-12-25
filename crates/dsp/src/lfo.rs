@@ -85,12 +85,6 @@ impl Lfo {
     /// (NaN gives the minimum); a NaN or negative `dt_s` counts as 0.
     #[inline]
     pub fn next(&mut self, rate_hz: f32, dt_s: f32) -> f32 {
-        let rate = if rate_hz.is_nan() {
-            MIN_LFO_HZ
-        } else {
-            rate_hz.clamp(MIN_LFO_HZ, MAX_LFO_HZ)
-        };
-        let dt = if dt_s.is_nan() { 0.0 } else { dt_s.max(0.0) };
         let p = self.phase;
         let value = match self.wave {
             LfoWave::Sine => (p * std::f64::consts::TAU).sin() as f32,
@@ -116,12 +110,25 @@ impl Lfo {
             }
             LfoWave::SampleAndHold => self.held,
         };
-        let next = p + f64::from(rate) * f64::from(dt);
+        self.advance(rate_hz, dt_s);
+        value.clamp(-1.0, 1.0)
+    }
+
+    /// Advances the phase as [`Lfo::next`] does, for a caller that does not
+    /// need the value.
+    #[inline]
+    pub fn advance(&mut self, rate_hz: f32, dt_s: f32) {
+        let rate = if rate_hz.is_nan() {
+            MIN_LFO_HZ
+        } else {
+            rate_hz.clamp(MIN_LFO_HZ, MAX_LFO_HZ)
+        };
+        let dt = if dt_s.is_nan() { 0.0 } else { dt_s.max(0.0) };
+        let next = self.phase + f64::from(rate) * f64::from(dt);
         self.phase = next - next.floor();
         if next >= 1.0 {
             self.held = self.noise.next_sample();
         }
-        value.clamp(-1.0, 1.0)
     }
 }
 
@@ -143,6 +150,21 @@ mod tests {
         }
         assert_eq!(LfoWave::from_index(5), None);
         assert_eq!(LfoWave::default(), LfoWave::Sine);
+    }
+
+    #[test]
+    fn advancing_keeps_step_with_reading_the_values() {
+        for wave in LfoWave::ALL {
+            let mut read = Lfo::new(5);
+            let mut skipped = Lfo::new(5);
+            read.set_wave(wave);
+            skipped.set_wave(wave);
+            for _ in 0..1000 {
+                read.next(7.0, 0.001);
+                skipped.advance(7.0, 0.001);
+            }
+            assert_eq!(read.next(7.0, 0.001), skipped.next(7.0, 0.001), "{wave:?}");
+        }
     }
 
     #[test]

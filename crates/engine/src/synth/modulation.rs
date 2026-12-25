@@ -1,16 +1,22 @@
-//! What moves a voice's sound over a note: the LFO with its fade-in, the
-//! filter and pitch envelopes and the tremolo ramp (PLAN.md 3.5, 3.6).
+//! What moves a voice's sound over a note: the LFOs with their fade-in, the
+//! filter, mod and pitch envelopes, the tremolo ramp and what the mod slots
+//! add (PLAN.md 3.5, 3.6).
 //!
 //! The sums keep their order of terms: `f32` addition is not associative, and
 //! an old song has to sound bit for bit as it did.
 
 use dsp::adsr::{Adsr, AdsrParams};
 use dsp::lfo::Lfo;
+use project::patch::{LfoSync, ModSource};
 
+use super::matrix::ModBus;
+use super::patch::{LfoSettings, OSCS};
 use super::voice::BlockParams;
 
-/// The LFO's noise seeds differ from the voice noise seeds (the voice index).
+/// The LFOs' noise seeds differ from the voice noise seeds (the voice index)
+/// and from each other's.
 const LFO_SEED_OFFSET: u32 = 0x100;
+const LFO2_SEED_OFFSET: u32 = 0x200;
 /// `ln(1000)`: the pitch envelope is 60 dB down after its decay time.
 const PITCH_ENV_RATE: f32 = 6.908;
 
@@ -21,16 +27,63 @@ pub(super) struct Played {
     pub(super) pitch: f32,
     /// Velocity 0..1.
     pub(super) velocity: f32,
+    /// The amp envelope's level.
+    pub(super) amp_env: f32,
+}
+
+/// One control tick of a voice.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Tick {
+    /// The frames up to the next tick.
+    pub(super) span: usize,
+    /// The first tick of a note from silence.
+    pub(super) fresh: bool,
+}
+
+/// What the oscillators of a voice are tuned to, the detune aside.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Tuning {
+    /// The note they play, as a fractional MIDI note.
+    pub(super) pitch: f32,
+    /// How far an oscillator of fixed frequency moves, in semitones.
+    pub(super) offset: f32,
+    /// How far the mod slots move each oscillator, in semitones.
+    pub(super) own: [f32; OSCS],
+}
+
+/// How far into its fade-in an LFO is, `elapsed_s` after the note started.
+fn fade_in(elapsed_s: f32, fade_s: f32) -> f32 {
+    if fade_s > 0.0 {
+        (elapsed_s / fade_s).min(1.0)
+    } else {
+        1.0
+    }
+}
+
+/// The rate of a free LFO that the mod slots move by `octaves`. A synced one
+/// keeps to the tempo.
+fn moved_rate(lfo: &LfoSettings, octaves: f32) -> f32 {
+    if octaves != 0.0 && lfo.sync == LfoSync::Off {
+        lfo.rate_hz * octaves.exp2()
+    } else {
+        lfo.rate_hz
+    }
 }
 
 #[derive(Debug)]
 pub(super) struct Modulation {
     pub(super) filter_env: Adsr,
+    /// Acts only through the mod slots.
+    pub(super) mod_env: Adsr,
     /// The pitch envelope at the last control tick, in semitones.
     pitch_env_now: f32,
     lfo: Lfo,
     /// The LFO output (after the fade) at the last control tick.
     lfo_value: f32,
+    /// The second LFO and its output, for the mod slots.
+    lfo2: Lfo,
+    lfo2_value: f32,
+    bus: ModBus,
     /// Seconds since the note started, for the LFO fade-in.
     fade_elapsed_s: f32,
     /// Tremolo gain now, its target at the last tick (reached at the next) and
@@ -42,12 +95,18 @@ pub(super) struct Modulation {
 }
 
 impl Modulation {
-    pub(super) fn new(index: u32, filter_env: AdsrParams, sample_rate: f32) -> Self {
+    /// `envs` are the filter and the mod envelope.
+    pub(super) fn new(index: u32, envs: [AdsrParams; 2], sample_rate: f32) -> Self {
+        let [filter_env, mod_env] = envs.map(|params| Adsr::new(params, sample_rate));
         Self {
-            filter_env: Adsr::new(filter_env, sample_rate),
+            filter_env,
+            mod_env,
             pitch_env_now: 0.0,
             lfo: Lfo::new(index.wrapping_add(LFO_SEED_OFFSET)),
             lfo_value: 0.0,
+            lfo2: Lfo::new(index.wrapping_add(LFO2_SEED_OFFSET)),
+            lfo2_value: 0.0,
+            bus: ModBus::default(),
             fade_elapsed_s: 0.0,
             trem: 1.0,
             trem_target: 1.0,
@@ -56,10 +115,13 @@ impl Modulation {
         }
     }
 
-    /// Before a note from silence. The LFO runs on unless it retriggers.
+    /// Before a note from silence. The LFOs run on unless they retrigger.
     pub(super) fn reset(&mut self) {
         self.filter_env.reset();
+        self.mod_env.reset();
         self.lfo_value = 0.0;
+        self.lfo2_value = 0.0;
+        self.bus = ModBus::default();
         self.trem = 1.0;
         self.trem_target = 1.0;
         self.trem_step = 0.0;
@@ -68,40 +130,124 @@ impl Modulation {
     /// A new attack.
     pub(super) fn retrigger(&mut self, bp: &BlockParams) {
         self.filter_env.note_on();
+        self.mod_env.note_on();
         self.pitch_env_now = bp.pitch_env_semis;
         self.fade_elapsed_s = 0.0;
         if bp.lfo.retrigger {
             self.lfo.reset();
         }
+        if bp.lfo2.retrigger {
+            self.lfo2.reset();
+        }
     }
 
-    pub(super) fn set_wave(&mut self, bp: &BlockParams) {
+    pub(super) fn release(&mut self) {
+        self.filter_env.note_off();
+        self.mod_env.note_off();
+    }
+
+    pub(super) fn fast_release(&mut self, time_s: f32) {
+        self.filter_env.fast_release(time_s);
+        self.mod_env.fast_release(time_s);
+    }
+
+    /// The envelopes' next frame. They run whether anything reads them or not,
+    /// so a mod slot switched on later finds them where they should be.
+    #[inline]
+    pub(super) fn next_envs(&mut self) {
+        self.filter_env.next_value();
+        self.mod_env.next_value();
+    }
+
+    pub(super) fn set_waves(&mut self, bp: &BlockParams) {
         self.lfo.set_wave(bp.lfo.wave);
+        self.lfo2.set_wave(bp.lfo2.wave);
     }
 
-    /// The control tick: the pitch envelope, the LFO and the tremolo ramp over
+    /// The control tick: the pitch envelope, the LFOs and the tremolo ramp over
     /// the `span` frames up to the next tick.
     pub(super) fn tick(&mut self, bp: &BlockParams, span: usize) {
         let dt_s = span as f32 / self.sample_rate;
-        let fade = if bp.lfo.fade_s > 0.0 {
-            (self.fade_elapsed_s / bp.lfo.fade_s).min(1.0)
-        } else {
-            1.0
-        };
+        let fade = fade_in(self.fade_elapsed_s, bp.lfo.fade_s);
+        let fade2 = fade_in(self.fade_elapsed_s, bp.lfo2.fade_s);
         if bp.pitch_env_semis != 0.0 {
             // Before the clock advances: the first tick has the full amount.
             let fallen = PITCH_ENV_RATE * self.fade_elapsed_s / bp.pitch_env_decay_s;
             self.pitch_env_now = bp.pitch_env_semis * (-fallen).exp();
         }
         self.fade_elapsed_s += dt_s;
-        let lfo_raw = self.lfo.next(bp.lfo.rate_hz, dt_s);
+        // The rates come from the slots' sources at the last tick.
+        let [rate_oct, rate2_oct] = self.bus.rate_oct;
+        let lfo_raw = self.lfo.next(moved_rate(&bp.lfo, rate_oct), dt_s);
         self.lfo_value = lfo_raw * fade;
+        // Advanced also while no slot reads it, so that switching one on does
+        // not depend on history. Only a slot reads it, so only then is its
+        // value worked out: that is the costly part.
+        let rate2 = moved_rate(&bp.lfo2, rate2_oct);
+        if self.is_routed(bp) {
+            self.lfo2_value = self.lfo2.next(rate2, dt_s) * fade2;
+        } else {
+            self.lfo2.advance(rate2, dt_s);
+        }
         // Tremolo gain: linear from the last tick's value to this one's.
         self.trem = self.trem_target;
         // The fade scales the depth (not the LFO), so a fading-in tremolo
         // starts at full level.
         self.trem_target = 1.0 - bp.routing.lfo_to_amp * fade * (0.5 + 0.5 * lfo_raw);
         self.trem_step = (self.trem_target - self.trem) / span as f32;
+    }
+
+    /// Whether the mod slots act on this voice: one is in use, or a ramp is
+    /// still on its way back from one.
+    #[inline]
+    pub(super) fn is_routed(&self, bp: &BlockParams) -> bool {
+        bp.matrix.in_use() || self.bus.is_live()
+    }
+
+    /// Sums the mod slots, once per control tick after the LFOs have moved.
+    pub(super) fn route(&mut self, bp: &BlockParams, played: Played, tick: Tick) {
+        if !self.is_routed(bp) {
+            return;
+        }
+        let mut sources = [1.0; ModSource::ALL.len()];
+        for (value, source) in sources.iter_mut().zip(ModSource::ALL) {
+            *value = match source {
+                // Only ever read as "scaled by nothing".
+                ModSource::Off => 1.0,
+                ModSource::Lfo1 => self.lfo_value,
+                ModSource::Lfo2 => self.lfo2_value,
+                ModSource::AmpEnv => played.amp_env,
+                ModSource::FilterEnv => self.filter_env.level(),
+                ModSource::ModEnv => self.mod_env.level(),
+                ModSource::Velocity => played.velocity,
+                ModSource::Key => ((played.pitch - 60.0) / 60.0).clamp(-1.0, 1.0),
+            };
+        }
+        self.bus.update(&bp.matrix, &sources, tick);
+    }
+
+    /// One frame further along the ramps of the mod slots, between two ticks.
+    #[inline]
+    pub(super) fn step_ramps(&mut self) {
+        self.bus.step();
+    }
+
+    /// The level of source `k` (the oscillators, then the noise) at frame `i`,
+    /// with the mod slots.
+    #[inline]
+    pub(super) fn level(&self, bp: &BlockParams, k: usize, i: usize) -> f32 {
+        (bp.levels[k].at(i) + self.bus.level(k)).clamp(0.0, 1.0)
+    }
+
+    /// Whether a mod slot moves the level of source `k`, or did until now.
+    pub(super) fn moves_level(&self, bp: &BlockParams, k: usize) -> bool {
+        bp.matrix.moves_level(k) || self.bus.holds_level(k)
+    }
+
+    /// The left and right gain of the mod slots' volume and pan.
+    #[inline]
+    pub(super) fn gains(&self) -> [f32; 2] {
+        self.bus.gains()
     }
 
     /// One frame further along the tremolo ramp, between two ticks.
@@ -120,10 +266,9 @@ impl Modulation {
         self.fade_elapsed_s
     }
 
-    /// The note the oscillators play at the glide position `glide`, and how far
-    /// an oscillator of fixed frequency moves, both with the vibrato and the
-    /// pitch envelope.
-    pub(super) fn pitch(&self, bp: &BlockParams, glide: f32) -> (f32, f32) {
+    /// The tuning at the glide position `glide`, with the vibrato, the pitch
+    /// envelope and the mod slots.
+    pub(super) fn tuning(&self, bp: &BlockParams, glide: f32) -> Tuning {
         let vibrato = self.lfo_value * bp.routing.lfo_to_pitch_semis;
         let mut pitch = glide + vibrato;
         let mut offset = vibrato;
@@ -131,13 +276,22 @@ impl Modulation {
             pitch += self.pitch_env_now;
             offset += self.pitch_env_now;
         }
-        (pitch, offset)
+        Tuning {
+            pitch,
+            offset,
+            own: self.bus.pitch,
+        }
     }
 
-    /// Pulse width of oscillator `k` at frame `i`, with the LFO. The
-    /// oscillator clamps it.
+    /// Pulse width of oscillator `k` at frame `i`, with the LFO and the mod
+    /// slots. The oscillator clamps it.
     pub(super) fn pulse_width(&self, bp: &BlockParams, k: usize, i: usize) -> f32 {
-        bp.pulse_widths[k].at(i) + self.lfo_value * bp.routing.lfo_to_pw
+        bp.pulse_widths[k].at(i) + self.lfo_value * bp.routing.lfo_to_pw + self.bus.pulse_width
+    }
+
+    /// The filter resonance at frame `i`, with the mod slots.
+    pub(super) fn resonance(&self, bp: &BlockParams, i: usize) -> f32 {
+        (bp.resonance.at(i) + self.bus.resonance).clamp(0.0, 1.0)
     }
 
     /// The filter cutoff as `log2(hz)` at frame `i` of the note `played`.
@@ -148,5 +302,6 @@ impl Modulation {
             + self.lfo_value * r.lfo_to_cutoff_oct
             + bp.keytrack * (played.pitch - 60.0) / 12.0
             + played.velocity * r.vel_to_cutoff_oct
+            + self.bus.cutoff_oct
     }
 }

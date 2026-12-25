@@ -300,3 +300,45 @@ fn a_full_garbage_queue_parks_then_leaks_and_never_frees_on_the_audio_thread() {
     assert_eq!(handle.shared.leaked_garbage() as usize, sent - capacity);
     assert_eq!(handle.collect_garbage(), 0);
 }
+
+/// Mod slots wired, rewired and cleared under sounding notes, on every
+/// destination, with LFO 2, the mod envelope and pink noise.
+#[test]
+fn mod_slots_never_allocate_in_process() {
+    use project::ids::synth::{ModField, mod_slot};
+    let (mut engine, mut handle) = Engine::new(EngineConfig {
+        sample_rate: common::SR,
+    });
+    let mut buf = vec![0.0f32; 2 * 1021];
+    let before = violations();
+    let send = |handle: &mut EngineHandle, id, value| {
+        let id = ParamId::synth(0, id);
+        handle.send(Command::SetParam { id, value }).unwrap();
+    };
+    send(&mut handle, synth::NOISE_KIND, 1.0);
+    send(&mut handle, synth::NOISE_LEVEL, 0.3);
+    send(&mut handle, synth::LFO2_RETRIGGER, 1.0);
+    for pitch in [40, 52, 64, 67] {
+        let note = Command::NoteOn {
+            track: 0,
+            pitch,
+            vel: 100,
+        };
+        handle.send(note).unwrap();
+    }
+    for round in 0..200u32 {
+        let slot = (round % 8) as u8;
+        let fields = [
+            (ModField::From, (1 + round % 7) as f32),
+            (ModField::To, (round % 16) as f32),
+            (ModField::Amount, (round % 5) as f32 * 0.5 - 1.0),
+            (ModField::Via, (round % 3) as f32),
+        ];
+        for (field, value) in fields {
+            send(&mut handle, mod_slot(slot, field), value);
+        }
+        engine.process(&mut buf[..2 * [1, 17, 64, 1021][round as usize % 4]]);
+        handle.collect_garbage();
+    }
+    assert_eq!(violations() - before, 0, "allocated or freed in process");
+}

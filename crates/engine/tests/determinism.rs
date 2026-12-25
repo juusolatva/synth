@@ -890,3 +890,84 @@ fn identical_output_for_any_callback_size_with_live_notes() {
     };
     assert_size_invariant(0.05, render);
 }
+
+/// Every mod slot in use, LFO 2 and the mod envelope moving and pink noise,
+/// as `(parameter, value)`.
+fn depth_values() -> Vec<(u16, f32)> {
+    use project::ids::synth::{ModField, mod_slot};
+    use project::patch::{ModDest, ModSource};
+    let mut v = vec![
+        (synth::NOISE_KIND, 1.0),
+        (synth::NOISE_LEVEL, 0.2),
+        (synth::LFO2_WAVE, 4.0),
+        (synth::LFO2_RATE_HZ, 11.0),
+        (synth::LFO2_RETRIGGER, 1.0),
+        (synth::LFO2_FADE_S, 0.2),
+        (synth::MOD_ATTACK_S, 0.3),
+        (synth::MOD_DECAY_S, 0.5),
+    ];
+    let dests = [
+        ModDest::Pitch,
+        ModDest::Cutoff,
+        ModDest::PulseWidth,
+        ModDest::Osc3Level,
+        ModDest::NoiseLevel,
+        ModDest::Volume,
+        ModDest::Pan,
+        ModDest::Lfo2Rate,
+    ];
+    for (k, to) in (0..).zip(dests) {
+        let from = ModSource::ALL[1 + usize::from(k) % 7];
+        v.extend([
+            (mod_slot(k, ModField::From), from as u8 as f32),
+            (mod_slot(k, ModField::To), to as u8 as f32),
+            (mod_slot(k, ModField::Amount), 0.3),
+            (mod_slot(k, ModField::Via), f32::from(k % 2 * 5)),
+        ]);
+    }
+    v
+}
+
+/// [`script`] with the mod slots on: some are switched off and on again and
+/// one changed while notes sound.
+fn depth_script() -> Vec<(usize, Command)> {
+    use project::ids::synth::{ModField, mod_slot};
+    let mut v: Vec<_> = depth_values()
+        .into_iter()
+        .map(|(id, value)| (0, synth_param(id, value)))
+        .collect();
+    v.extend(script());
+    for k in 0..8 {
+        v.push((200, synth_param(mod_slot(k, ModField::To), 0.0)));
+        v.push((
+            260,
+            synth_param(mod_slot(k, ModField::To), 5.0 + f32::from(k)),
+        ));
+    }
+    v.push((330, synth_param(mod_slot(0, ModField::Amount), -0.8)));
+    v.sort_by_key(|(block, _)| *block);
+    v
+}
+
+#[test]
+fn identical_output_for_any_callback_size_with_the_mod_slots() {
+    assert_size_invariant(0.05, |sizes| {
+        render_script(sizes, Vec::new(), depth_script())
+    });
+}
+
+#[test]
+fn a_drum_kit_with_mod_slots_is_callback_size_invariant() {
+    let setup = || {
+        let mut v = vec![common::rig::kit_cmd()];
+        for pad in 0..5 {
+            v.extend(
+                depth_values()
+                    .into_iter()
+                    .map(|p| common::rig::pad_param_cmd(common::rig::Pad(pad), p)),
+            );
+        }
+        v
+    };
+    assert_kit_invariant(setup, drum_script);
+}

@@ -2,10 +2,11 @@
 //! its level envelope (PLAN.md 3.2).
 
 use dsp::adsr::{Adsr, AdsrParams, MIN_ATTACK_S, MIN_RELEASE_S, Stage};
-use dsp::noise::WhiteNoise;
+use dsp::noise::{Pink, WhiteNoise};
 use dsp::osc::Osc;
 use dsp::pitch::midi_to_hz;
 
+use super::modulation::Tuning;
 use super::noise_fm::FmState;
 use super::patch::OSCS;
 use super::voice::BlockParams;
@@ -88,6 +89,8 @@ fn shaped(sample: f32, env_on: bool, env: f32) -> f32 {
 pub(super) struct Sources {
     oscs: [Osc; OSCS],
     noise: WhiteNoise,
+    /// Filters the noise source; the pitch noise stays white.
+    pink: Pink,
     fm_state: FmState,
     /// One-shot level envelopes of the sources.
     level_envs: [Adsr; SOURCES],
@@ -102,6 +105,7 @@ impl Sources {
         Self {
             oscs: std::array::from_fn(|_| Osc::new(sample_rate)),
             noise: WhiteNoise::new(index),
+            pink: Pink::default(),
             fm_state: FmState::default(),
             level_envs: levels.envelopes().map(|p| Adsr::new(p, sample_rate)),
             noise_hold,
@@ -116,6 +120,7 @@ impl Sources {
             o.reset_phase();
         }
         self.fm_state = FmState::default();
+        self.pink = Pink::default();
         self.level_envs.iter_mut().for_each(Adsr::reset);
     }
 
@@ -153,14 +158,15 @@ impl Sources {
         self.oscs[k].set_pulse_width(width);
     }
 
-    /// Sets each oscillator to the note `pitch`, or a fixed one to its own
-    /// frequency moved by `offset` semitones.
-    pub(super) fn set_freqs(&mut self, bp: &BlockParams, pitch: f32, offset: f32) {
-        for ((o, d), fixed) in self.oscs.iter_mut().zip(bp.detune).zip(bp.fixed_hz) {
+    /// Sets each oscillator to the note of `tuning`, or a fixed one to its own
+    /// frequency moved as far.
+    pub(super) fn set_freqs(&mut self, bp: &BlockParams, tuning: Tuning) {
+        for (k, o) in self.oscs.iter_mut().enumerate() {
+            let fixed = bp.fixed_hz[k];
             if fixed > 0.0 {
-                o.set_freq(fixed * (offset / 12.0).exp2());
+                o.set_freq(fixed * ((tuning.offset + tuning.own[k]) / 12.0).exp2());
             } else {
-                o.set_freq(midi_to_hz(pitch + d));
+                o.set_freq(midi_to_hz(tuning.pitch + bp.detune[k] + tuning.own[k]));
             }
         }
     }
@@ -173,6 +179,11 @@ impl Sources {
     #[cfg(test)]
     pub(super) fn fm_is_clean(&self) -> bool {
         self.fm_state == FmState::default()
+    }
+
+    #[cfg(test)]
+    pub(super) fn pink_is_clean(&self) -> bool {
+        self.pink == Pink::default()
     }
 
     /// The next value of each source's level envelope (1 without one). An
@@ -193,13 +204,24 @@ impl Sources {
         envs
     }
 
-    /// The oscillators and noise at frame `i`, under their level envelopes.
+    /// The noise source's sample, made from this frame's white one.
+    #[inline]
+    fn coloured(&mut self, pink: bool, white: f32) -> f32 {
+        if pink {
+            self.pink.process(white)
+        } else {
+            white
+        }
+    }
+
+    /// The oscillators and noise of one frame, each at its `level` and under
+    /// its level envelope.
     #[inline]
     pub(super) fn next_sample(
         &mut self,
         bp: &BlockParams,
         active: &[bool; SOURCES],
-        i: usize,
+        level: impl Fn(usize) -> f32,
     ) -> f32 {
         let envs = self.next_level_envs(bp.env_on);
         // One noise sample per frame, for the source and the pitch noise.
@@ -217,11 +239,11 @@ impl Sources {
                     Some(bend) => o.next_bent(bend),
                     None => o.next_sample(),
                 };
-                s += shaped(x * bp.levels[k].at(i), bp.env_on[k], envs[k]);
+                s += shaped(x * level(k), bp.env_on[k], envs[k]);
             }
         }
         if active[OSCS] {
-            let noise = white * bp.levels[OSCS].at(i);
+            let noise = self.coloured(bp.pink, white) * level(OSCS);
             s += shaped(noise, bp.env_on[OSCS], envs[OSCS]);
         }
         s

@@ -4,8 +4,10 @@
 
 use dsp::smoothed::Smoothed;
 use dsp::{BLOCK, StereoBuf};
+use project::patch::NoiseKind;
 
 use super::VOICE_GAIN;
+use super::matrix::Matrix;
 use super::noise_fm::NoiseFm;
 use super::patch::{OSCS, SynthPatch};
 use super::sources::LevelSettings;
@@ -93,7 +95,7 @@ impl PatchRuntime {
         Voice::new(
             index,
             &VoiceConfig {
-                envs: [patch.amp_env, patch.filter_env],
+                envs: [patch.amp_env, patch.filter_env, patch.mod_env],
                 levels: level_settings(patch),
                 glide_s: patch.glide_s,
                 sample_rate: self.sample_rate,
@@ -150,7 +152,10 @@ impl PatchRuntime {
         self.bp.keytrack = self.patch.filter.keytrack;
         self.bp.drive = self.patch.filter.drive;
         self.bp.lfo = self.patch.lfo;
+        self.bp.lfo2 = self.patch.lfo2;
         self.bp.routing = self.patch.routing;
+        self.bp.matrix = Matrix::new(&self.patch.mods);
+        self.bp.pink = self.patch.noise_kind == NoiseKind::Pink;
     }
 
     /// Steps the gain smoothers once and sets this block's ramps.
@@ -216,6 +221,9 @@ impl PatchRuntime {
             if patch.filter_env != old.filter_env {
                 v.set_filter_env(patch.filter_env);
             }
+            if patch.mod_env != old.mod_env {
+                v.set_mod_env(patch.mod_env);
+            }
             if levels != old_levels {
                 v.set_level_envs(old_levels, levels);
             }
@@ -254,6 +262,9 @@ fn block_params_changed(new: &SynthPatch, old: &SynthPatch) -> bool {
     new.oscs != old.oscs
         || new.filter != old.filter
         || new.lfo != old.lfo
+        || new.lfo2 != old.lfo2
         || new.routing != old.routing
+        || new.mods != old.mods
+        || new.noise_kind != old.noise_kind
         || block_numbers(new) != block_numbers(old)
 }

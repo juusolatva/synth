@@ -16,7 +16,7 @@ use project::model::{
     Clip, EffectKind, InsertModel, InstrumentRef, KitSpec, Note, PadSource, PadSpec, Pattern,
     Project, ReturnModel, SendModel, SidechainModel, StripModel, Tap, Track,
 };
-use project::patch::{PatchSpec, presets};
+use project::patch::{ModDest, ModSlot, ModSource, PatchSpec, presets};
 use project::patch_param::PatchParamId;
 use project::timing::{PPQ, bar_ticks};
 
@@ -329,6 +329,35 @@ pub fn reference_plus_lanes_project(load: Load) -> Project {
         let lane = swinging((400.0, 6000.0));
         filter.automation.insert("cutoff_hz".to_owned(), lane);
     }
+    project
+}
+
+/// The reference project with every mod slot in use on every track, fed by
+/// an LFO 2 and a mod envelope that move for the whole run.
+#[must_use]
+pub fn reference_plus_matrix_project(load: Load) -> Project {
+    use ModDest::{Cutoff, Lfo1Rate, Osc1Level, Pan, Pitch, PulseWidth, Resonance, Volume};
+    use ModSource::{Key, Lfo1, Lfo2, ModEnv, Velocity};
+    let mut project = reference_project(load);
+    let patch = &mut project.patches[0];
+    patch.lfo2.rate_hz = 3.0;
+    patch.mod_env.attack_s = 20.0;
+    patch.mods.0 = [
+        (Lfo2, Pitch, 0.02),
+        (ModEnv, Cutoff, 0.3),
+        (Lfo2, Resonance, 0.1),
+        (Lfo1, PulseWidth, 0.5),
+        (ModEnv, Osc1Level, -0.3),
+        (Lfo2, Volume, 0.2),
+        (Key, Pan, 0.5),
+        (Velocity, Lfo1Rate, 0.1),
+    ]
+    .map(|(from, to, amount)| ModSlot {
+        from,
+        to,
+        amount,
+        via: ModEnv,
+    });
     project
 }
 

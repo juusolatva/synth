@@ -4,6 +4,7 @@
 mod compile;
 mod drum;
 mod layer;
+mod matrix;
 mod modulation;
 mod noise_fm;
 mod note_stack;

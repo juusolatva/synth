@@ -9,7 +9,8 @@ use dsp::smoothed::Smoothed;
 use dsp::svf::{FilterMode, Svf};
 use dsp::{BLOCK, StereoBuf};
 
-use super::modulation::{Modulation, Played};
+use super::matrix::Matrix;
+use super::modulation::{Modulation, Played, Tick};
 use super::noise_fm::NoiseFm;
 use super::patch::{FixedRouting, LfoSettings, OSCS};
 use super::sources::{LevelSettings, SOURCES, Sources};
@@ -27,8 +28,8 @@ pub(crate) const CHOKE_S: f32 = 0.005;
 /// What every voice of an instrument is built with.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct VoiceConfig {
-    /// Amp and filter envelope.
-    pub(crate) envs: [AdsrParams; 2],
+    /// Amp, filter and mod envelope.
+    pub(crate) envs: [AdsrParams; 3],
     pub(crate) levels: LevelSettings,
     pub(crate) glide_s: f32,
     pub(crate) sample_rate: f32,
@@ -89,6 +90,10 @@ pub(crate) struct BlockParams {
     pub(crate) drive: f32,
     pub(crate) lfo: LfoSettings,
     pub(crate) routing: FixedRouting,
+    pub(crate) lfo2: LfoSettings,
+    pub(super) matrix: Matrix,
+    /// The noise source is pink, not white.
+    pub(crate) pink: bool,
 }
 
 #[derive(Debug)]
@@ -124,7 +129,7 @@ impl Voice {
             sources: Sources::new(index, levels, sample_rate),
             env: Adsr::new(envs[0], sample_rate),
             filter: Svf::new(sample_rate),
-            modulation: Modulation::new(index, envs[1], sample_rate),
+            modulation: Modulation::new(index, [envs[1], envs[2]], sample_rate),
             fresh: false,
             vel_norm: 0.0,
             note: 0,
@@ -189,6 +194,11 @@ impl Voice {
         self.modulation.filter_env.stage()
     }
 
+    #[cfg(test)]
+    pub(crate) fn mod_env_level(&self) -> f32 {
+        self.modulation.mod_env.level()
+    }
+
     /// The tremolo gain applied to the last rendered frame.
     #[cfg(test)]
     pub(crate) fn trem(&self) -> f32 {
@@ -211,6 +221,10 @@ impl Voice {
 
     pub(crate) fn set_filter_env(&mut self, params: AdsrParams) {
         self.modulation.filter_env.set_params(params);
+    }
+
+    pub(crate) fn set_mod_env(&mut self, params: AdsrParams) {
+        self.modulation.mod_env.set_params(params);
     }
 
     /// Switches the level envelopes from the settings `old` to `levels`.
@@ -286,7 +300,7 @@ impl Voice {
     pub(crate) fn release(&mut self) {
         self.gate = false;
         self.env.note_off();
-        self.modulation.filter_env.note_off();
+        self.modulation.release();
     }
 
     /// Quick release for panic and all-notes-off.
@@ -302,7 +316,7 @@ impl Voice {
     fn fade_out(&mut self, time_s: f32) {
         self.gate = false;
         self.env.fast_release(time_s);
-        self.modulation.filter_env.fast_release(time_s);
+        self.modulation.fast_release(time_s);
     }
 
     /// Takes the key off a one-shot: the envelopes run on as they are.
@@ -313,8 +327,8 @@ impl Voice {
     /// Recomputes oscillator frequencies from the current pitch and what
     /// modulates it.
     pub(crate) fn update_freqs(&mut self, bp: &BlockParams) {
-        let (pitch, offset) = self.modulation.pitch(bp, self.pitch.value());
-        self.sources.set_freqs(bp, pitch, offset);
+        let tuning = self.modulation.tuning(bp, self.pitch.value());
+        self.sources.set_freqs(bp, tuning);
     }
 
     fn set_pulse_widths(&mut self, bp: &BlockParams, i: usize) {
@@ -326,22 +340,31 @@ impl Voice {
 
     /// The control tick at frame `i`: glide, modulation, pitch, pulse width
     /// and filter coefficients. Ramps span `span` frames, up to the next tick
-    /// on the 16-frame grid, and the LFO and fade clock advance by the same
+    /// on the 16-frame grid, and the LFOs and fade clock advance by the same
     /// span (a voice started mid-grid gets a short first tick).
     fn tick(&mut self, bp: &BlockParams, i: usize, span: usize) {
         if !self.pitch.is_settled() {
             self.pitch.next_value();
         }
         self.modulation.tick(bp, span);
-        self.update_freqs(bp);
-        self.set_pulse_widths(bp, i);
         let played = Played {
             pitch: self.pitch.value(),
             velocity: self.vel_norm,
+            amp_env: self.env.level(),
         };
+        let fresh = self.fresh;
+        self.modulation.route(bp, played, Tick { span, fresh });
+        self.fresh = false;
+        self.update_freqs(bp);
+        self.set_pulse_widths(bp, i);
         let cutoff_oct = self.modulation.cutoff_oct(bp, i, played);
         self.filter
-            .set(cutoff_oct.exp2(), bp.resonance.at(i).clamp(0.0, 1.0));
+            .set(cutoff_oct.exp2(), self.modulation.resonance(bp, i));
+    }
+
+    /// The sources that make sound, and those that a mod slot can turn up.
+    fn active_sources(&self, bp: &BlockParams) -> [bool; SOURCES] {
+        std::array::from_fn(|k| !bp.levels[k].is_silent() || self.modulation.moves_level(bp, k))
     }
 
     /// Adds frames `range` of this voice into `out`.
@@ -351,26 +374,57 @@ impl Voice {
         }
         self.filter.set_mode(bp.filter_mode);
         self.filter.set_drive(bp.drive);
-        self.modulation.set_wave(bp);
+        self.modulation.set_waves(bp);
         self.sources.set_waves(bp);
         self.set_pulse_widths(bp, range.start);
-        let active: [bool; SOURCES] = std::array::from_fn(|k| !bp.levels[k].is_silent());
+        if self.modulation.is_routed(bp) {
+            self.render_frames::<true>(bp, out, range);
+        } else {
+            self.render_frames::<false>(bp, out, range);
+        }
+    }
+
+    /// The frames of [`Voice::render`]. `ROUTED` also applies what the mod
+    /// slots ramp: the levels, the volume and the pan. Without it the
+    /// arithmetic has no term or factor for them.
+    fn render_frames<const ROUTED: bool>(
+        &mut self,
+        bp: &BlockParams,
+        out: &mut StereoBuf,
+        range: Range<usize>,
+    ) {
+        let active = self.active_sources(bp);
         for i in range {
             let phase = i % CONTROL_FRAMES;
             if phase == 0 || self.fresh {
                 // A voice that started mid-grid gets its first tick right
                 // away, so no frame uses coefficients from an earlier note.
-                self.fresh = false;
                 self.tick(bp, i, CONTROL_FRAMES - phase);
             } else {
                 self.modulation.step_trem();
+                if ROUTED {
+                    self.modulation.step_ramps();
+                }
             }
-            let s = self.sources.next_sample(bp, &active, i);
-            self.modulation.filter_env.next_value();
+            let modulation = &self.modulation;
+            let s = self.sources.next_sample(bp, &active, |k| {
+                if ROUTED {
+                    modulation.level(bp, k, i)
+                } else {
+                    bp.levels[k].at(i)
+                }
+            });
+            self.modulation.next_envs();
             let s = self.filter.process(s);
             let v = s * self.env.next_value() * self.vel_gain.next_value() * self.modulation.trem();
-            out.l[i] += v * bp.out_l.at(i);
-            out.r[i] += v * bp.out_r.at(i);
+            if ROUTED {
+                let [left, right] = self.modulation.gains();
+                out.l[i] += v * bp.out_l.at(i) * left;
+                out.r[i] += v * bp.out_r.at(i) * right;
+            } else {
+                out.l[i] += v * bp.out_l.at(i);
+                out.r[i] += v * bp.out_r.at(i);
+            }
             if self.env.is_idle() {
                 self.gate = false;
                 return;
@@ -404,6 +458,28 @@ mod tests {
         }
         voice.start(60, 1.0, 1.0, 1, false, &runtime.bp);
         assert!(voice.sources.fm_is_clean());
+    }
+
+    #[test]
+    fn a_note_from_idle_starts_with_a_clean_pink_filter() {
+        let patch = SynthPatch {
+            noise_level: 0.5,
+            noise_kind: project::patch::NoiseKind::Pink,
+            ..SynthPatch::sine()
+        };
+        let mut runtime = PatchRuntime::new(48_000.0, patch);
+        runtime.start_ramps();
+        let mut voice = runtime.voice(0);
+        let mut out = StereoBuf::default();
+        voice.start(60, 1.0, 1.0, 0, false, &runtime.bp);
+        voice.render(&runtime.bp, &mut out, 0..BLOCK);
+        assert!(!voice.sources.pink_is_clean());
+        voice.kill();
+        while !voice.is_idle() {
+            voice.render(&runtime.bp, &mut out, 0..BLOCK);
+        }
+        voice.start(60, 1.0, 1.0, 1, false, &runtime.bp);
+        assert!(voice.sources.pink_is_clean());
     }
 
     #[test]

@@ -5,6 +5,7 @@ use project::ids::synth as p;
 use super::voice::PANIC_RELEASE_S;
 use super::*;
 
+mod matrix;
 mod percussion;
 
 const SR: f32 = 48_000.0;
