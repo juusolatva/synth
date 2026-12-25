@@ -294,6 +294,7 @@ pub enum EffectKind {
     Drive,
     Cabinet,
     Chorus,
+    Phaser,
 }
 
 impl EffectKind {

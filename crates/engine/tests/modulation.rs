@@ -32,11 +32,18 @@ fn moving(mut insert: InsertModel, key: &str, (from, to): (f32, f32)) -> InsertM
 }
 
 /// Each kind with settings of a synced and of a free sweep.
-const CASES: [(EffectKind, Params, Params); 1] = [(
-    EffectKind::Chorus,
-    &[("sync", 9.0), ("voices", 4.0), ("depth_ms", 8.0)],
-    &[("rate_hz", 3.7), ("voices", 3.0), ("depth_ms", 6.0)],
-)];
+const CASES: [(EffectKind, Params, Params); 2] = [
+    (
+        EffectKind::Chorus,
+        &[("sync", 9.0), ("voices", 4.0), ("depth_ms", 8.0)],
+        &[("rate_hz", 3.7), ("voices", 3.0), ("depth_ms", 6.0)],
+    ),
+    (
+        EffectKind::Phaser,
+        &[("sync", 6.0), ("feedback", 0.7), ("stages", 2.0)],
+        &[("rate_hz", 1.9), ("feedback", -0.8), ("depth_oct", 3.0)],
+    ),
+];
 
 fn insert(kind: EffectKind, params: Params) -> InsertModel {
     InsertModel {

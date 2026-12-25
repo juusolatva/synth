@@ -19,7 +19,7 @@ use project::patch::SoundModel;
 use project::patch_param::{PATCH_PARAMS, PatchParamId};
 use project::validate::{clamp_fader_db, clamp_pan, clamp_send_db, clamp_trim_db};
 
-const KINDS: [EffectKind; 8] = [
+const KINDS: [EffectKind; 9] = [
     EffectKind::Eq,
     EffectKind::Filter,
     EffectKind::Compressor,
@@ -28,6 +28,7 @@ const KINDS: [EffectKind; 8] = [
     EffectKind::Drive,
     EffectKind::Cabinet,
     EffectKind::Chorus,
+    EffectKind::Phaser,
 ];
 
 const ODD: [f32; 8] = [

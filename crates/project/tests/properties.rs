@@ -551,6 +551,7 @@ fn insert_from(p: &Project, op: &Op) -> InsertModel {
         EffectKind::Delay,
         EffectKind::Cabinet,
         EffectKind::Chorus,
+        EffectKind::Phaser,
     ];
     let mut params = BTreeMap::new();
     params.insert("k".to_string(), op.fv);

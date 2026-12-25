@@ -186,7 +186,7 @@ fn law(n: u8) -> PanLaw {
     ][usize::from(n) % 4]
 }
 
-pub(super) const KINDS: [EffectKind; 8] = [
+pub(super) const KINDS: [EffectKind; 9] = [
     EffectKind::Eq,
     EffectKind::Filter,
     EffectKind::Compressor,
@@ -195,6 +195,7 @@ pub(super) const KINDS: [EffectKind; 8] = [
     EffectKind::Drive,
     EffectKind::Cabinet,
     EffectKind::Chorus,
+    EffectKind::Phaser,
 ];
 
 fn insert_model(kind: u8) -> InsertModel {

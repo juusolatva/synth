@@ -363,6 +363,37 @@ static CHORUS_PARAMS: [ParamDesc; 7] = [
     pct("mix", "Mix", 0.5),
 ];
 
+const STAGE_NAMES: &[&str] = &["4", "6", "8"];
+
+/// Phaser parameter table (index == `u16` id).
+static PHASER_PARAMS: [ParamDesc; 8] = [
+    hz("rate_hz", "Rate", (0.02, 10.0, 0.4)).stepped(0.1),
+    SYNC,
+    desc(
+        ("depth_oct", "Depth"),
+        ParamUnit::None,
+        (0.0, 4.0, 2.0),
+        ParamScale::Linear,
+    )
+    .stepped(0.25),
+    hz("center_hz", "Center", (100.0, 5000.0, 800.0)).stepped(0.1),
+    desc(
+        ("feedback", "Feedback"),
+        ParamUnit::None,
+        (-0.9, 0.9, 0.3),
+        ParamScale::Linear,
+    )
+    .stepped(0.05),
+    desc(
+        ("stages", "Stages"),
+        ParamUnit::Choice(STAGE_NAMES),
+        (0.0, 2.0, 0.0),
+        ParamScale::Stepped,
+    ),
+    pct("stereo", "Stereo", 0.25),
+    pct("mix", "Mix", 0.5),
+];
+
 /// The parameters of `kind`.
 #[must_use]
 pub fn param_descs(kind: EffectKind) -> &'static [ParamDesc] {
@@ -375,6 +406,7 @@ pub fn param_descs(kind: EffectKind) -> &'static [ParamDesc] {
         EffectKind::Drive => &DRIVE_PARAMS,
         EffectKind::Cabinet => &CABINET_PARAMS,
         EffectKind::Chorus => &CHORUS_PARAMS,
+        EffectKind::Phaser => &PHASER_PARAMS,
     }
 }
 

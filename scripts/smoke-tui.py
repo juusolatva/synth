@@ -436,10 +436,12 @@ def run_mixer_save_reload(label):
         expect_on_screen(app, cap, "CB")
         os.write(fd, b"a" + b"j" * 7 + b"\r")  # a chorus
         expect_on_screen(app, cap, "CH")
+        os.write(fd, b"a" + b"j" * 8 + b"\r")  # a phaser
+        expect_on_screen(app, cap, "PH")
 
     def reopen(app, cap):
         os.write(app[1], b"4")
-        for text in ("Reverb", "Master", "EQ", "CP", "CB", "CH"):
+        for text in ("Reverb", "Master", "EQ", "CP", "CB", "CH", "PH"):
             expect_on_screen(app, cap, text)
 
     run_save_reload(label, first, reopen, "saved a return and a master chain with a cabinet and a chorus, reopened them from the argument")

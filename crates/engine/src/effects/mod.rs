@@ -1,7 +1,7 @@
 //! Insert effects (PLAN.md 5.3): the [`Effect`] trait, parameter descriptions
 //! and the constructors. Every [`EffectKind`] has a real implementation:
 //! [`Eq`], [`FilterFx`], [`Compressor`], [`Delay`], [`Reverb`], [`Drive`],
-//! [`Cabinet`] and [`Chorus`].
+//! [`Cabinet`], [`Chorus`] and [`Phaser`].
 
 use std::collections::BTreeMap;
 
@@ -19,6 +19,7 @@ mod drive;
 mod eq;
 mod filter;
 mod glide;
+mod phaser;
 mod reverb;
 pub mod sweep;
 #[cfg(test)]
@@ -31,6 +32,7 @@ pub use delay::Delay;
 pub use drive::Drive;
 pub use eq::Eq;
 pub use filter::FilterFx;
+pub use phaser::Phaser;
 pub use project::effect_param::{
     MAX_EFFECT_PARAMS, ParamDesc, ParamScale, ParamUnit, param_descs, param_index,
 };
@@ -81,7 +83,8 @@ pub fn is_implemented(kind: EffectKind) -> bool {
         | EffectKind::Reverb
         | EffectKind::Drive
         | EffectKind::Cabinet
-        | EffectKind::Chorus => true,
+        | EffectKind::Chorus
+        | EffectKind::Phaser => true,
     }
 }
 
@@ -107,6 +110,7 @@ pub fn create(kind: EffectKind, sample_rate: f32) -> Box<dyn Effect> {
         EffectKind::Drive => Box::new(Drive::new(sample_rate)),
         EffectKind::Cabinet => Box::new(Cabinet::new(sample_rate)),
         EffectKind::Chorus => Box::new(Chorus::new(sample_rate)),
+        EffectKind::Phaser => Box::new(Phaser::new(sample_rate)),
     };
     fx.prepare(sample_rate, crate::BLOCK_FRAMES);
     fx
@@ -149,7 +153,7 @@ pub fn create_configured(
 mod tests {
     use super::*;
 
-    const ALL: [EffectKind; 8] = [
+    const ALL: [EffectKind; 9] = [
         EffectKind::Eq,
         EffectKind::Filter,
         EffectKind::Compressor,
@@ -158,6 +162,7 @@ mod tests {
         EffectKind::Drive,
         EffectKind::Cabinet,
         EffectKind::Chorus,
+        EffectKind::Phaser,
     ];
 
     #[test]
@@ -228,6 +233,7 @@ mod tests {
             EffectKind::Drive => 5,
             EffectKind::Cabinet => 6,
             EffectKind::Chorus => 7,
+            EffectKind::Phaser => 8,
         }
     }
 

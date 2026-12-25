@@ -79,7 +79,7 @@ fn time_blocks(project: &project::Project, iters: u64) -> Duration {
 }
 
 /// The modulation effects of M17b.
-const MODULATION: [EffectKind; 1] = [EffectKind::Chorus];
+const MODULATION: [EffectKind; 2] = [EffectKind::Chorus, EffectKind::Phaser];
 
 /// The reference load with one effect more on every track, to set against
 /// `process_64/tracks16_inserts4_voices4`.

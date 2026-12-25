@@ -82,8 +82,19 @@ const CHORUS: [Key; 7] = [
     ("mix", 0.0, 1.0),
 ];
 
+const PHASER: [Key; 8] = [
+    ("rate_hz", 0.02, 10.0),
+    ("sync", 0.0, 15.0),
+    ("depth_oct", 0.0, 4.0),
+    ("center_hz", 100.0, 5000.0),
+    ("feedback", -0.9, 0.9),
+    ("stages", 0.0, 2.0),
+    ("stereo", 0.0, 1.0),
+    ("mix", 0.0, 1.0),
+];
+
 /// Every kind with its parameter keys, in table order.
-pub const KEYS: [(EffectKind, &[Key]); 8] = [
+pub const KEYS: [(EffectKind, &[Key]); 9] = [
     (EffectKind::Eq, &EQ),
     (EffectKind::Filter, &FILTER),
     (EffectKind::Compressor, &COMPRESSOR),
@@ -92,6 +103,7 @@ pub const KEYS: [(EffectKind, &[Key]); 8] = [
     (EffectKind::Drive, &DRIVE),
     (EffectKind::Cabinet, &CABINET),
     (EffectKind::Chorus, &CHORUS),
+    (EffectKind::Phaser, &PHASER),
 ];
 
 /// The keys of `kind`.

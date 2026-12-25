@@ -179,7 +179,7 @@ fn needs_version_seven(insert: &InsertModel) -> bool {
 /// Whether `insert`, bypassed or not, needs version 8: it is a modulation
 /// effect, which an older build cannot parse.
 fn needs_version_eight(insert: &InsertModel) -> bool {
-    matches!(insert.kind, EffectKind::Chorus)
+    matches!(insert.kind, EffectKind::Chorus | EffectKind::Phaser)
 }
 
 /// The version `project` is saved as, the newest that anything in it needs: 8
