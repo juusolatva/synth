@@ -13,6 +13,7 @@ use super::hit::{body_of, set_body};
 use super::mirror::{mirror, settle};
 use super::pointer_mixer::{Geo, down, up};
 use super::{press, sent, status, type_command};
+use crate::lane_hold::LET_GO_MS;
 use crate::{App, default_song};
 
 const RETURN: ReturnId = ReturnId(500);
@@ -563,4 +564,133 @@ fn an_insert_added_later_ends_the_hold() {
     let id = id_of(&app, &fader());
     assert_eq!(mirror(&mut app).engine.lane_value(id), Some(-6.0));
     assert!(!app.lane_hold.holds(id));
+}
+
+/// A mirrored, playing app with a lane on the send `RETURN`, and the lane's id.
+fn playing_send_lane() -> (App, ParamId) {
+    let mut app = with_strip(App::mirrored(default_song()));
+    let send_lane = LaneTarget::Track(TrackParam::Send(RETURN));
+    set_lane(&mut app, send_lane.clone(), Some(lane(-6.0)));
+    press(&mut app, "space");
+    settle(&mut app);
+    let id = id_of(&app, &send_lane);
+    (app, id)
+}
+
+/// Makes `edits` and undoes them all while the engine takes nothing, then
+/// checks that the lane of `id` drives again.
+fn undo_in_a_full_queue((mut app, id): (App, ParamId), edits: Vec<Edit>) {
+    app.recorder.as_mut().unwrap().room = 0;
+    let steps = edits.len();
+    for edit in edits {
+        assert!(app.edit("Step", edit, None), "{:?}", app.ui.status);
+    }
+    for _ in 0..steps {
+        press(&mut app, "u");
+    }
+    app.recorder.as_mut().unwrap().room = usize::MAX;
+    app.tick(app.now_ms + LET_GO_MS);
+    settle(&mut app);
+    assert_eq!(mirror(&mut app).engine.lane_value(id), Some(-6.0));
+}
+
+/// The score of the undo takes the place of the removal's, so the engine never
+/// sees one that would end the hold.
+#[test]
+fn a_held_send_restored_in_a_full_queue_is_let_go() {
+    let (mut app, id) = playing_send_lane();
+    let target = StripId::Track(app.project.tracks[0].id);
+    let send = SendModel {
+        to: RETURN,
+        level_db: -3.0,
+        pre_fader: false,
+    };
+    let turn = Edit::SetSend {
+        target,
+        index: 0,
+        send,
+    };
+    assert!(app.edit("Knob", turn, None));
+    settle(&mut app);
+    assert_eq!(mirror(&mut app).engine.lane_value(id), None, "held");
+    let remove = Edit::RemoveSend { target, index: 0 };
+    undo_in_a_full_queue((app, id), vec![remove]);
+}
+
+/// The score of the last undo goes into the batch before it, so the restored
+/// level reaches an engine whose score drives it already.
+#[test]
+fn a_send_level_restored_behind_its_score_holds_nothing() {
+    let (app, id) = playing_send_lane();
+    let target = StripId::Track(app.project.tracks[0].id);
+    let remove = Edit::RemoveSend { target, index: 0 };
+    let add = Edit::AddInsert {
+        target,
+        index: 0,
+        insert: InsertModel::default(),
+    };
+    undo_in_a_full_queue((app, id), vec![remove, add]);
+}
+
+/// A whole patch without the oscillator ends the hold, and its undo sends no
+/// value of the knob.
+#[test]
+fn a_held_oscillator_restored_in_a_full_queue_is_let_go() {
+    let mut app = App::mirrored(default_song());
+    let param = PatchParamId(synth::osc(2, synth::OSC_LEVEL));
+    let level = LaneTarget::Track(TrackParam::Sound { pad: None, param });
+    set_lane(&mut app, level.clone(), Some(lane(0.25)));
+    press(&mut app, "space");
+    let mut patch = app.project.patches[0].clone();
+    let turn = Edit::SetPatchParam {
+        patch: patch.id,
+        id: param,
+        value: 0.9,
+    };
+    assert!(app.edit("Knob", turn, None));
+    settle(&mut app);
+    let id = id_of(&app, &level);
+    assert_eq!(mirror(&mut app).engine.lane_value(id), None, "held");
+    patch.oscs.truncate(2);
+    app.recorder.as_mut().unwrap().room = 0;
+    assert!(app.edit("Sound", Edit::SetPatch { patch }, None));
+    press(&mut app, "u");
+    app.recorder.as_mut().unwrap().room = usize::MAX;
+    app.tick(app.now_ms + LET_GO_MS);
+    settle(&mut app);
+    assert_eq!(mirror(&mut app).engine.lane_value(id), Some(0.25));
+}
+
+/// The pre/post switch sends the send's level again, which the engine could
+/// take for a turn: the lanes are told to drive once, and not while a knob is
+/// held.
+#[test]
+fn a_value_sent_again_lets_the_lanes_drive_once() {
+    let mut app = with_strip(App::recording(default_song()));
+    let target = StripId::Track(app.project.tracks[0].id);
+    let send_lane = LaneTarget::Track(TrackParam::Send(RETURN));
+    set_lane(&mut app, send_lane, Some(lane(-6.0)));
+    set_lane(&mut app, fader(), Some(lane(-6.0)));
+    let switch = |app: &mut App, pre_fader| {
+        let send = SendModel {
+            to: RETURN,
+            level_db: -12.0,
+            pre_fader,
+        };
+        let edit = Edit::SetSend {
+            target,
+            index: 0,
+            send,
+        };
+        assert!(app.edit("Pre", edit, None));
+        let before = follows(app);
+        for _ in 0..3 {
+            app.tick(app.now_ms + LET_GO_MS);
+            app.flush();
+        }
+        follows(app) - before
+    };
+    assert_eq!(switch(&mut app, true), 1);
+    assert!(app.edit("Knob", turn_fader(target, -20.0), None));
+    assert_eq!(switch(&mut app, false), 0, "stopped, a knob is held");
 }

@@ -78,7 +78,7 @@ fn lane_edit(p: &Project, op: &Op) -> Edit {
         .lanes()
         .map(|(t, _)| t)
         .collect();
-    let remove = op.a % 5 == 0 && !there.is_empty();
+    let remove = op.a.is_multiple_of(5) && !there.is_empty();
     Edit::SetLane {
         track,
         target: if remove {
@@ -196,7 +196,7 @@ fn whole_edit(p: &Project, op: &Op) -> Edit {
     match op.kind {
         11 => Edit::SetStrip {
             track: t.id,
-            strip: if op.c % 4 == 0 {
+            strip: if op.c.is_multiple_of(4) {
                 StripModel::default()
             } else {
                 other.strip.clone()
@@ -205,7 +205,7 @@ fn whole_edit(p: &Project, op: &Op) -> Edit {
         12 => {
             let mut mixer: MixerModel = p.mixer.clone();
             mixer.returns.reverse();
-            if op.c % 3 == 0 {
+            if op.c.is_multiple_of(3) {
                 mixer.returns.pop();
             }
             Edit::SetMixer { mixer }

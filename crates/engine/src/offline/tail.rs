@@ -38,14 +38,17 @@ fn lane<'a>(insert: &'a InsertModel, key: &str) -> Option<&'a AutoLane> {
     insert.automation.get(key).filter(|lane| !lane.muted)
 }
 
-/// Whether the knob or a lane lets `insert` sound.
+/// Whether `insert` sounds at some time: its bypass lane says so in place of
+/// the knob.
 fn sounds(insert: &InsertModel) -> bool {
-    let on = |lane: &AutoLane| lane.points.iter().any(|p| p.value == 0.0);
-    !insert.bypass || lane(insert, BYPASS_KEY).is_some_and(on)
+    match lane(insert, BYPASS_KEY) {
+        Some(lane) => lane.points.iter().any(|p| p.value == 0.0),
+        None => !insert.bypass,
+    }
 }
 
-/// The longest delay time of `insert`, knob or lane, if it is a delay that
-/// sounds.
+/// The longest delay time of `insert`, that of its lane in place of the
+/// knob's, if it is a delay that sounds.
 fn delay_s(insert: &InsertModel) -> Option<f64> {
     if insert.kind != EffectKind::Delay || !sounds(insert) {
         return None;
@@ -53,10 +56,11 @@ fn delay_s(insert: &InsertModel) -> Option<f64> {
     let time = param_descs(EffectKind::Delay)
         .iter()
         .find(|d| d.key == "time_ms")?;
-    let ms = insert.params.get(time.key).copied().unwrap_or(time.default);
-    let points = lane(insert, time.key).into_iter().flat_map(|l| &l.points);
-    let longest = points.fold(time.clamp(ms), |max, p| max.max(time.clamp(p.value)));
-    Some(f64::from(longest) / 1000.0)
+    let longest = match lane(insert, time.key) {
+        Some(lane) => lane.points.iter().map(|p| p.value).fold(time.min, f32::max),
+        None => insert.params.get(time.key).copied().unwrap_or(time.default),
+    };
+    Some(f64::from(time.clamp(longest)) / 1000.0)
 }
 
 /// Tracks the tail: where it starts, how long it is and how long the output
@@ -267,13 +271,14 @@ mod tests {
         };
         let time = |values| [("time_ms", lane(values))];
         assert_eq!(longest(false, &time(&[100.0, 900.0, 200.0])), 900.0);
-        assert_eq!(longest(false, &time(&[100.0])), 300.0, "the knob is longer");
+        assert_eq!(longest(false, &time(&[100.0])), 100.0, "not the knob's");
         let mut muted = lane(&[900.0]);
         muted.muted = true;
         assert_eq!(longest(false, &[("time_ms", muted)]), 300.0);
         let switched = |values| [(BYPASS_KEY, lane(values))];
         assert_eq!(longest(true, &switched(&[1.0, 0.0])), 300.0, "turned on");
         assert_eq!(longest(true, &switched(&[1.0])), 0.0);
+        assert_eq!(longest(false, &switched(&[1.0])), 0.0, "not the knob's");
         assert_eq!(longest(true, &[]), 0.0);
     }
 

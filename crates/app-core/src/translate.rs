@@ -475,6 +475,7 @@ impl App {
         }
         t.cmds
             .extend(self.hold_or_follow(before.as_deref(), dirty, t.renumbered));
+        self.lane_hold.note_strays(&t.cmds);
         let reset = reset_tracks(&self.project, &t.cmds);
         self.outbox.push_batch(t.cmds);
         // After the batch, so the note-off follows the command that reset the

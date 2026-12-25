@@ -26,6 +26,11 @@ pub(crate) struct LaneHold {
     held: Vec<ParamId>,
     /// When one of them was last turned.
     turned_ms: u64,
+    /// The engine may hold a lane that `held` does not name. While its queue
+    /// is full, a newer score takes the place of an unsent one, so the engine
+    /// can miss the score that ends a hold, or get a value behind the score
+    /// that drives it.
+    stray: bool,
 }
 
 impl LaneHold {
@@ -36,7 +41,9 @@ impl LaneHold {
     /// The `SetScore` of `score`, kept as the one the engine has. The engine
     /// ends the holds of what it does not drive.
     pub(crate) fn score_command(&mut self, score: Score) -> Command {
+        let held = self.held.len();
         self.held.retain(|&id| score.drives(id));
+        self.stray |= self.held.len() < held;
         let score = Arc::new(score);
         self.score = Some(Arc::clone(&score));
         Command::SetScore(score)
@@ -53,6 +60,22 @@ impl LaneHold {
     /// Ends the hold: the engine was, or is about to be, told so.
     pub(crate) fn release(&mut self) {
         self.held.clear();
+        self.stray = false;
+    }
+
+    /// Looks through a batch, after its knobs were noted, for values that the
+    /// engine could take for the turn of a knob.
+    pub(crate) fn note_strays(&mut self, cmds: &[Command]) {
+        let Some(score) = self.score.as_deref() else {
+            return;
+        };
+        if cmds.last() == Some(&Command::FollowLanes) {
+            return;
+        }
+        self.stray |= cmds.iter().any(|cmd| match cmd {
+            Command::SetParam { id, .. } => score.drives(*id) && !self.held.contains(id),
+            _ => false,
+        });
     }
 
     /// Whether a knob holds `id`.
@@ -75,8 +98,13 @@ impl LaneHold {
         first
     }
 
-    fn let_go(&self, now_ms: u64) -> bool {
-        !self.held.is_empty() && now_ms.saturating_sub(self.turned_ms) >= LET_GO_MS
+    /// Whether the engine is to be told now. `free`: a held knob may be let
+    /// go, which waits for its last turn; a stray hold alone never waits.
+    fn is_due(&self, now_ms: u64, free: bool) -> bool {
+        if self.held.is_empty() {
+            return self.stray;
+        }
+        free && now_ms.saturating_sub(self.turned_ms) >= LET_GO_MS
     }
 }
 
@@ -186,10 +214,11 @@ impl App {
     }
 
     /// Once per frame: while the song plays, a knob turned long enough ago
-    /// gives way to its lane again. A drag holds on to it.
+    /// gives way to its lane again. A drag holds on to it. What the engine may
+    /// hold without a knob goes with it, or at once when no knob is held.
     pub(crate) fn let_go_of_knobs(&mut self) {
         let free = self.playing && self.ui.drag.is_none();
-        if free && self.lane_hold.let_go(self.now_ms) {
+        if self.lane_hold.is_due(self.now_ms, free) {
             self.lane_hold.release();
             self.outbox.push(Command::FollowLanes);
         }
