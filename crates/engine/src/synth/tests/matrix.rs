@@ -3,7 +3,7 @@
 use dsp::adsr::AdsrParams;
 use dsp::lfo::LfoWave;
 use dsp::pitch::midi_to_hz;
-use project::patch::{ModDest, ModSlot, ModSource, NoiseKind};
+use project::patch::{LfoSync, ModDest, ModSlot, ModSource, NoiseKind};
 
 use super::*;
 use crate::synth::{DrumKit, PadConfig};
@@ -353,10 +353,98 @@ fn a_cleared_slot_ramps_back_and_leaves_nothing_behind() {
 }
 
 #[test]
+fn clearing_a_level_slot_ramps_down_a_source_of_level_zero() {
+    let mut patch = SynthPatch::sine();
+    patch.oscs[0].level = 0.0;
+    let full = slot(ModSource::Velocity, ModDest::Osc1Level, 1.0);
+    let mut s = synth(with_slots(patch, &[full]));
+    let mut kept = synth(with_slots(patch, &[full]));
+    run(&mut s, &[on(93, 127)], 20);
+    run(&mut kept, &[on(93, 127)], 20);
+    let off = slot(ModSource::Off, ModDest::Osc1Level, 1.0);
+    let (l, _) = run(&mut s, &slot_events(0, off), 100);
+    let (want, _) = run(&mut kept, &[], 1);
+    // Half way down after 8 frames, not gone at the first one.
+    assert!(want[8].abs() > 0.1);
+    assert!((l[8] - 0.5 * want[8]).abs() < 0.02, "{} {}", l[8], want[8]);
+    assert_eq!(peak(&l[50 * BLOCK..]), 0.0);
+}
+
+#[test]
 fn a_note_from_silence_starts_at_the_slots_own_values() {
     let slots = [slot(ModSource::Velocity, ModDest::Volume, -1.0)];
     let out = play(with_slots(rich(), &slots), LOW_A);
     assert_eq!(peak(&out), 0.0, "not one frame through");
+}
+
+#[test]
+fn a_retriggered_voice_keeps_the_ramps_of_its_slots() {
+    let slots = [slot(ModSource::Velocity, ModDest::Volume, -1.0)];
+    let mut s = synth(with_slots(rich(), &slots));
+    run(&mut s, &[on(57, 127)], 20);
+    let (l, r) = run(&mut s, &[on(57, 127)], 20);
+    assert_eq!(peak(&l).max(peak(&r)), 0.0, "not one frame through");
+}
+
+#[test]
+fn a_voice_used_again_plays_like_a_new_one() {
+    // The second slot moves the rate that the first one is heard by, and the
+    // mod envelope is still falling when the amp envelope ends the voice.
+    let mut patch = probe(&[
+        slot(ModSource::Lfo1, ModDest::Pitch, 0.25),
+        slot(ModSource::Velocity, ModDest::Lfo1Rate, 0.5),
+        slot(ModSource::ModEnv, ModDest::Pitch, 0.5),
+    ]);
+    patch.lfo.wave = LfoWave::Sine;
+    patch.lfo.retrigger = true;
+    patch.mod_env.attack_s = 0.5;
+    patch.mod_env.release_s = 5.0;
+    let mut s = synth(patch);
+    let first = run(&mut s, &[on(69, 100)], 100).0;
+    run(&mut s, &[off(69)], blocks(1.0));
+    assert_eq!(s.active_voices(), 0);
+    assert_eq!(run(&mut s, &[on(69, 100)], 100).0, first);
+}
+
+#[test]
+fn a_rate_slot_leaves_a_synced_lfo_alone() {
+    for (lfo, to) in [
+        (ModSource::Lfo1, ModDest::Lfo1Rate),
+        (ModSource::Lfo2, ModDest::Lfo2Rate),
+    ] {
+        let flips_at = |amount| {
+            let mut patch = probe(&[
+                slot(lfo, ModDest::Pitch, 0.25),
+                slot(ModSource::Velocity, to, amount),
+            ]);
+            patch.lfo.sync = LfoSync::N1_4;
+            patch.lfo2.sync = LfoSync::N1_4;
+            flips(patch)
+        };
+        assert_eq!(flips_at(0.25), flips_at(0.0), "{lfo:?}");
+    }
+}
+
+#[test]
+fn an_unread_lfo_2_and_mod_envelope_run_on_for_a_slot_switched_on_later() {
+    for from in [ModSource::Lfo2, ModSource::ModEnv] {
+        let full = slot(from, ModDest::Pitch, 0.5);
+        let mut patch = probe(&[]);
+        patch.lfo2.wave = LfoWave::Sine;
+        patch.mod_env.attack_s = 1.0;
+        let mut late = synth(patch);
+        let mut read = synth(with_slots(patch, &[slot(from, ModDest::Pitch, 0.0)]));
+        run(&mut late, &[on(60, 100)], 100);
+        run(&mut read, &[on(60, 100)], 100);
+        for block in 0..100 {
+            let events = slot_events(0, full);
+            let events: &[TimedEvent] = if block == 0 { &events } else { &[] };
+            run(&mut late, events, 1);
+            run(&mut read, events, 1);
+            assert_eq!(moved(&late), moved(&read), "{from:?}, block {block}");
+        }
+        assert!(moved(&read).abs() > 0.1, "{from:?} is heard");
+    }
 }
 
 #[test]
