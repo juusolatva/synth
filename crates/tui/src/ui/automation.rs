@@ -66,7 +66,7 @@ fn draw_names(buf: &mut Buffer, geom: AutoGeom, view: &AutomationView) {
 /// The line in braille with the points over it, or why there is none.
 fn draw_graph(buf: &mut Buffer, geom: AutoGeom, view: &AutomationView) {
     let area = rect_of(geom.graph());
-    if let Some(text) = view.empty {
+    if let Some(text) = &view.empty {
         let width = usize::from(area.width);
         buf.set_stringn(area.x, area.y, text, width, Style::new().fg(Color::Gray));
         return;

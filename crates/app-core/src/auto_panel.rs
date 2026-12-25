@@ -212,14 +212,14 @@ impl App {
 
     /// Selects the lane `found`, if any, keeping the list where it is.
     pub(crate) fn auto_pick_lane(&mut self, found: Option<(TrackId, LaneTarget)>) {
-        if found.is_none() {
+        let Some((id, target)) = found else {
             return;
-        }
+        };
         let rows = self.arr_geom().automation().map(|panel| panel.rows());
         let shown = self.auto_track().zip(rows);
         let top = shown.map(|(track, rows)| (track.id, self.lane_list_top(track, rows)));
         self.ui.auto.list_top = top;
-        self.ui.auto.selected = found;
+        self.auto_select(id, target);
     }
 
     fn auto_change_snap(&mut self, finer: bool) {

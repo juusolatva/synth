@@ -4,11 +4,12 @@
 use project::automation::{AutoLane, AutoPoint, BYPASS_KEY, LaneTarget, TrackParam};
 use project::dirty::StripParam;
 use project::ids::synth;
+use project::model::Project;
 
 use super::automation_panel::{
     add_lanes, app_of, cursor, lane, of_insert, panel, send, sound, strip,
 };
-use super::{press, status, type_command};
+use super::{press, status};
 use crate::App;
 use crate::auto_state::AutoPanel;
 
@@ -354,9 +355,31 @@ fn the_panel_keys_are_listed_in_the_hints_and_the_help() {
 }
 
 #[test]
-fn a_new_song_forgets_a_typed_value() {
+fn a_new_song_closes_the_panel_and_forgets_a_typed_value() {
     let mut app = fader(&[(0, 0.0)]);
-    keys(&mut app, "enter 3 esc");
-    type_command(&mut app, "new!");
+    keys(&mut app, "enter 3");
+    assert!(app.ui.auto.typing.is_some());
+    app.load_project(Project::default(), None);
     assert_eq!(app.ui.auto.panel, AutoPanel::Closed);
+    assert!(app.ui.auto.typing.is_none() && app.ui.entry.is_none());
+}
+
+#[test]
+fn an_empty_panel_names_the_key_that_works_in_piano_mode() {
+    let mut app = fader(&[(0, 0.0)]);
+    keys(&mut app, "X");
+    let says = |app: &App, key: &str| {
+        let text = format!("No automation on this track. {key}: choose a parameter");
+        assert_eq!(panel(app).empty, Some(text.clone()));
+        text
+    };
+    says(&app, "a");
+    keys(&mut app, "ctrl-k");
+    let text = says(&app, "ctrl-a");
+    keys(&mut app, "delete");
+    assert!(status(&app).contains(&text), "{}", status(&app));
+    keys(&mut app, "a");
+    assert!(app.ui.picker.is_none(), "a note");
+    keys(&mut app, "ctrl-a");
+    assert!(app.ui.picker.is_some());
 }

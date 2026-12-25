@@ -3,6 +3,7 @@
 
 use project::automation::LaneTarget;
 use project::ids::TrackId;
+use project::model::InsertModel;
 use project::timing::Tick;
 
 use crate::snap::DEFAULT_SNAP_INDEX;
@@ -39,6 +40,8 @@ pub(crate) struct AutoUi {
     /// The lane last picked and its track. Where the track has no such lane,
     /// the first one is selected.
     pub selected: Option<(TrackId, LaneTarget)>,
+    /// The effects of that track while `selected` was last right.
+    pub chain: Vec<InsertModel>,
     /// The lane in the top row of the list when a lane was last picked, and
     /// its track: the list scrolls from there.
     pub list_top: Option<(TrackId, usize)>,
@@ -55,6 +58,7 @@ impl Default for AutoUi {
         Self {
             panel: AutoPanel::Closed,
             selected: None,
+            chain: Vec::new(),
             list_top: None,
             snap_index: DEFAULT_SNAP_INDEX,
             moved: None,

@@ -15,6 +15,7 @@ mod arrangement;
 mod audio_backend;
 mod audio_supervisor;
 mod auto_edit;
+mod auto_follow;
 mod auto_make;
 mod auto_marks;
 mod auto_names;

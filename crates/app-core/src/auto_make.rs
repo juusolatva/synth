@@ -176,7 +176,7 @@ impl App {
                 return false;
             }
         }
-        self.ui.auto.selected = Some((id, target.clone()));
+        self.auto_select(id, target.clone());
         true
     }
 

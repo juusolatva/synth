@@ -21,8 +21,8 @@ use crate::channel_page::PAN_PROMPT;
 use crate::coalesce::{auto_move_key, auto_value_key};
 use crate::param_list::{EntryTarget, ParamRow, StepSize, prompt};
 
-/// What the status line says where there is nothing to edit.
-pub(crate) const NO_LANE: &str = "No automation on this track. a: choose a parameter";
+/// What the panel and the status line say of a track without lanes.
+pub(crate) const NO_LANE: &str = "No automation on this track.";
 const NO_POINT: &str = "No point here";
 const POINT_HERE: &str = "There is a point here already";
 const NO_PARAM: &str = "The effect has no such parameter";
@@ -97,9 +97,18 @@ impl App {
             })
         });
         if found.is_none() {
-            self.set_status(NO_LANE);
+            self.set_status(self.no_lane_text());
         }
         found
+    }
+
+    /// [`NO_LANE`], and the key that makes one now: the letters play in piano
+    /// mode.
+    pub(crate) fn no_lane_text(&self) -> String {
+        match self.chord_of(Action::AutoPick) {
+            Some(chord) => format!("{NO_LANE} {chord}: choose a parameter"),
+            None => NO_LANE.to_owned(),
+        }
     }
 
     fn track_of(&self, id: TrackId) -> Option<&Track> {

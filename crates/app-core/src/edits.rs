@@ -153,6 +153,7 @@ impl App {
         };
         self.ui.arr.row_top = self.ui.arr.row_top.min(top_limit);
         self.revalidate_mixer();
+        self.auto_follow_effect();
         self.sync_track_to_row();
         self.revalidate_channel();
         let last = self.cursor_clamp_max();

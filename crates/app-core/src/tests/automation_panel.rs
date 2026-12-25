@@ -171,7 +171,7 @@ fn esc_gives_the_keys_to_the_clips_and_the_panel_follows_the_tracks() {
     assert_eq!((open.focused, open.lanes.len()), (false, 2));
     press(&mut app, "j");
     let other = panel(&app);
-    let empty = Some("No automation on this track.");
+    let empty = Some("No automation on this track.".to_owned());
     assert_eq!((other.lanes, other.empty), (Vec::new(), empty));
     press(&mut app, "k");
     assert_eq!(panel(&app).lanes.len(), 2);

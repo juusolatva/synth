@@ -327,3 +327,37 @@ fn the_instrument_help_lists_a_but_not_on_the_channel() {
     assert_eq!(listed(&mut app), 0);
     type_command(&mut app, "new!");
 }
+
+#[test]
+fn the_selected_lane_follows_its_effect() {
+    let mut app = with_knobs();
+    let filter = app.project.tracks[0].strip.inserts[0].clone();
+    app.project.tracks[0].strip.inserts = vec![filter.clone(), filter];
+    let cutoff = |index| LaneTarget::Insert {
+        index,
+        key: "cutoff_hz".to_owned(),
+    };
+    let lanes = [500.0, 9000.0].map(|hz| lane(&[(0, hz)]));
+    let [low, high] = lanes;
+    add_lanes(&mut app, &[(cutoff(0), low), (cutoff(1), high)]);
+    let shows = |app: &App, name: &str, hz: &str| {
+        let title = panel(app).title;
+        let said = status(app);
+        assert!(
+            title.contains(name) && title.contains(hz),
+            "{title}, {said}"
+        );
+    };
+    keys(&mut app, "A }");
+    shows(&app, "2 Filter: Cutoff", "9000 Hz");
+    // The second effect goes first.
+    keys(&mut app, "4 J j < 1");
+    shows(&app, "1 Filter: Cutoff", "9000 Hz");
+    keys(&mut app, "u");
+    shows(&app, "2 Filter: Cutoff", "9000 Hz");
+    keys(&mut app, "ctrl-r");
+    shows(&app, "1 Filter: Cutoff", "9000 Hz");
+    // The effect goes, and its lane with it: the lane that is left is shown.
+    keys(&mut app, "4 J x 1");
+    shows(&app, "1 Filter: Cutoff", "500 Hz");
+}

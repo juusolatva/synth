@@ -410,7 +410,7 @@ impl App {
     }
 
     /// The shortest chord that runs `action` now (`x`, not `backspace`).
-    fn chord_of(&self, action: Action) -> Option<String> {
+    pub(crate) fn chord_of(&self, action: Action) -> Option<String> {
         let scopes = self.key_scopes();
         let runs_it = |chord: &KeyChord| {
             let found = self

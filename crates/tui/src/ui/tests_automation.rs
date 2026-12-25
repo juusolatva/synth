@@ -287,7 +287,15 @@ fn the_picker_shows_whole_names() {
         assert!(out.contains(&format!("> {selected}")), "{selected}: {out}");
         for item in &picker.items {
             assert!(item.chars().count() <= 32, "{item}");
+            assert!(!item.contains('\u{2026}'), "{item}");
         }
+        let long = "1 EQ: Low shelf gain";
+        let at = picker.items.iter().position(|i| i.ends_with(long));
+        for _ in picker.selected..at.expect(long) {
+            press(&mut app, "j");
+        }
+        let out = rows(&draw(&app, size)).join("\n");
+        assert!(out.contains(long), "{out}");
     }
 }
 

@@ -18,9 +18,6 @@ const NAME_CELLS: usize = HEADER_WIDTH as usize - 2;
 /// Dots of one graph cell, across and down.
 const DOT_COLS: i64 = 2;
 const DOT_ROWS: u16 = 4;
-/// What stands in place of the graph of a track without lanes while the clips
-/// have the keys; with them, the panel also says how to make one.
-const EMPTY: &str = "No automation on this track.";
 
 /// One line of the lane list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +50,7 @@ pub struct AutomationView {
     /// panel's width.
     pub title: String,
     /// The text in place of a graph.
-    pub empty: Option<&'static str>,
+    pub empty: Option<String>,
     /// The line, one dot row for each of the two dot columns of every graph
     /// column, counted from the top (four to a cell row).
     pub line: Vec<u16>,
@@ -169,7 +166,12 @@ impl App {
             focused: self.auto_focused(),
             lanes: Vec::new(),
             title: self.auto_title(None, width),
-            empty: Some(if self.auto_focused() { NO_LANE } else { EMPTY }),
+            // Only the keys' owner says which key makes a lane.
+            empty: Some(if self.auto_focused() {
+                self.no_lane_text()
+            } else {
+                NO_LANE.to_owned()
+            }),
             line: Vec::new(),
             points: Vec::new(),
             dim: false,
