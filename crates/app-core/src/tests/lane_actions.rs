@@ -202,13 +202,14 @@ pub(super) fn check_mirrored(app: &App) {
 }
 
 /// Every lane of the engine's score drives, unless the app knows of a knob
-/// that holds it: a hold the app missed would never end.
+/// that holds it, or that the lane waits for a held knob to be let go: a hold
+/// the app missed would never end.
 pub(super) fn check_driven(app: &App, engine: &Engine, score: &Score) {
     let lanes = score.tracks.iter().flatten().flat_map(|t| &t.lanes);
     for lane in lanes {
         let driven = engine.lane_value(lane.id).is_some();
         assert!(
-            driven || app.lane_hold.holds(lane.id),
+            driven || app.lane_hold.holds(lane.id) || app.lane_hold.stray_waits(),
             "{:?} is not driven and no knob is known to hold it",
             lane.id
         );

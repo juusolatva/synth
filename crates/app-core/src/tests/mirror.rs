@@ -13,9 +13,10 @@ use project::ids::PatternId;
 use project::model::Clip;
 use proptest::prelude::*;
 
-use super::lane_actions::{check_driven, lane_action, seed_lanes};
+use super::lane_actions::{LaneAction, check_driven, lane_action, seed_lanes};
 use super::mixer_actions::{MixerAction, action, resolve, resolve_group};
 use super::{press, type_command};
+use crate::lane_hold::LET_GO_MS;
 use crate::outbox::MirrorEngine;
 use crate::{App, default_song};
 
@@ -194,9 +195,28 @@ pub(super) fn compare(app: &App, engine: &Engine) {
     }
 }
 
+/// The queue takes commands again, and a frame passes, as after every input:
+/// there the app lets the lanes drive that it may have left held.
 fn unblock(app: &mut App) {
     app.recorder.as_mut().unwrap().room = usize::MAX;
-    app.flush();
+    app.tick(app.now_ms);
+}
+
+/// Plays until every knob is let go: then every lane drives.
+fn let_go_and_check(app: &mut App) {
+    if !app.playing {
+        // A picker left open would swallow the space.
+        press(app, "esc");
+        press(app, "space");
+    }
+    app.tick(app.now_ms + LET_GO_MS);
+    settle(app);
+    let engine = &mirror(app).engine;
+    let score = engine.score().expect("a score was sent");
+    for lane in score.tracks.iter().flatten().flat_map(|t| &t.lanes) {
+        let driven = engine.lane_value(lane.id).is_some();
+        assert!(driven, "{:?} is still held", lane.id);
+    }
 }
 
 pub(super) fn run_action(app: &mut App, edit: Option<Edit>) -> bool {
@@ -257,9 +277,59 @@ proptest! {
         }
         unblock(&mut app);
         check(&mut app);
+        let_go_and_check(&mut app);
         prop_assert!(app.outbox.is_empty());
         prop_assert_eq!(mirror(&mut app).handle.shared.leaked_garbage(), 0);
     }
+}
+
+/// A new track, then, while the queue takes nothing, a return, a lane on that
+/// track's fader, a send lane and its send: the score that drives the send's
+/// lane goes ahead of the send's level, so the engine takes the level for a
+/// turned knob. `more` is done before the queue takes commands again.
+fn send_lane_behind_a_blocked_queue(more: Option<MixerAction>) -> App {
+    use MixerAction as M;
+    let lane = |t, which, shape| M::Lane(LaneAction { t, which, shape });
+    let mut app = start_app();
+    let mut now = 1000;
+    let send = M::AddSend {
+        track: 2,
+        ret: 0,
+        level: 0.0,
+        pre: false,
+    };
+    let first = [
+        Op::Group(vec![M::AddTrack, M::DeleteReturn(0)]),
+        Op::Block,
+        Op::Group(vec![M::AddReturn, lane(1, 0, 0)]),
+        Op::Mixer(lane(0, 19, 0)),
+        Op::Mixer(send),
+    ];
+    for op in first.into_iter().chain(more.map(Op::Mixer)) {
+        step(&mut app, op, &mut now);
+    }
+    unblock(&mut app);
+    check(&mut app);
+    app
+}
+
+#[test]
+fn a_send_lane_added_behind_a_blocked_queue_drives_after_a_frame() {
+    let mut app = send_lane_behind_a_blocked_queue(None);
+    let_go_and_check(&mut app);
+}
+
+/// The fader's knob is turned too: the send's lane waits with it.
+#[test]
+fn a_send_lane_held_by_mistake_is_let_go_with_a_turned_knob() {
+    let turn = MixerAction::Lane(LaneAction {
+        t: 0,
+        which: 1,
+        shape: 12,
+    });
+    let mut app = send_lane_behind_a_blocked_queue(Some(turn));
+    assert!(app.lane_hold.stray_waits());
+    let_go_and_check(&mut app);
 }
 
 /// A mirrored app with a second track, a return, an insert on each strip
