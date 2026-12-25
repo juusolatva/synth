@@ -11,7 +11,7 @@ use std::ops::RangeInclusive;
 use dsp::adsr::{self, AdsrParams};
 use dsp::svf::{self, MagnitudeQuery};
 use project::ids::synth as ids;
-use project::patch::{AdsrSpec, FilterMode, OscSpec, PatchSpec, Wave};
+use project::patch::{AdsrSpec, FilterMode, LfoSync, ModDest, ModSource, OscSpec, PatchSpec, Wave};
 use project::patch_param::{PatchParamDesc, PatchParamId, Section as ParamSection, rows_for};
 
 use crate::app::App;
@@ -116,6 +116,21 @@ pub(crate) fn list_shape(
     (rows.len(), at)
 }
 
+/// What a row shows as its value. A synced LFO takes its rate from the tempo,
+/// so the number on its Rate row would not be heard.
+fn value_text(patch: &PatchSpec, id: PatchParamId, row: &ParamRow, stored: f32) -> String {
+    let synced = match id.0 {
+        ids::LFO_RATE_HZ => patch.lfo.sync != LfoSync::Off,
+        ids::LFO2_RATE_HZ => patch.lfo2.sync != LfoSync::Off,
+        _ => false,
+    };
+    if synced {
+        "synced".to_owned()
+    } else {
+        format_value(row, stored)
+    }
+}
+
 /// The list: a header at the start of each section, then its parameters.
 /// Returns the rows and the index in them of parameter `selected`; `mark`
 /// tells which are automated.
@@ -148,7 +163,7 @@ fn param_rows(
         rows.push(ParamRowView {
             section: row.section,
             label: list_label(row),
-            value_text: format_value(&shown, stored),
+            value_text: value_text(patch, row.id, &shown, stored),
             fill: fill(&shown, stored),
             is_default: is_default(&shown, stored),
             header: false,
@@ -195,14 +210,36 @@ fn env_curve(spec: &AdsrSpec, axis: TimeAxis) -> Curve {
     }
 }
 
-/// The amp and filter envelopes on one shared time axis, which ends with the
-/// longer of the two, so a column is the same time on both curves.
-pub(crate) fn env_curves(amp: &AdsrSpec, filter: &AdsrSpec) -> (Curve, Curve) {
+/// Whether the mod envelope is worth a curve: a mod slot reads it, or one of
+/// its rows is selected.
+fn shows_mod_env(patch: &PatchSpec, selected: Option<PatchParamId>) -> bool {
+    let read = patch.mods.0.iter().any(|slot| {
+        slot.from != ModSource::Off
+            && slot.to != ModDest::Off
+            && [slot.from, slot.via].contains(&ModSource::ModEnv)
+    });
+    read || selected.is_some_and(|id| (ids::MOD_ATTACK_S..=ids::MOD_RELEASE_S).contains(&id.0))
+}
+
+/// The amp, filter and mod envelopes on one shared time axis, which ends with
+/// the longest of those drawn, so a column is the same time on every curve.
+/// Without a mod envelope its curve is empty.
+pub(crate) fn env_curves(
+    amp: &AdsrSpec,
+    filter: &AdsrSpec,
+    mod_env: Option<&AdsrSpec>,
+) -> (Curve, Curve, Curve) {
     let total = |spec| adsr::shape(adsr_params(spec), ENV_HOLD_S, &mut []).total_s;
     let axis = TimeAxis {
-        end_s: total(amp).max(total(filter)),
+        end_s: total(amp)
+            .max(total(filter))
+            .max(mod_env.map_or(0.0, total)),
     };
-    (env_curve(amp, axis), env_curve(filter, axis))
+    (
+        env_curve(amp, axis),
+        env_curve(filter, axis),
+        mod_env.map_or_else(Curve::default, |spec| env_curve(spec, axis)),
+    )
 }
 
 fn dsp_mode(mode: FilterMode) -> svf::FilterMode {
@@ -291,6 +328,7 @@ impl App {
                 gate_ms: self.gate_ms,
                 env_amp: Curve::default(),
                 env_filter: Curve::default(),
+                env_mod: Curve::default(),
                 filter: Curve::default(),
                 wave: Curve::default(),
                 shared_by_tracks: 0,
@@ -311,7 +349,8 @@ impl App {
             .filter(|e| e.target == EntryTarget::PatchParam)
             .zip(current)
             .map(|(e, row)| format!("{}{}", prompt(row), e.text));
-        let (env_amp, env_filter) = env_curves(&patch.amp_env, &patch.filter_env);
+        let mod_env = shows_mod_env(patch, current.map(|r| r.id)).then_some(&patch.mod_env);
+        let (env_amp, env_filter, env_mod) = env_curves(&patch.amp_env, &patch.filter_env, mod_env);
         let channel = self.channel_patch().map(|id| self.channel_view(id));
         // The Channel page replaces the parameter list.
         let (rows, selected, first) = match channel {
@@ -329,6 +368,7 @@ impl App {
             gate_ms: self.gate_ms,
             env_amp,
             env_filter,
+            env_mod,
             filter: filter_curve(patch, self.engine_rate().unwrap_or(DISPLAY_SAMPLE_RATE)),
             wave: wave_curve(patch, current.and_then(|r| r.osc)),
             shared_by_tracks: self.tracks_using(patch.id),

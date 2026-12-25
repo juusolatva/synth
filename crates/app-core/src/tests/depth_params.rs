@@ -2,7 +2,7 @@
 //! those the page does not offer yet.
 
 use project::ids::synth;
-use project::patch::{LfoSync, ModDest, ModSlots, ModSource, NoiseKind};
+use project::patch::{LfoSync, ModDest, ModSlot, ModSlots, ModSource, NoiseKind};
 use project::patch_param::{PATCH_PARAMS, PatchParamId, Section, desc};
 
 use super::instrument::{on_instrument, select_row, type_text};
@@ -124,4 +124,53 @@ fn a_row_of_the_second_lfo_is_named_with_it_outside_the_list() {
     assert_eq!(prompt(rate), "LFO 2 rate (Hz)> ");
     let fade = desc(PatchParamId(synth::LFO2_FADE_S)).unwrap();
     assert_eq!(row_label(fade), "LFO 2 fade in");
+}
+
+/// The selected row's value as the list shows it.
+fn shown_value(app: &App) -> String {
+    let inst = app.view().instrument.expect("the Instrument screen");
+    inst.rows[inst.selected].value_text.clone()
+}
+
+#[test]
+fn a_synced_lfo_says_so_on_its_rate_row_and_keeps_the_rate() {
+    let mut app = on_instrument();
+    typed(&mut app, "Sync", "1/8");
+    select_row(&mut app, "Rate");
+    assert_eq!(shown_value(&app), "synced");
+    let before = app.project.patches[0].lfo.rate_hz;
+    press(&mut app, "l");
+    assert!(app.project.patches[0].lfo.rate_hz > before);
+    assert_eq!(shown_value(&app), "synced");
+    typed(&mut app, "Sync", "off");
+    select_row(&mut app, "Rate");
+    assert!(shown_value(&app).ends_with("Hz"));
+}
+
+#[test]
+fn the_mod_envelope_is_drawn_while_a_slot_reads_it() {
+    let mut app = on_instrument();
+    let curves = |app: &App| {
+        let inst = app.view().instrument.expect("the Instrument screen");
+        (inst.env_amp, inst.env_mod)
+    };
+    let (amp, none) = curves(&app);
+    assert!(none.points.is_empty());
+    let patch = &mut app.project.patches[0];
+    patch.mod_env.release_s = 30.0;
+    // Scaled by the envelope, but it moves nothing yet.
+    patch.mods.0[3] = ModSlot {
+        from: ModSource::Lfo1,
+        to: ModDest::Off,
+        amount: 0.5,
+        via: ModSource::ModEnv,
+    };
+    assert_eq!(curves(&app), (amp.clone(), none));
+    app.project.patches[0].mods.0[3].to = ModDest::Cutoff;
+    let (shorter, drawn) = curves(&app);
+    assert_eq!(drawn.points.len(), shorter.points.len());
+    assert!(
+        shorter.marks[1] < amp.marks[1],
+        "one time axis, which now ends with the longer mod envelope"
+    );
 }

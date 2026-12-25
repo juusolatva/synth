@@ -240,3 +240,15 @@ fn the_kit_picker_is_not_cut_off() {
         &["Sound  enter:choose esc:cancel", "Crash", "> Synth track"],
     );
 }
+
+#[test]
+fn the_envelope_caption_names_the_mod_curve_only_while_it_is_drawn() {
+    let app = instrument_app();
+    let mut view = app.view();
+    let out = text(&render_min(&view));
+    assert_shows(&out, &["filter (yellow), log time"]);
+    let inst = view.instrument.as_mut().expect("the Instrument screen");
+    inst.env_mod = inst.env_filter.clone();
+    let out = text(&render_min(&view));
+    assert_shows(&out, &["filter (yellow), mod (red), log time"]);
+}

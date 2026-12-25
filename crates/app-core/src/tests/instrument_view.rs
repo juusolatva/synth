@@ -28,7 +28,7 @@ fn silent_from(curve: &crate::view::Curve) -> usize {
 
 #[test]
 fn envelopes_share_one_time_axis() {
-    let (amp, filter) = env_curves(&env(0.05), &env(5.0));
+    let (amp, filter, _) = env_curves(&env(0.05), &env(5.0), None);
     assert!(
         silent_from(&amp) < silent_from(&filter),
         "the short release dies out in an earlier column"
@@ -39,7 +39,7 @@ fn envelopes_share_one_time_axis() {
     );
     assert_eq!(amp.marks[1], filter.marks[1], "same release start");
     assert_eq!(*filter.points.last().unwrap(), 0.0);
-    let (a, b) = env_curves(&env(0.3), &env(0.3));
+    let (a, b, _) = env_curves(&env(0.3), &env(0.3), None);
     assert_eq!(a, b, "identical envelopes give identical curves");
 }
 
