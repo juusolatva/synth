@@ -78,7 +78,9 @@ fn m_and_f_turn_the_three_pages() {
     keys(&mut app, "3");
     press(&mut app, "?");
     let help = app.view().help.expect("help");
-    assert!(help.groups.iter().any(|g| g.scope == crate::Scope::Matrix));
+    for scope in [crate::Scope::Matrix, crate::Scope::Instrument] {
+        assert!(help.groups.iter().any(|g| g.scope == scope), "{scope:?}");
+    }
 }
 
 #[test]
@@ -237,6 +239,10 @@ fn a_destination_that_does_nothing_says_why() {
             .contains("plain saw")
     );
     assert_eq!(
+        reason(ModDest::Osc1Pitch, |p| p.oscs[0].level = 0.0).unwrap(),
+        "oscillator 1 has level 0, so its pitch is not heard"
+    );
+    assert_eq!(
         reason(ModDest::Osc2Pitch, |p| p.oscs[1].level = 0.0).unwrap(),
         "oscillator 2 has level 0, so its pitch is not heard"
     );
@@ -270,8 +276,116 @@ fn the_fixed_routings_that_are_on_are_listed() {
     routing.vel_to_cutoff_oct = 0.0;
     assert!(page(&app).always_on.is_empty());
     let routing = &mut app.project.patches[0].routing;
+    routing.filter_env_oct = 1.0;
+    routing.lfo_to_pitch_semis = 2.0;
+    routing.lfo_to_cutoff_oct = 3.0;
     routing.lfo_to_amp = 0.5;
-    assert_eq!(page(&app).always_on, ["LFO 1 moves Volume by 50.0 %"]);
+    routing.lfo_to_pw = 0.25;
+    routing.vel_to_cutoff_oct = 4.0;
+    // As the Sound page's MOD section writes them.
+    assert_eq!(
+        page(&app).always_on,
+        [
+            "Filter env moves Cutoff by 1.00 oct",
+            "LFO 1 moves Pitch by 2.0 st",
+            "LFO 1 moves Cutoff by 3.00 oct",
+            "LFO 1 moves Volume by 0.50",
+            "LFO 1 moves Pulse width by 0.25",
+            "Velocity moves Cutoff by 4.00 oct"
+        ]
+    );
+}
+
+#[test]
+fn a_level_slot_counts_only_when_it_can_raise_a_silent_oscillator() {
+    use ModSource::{FilterEnv, Key, Lfo1, Lfo2, Off, Velocity};
+    for (from, amount, via, heard) in [
+        (Lfo1, 0.5, Off, true),
+        (Lfo1, 0.0, Off, false),
+        (Off, 0.5, Off, false),
+        // Below zero takes a source that swings both ways to add anything.
+        (Lfo1, -0.5, Off, true),
+        (Key, -0.5, Off, true),
+        (FilterEnv, -0.5, Off, false),
+        (FilterEnv, -0.5, Velocity, false),
+        (FilterEnv, -0.5, Lfo2, true),
+        (Velocity, 0.5, Off, true),
+    ] {
+        let level = ModSlot {
+            from,
+            to: ModDest::Osc2Level,
+            amount,
+            via,
+        };
+        let app = with_slot(wired(ModDest::Osc2Pitch, 0.5), |p| {
+            p.oscs[1].level = 0.0;
+            p.mods.0[1] = level;
+        });
+        assert_eq!(page(&app).reason.is_none(), heard, "{level:?}");
+    }
+}
+
+#[test]
+fn a_missing_oscillator_that_nothing_raises_plays_no_saw() {
+    for amount in [0.0, -0.5] {
+        let slot = ModSlot {
+            from: ModSource::AmpEnv,
+            ..wired(ModDest::Osc3Level, amount)
+        };
+        let app = with_slot(slot, |p| p.oscs.truncate(2));
+        assert_eq!(
+            page(&app).reason.as_deref(),
+            Some("the patch has no oscillator 3")
+        );
+    }
+}
+
+/// Turns every lane of the first track off.
+fn mute_lanes(app: &mut App) {
+    for lane in app.project.tracks[0].automation.values_mut() {
+        lane.muted = true;
+    }
+}
+
+#[test]
+fn a_lane_counts_only_while_it_is_on() {
+    let mut app = on_mod_page();
+    app.project.patches[0].oscs[1].level = 0.0;
+    app.project.patches[0].mods.0[0] = wired(ModDest::Osc2Pitch, 0.5);
+    app.project.patches[0].mods.0[1] = wired(ModDest::Osc2Level, 0.0);
+    assert!(page(&app).reason.is_some());
+    // A lane on the second slot's amount may turn it up.
+    keys(&mut app, "j ] ] A 3 k");
+    assert_eq!(page(&app).reason, None);
+    keys(&mut app, "j");
+    assert!(page(&app).sentence.ends_with("The amount is automated."));
+    mute_lanes(&mut app);
+    assert_eq!(page(&app).slots[1].mark, Some(AutoMark::Off));
+    assert!(
+        page(&app)
+            .sentence
+            .ends_with("turn the amount up to hear it.")
+    );
+    keys(&mut app, "k");
+    assert!(page(&app).reason.is_some());
+}
+
+#[test]
+fn a_lane_on_the_level_makes_the_oscillator_heard() {
+    let mut app = on_instrument();
+    app.project.patches[0].oscs[1].level = 0.0;
+    app.project.patches[0].mods.0[0] = wired(ModDest::Osc2Pitch, 0.5);
+    for _ in 0..80 {
+        let view = app.view().instrument.unwrap();
+        if view.rows[view.selected].label == "Osc 2 Level" {
+            break;
+        }
+        press(&mut app, "j");
+    }
+    keys(&mut app, "A 3 m");
+    assert_eq!(page(&app).reason, None);
+    mute_lanes(&mut app);
+    assert!(page(&app).reason.is_some());
 }
 
 #[test]

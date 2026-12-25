@@ -71,8 +71,8 @@ fn list_label(row: &PatchParamDesc) -> String {
     }
 }
 
-/// LFO 2, the mod envelope and the mod slots act only through the slots,
-/// which no screen can set yet, so these rows are not offered.
+/// Rows of LFO 2, the mod envelope and the mod slots, which the Sound list and
+/// the lane picker leave out. The Mod page sets the slots.
 const WITHOUT_MOD_PAGE: [RangeInclusive<u16>; 3] = [
     ids::MOD_ATTACK_S..=ids::MOD_RELEASE_S,
     ids::LFO2_WAVE..=ids::LFO2_SYNC,

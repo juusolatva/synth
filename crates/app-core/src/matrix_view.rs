@@ -97,44 +97,59 @@ fn oscillator(to: ModDest) -> Option<(usize, bool)> {
     }
 }
 
-/// Whether oscillator `k` (from 0) makes a sound: it has a level, or a slot
-/// moves it.
-fn sounds(patch: &PatchSpec, k: usize) -> bool {
-    let moved = patch
-        .mods
-        .0
-        .iter()
-        .any(|s| s.from != ModSource::Off && oscillator(s.to) == Some((k, true)));
-    moved || patch.oscs.get(k).is_some_and(|o| o.level > 0.0)
+/// Whether a lane moves the patch row of an id while the song plays.
+type Lanes<'a> = &'a dyn Fn(u16) -> bool;
+
+/// Whether `source` goes below zero.
+fn bipolar(source: ModSource) -> bool {
+    matches!(source, ModSource::Lfo1 | ModSource::Lfo2 | ModSource::Key)
+}
+
+/// Whether `slot` can ever add to what it moves. A lane may turn its amount up.
+fn can_raise(slot: ModSlot, automated: bool) -> bool {
+    let swings_up = slot.amount < 0.0 && (bipolar(slot.from) || bipolar(slot.via));
+    slot.from != ModSource::Off && (automated || slot.amount > 0.0 || swings_up)
+}
+
+/// Whether oscillator `k` (from 0) makes a sound: it has a level, a lane moves
+/// the level, or a slot can raise it.
+fn sounds(patch: &PatchSpec, lane: Lanes, k: usize) -> bool {
+    let raised = patch.mods.0.iter().zip(0u8..).any(|(s, i)| {
+        oscillator(s.to) == Some((k, true))
+            && can_raise(*s, lane(ids::mod_slot(i, ModField::Amount)))
+    });
+    let level = |k: u8| lane(ids::osc(k, ids::OSC_LEVEL));
+    raised || patch.oscs.get(k).is_some_and(|o| o.level > 0.0) || u8::try_from(k).is_ok_and(level)
 }
 
 /// Why nothing is heard of a move of oscillator `k`, if so.
-fn dead_oscillator(patch: &PatchSpec, k: usize, level: bool) -> Option<String> {
+fn dead_oscillator(patch: &PatchSpec, lane: Lanes, k: usize, level: bool) -> Option<String> {
     let n = k + 1;
+    let heard = sounds(patch, lane, k);
     if k >= patch.oscs.len() {
         // The engine has all three, so a level brings the missing one in.
-        return if level {
-            Some(format!(
+        return match (heard, level) {
+            (false, _) => Some(format!("the patch has no oscillator {n}")),
+            (true, true) => Some(format!(
                 "the patch has no oscillator {n}: this plays a plain saw in its place"
-            ))
-        } else {
-            (!sounds(patch, k)).then(|| format!("the patch has no oscillator {n}"))
+            )),
+            (true, false) => None,
         };
     }
-    (!level && !sounds(patch, k))
-        .then(|| format!("oscillator {n} has level 0, so its pitch is not heard"))
+    (!level && !heard).then(|| format!("oscillator {n} has level 0, so its pitch is not heard"))
 }
 
 /// Why the destination of `slot` does nothing, if it does not.
-fn no_effect(patch: &PatchSpec, slot: ModSlot) -> Option<String> {
+fn no_effect(patch: &PatchSpec, lane: Lanes, slot: ModSlot) -> Option<String> {
     if let Some((k, level)) = oscillator(slot.to) {
-        return dead_oscillator(patch, k, level);
+        return dead_oscillator(patch, lane, k, level);
     }
     let synced = |lfo: u8, sync: LfoSync| {
         (sync != LfoSync::Off)
             .then(|| format!("LFO {lfo} rate has no effect while LFO {lfo} is synced"))
     };
-    let square = |k| sounds(patch, k) && patch.oscs.get(k).is_some_and(|o| o.wave == Wave::Square);
+    let square =
+        |k| sounds(patch, lane, k) && patch.oscs.get(k).is_some_and(|o| o.wave == Wave::Square);
     match slot.to {
         ModDest::Lfo1Rate => synced(1, patch.lfo.sync),
         ModDest::Lfo2Rate => synced(2, patch.lfo2.sync),
@@ -148,7 +163,6 @@ fn no_effect(patch: &PatchSpec, slot: ModSlot) -> Option<String> {
 /// The fixed routings of `patch` that are not zero.
 fn always_on(patch: &PatchSpec) -> Vec<String> {
     let r = &patch.routing;
-    let percent = |value: f32| format!("{:.1} %", value * 100.0);
     [
         (
             r.filter_env_oct,
@@ -165,8 +179,16 @@ fn always_on(patch: &PatchSpec) -> Vec<String> {
             "LFO 1 moves Cutoff",
             shown(ids::LFO_TO_CUTOFF_OCT, r.lfo_to_cutoff_oct),
         ),
-        (r.lfo_to_amp, "LFO 1 moves Volume", percent(r.lfo_to_amp)),
-        (r.lfo_to_pw, "LFO 1 moves Pulse width", percent(r.lfo_to_pw)),
+        (
+            r.lfo_to_amp,
+            "LFO 1 moves Volume",
+            shown(ids::LFO_TO_AMP, r.lfo_to_amp),
+        ),
+        (
+            r.lfo_to_pw,
+            "LFO 1 moves Pulse width",
+            shown(ids::LFO_TO_PW, r.lfo_to_pw),
+        ),
         (
             r.vel_to_cutoff_oct,
             "Velocity moves Cutoff",
@@ -203,14 +225,16 @@ impl App {
         let selected = self.ui.instrument.cell;
         let mark = |slot| self.sound_mark(PatchParamId(ids::mod_slot(slot, ModField::Amount)));
         let slot = patch.mods.0[usize::from(selected.slot)];
-        let automated = mark(selected.slot) == Some(AutoMark::On);
+        // A lane that is turned off moves nothing.
+        let lane = |id| self.sound_mark(PatchParamId(id)) == Some(AutoMark::On);
+        let automated = lane(ids::mod_slot(selected.slot, ModField::Amount));
         MatrixView {
             slots: (0..MOD_SLOTS)
                 .map(|i| slot_view(patch, i, mark(i)))
                 .collect(),
             selected,
             sentence: sentence(selected.slot + 1, slot, automated),
-            reason: no_effect(patch, slot),
+            reason: no_effect(patch, &lane, slot),
             always_on: always_on(patch),
         }
     }

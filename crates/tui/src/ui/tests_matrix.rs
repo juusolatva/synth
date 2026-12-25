@@ -161,3 +161,19 @@ fn the_page_names_are_hit_and_the_table_is_not_a_list() {
         assert_eq!(line.trim_end(), "-", "drawn where the geometry says");
     }
 }
+
+#[test]
+fn a_changed_cell_is_bold() {
+    for size in SIZES {
+        let mut app = mod_page();
+        // A source and a destination in slot 1, then off it.
+        keys(&mut app, "l ] l j");
+        let buffer = draw(&mut app, size);
+        let geom = InstGeom::new(super::cell_rect(super::areas(buffer.area).body));
+        let bold = ModField::ALL.map(|field| {
+            let cell = geom.matrix().cell(ModCell { slot: 0, field });
+            buffer[(cell.x, cell.y)].modifier.contains(Modifier::BOLD)
+        });
+        assert_eq!(bold, [true, true, false, false]);
+    }
+}
