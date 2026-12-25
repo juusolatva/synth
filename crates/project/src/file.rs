@@ -134,8 +134,8 @@ pub fn project_from_ron(text: &str) -> Result<Project, ProjectError> {
 }
 
 /// The version `project` is saved as: 4 if it has an automation lane, else 3
-/// if it has an instrument channel, else 2 if it has a drum kit or a patch uses a percussion field, else 1, so that
-/// older builds still open it.
+/// if it has an instrument channel, else 2 if it has a drum kit or a patch uses
+/// a percussion field, else 1, so that older builds still open it.
 fn file_version(project: &Project) -> u32 {
     if project.tracks.iter().any(Track::has_lanes) {
         4

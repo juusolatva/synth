@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::automation::{
-    AutoLane, BYPASS_KEY, LaneTarget, MAX_LANES_PER_TRACK, check_track_lanes, lane_problem,
-    param_info, settle_values,
+    AutoLane, LaneTarget, MAX_LANES_PER_TRACK, check_track_lanes, lane_problem, param_info,
+    settle_values,
 };
 use crate::dirty::Dirty;
 use crate::edit::{Applied, Edit, EditError, problems_to_result, track_dirty};
@@ -109,9 +109,9 @@ impl Project {
             return Ok(());
         }
         let StripId::Track(id) = target else {
-            return Err(EditError::Invalid(format!(
-                "only a track's inserts take automation (\"{BYPASS_KEY}\" too)"
-            )));
+            return Err(EditError::Invalid(
+                "only a track's inserts take automation".to_string(),
+            ));
         };
         let track = &self.tracks[self.track_index(id)?];
         let mut inserts = track.strip.inserts.clone();
