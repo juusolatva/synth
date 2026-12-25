@@ -28,6 +28,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import smoke_common  # noqa: E402
 import smoke_automation  # noqa: E402
+import smoke_matrix  # noqa: E402
 import smoke_mouse  # noqa: E402
 import smoke_midi  # noqa: E402
 import smoke_piano  # noqa: E402
@@ -416,6 +417,12 @@ def run_mixer_save_reload(label):
     run_save_reload(label, first, reopen, "saved a return and a master chain, reopened them from the argument")
 
 
+def run_matrix(label):
+    """The Mod page: a slot by keys and one by mouse, saved and reopened."""
+    summary = "a mod slot set by keys and one by mouse, undone, saved and reopened"
+    run_save_reload(label, smoke_matrix.first, smoke_matrix.reopen, summary)
+
+
 def run_compose_save_reload(label):
     """Adds a note and a second track, saves with `:w`, quits, then starts again
     with the file as an argument: both tracks and the note are there."""
@@ -631,6 +638,7 @@ smoke_midi.run_midi("midi")
 smoke_record.run_record("record")
 smoke_record.run_export("export")
 smoke_automation.run_automation("automation")
+run_matrix("matrix")
 smoke_recover.run_lost_write("lost-write")
 smoke_recover.run_loop_error("loop-error")
 smoke_recover.run_kill("kill-saved", True)

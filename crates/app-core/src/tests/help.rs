@@ -141,6 +141,51 @@ fn a_page_of_one_table_lists_it_whole_with_its_own_texts() {
 }
 
 #[test]
+fn the_mod_page_has_the_keys_it_shares_with_sound_in_its_own_words() {
+    let mut app = help_app(26);
+    turn_to(&mut app, "matrix");
+    let groups = open(&app).groups;
+    let rows: Vec<_> = groups
+        .iter()
+        .flat_map(|g| g.entries.iter())
+        .map(|e| (e.chords.as_str(), e.description))
+        .collect();
+    for row in [
+        ("enter", "Pick a name or type %"),
+        ("A", "Automate the amount"),
+        ("m", "Back to Sound"),
+        ("piano mode", "arrows move, backspace clears"),
+    ] {
+        assert!(rows.contains(&row), "{row:?} in {rows:?}");
+    }
+    turn_to(&mut app, "instrument");
+    let notes: Vec<_> = open(&app).groups[0]
+        .entries
+        .iter()
+        .map(|e| e.chords.clone())
+        .collect();
+    assert_eq!(notes.last().map(String::as_str), Some("Unison"));
+}
+
+#[test]
+fn here_on_the_mod_page_names_what_the_keys_do_there() {
+    let mut app = help_app(26);
+    press(&mut app, "?");
+    for chord in ["3", "m", "?"] {
+        press(&mut app, chord);
+    }
+    let view = open(&app);
+    assert_eq!(view.page, "here");
+    let texts: Vec<_> = view
+        .groups
+        .iter()
+        .flat_map(|g| g.entries.iter().map(|e| e.description))
+        .collect();
+    assert!(texts.contains(&"Next slot"), "{texts:?}");
+    assert!(!texts.contains(&"Next parameter"), "{texts:?}");
+}
+
+#[test]
 fn the_commands_page_lists_every_command() {
     let mut app = help_app(26);
     turn_to(&mut app, "commands");

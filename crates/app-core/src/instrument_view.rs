@@ -6,8 +6,6 @@
 //! times), dB, semitones, cents, octaves. The curves are in model units; the
 //! frontend draws them.
 
-use std::ops::RangeInclusive;
-
 use dsp::adsr::{self, AdsrParams};
 use dsp::svf::{self, MagnitudeQuery};
 use project::ids::synth as ids;
@@ -71,14 +69,6 @@ fn list_label(row: &PatchParamDesc) -> String {
     }
 }
 
-/// Rows of LFO 2, the mod envelope and the mod slots, which the Sound list and
-/// the lane picker leave out. The Mod page sets the slots.
-const WITHOUT_MOD_PAGE: [RangeInclusive<u16>; 3] = [
-    ids::MOD_ATTACK_S..=ids::MOD_RELEASE_S,
-    ids::LFO2_WAVE..=ids::LFO2_SYNC,
-    ids::MOD_SLOT_BASE..=ids::mod_slot(ids::MOD_SLOTS - 1, ids::ModField::Via),
-];
-
 /// The typed-entry prompt of a patch row, e.g. `Cutoff (Hz)> `.
 pub(crate) fn prompt(row: &PatchParamDesc) -> String {
     param_list::prompt(&row_label(row), &ParamRow::from_patch(row))
@@ -91,10 +81,7 @@ pub(crate) fn shown_rows(
     pad: bool,
 ) -> impl Iterator<Item = &'static PatchParamDesc> {
     const NOT_ON_PADS: [u16; 3] = [ids::VOICES, ids::LEGATO, ids::GLIDE_S];
-    rows_for(patch).filter(move |d| {
-        let hidden = WITHOUT_MOD_PAGE.iter().any(|r| r.contains(&d.id.0));
-        !(hidden || pad && NOT_ON_PADS.contains(&d.id.0))
-    })
+    rows_for(patch).filter(move |d| !(pad && NOT_ON_PADS.contains(&d.id.0)))
 }
 
 /// The parameters of the Sound page's list: the mod slots are not in it.

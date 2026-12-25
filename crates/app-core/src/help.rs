@@ -26,6 +26,10 @@ enum Body {
     Here,
     /// Whole keymap tables.
     Tables(&'static [(Mode, Scope)]),
+    /// The Sound page's table, and what its rows do not say.
+    Instrument,
+    /// The Mod page: its own table and the keys it shares with Sound.
+    Matrix,
     /// The fixed layouts of the letter keys.
     PianoInsert,
     Commands,
@@ -52,11 +56,8 @@ const PAGES: [(&str, Body); 14] = [
         "automation",
         Body::Tables(&[(Mode::Normal, Scope::Automation)]),
     ),
-    (
-        "instrument",
-        Body::Tables(&[(Mode::Normal, Scope::Instrument)]),
-    ),
-    ("matrix", Body::Tables(&[(Mode::Normal, Scope::Matrix)])),
+    ("instrument", Body::Instrument),
+    ("matrix", Body::Matrix),
     ("channel", Body::Tables(&[(Mode::Normal, Scope::Channel)])),
     ("mixer", Body::Tables(&[(Mode::Normal, Scope::Mixer)])),
     (
@@ -275,6 +276,8 @@ impl App {
         match body {
             Body::Here => self.here_groups(),
             Body::Tables(tables) => self.table_groups(tables),
+            Body::Instrument => self.instrument_page(),
+            Body::Matrix => self.matrix_page(),
             Body::PianoInsert => vec![piano::help_group(), insert::help_group()],
             Body::Commands => vec![command_group()],
             Body::Mouse => mouse_page(),
@@ -299,6 +302,27 @@ impl App {
                 }),
             })
             .collect()
+    }
+
+    fn instrument_page(&self) -> Vec<HelpGroup> {
+        let mut groups = self.table_groups(&[(Mode::Normal, Scope::Instrument)]);
+        add_notes(&mut groups, &INSTRUMENT_NOTES);
+        groups
+    }
+
+    fn matrix_page(&self) -> Vec<HelpGroup> {
+        let mut groups = self.table_groups(&[(Mode::Normal, Scope::Matrix)]);
+        add_notes(&mut groups, &MATRIX_NOTES);
+        let mut shared = self.keymap.bindings(Mode::Normal, Scope::Instrument);
+        shared.retain(|(_, action)| matrix_description(*action).is_some());
+        groups.push(HelpGroup {
+            scope: Scope::Instrument,
+            mode: Mode::Normal,
+            entries: entries(shared, |action| {
+                matrix_description(action).unwrap_or_default()
+            }),
+        });
+        groups
     }
 
     /// The bindings of the current screen and of the global scope; the Pattern
@@ -345,9 +369,7 @@ impl App {
 
     /// The action's description, or what it does on a drum track instead.
     fn here_description(&self, scope: Scope, action: Action) -> &'static str {
-        let channel =
-            matches!(scope, Scope::Channel | Scope::Instrument) && self.channel_patch().is_some();
-        if let Some(text) = channel.then(|| channel_description(action)).flatten() {
+        if let Some(text) = self.page_description(scope, action) {
             return text;
         }
         match (scope, action) {
@@ -361,6 +383,17 @@ impl App {
             (Scope::Pattern, _) if self.edited_kit().is_some() => drum_description(action),
             _ => action.description(),
         }
+    }
+
+    /// What an Instrument key does on a page beside Sound, if it differs.
+    fn page_description(&self, scope: Scope, action: Action) -> Option<&'static str> {
+        let channel =
+            matches!(scope, Scope::Channel | Scope::Instrument) && self.channel_patch().is_some();
+        if channel && let Some(text) = channel_description(action) {
+            return Some(text);
+        }
+        let matrix = scope == Scope::Instrument && self.shows_page(crate::view::InstPage::Mod);
+        matrix.then(|| matrix_description(action)).flatten()
     }
 
     /// The scopes that take the keys before Global, the first one first: an
@@ -497,6 +530,41 @@ fn mouse_page() -> Vec<HelpGroup> {
         .iter()
         .map(|&(scope, rows)| text_group(scope, Mode::Normal, rows.iter().copied()));
     std::iter::once(mouse_group()).chain(screens).collect()
+}
+
+/// Rows of the named pages that no key stands behind.
+const INSTRUMENT_NOTES: [(&str, &str); 1] = [("Unison", "more voices, more work: costs CPU")];
+const MATRIX_NOTES: [(&str, &str); 3] = [
+    ("a slot", "From moves To by the Amount"),
+    ("Scaled by", "a second source scales the move"),
+    ("piano mode", "arrows move, backspace clears"),
+];
+
+/// Puts `notes` after the entries of the first of `groups`.
+fn add_notes(groups: &mut [HelpGroup], notes: &[(&'static str, &'static str)]) {
+    if let Some(first) = groups.first_mut() {
+        let rows = text_group(first.scope, first.mode, notes.iter().copied());
+        first.entries.extend(rows.entries);
+    }
+}
+
+/// What a key of the Sound page does on the Mod page.
+fn matrix_description(action: Action) -> Option<&'static str> {
+    Some(match action {
+        Action::ParamNext => "Next slot",
+        Action::ParamPrev => "Previous slot",
+        Action::ParamCoarseUp => "Next choice, more amount",
+        Action::ParamCoarseDown => "Previous choice, less",
+        Action::ParamFineUp => "Fine step up",
+        Action::ParamFineDown => "Fine step down",
+        Action::ParamDefault => "Cell to its default",
+        Action::ParamEnterValue => "Pick a name or type %",
+        Action::AutoKnob => "Automate the amount",
+        Action::InstrumentAudition => "Audition",
+        Action::InstrumentModPage => "Back to Sound",
+        Action::InstrumentPage => "Channel page",
+        _ => return None,
+    })
 }
 
 /// What a key of the Channel page does there.
