@@ -1,22 +1,42 @@
 //! The preset file format (PLAN.md 3.7, 7.1) and the factory presets.
+//!
+//! A preset is a patch and, optionally, the effects of its instrument channel.
 
 use serde::{Deserialize, Serialize};
 
 use super::PatchSpec;
-use crate::ids::PatchId;
+use crate::effect_param::param_descs;
+use crate::ids::{MAX_CHANNEL_INSERTS, PatchId};
+use crate::model::InsertModel;
+use crate::validate::clamp_insert;
 
 /// The `format` value of a preset file.
 pub const PATCH_FORMAT: &str = "synth-patch";
-/// The preset file version this build writes and the newest it reads.
-pub const PATCH_VERSION: u32 = 1;
+/// The newest preset file version this build reads and writes. A preset without
+/// effects is still written as version 1, which older builds read.
+pub const PATCH_VERSION: u32 = 2;
+/// The version written for a preset without effects.
+const VERSION_WITHOUT_EFFECTS: u32 = 1;
 
-/// A preset file: a small header around one patch.
+/// A preset file: a small header around one patch and its effects.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PresetFile {
     pub format: String,
     pub version: u32,
     pub patch: PatchSpec,
+    /// Channel inserts, in order. Not written when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<InsertModel>,
+}
+
+/// A sound as a preset gives it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Preset {
+    pub patch: PatchSpec,
+    /// The effects of the sound's instrument channel: at most
+    /// [`MAX_CHANNEL_INSERTS`], without sidechains or lanes.
+    pub effects: Vec<InsertModel>,
 }
 
 /// The first thing read from a preset: serde skips every other field, so a
@@ -39,6 +59,8 @@ pub enum PresetError {
     WrongFormat(String),
     /// Written by a newer version of the app (carries that version).
     TooNew(u32),
+    /// The effects are not ones a channel takes (carries what is wrong).
+    Effects(String),
 }
 
 impl std::fmt::Display for PresetError {
@@ -58,6 +80,7 @@ impl std::fmt::Display for PresetError {
                 f,
                 "preset version {v} is newer than this app supports ({PATCH_VERSION})"
             ),
+            Self::Effects(why) => write!(f, "preset effects: {why}"),
         }
     }
 }
@@ -74,48 +97,120 @@ fn preset_config() -> ron::ser::PrettyConfig {
     ron::ser::PrettyConfig::new().depth_limit(3)
 }
 
-/// Writes `patch` as a preset file (id forced to 0, ends with a newline).
-#[must_use]
-pub fn preset_to_ron(patch: &PatchSpec) -> String {
-    let file = PresetFile {
-        format: PATCH_FORMAT.to_string(),
-        version: PATCH_VERSION,
-        patch: PatchSpec {
-            id: PatchId(0),
-            ..patch.clone()
-        },
-    };
-    let mut text =
-        ron::ser::to_string_pretty(&file, preset_config()).expect("a PresetFile always serializes");
-    text.push('\n');
-    text
+impl Preset {
+    /// Writes the preset file (patch id forced to 0, ends with a newline). The
+    /// version is 1 without effects and [`PATCH_VERSION`] with them, so an
+    /// older build refuses a preset whose effects it would drop.
+    #[must_use]
+    pub fn to_ron(&self) -> String {
+        let version = if self.effects.is_empty() {
+            VERSION_WITHOUT_EFFECTS
+        } else {
+            PATCH_VERSION
+        };
+        let file = PresetFile {
+            format: PATCH_FORMAT.to_string(),
+            version,
+            patch: PatchSpec {
+                id: PatchId(0),
+                ..self.patch.clone()
+            },
+            effects: self.effects.clone(),
+        };
+        let mut text = ron::ser::to_string_pretty(&file, preset_config())
+            .expect("a PresetFile always serializes");
+        text.push('\n');
+        text
+    }
+
+    /// Reads a preset file (a leading UTF-8 byte order mark is ignored). Only
+    /// the header is parsed first: the format must be [`PATCH_FORMAT`]; a
+    /// missing or 0 version counts as 1; a newer one is
+    /// [`PresetError::TooNew`], whatever the rest of the file looks like.
+    /// Effects are read at any version up to that, and their known values are
+    /// clamped. The patch is not clamped (the engine's `compile_patch` does
+    /// that) and its id is 0.
+    pub fn from_ron(text: &str) -> Result<Self, PresetError> {
+        let parse = |e: ron::error::SpannedError| PresetError::Parse(e.to_string());
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let header: PresetHeader = ron::from_str(text).map_err(parse)?;
+        if header.format != PATCH_FORMAT {
+            return Err(PresetError::WrongFormat(header.format));
+        }
+        if header.version > PATCH_VERSION {
+            return Err(PresetError::TooNew(header.version));
+        }
+        let file: PresetFile = ron::from_str(text).map_err(parse)?;
+        Ok(Self {
+            patch: PatchSpec {
+                id: PatchId(0),
+                ..file.patch
+            },
+            effects: checked_effects(file.effects)?,
+        })
+    }
 }
 
-/// Reads a preset file (a leading UTF-8 byte order mark is ignored). Only the
-/// header is parsed first: the format must be [`PATCH_FORMAT`]; a missing or 0
-/// version counts as 1; a newer one is [`PresetError::TooNew`], whatever the
-/// rest of the file looks like. The patch is not clamped (the engine's
-/// `compile_patch` does that) and its id is 0.
+/// Refuses effects a channel does not take, and clamps the others.
+fn checked_effects(effects: Vec<InsertModel>) -> Result<Vec<InsertModel>, PresetError> {
+    let refusal = if effects.len() > MAX_CHANNEL_INSERTS {
+        format!("at most {MAX_CHANNEL_INSERTS} are supported")
+    } else if effects.iter().any(|e| e.sidechain.is_some()) {
+        "a preset effect takes no sidechain".to_string()
+    } else if effects.iter().any(|e| !e.automation.is_empty()) {
+        "a preset effect takes no automation".to_string()
+    } else {
+        return Ok(effects.into_iter().map(clamped).collect());
+    };
+    Err(PresetError::Effects(refusal))
+}
+
+/// `effect` with non-finite values dropped and known ones in their ranges.
+fn clamped(mut effect: InsertModel) -> InsertModel {
+    clamp_insert(&mut effect);
+    for d in param_descs(effect.kind) {
+        if let Some(value) = effect.params.get_mut(d.key) {
+            *value = d.clamp(*value);
+        }
+    }
+    effect
+}
+
+/// `effect` with every parameter it leaves out at its default.
+fn filled(effect: &InsertModel) -> InsertModel {
+    let mut full = effect.clone();
+    for d in param_descs(full.kind) {
+        full.params.entry(d.key.to_string()).or_insert(d.default);
+    }
+    full
+}
+
+/// Whether two effect chains are set the same: the same effects in the same
+/// order with the same bypass and values, a value left out being the default.
+#[must_use]
+pub fn same_chain(a: &[InsertModel], b: &[InsertModel]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| filled(a) == filled(b))
+}
+
+/// Writes `patch` as a preset file without effects (see [`Preset::to_ron`]).
+#[must_use]
+pub fn preset_to_ron(patch: &PatchSpec) -> String {
+    Preset {
+        patch: patch.clone(),
+        effects: Vec::new(),
+    }
+    .to_ron()
+}
+
+/// The patch of a preset file, leaving out its effects (see
+/// [`Preset::from_ron`]).
 pub fn preset_from_ron(text: &str) -> Result<PatchSpec, PresetError> {
-    let parse = |e: ron::error::SpannedError| PresetError::Parse(e.to_string());
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let header: PresetHeader = ron::from_str(text).map_err(parse)?;
-    if header.format != PATCH_FORMAT {
-        return Err(PresetError::WrongFormat(header.format));
-    }
-    if header.version > PATCH_VERSION {
-        return Err(PresetError::TooNew(header.version));
-    }
-    let file: PresetFile = ron::from_str(text).map_err(parse)?;
-    Ok(PatchSpec {
-        id: PatchId(0),
-        ..file.patch
-    })
+    Preset::from_ron(text).map(|preset| preset.patch)
 }
 
 /// The factory presets, embedded at build time.
 pub mod presets {
-    use super::{PatchSpec, preset_from_ron};
+    use super::{PatchSpec, Preset};
     use crate::model::PadSpec;
 
     /// `(file stem, RON text)` of each factory preset, in menu order.
@@ -198,17 +293,23 @@ pub mod presets {
             .collect()
     }
 
-    /// The factory presets, parsed. Panics only if an embedded file is
-    /// broken, which a test guards against.
+    /// The factory presets, parsed, with their effects. Panics only if an
+    /// embedded file is broken, which a test guards against.
     #[must_use]
-    pub fn factory() -> Vec<PatchSpec> {
+    pub fn with_effects() -> Vec<Preset> {
         FACTORY
             .iter()
             .map(|(stem, text)| {
-                preset_from_ron(text)
+                Preset::from_ron(text)
                     .unwrap_or_else(|e| panic!("factory preset {stem} is broken: {e}"))
             })
             .collect()
+    }
+
+    /// The patches of the factory presets.
+    #[must_use]
+    pub fn factory() -> Vec<PatchSpec> {
+        with_effects().into_iter().map(|p| p.patch).collect()
     }
 }
 
@@ -415,8 +516,8 @@ mod tests {
             Err(PresetError::WrongFormat(String::new()))
         );
         assert_eq!(
-            preset_from_ron(r#"(format: "synth-patch", version: 2)"#),
-            Err(PresetError::TooNew(2))
+            preset_from_ron(r#"(format: "synth-patch", version: 3)"#),
+            Err(PresetError::TooNew(3))
         );
         for junk in [
             "",
@@ -438,8 +539,8 @@ mod tests {
 
     #[test]
     fn newer_preset_with_an_unknown_shape_is_too_new_not_a_parse_error() {
-        let text = r#"(format: "synth-patch", version: 2, patch: (voices: "many", oscs: 5))"#;
-        assert_eq!(preset_from_ron(text), Err(PresetError::TooNew(2)));
+        let text = r#"(format: "synth-patch", version: 3, patch: (voices: "many", oscs: 5))"#;
+        assert_eq!(preset_from_ron(text), Err(PresetError::TooNew(3)));
     }
 
     #[test]
@@ -484,4 +585,6 @@ mod tests {
             assert_eq!(preset_to_ron(patch), *text, "{stem} is not canonical");
         }
     }
+
+    mod effects;
 }

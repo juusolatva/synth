@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 
 pub use depth::{LfoSync, ModDest, ModSlot, ModSlots, ModSource, UnisonSpec};
 pub use preset::{
-    PATCH_FORMAT, PATCH_VERSION, PresetError, PresetFile, preset_from_ron, preset_to_ron, presets,
+    PATCH_FORMAT, PATCH_VERSION, Preset, PresetError, PresetFile, preset_from_ron, preset_to_ron,
+    presets, same_chain,
 };
 
 use crate::ids::PatchId;
