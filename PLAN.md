@@ -628,6 +628,8 @@ Built-ins (shipped in stages, section 9):
     - **Aliasing.** On sines of 1245, 2489 and 4978 Hz, far hotter than a pedal sends on, every amp keeps its aliases below -100, -90 and -78 dB of its output at 44.1 to 192 kHz.
 All of them report latency 0 (test `all_effects_report_zero_latency_via_create`), so the key stays sample-aligned without delay compensation.
 
+**Sweep of the modulation effects (M17b, `engine::effects::sweep`).** One `Sweep` holds the free rate, the sync setting (off, or a note length) and an integer phase (one cycle is 2^64). Synced while the song runs, the phase is `clock.tick_at(frame)` over the note length, so it is the same at a tick after a seek, in every loop pass of whole cycles and in an export; a count-in has negative ticks and leads into the song without a jump. Synced while stopped, it runs on from there at the tempo's rate. Free, it runs at `rate_hz` and is **not** locked to the song, like the synth's free LFO, so an export does not match a live playthrough in that phase. An effect takes its modulation target every 16 frames and interpolates it; the jumps a loop wrap or Play can make are for the effect's slew to smooth.
+
 ### 5.4 Mastering chain
 Master inserts (typically EQ, then compressor), then the master fader, then the limiter, then the safety clamp. Export to 16/24-bit applies TPDF dither in the writer with a pinned seed. 32-bit float export has none. LUFS metering is v2.
 

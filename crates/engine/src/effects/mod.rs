@@ -18,6 +18,7 @@ mod drive;
 mod eq;
 mod filter;
 mod reverb;
+pub mod sweep;
 
 pub use cabinet::Cabinet;
 pub use compressor::Compressor;

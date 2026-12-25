@@ -195,16 +195,22 @@ fn stub_params(kind: EffectKind) -> [f32; 16] {
 }
 
 pub fn dc_insert(strip: StripRef, slot: u8, level: f32, calls: &Arc<AtomicUsize>) -> Command {
+    let effect = DcEffect {
+        level,
+        calls: Arc::clone(calls),
+    };
+    stub_insert(strip, slot, effect)
+}
+
+/// `effect` in an insert slot, posing as a Drive.
+pub fn stub_insert(strip: StripRef, slot: u8, effect: impl Effect + 'static) -> Command {
     Command::InsertEffect(Box::new(InsertSwap {
         strip,
         slot,
         kind: EffectKind::Drive,
         bypass: false,
         params: stub_params(EffectKind::Drive),
-        effect: Some(EffectBox(Box::new(DcEffect {
-            level,
-            calls: Arc::clone(calls),
-        }))),
+        effect: Some(EffectBox(Box::new(effect))),
     }))
 }
 
