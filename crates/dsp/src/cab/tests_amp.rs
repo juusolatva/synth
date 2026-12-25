@@ -35,7 +35,7 @@ fn the_amp_is_the_amp_then_the_speaker() {
     let input = tone(48_000.0, 220.0, 4096);
     for (amp, kind) in AMPS.into_iter().zip(AmpKind::ALL) {
         let mut alone = Amp::new(kind, 48_000.0);
-        let amped: Vec<f32> = input.iter().map(|&x| alone.process(x)).collect();
+        let amped: Vec<f32> = input.iter().map(|&x| alone.one(x)).collect();
         let want = run(&mut with_amp(0, 48_000.0), &amped, 64);
         assert_eq!(
             run(&mut with_amp(amp, 48_000.0), &input, 64),
@@ -141,7 +141,7 @@ fn a_type_change_keeps_the_amp_running() {
     let input = tone(48_000.0, 110.0, 9600);
     for (amp, kind) in AMPS.into_iter().zip(AmpKind::ALL) {
         let mut alone = Amp::new(kind, 48_000.0);
-        let amped: Vec<f32> = input.iter().map(|&x| alone.process(x)).collect();
+        let amped: Vec<f32> = input.iter().map(|&x| alone.one(x)).collect();
         let changed = |amp, input: &[f32]| {
             let mut cab = with_amp(amp, 48_000.0);
             let mut out = run(&mut cab, &input[..4800], 64);

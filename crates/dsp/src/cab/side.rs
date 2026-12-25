@@ -14,8 +14,7 @@ pub(super) struct Next {
 
 #[derive(Debug, Clone)]
 pub(super) struct Side {
-    /// An amp for both channels.
-    amp: Option<[Amp; 2]>,
+    amp: Option<Amp>,
     pub bank: Bank,
 }
 
@@ -29,12 +28,12 @@ impl Side {
     }
 
     pub fn amp_kind(&self) -> Option<AmpKind> {
-        self.amp.as_ref().map(|[left, _]| left.kind())
+        self.amp.as_ref().map(Amp::kind)
     }
 
     /// Takes the amp, at rest.
     pub fn set_amp(&mut self, kind: Option<AmpKind>, sample_rate: f32) {
-        self.amp = kind.map(|k| [Amp::new(k, sample_rate), Amp::new(k, sample_rate)]);
+        self.amp = kind.map(|k| Amp::new(k, sample_rate));
     }
 
     /// Makes this side ready to be faded in from `live`: an amp that stays the
@@ -54,7 +53,7 @@ impl Side {
     #[inline]
     pub fn frame(&mut self, x: [f32; 2], pos: usize) -> [f32; 2] {
         let x = match &mut self.amp {
-            Some([left, right]) => [left.process(x[0]), right.process(x[1])],
+            Some(amp) => amp.process(x),
             None => x,
         };
         self.bank.frame(x, pos)

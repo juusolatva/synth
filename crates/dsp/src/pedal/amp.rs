@@ -11,6 +11,7 @@ use super::Path;
 use super::shaper::Curve;
 use super::voicing::Filter::{HighPass, HighShelf, LowShelf, Peak};
 use super::voicing::{Clip, Filter, First, Stack, Voice, Voicing};
+use crate::oversample::Stereo;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AmpKind {
@@ -31,7 +32,7 @@ impl AmpKind {
     }
 }
 
-/// One channel of an amp. Building one does not allocate.
+/// A stereo amp. Building one does not allocate.
 #[derive(Debug, Clone)]
 pub struct Amp {
     kind: AmpKind,
@@ -52,9 +53,9 @@ impl Amp {
         self.kind
     }
 
-    /// The next sample. Anything that is not finite counts as 0.
+    /// The next sample of each channel. Anything that is not finite counts as 0.
     #[inline]
-    pub fn process(&mut self, x: f32) -> f32 {
+    pub fn process(&mut self, x: Stereo) -> Stereo {
         self.path.chain.control(0.0);
         let high = self.path.raise(x);
         self.path.shape(high)

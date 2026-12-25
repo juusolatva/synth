@@ -2,7 +2,7 @@
 
 use super::CONTROL;
 use super::voicing::{Knobs, SECTIONS, TYPES, designs};
-use crate::biquad::{Biquad, BiquadCoeffs};
+use crate::biquad::{BiquadCoeffs, StereoBiquad};
 use crate::coeff::flush;
 use crate::db::db_to_gain;
 
@@ -93,7 +93,7 @@ impl Ramp {
 #[derive(Debug, Clone)]
 pub(super) struct Bank {
     ty: usize,
-    filters: [[Biquad; SECTIONS]; 2],
+    filters: [StereoBiquad; SECTIONS],
     ring: [[f32; RING]; 2],
     tap: Tap,
     /// The level trim of the type, as a factor.
@@ -104,10 +104,9 @@ pub(super) struct Bank {
 impl Bank {
     /// Passes the input through until [`Bank::configure`].
     pub fn new() -> Self {
-        let flat = || std::array::from_fn(|_| Biquad::new(BiquadCoeffs::IDENTITY));
         Self {
             ty: 0,
-            filters: [flat(), flat()],
+            filters: std::array::from_fn(|_| StereoBiquad::new(BiquadCoeffs::IDENTITY)),
             ring: [[0.0; RING]; 2],
             tap: Tap {
                 whole: 1,
@@ -145,17 +144,13 @@ impl Bank {
     }
 
     fn load(&mut self) {
-        for channel in &mut self.filters {
-            for (filter, c) in channel.iter_mut().zip(self.ramp.at) {
-                filter.set_coeffs(c);
-            }
+        for (filter, c) in self.filters.iter_mut().zip(self.ramp.at) {
+            filter.set_coeffs(c);
         }
     }
 
     pub fn reset(&mut self) {
-        for channel in &mut self.filters {
-            channel.iter_mut().for_each(Biquad::reset);
-        }
+        self.filters.iter_mut().for_each(StereoBiquad::reset);
         self.ring = [[0.0; RING]; 2];
     }
 
@@ -165,14 +160,13 @@ impl Bank {
         if self.ramp.advance() {
             self.load();
         }
-        [0, 1].map(|ch| self.channel(ch, pos, x[ch]))
+        let y = self.filters.iter_mut().fold(x, |y, f| f.process(y));
+        [0, 1].map(|ch| self.reflected(ch, pos, y[ch]))
     }
 
+    /// `y` of one channel with the reflection and the level trim.
     #[inline]
-    fn channel(&mut self, ch: usize, pos: usize, x: f32) -> f32 {
-        let y = self.filters[ch]
-            .iter_mut()
-            .fold(x, |y, filter| filter.process(y));
+    fn reflected(&mut self, ch: usize, pos: usize, y: f32) -> f32 {
         let ring = &mut self.ring[ch];
         ring[pos] = flush(y);
         let near = ring[(pos + RING - self.tap.whole) % RING];

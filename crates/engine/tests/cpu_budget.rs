@@ -33,7 +33,7 @@
 //! The unison gate (`reference_plus_unison_within_budget`) stacks both saws of
 //! every track seven high in stereo: the added load under 0.08. The amp gate
 //! (`reference_plus_amp_within_budget`, M17b) puts a Distortion pedal and a
-//! Cabinet with the Modern amp on 4 tracks: the added load under 0.22.
+//! Cabinet with the Modern amp on 4 tracks: the added load under 0.12.
 //!
 //! The timing tests share one process and one thread pool, so they would
 //! inflate each other's wall-clock figures. Every measurement therefore holds
@@ -84,7 +84,7 @@ const DEFAULT_UNISON_DELTA: f64 = 0.08;
 /// The most a distortion pedal, an amp and a cabinet on 4 tracks may add to the
 /// reference load (PLAN.md section 10, which says how it was set), scaled like
 /// [`DEFAULT_FX_DELTA`].
-const DEFAULT_AMP_DELTA: f64 = 0.22;
+const DEFAULT_AMP_DELTA: f64 = 0.12;
 const P99_LIMIT: f64 = 0.60;
 const SOUNDING_PEAK: f32 = 0.01;
 

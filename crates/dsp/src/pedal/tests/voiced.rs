@@ -12,7 +12,7 @@ const NOMINAL_DB: f32 = -28.0;
 fn wet_db(kind: PedalKind, drive: f32, tone: Tone) -> f32 {
     let mut pedal = Pedal::new(kind, SR);
     let out: Vec<f32> = sine(amplitude(tone.level_db), tone.hz, 48_000)
-        .map(|x| pedal.process(x, drive).wet)
+        .map(|x| pedal.one(x, drive).wet)
         .skip(24_000)
         .collect();
     10.0 * (out.iter().map(|y| y * y).sum::<f32>() / out.len() as f32).log10()
@@ -230,7 +230,7 @@ fn saw_db(hz: f32, mut shaper: impl FnMut(f32) -> f32) -> f32 {
 
 fn pedal_saw_db(kind: PedalKind, drive: f32, hz: f32) -> f32 {
     let mut pedal = Pedal::new(kind, SR);
-    saw_db(hz, |x| pedal.process(x, drive).wet)
+    saw_db(hz, |x| pedal.one(x, drive).wet)
 }
 
 /// Over the range of Drive each pedal's level on a saw moves by a few dB, far
@@ -272,7 +272,7 @@ fn a_turned_drive_arrives() {
         let mut worst = 0.0f32;
         for (i, x) in sine(amplitude(NOMINAL_DB), 220.0, 48_000).enumerate() {
             let drive = if i < 1000 { 6.0 } else { 30.0 };
-            let (a, b) = (turned.process(x, drive).wet, there.process(x, 30.0).wet);
+            let (a, b) = (turned.one(x, drive).wet, there.one(x, 30.0).wet);
             if i >= 24_000 {
                 worst = worst.max((a - b).abs());
             }

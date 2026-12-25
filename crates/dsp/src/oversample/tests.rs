@@ -2,6 +2,26 @@ use std::f64::consts::{PI, TAU};
 
 use super::*;
 
+/// The same signal on both channels, which must stay the same.
+fn mono([l, r]: Stereo) -> f32 {
+    assert_eq!(l.to_bits(), r.to_bits());
+    l
+}
+
+impl Upsampler {
+    /// One channel.
+    pub(crate) fn one(&mut self, x: f32) -> [f32; MAX_FACTOR] {
+        self.process([x, x]).map(mono)
+    }
+}
+
+impl Decimator {
+    /// One channel.
+    pub(crate) fn one(&mut self, v: [f32; MAX_FACTOR]) -> f32 {
+        mono(self.process(v.map(|x| [x, x])))
+    }
+}
+
 /// Input samples before the measured window, and in it.
 const WARM: usize = 4096;
 const WINDOW: usize = 4096;
@@ -33,7 +53,7 @@ fn raised(factor: Factor, bin: usize) -> Vec<f32> {
     let mut up = Upsampler::new(factor);
     let mut out = Vec::new();
     for i in 0..WARM + WINDOW {
-        let frame = up.process(sine(bin, i as f64));
+        let frame = up.one(sine(bin, i as f64));
         if i >= WARM {
             out.extend_from_slice(&frame[..factor.ratio()]);
         }
@@ -47,11 +67,11 @@ fn lowered(factor: Factor, bin: usize) -> Vec<f32> {
     let l = factor.ratio();
     (0..WARM + WINDOW)
         .map(|i| {
-            let mut frame = Frame::default();
+            let mut frame = [0.0; MAX_FACTOR];
             for (j, x) in frame.iter_mut().take(l).enumerate() {
                 *x = sine(bin, (i * l + j) as f64 / l as f64);
             }
-            down.process(frame)
+            down.one(frame)
         })
         .skip(WARM)
         .collect()
@@ -172,16 +192,16 @@ fn reset_and_silence_give_exact_zero() {
     let mut up = Upsampler::new(Factor::X4);
     let mut down = Decimator::new(Factor::X4);
     for i in 0..100 {
-        down.process(up.process(sine(401, f64::from(i))));
+        down.one(up.one(sine(401, f64::from(i))));
     }
     up.reset();
     down.reset();
-    assert_eq!(down.process(up.process(0.0)), 0.0);
+    assert_eq!(down.one(up.one(0.0)), 0.0);
     // Without a reset the tail decays to an exact 0, never a subnormal.
-    down.process(up.process(1.0));
+    down.one(up.one(1.0));
     let mut last = 1.0;
     for _ in 0..4096 {
-        last = down.process(up.process(0.0));
+        last = down.one(up.one(0.0));
         assert!(!last.is_subnormal());
     }
     assert_eq!(last, 0.0);

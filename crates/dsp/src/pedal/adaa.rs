@@ -8,20 +8,20 @@ use super::shaper::Curve;
 /// is read at the middle instead.
 const MIN_STEP: f64 = 1e-6;
 
-/// The previous input and its integral. The signal and the bias are kept
+/// The previous input of both channels and its integral. The signal and the bias are kept
 /// apart, so that a bias that moves does not make a step of a signal that does
 /// not.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Adaa {
-    s1: f64,
-    u1: f64,
-    f1: f64,
+    s1: [f64; 2],
+    u1: [f64; 2],
+    f1: [f64; 2],
 }
 
 impl Adaa {
     /// As after a long silence at `bias`.
     pub(super) fn settle(&mut self, bias: f64, curve: Curve) {
-        self.s1 = 0.0;
+        self.s1 = [0.0; 2];
         self.retune(bias, curve);
     }
 
@@ -30,22 +30,23 @@ impl Adaa {
     /// small step would be a spike.
     #[inline]
     pub(super) fn retune(&mut self, bias: f64, curve: Curve) {
-        self.u1 = self.s1 + bias;
-        self.f1 = curve.integral(self.u1);
+        self.u1 = self.s1.map(|s| s + bias);
+        self.f1 = curve.integrals(self.u1);
     }
 
-    /// The curve's mean from the last `signal + bias` to this one. Both must
-    /// be finite.
+    /// The curve's mean from the last `signal + bias` to this one, for both
+    /// channels. All must be finite.
     #[inline]
-    pub(super) fn process(&mut self, signal: f64, bias: f64, curve: Curve) -> f64 {
-        let u = signal + bias;
-        let f = curve.integral(u);
-        let step = u - self.u1;
-        let y = if step.abs() < MIN_STEP {
-            curve.value(0.5 * (u + self.u1))
-        } else {
-            (f - self.f1) / step
-        };
+    pub(super) fn process(&mut self, signal: [f64; 2], bias: f64, curve: Curve) -> [f64; 2] {
+        let u = [signal[0] + bias, signal[1] + bias];
+        let f = curve.integrals(u);
+        let step = [u[0] - self.u1[0], u[1] - self.u1[1]];
+        let mut y = [(f[0] - self.f1[0]) / step[0], (f[1] - self.f1[1]) / step[1]];
+        for ch in 0..2 {
+            if step[ch].abs() < MIN_STEP {
+                y[ch] = curve.value(0.5 * (u[ch] + self.u1[ch]));
+            }
+        }
         self.s1 = signal;
         self.u1 = u;
         self.f1 = f;

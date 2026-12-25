@@ -163,7 +163,10 @@ fn mix_blends_the_resampled_dry_with_the_wet() {
         let at = |mix| render(&mut drive_with(&[(MODE, mode), (MIX, mix)]), &input);
         let (dry, half, wet) = (at(0.0), at(0.5), at(1.0));
         let mut pedal = Pedal::new(kind, SR);
-        let want: Vec<f32> = input.iter().map(|&x| pedal.process(x, 1.0).dry).collect();
+        let want: Vec<f32> = input
+            .iter()
+            .map(|&x| pedal.process([x, x], 1.0).dry[0])
+            .collect();
         assert_eq!(dry, want, "{mode}");
         assert_ne!(dry, input, "{mode}");
         for i in 0..input.len() {

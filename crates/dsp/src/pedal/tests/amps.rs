@@ -10,7 +10,7 @@ const NOMINAL_DB: f32 = -28.0;
 fn out_db(kind: AmpKind, hz: f32, level_db: f32) -> f32 {
     let mut amp = Amp::new(kind, SR);
     let out: Vec<f32> = sine(amplitude(level_db), hz, 48_000)
-        .map(|x| amp.process(x))
+        .map(|x| amp.one(x))
         .skip(24_000)
         .collect();
     10.0 * (out.iter().map(|y| y * y).sum::<f32>() / out.len() as f32).log10()
@@ -91,7 +91,7 @@ fn crunch_and_modern_compress_a_loud_note() {
 fn silent_in_silent_out(kind: AmpKind, rate: f32) {
     let mut amp = Amp::new(kind, rate);
     for i in 0..1000 {
-        assert_eq!(amp.process(0.0), 0.0, "{kind:?} at {rate}, {i}");
+        assert_eq!(amp.one(0.0), 0.0, "{kind:?} at {rate}, {i}");
     }
 }
 
@@ -116,9 +116,9 @@ fn bad_input_is_safe_and_reset_starts_again() {
     for kind in AmpKind::ALL {
         let mut amp = Amp::new(kind, SR);
         let run =
-            |amp: &mut Amp| -> Vec<f32> { sine(0.2, 220.0, 500).map(|x| amp.process(x)).collect() };
+            |amp: &mut Amp| -> Vec<f32> { sine(0.2, 220.0, 500).map(|x| amp.one(x)).collect() };
         let first = run(&mut amp);
-        assert!(bad.iter().all(|&x| amp.process(x).is_finite()), "{kind:?}");
+        assert!(bad.iter().all(|&x| amp.one(x).is_finite()), "{kind:?}");
         amp.reset();
         assert_eq!(run(&mut amp), first, "{kind:?}");
     }
@@ -129,11 +129,11 @@ fn silence_after_a_signal_ends_in_exact_zero() {
     for kind in AmpKind::ALL {
         let mut amp = Amp::new(kind, SR);
         for x in sine(0.8, 110.0, 4800) {
-            amp.process(x);
+            amp.one(x);
         }
         let mut last = 1.0f32;
         for _ in 0..96_000 {
-            last = amp.process(0.0);
+            last = amp.one(0.0);
             assert!(!last.is_subnormal());
         }
         assert_eq!(last, 0.0, "{kind:?}");

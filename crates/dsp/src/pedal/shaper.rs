@@ -53,6 +53,23 @@ impl Curve {
     }
 }
 
+impl Curve {
+    /// [`Curve::integral`] of two channels. The curve is looked at once, so
+    /// that the soft one's roots are taken side by side.
+    #[inline]
+    pub(super) fn integrals(self, u: [f64; 2]) -> [f64; 2] {
+        match self {
+            Self::Soft => {
+                let k = u.map(soft_knee);
+                let v = [u[0] / k[0], u[1] / k[1]];
+                let root = [(1.0 + v[0] * v[0]).sqrt(), (1.0 + v[1] * v[1]).sqrt()];
+                [k[0] * k[0] * (root[0] - 1.0), k[1] * k[1] * (root[1] - 1.0)]
+            }
+            Self::Hard | Self::Fuzz { .. } => u.map(|u| self.integral(u)),
+        }
+    }
+}
+
 /// The slope at 0 is 1 on both sides.
 #[inline]
 fn soft_knee(u: f64) -> f64 {

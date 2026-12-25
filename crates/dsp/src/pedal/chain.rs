@@ -5,8 +5,9 @@
 use super::adaa::Adaa;
 use super::shaper::Curve;
 use super::voicing::{Clip, First, STACK, STACKS, Voice, Voicing};
-use crate::biquad::{Biquad, BiquadCoeffs};
+use crate::biquad::{BiquadCoeffs, StereoBiquad};
 use crate::db::db_to_gain;
+use crate::oversample::{MAX_FACTOR, Stereo};
 
 /// Samples at the base rate between two looks at the knob.
 pub(super) const CONTROL: u32 = 32;
@@ -141,14 +142,14 @@ impl Shape {
     }
 }
 
-/// One channel's chain. Nothing here allocates.
+/// The chain of both channels, which share the knob. Nothing here allocates.
 #[derive(Debug, Clone)]
 pub(super) struct Chain {
     kind: Voice,
     /// The high rate, at which everything here runs.
     rate: f32,
     shape: Shape,
-    filters: [Biquad; SECTIONS],
+    filters: [StereoBiquad; SECTIONS],
     clippers: [Adaa; 2],
     now: Setting,
     glide: Glide,
@@ -167,7 +168,7 @@ impl Chain {
             kind,
             rate,
             shape: Shape::of(&kind.voicing(0.0)),
-            filters: std::array::from_fn(|_| Biquad::new(BiquadCoeffs::IDENTITY)),
+            filters: std::array::from_fn(|_| StereoBiquad::new(BiquadCoeffs::IDENTITY)),
             clippers: [Adaa::default(); 2],
             now: Setting::FLAT,
             glide: Glide {
@@ -183,7 +184,7 @@ impl Chain {
     }
 
     pub(super) fn reset(&mut self) {
-        self.filters.iter_mut().for_each(Biquad::reset);
+        self.filters.iter_mut().for_each(StereoBiquad::reset);
         self.tick = 0;
         self.fresh = true;
     }
@@ -234,40 +235,57 @@ impl Chain {
     }
 
     #[inline]
-    fn filtered(&mut self, place: usize, x: f32) -> f32 {
+    fn filter(&mut self, place: usize, run: &mut [Stereo]) {
         let from = place * STACK;
-        self.filters[from..from + self.shape.lens[place]]
-            .iter_mut()
-            .fold(x, |y, f| f.process(y))
+        for filter in &mut self.filters[from..from + self.shape.lens[place]] {
+            filter.process_run(run);
+        }
     }
 
     #[inline]
-    fn clipped(&mut self, stage: usize, x: f32) -> f32 {
-        let knee = &self.now.knees[stage];
-        let signal = knee.gain * f64::from(x);
+    fn clip(&mut self, stage: usize, run: &mut [Stereo]) {
+        let knee = self.now.knees[stage];
         #[cfg(test)]
         if self.naive {
-            return (knee.curve.value(signal + knee.bias) - knee.rest) as f32;
+            let value = |x| knee.curve.value(knee.gain * f64::from(x) + knee.bias);
+            for v in run {
+                *v = v.map(|x| (value(x) - knee.rest) as f32);
+            }
+            return;
         }
-        let y = self.clippers[stage].process(signal, knee.bias, knee.curve);
-        (y - knee.rest) as f32
+        let adaa = &mut self.clippers[stage];
+        for v in run {
+            let signal = v.map(|x| knee.gain * f64::from(x));
+            let y = adaa.process(signal, knee.bias, knee.curve);
+            *v = y.map(|y| (y - knee.rest) as f32);
+        }
     }
 
-    /// One sample at the high rate.
+    /// The high-rate samples of one base sample, in place. All must be finite.
     #[inline]
-    pub(super) fn process(&mut self, x: f32) -> f32 {
-        let a = self.filtered(0, x);
-        let shaped = if self.shape.rectify {
-            a.abs() * 4.0 + a * 0.1
+    pub(super) fn process(&mut self, run: &mut [Stereo]) {
+        let mut input = [[0.0; 2]; MAX_FACTOR];
+        input[..run.len()].copy_from_slice(run);
+        self.filter(0, run);
+        if self.shape.rectify {
+            for v in &mut *run {
+                *v = v.map(|a| a.abs() * 4.0 + a * 0.1);
+            }
         } else {
-            self.clipped(0, a)
-        };
-        let b = self.filtered(1, shaped + self.now.clean * x);
-        let c = if self.shape.second {
-            self.clipped(1, b)
-        } else {
-            b
-        };
-        self.filtered(2, c) * self.now.level
+            self.clip(0, run);
+        }
+        let clean = self.now.clean;
+        for (v, x) in run.iter_mut().zip(&input) {
+            *v = [v[0] + clean * x[0], v[1] + clean * x[1]];
+        }
+        self.filter(1, run);
+        if self.shape.second {
+            self.clip(1, run);
+        }
+        self.filter(2, run);
+        let level = self.now.level;
+        for v in run {
+            *v = v.map(|y| y * level);
+        }
     }
 }

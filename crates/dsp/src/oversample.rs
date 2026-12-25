@@ -11,9 +11,14 @@ use crate::coeff::flush;
 /// The most samples per input sample.
 pub const MAX_FACTOR: usize = 4;
 
+/// A sample of the left and of the right channel.
+pub type Stereo = [f32; 2];
+
 /// One input sample at the higher rate. Only the first [`Factor::ratio`]
 /// entries are used and the rest are 0.
-pub type Frame = [f32; MAX_FACTOR];
+pub type Frame = [Stereo; MAX_FACTOR];
+
+const SILENT: Stereo = [0.0; 2];
 
 /// Between the sample rate and twice it: an elliptic half-band of 8 sections
 /// with a transition band of 0.05 of the higher rate, so it passes up to 0.45
@@ -64,71 +69,79 @@ impl Factor {
     }
 }
 
-/// `y = a (x - y1) + x1`, at the lower rate of its half-band.
+/// Two paths of a half-band for two channels, computed side by side: the even
+/// path of left and right, then the odd path of left and right.
+type Lanes = [f32; 4];
+
+/// `y = a (x - y1) + x1` on every lane, at the lower rate of its half-band.
 #[derive(Debug, Clone, Copy, Default)]
 struct Allpass {
-    a: f32,
-    x1: f32,
-    y1: f32,
+    a: Lanes,
+    x1: Lanes,
+    y1: Lanes,
 }
 
 impl Allpass {
     #[inline]
-    fn process(&mut self, x: f32) -> f32 {
-        let y = flush(self.a * (x - self.y1) + self.x1);
+    fn process(&mut self, x: Lanes) -> Lanes {
+        let mut y = [0.0; 4];
+        for (i, y) in y.iter_mut().enumerate() {
+            *y = flush(self.a[i] * (x[i] - self.y1[i]) + self.x1[i]);
+        }
         self.x1 = x;
         self.y1 = y;
         y
     }
 }
 
-/// A half-band of `2 N` sections: the even-numbered coefficients make one path
-/// and the odd-numbered the other. It runs one way, up or down.
+/// A stereo half-band of `2 N` sections: the even-numbered coefficients make
+/// one path and the odd-numbered the other. It runs one way, up or down.
 #[derive(Debug, Clone, Copy)]
 struct HalfBand<const N: usize> {
-    even: [Allpass; N],
-    odd: [Allpass; N],
+    sections: [Allpass; N],
 }
 
 impl<const N: usize> HalfBand<N> {
     fn new(coeffs: &[f32]) -> Self {
-        let path = |first: usize| {
-            std::array::from_fn(|i| Allpass {
-                a: coeffs[2 * i + first],
-                ..Allpass::default()
-            })
-        };
         Self {
-            even: path(0),
-            odd: path(1),
+            sections: std::array::from_fn(|i| {
+                let (even, odd) = (coeffs[2 * i], coeffs[2 * i + 1]);
+                Allpass {
+                    a: [even, even, odd, odd],
+                    ..Allpass::default()
+                }
+            }),
         }
     }
 
-    fn run(path: &mut [Allpass; N], x: f32) -> f32 {
-        path.iter_mut().fold(x, |v, section| section.process(v))
+    #[inline]
+    fn run(&mut self, x: Lanes) -> Lanes {
+        self.sections.iter_mut().fold(x, |v, s| s.process(v))
     }
 
     /// Two samples at twice the rate of `x`.
     #[inline]
-    fn up(&mut self, x: f32) -> [f32; 2] {
-        [Self::run(&mut self.even, x), Self::run(&mut self.odd, x)]
+    fn up(&mut self, [l, r]: Stereo) -> [Stereo; 2] {
+        let [el, er, ol, or] = self.run([l, r, l, r]);
+        [[el, er], [ol, or]]
     }
 
     /// One sample at half the rate of `v`.
     #[inline]
-    fn down(&mut self, v: [f32; 2]) -> f32 {
-        0.5 * (Self::run(&mut self.even, v[1]) + Self::run(&mut self.odd, v[0]))
+    fn down(&mut self, [first, second]: [Stereo; 2]) -> Stereo {
+        let [el, er, ol, or] = self.run([second[0], second[1], first[0], first[1]]);
+        [0.5 * (el + ol), 0.5 * (er + or)]
     }
 
     fn reset(&mut self) {
-        for section in self.even.iter_mut().chain(&mut self.odd) {
-            section.x1 = 0.0;
-            section.y1 = 0.0;
+        for section in &mut self.sections {
+            section.x1 = [0.0; 4];
+            section.y1 = [0.0; 4];
         }
     }
 }
 
-/// Raises the rate by a [`Factor`]. One channel; the input must be finite.
+/// Raises the rate by a [`Factor`], in stereo; the input must be finite.
 #[derive(Debug, Clone)]
 pub struct Upsampler {
     factor: Factor,
@@ -147,12 +160,12 @@ impl Upsampler {
     }
 
     #[inline]
-    pub fn process(&mut self, x: f32) -> Frame {
+    pub fn process(&mut self, x: Stereo) -> Frame {
         match self.factor {
-            Factor::X1 => [x, 0.0, 0.0, 0.0],
+            Factor::X1 => [x, SILENT, SILENT, SILENT],
             Factor::X2 => {
                 let [a, b] = self.first.up(x);
-                [a, b, 0.0, 0.0]
+                [a, b, SILENT, SILENT]
             }
             Factor::X4 => {
                 let [a, b] = self.first.up(x);
@@ -169,7 +182,7 @@ impl Upsampler {
     }
 }
 
-/// Lowers the rate by a [`Factor`]. One channel; the input must be finite.
+/// Lowers the rate by a [`Factor`], in stereo; the input must be finite.
 #[derive(Debug, Clone)]
 pub struct Decimator {
     factor: Factor,
@@ -188,7 +201,7 @@ impl Decimator {
     }
 
     #[inline]
-    pub fn process(&mut self, v: Frame) -> f32 {
+    pub fn process(&mut self, v: Frame) -> Stereo {
         match self.factor {
             Factor::X1 => v[0],
             Factor::X2 => self.first.down([v[0], v[1]]),

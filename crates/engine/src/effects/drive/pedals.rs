@@ -10,22 +10,20 @@ use super::shaper::{Corner, Tone};
 /// One pedal in stereo.
 #[derive(Debug)]
 struct Channels {
-    pedal: [Pedal; 2],
+    pedal: Pedal,
     tone: [Tone; 2],
 }
 
 impl Channels {
     fn new(kind: PedalKind, sr: f32) -> Self {
         Self {
-            pedal: [Pedal::new(kind, sr), Pedal::new(kind, sr)],
+            pedal: Pedal::new(kind, sr),
             tone: [Tone::default(); 2],
         }
     }
 
     fn reset(&mut self) {
-        for p in &mut self.pedal {
-            p.reset();
-        }
+        self.pedal.reset();
         for t in &mut self.tone {
             t.reset();
         }
@@ -83,10 +81,10 @@ impl Pedals {
     #[inline]
     pub(super) fn process(&mut self, kind: PedalKind, f: &Frame) -> [f32; 2] {
         let channels = self.channels(kind);
+        let out = channels.pedal.process(f.x, f.drive_db);
         [0, 1].map(|ch| {
-            let out = channels.pedal[ch].process(f.x[ch], f.drive_db);
-            let wet = channels.tone[ch].process(out.wet);
-            f.blend(out.dry, wet)
+            let wet = channels.tone[ch].process(out.wet[ch]);
+            f.blend(out.dry[ch], wet)
         })
     }
 }

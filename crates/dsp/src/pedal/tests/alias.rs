@@ -83,36 +83,36 @@ impl Probe {
         let mut adaa = Adaa::default();
         adaa.settle(clip.bias, clip.curve);
         self.alias_db(|x| {
-            let high = up.process(x);
-            let mut out = Frame::default();
+            let high = up.one(x);
+            let mut out = [0.0; MAX_FACTOR];
             for (o, v) in out.iter_mut().zip(high).take(factor.ratio()) {
-                let y = adaa.process(clip.gain * f64::from(v), clip.bias, clip.curve);
+                let y = adaa.one(clip.gain * f64::from(v), clip.bias, clip.curve);
                 *o = (y - clip.curve.value(clip.bias)) as f32;
             }
-            down.process(out)
+            down.one(out)
         })
     }
 
     fn pedal(self, kind: PedalKind, drive_db: f32) -> f64 {
         let mut pedal = Pedal::new(kind, self.rate);
-        self.alias_db(|x| pedal.process(x, drive_db).wet)
+        self.alias_db(|x| pedal.one(x, drive_db).wet)
     }
 
     fn amp(self, kind: AmpKind) -> f64 {
         let mut amp = Amp::new(kind, self.rate);
-        self.alias_db(|x| amp.process(x))
+        self.alias_db(|x| amp.one(x))
     }
 
     fn naive_amp(self, kind: AmpKind) -> f64 {
         let mut amp = Amp::new(kind, self.rate);
         amp.path.chain.naive = true;
-        self.alias_db(|x| amp.process(x))
+        self.alias_db(|x| amp.one(x))
     }
 
     fn naive_pedal(self, kind: PedalKind, drive_db: f32) -> f64 {
         let mut pedal = Pedal::new(kind, self.rate);
         pedal.path.chain.naive = true;
-        self.alias_db(|x| pedal.process(x, drive_db).wet)
+        self.alias_db(|x| pedal.one(x, drive_db).wet)
     }
 }
 
