@@ -6,17 +6,23 @@
 //! [`Pedal`] also returns the input taken through the same resampler, so that
 //! a dry/wet mix does not comb because of it. The filters of the wet path
 //! still shift its phase.
+//!
+//! The amps of the cabinet effect ([`Amp`]) are chains of the same kind,
+//! between the same resamplers, with no knob of their own.
 
 use crate::coeff::{limit, sanitize};
 use crate::onepole::OnePoleLp;
 use crate::oversample::{Decimator, Factor, Frame, Upsampler};
 
 mod adaa;
+mod amp;
 mod chain;
 mod shaper;
 mod voicing;
 
+pub use amp::{Amp, AmpKind};
 use chain::Chain;
+use voicing::Voice;
 
 /// Inputs are limited to this, far beyond any signal, so that no filter can
 /// overflow.
@@ -46,23 +52,20 @@ pub struct PedalOut {
     pub wet: f32,
 }
 
-/// One channel of a pedal. Building one does not allocate.
+/// The resamplers round a chain, and the DC blocker after it: the wet path of
+/// a pedal and of an amp.
 #[derive(Debug, Clone)]
-pub struct Pedal {
+struct Path {
     ratio: usize,
     up: Upsampler,
-    wet: Decimator,
-    dry: Decimator,
-    /// The last input sample at the high rate.
-    last: f32,
+    down: Decimator,
     chain: Chain,
     /// Its state is what the DC blocker takes away.
     dc: OnePoleLp,
 }
 
-impl Pedal {
-    #[must_use]
-    pub fn new(kind: PedalKind, sample_rate: f32) -> Self {
+impl Path {
+    fn new(voice: Voice, sample_rate: f32) -> Self {
         let factor = Factor::of(sample_rate);
         let ratio = factor.ratio();
         let mut dc = OnePoleLp::default();
@@ -70,11 +73,54 @@ impl Pedal {
         Self {
             ratio,
             up: Upsampler::new(factor),
-            wet: Decimator::new(factor),
-            dry: Decimator::new(factor),
-            last: 0.0,
-            chain: Chain::new(kind, sample_rate * ratio as f32),
+            down: Decimator::new(factor),
+            chain: Chain::new(voice, sample_rate * ratio as f32),
             dc,
+        }
+    }
+
+    /// One input sample at the high rate. Anything that is not finite counts
+    /// as 0.
+    #[inline]
+    fn raise(&mut self, x: f32) -> Frame {
+        self.up.process(limit(sanitize(x), -MAX_INPUT, MAX_INPUT))
+    }
+
+    /// The chain's output for those samples, back at the sample rate.
+    #[inline]
+    fn shape(&mut self, high: Frame) -> f32 {
+        let mut wet = Frame::default();
+        for (&v, w) in high.iter().zip(&mut wet).take(self.ratio) {
+            *w = self.chain.process(v * voicing::INPUT_GAIN);
+        }
+        let low = self.down.process(wet);
+        low - self.dc.process(low)
+    }
+
+    fn reset(&mut self) {
+        self.up.reset();
+        self.down.reset();
+        self.chain.reset();
+        self.dc.reset();
+    }
+}
+
+/// One channel of a pedal. Building one does not allocate.
+#[derive(Debug, Clone)]
+pub struct Pedal {
+    path: Path,
+    dry: Decimator,
+    /// The last input sample at the high rate.
+    last: f32,
+}
+
+impl Pedal {
+    #[must_use]
+    pub fn new(kind: PedalKind, sample_rate: f32) -> Self {
+        Self {
+            path: Path::new(Voice::Pedal(kind), sample_rate),
+            dry: Decimator::new(Factor::of(sample_rate)),
+            last: 0.0,
         }
     }
 
@@ -87,29 +133,24 @@ impl Pedal {
     /// which is what the antialiasing does to a signal too small to be shaped.
     #[inline]
     pub fn process(&mut self, x: f32, drive_db: f32) -> PedalOut {
-        let x = limit(sanitize(x), -MAX_INPUT, MAX_INPUT);
-        self.chain.control(sanitize(drive_db));
-        let high = self.up.process(x);
-        let (mut dry, mut wet) = (Frame::default(), Frame::default());
-        for ((&v, d), w) in high.iter().zip(&mut dry).zip(&mut wet).take(self.ratio) {
+        self.path.chain.control(sanitize(drive_db));
+        let high = self.path.raise(x);
+        let mut dry = Frame::default();
+        for (&v, d) in high.iter().zip(&mut dry).take(self.path.ratio) {
             *d = 0.5 * (v + self.last);
             self.last = v;
-            *w = self.chain.process(v * voicing::INPUT_GAIN);
         }
-        let low = self.wet.process(wet);
+        let wet = self.path.shape(high);
         PedalOut {
             dry: self.dry.process(dry),
-            wet: low - self.dc.process(low),
+            wet,
         }
     }
 
     pub fn reset(&mut self) {
-        self.up.reset();
-        self.wet.reset();
+        self.path.reset();
         self.dry.reset();
         self.last = 0.0;
-        self.chain.reset();
-        self.dc.reset();
     }
 }
 

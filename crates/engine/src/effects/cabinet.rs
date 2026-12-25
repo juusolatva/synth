@@ -1,6 +1,6 @@
-//! Cabinet insert (PLAN.md 5.3): the speaker cabinets of [`dsp::cab`] as an
-//! effect. The filters, the crossfade of a type change and the gliding knobs
-//! are all in `dsp`.
+//! Cabinet insert (PLAN.md 5.3): the speaker cabinets and amps of
+//! [`dsp::cab`] as an effect. The filters, the crossfade of a change of type
+//! or amp and the gliding knobs are all in `dsp`.
 
 use dsp::StereoBuf;
 use dsp::cab::Cabinet as Filters;
@@ -13,12 +13,13 @@ const TONE: u16 = 1;
 const LOW_RES: u16 = 2;
 const MIX: u16 = 3;
 const OUTPUT: u16 = 4;
+const AMP: u16 = 5;
 
 /// How long the filters ring: below -100 dB of an impulse's peak by then at
 /// every setting.
 const TAIL_S: f32 = 0.1;
 
-/// A guitar speaker cabinet.
+/// A guitar speaker cabinet, with or without an amp before it.
 #[derive(Debug)]
 pub struct Cabinet {
     sr: f32,
@@ -60,6 +61,7 @@ impl Effect for Cabinet {
             LOW_RES => self.filters.set_low_res_db(v),
             MIX => self.filters.set_mix(v),
             OUTPUT => self.filters.set_output_db(v),
+            AMP => self.filters.set_amp(v as usize),
             _ => {}
         }
     }
@@ -85,5 +87,14 @@ mod tests {
         let d = &param_descs(EffectKind::Cabinet)[usize::from(TYPE)];
         assert_eq!(d.max as usize + 1, dsp::cab::voicing::TYPES.len());
         assert_eq!(d.default as usize, dsp::cab::voicing::DEFAULT_TYPE);
+    }
+
+    /// The `amp` knob has none and then one name per amp of `dsp`, and none is
+    /// the default.
+    #[test]
+    fn the_amp_knob_matches_the_amps() {
+        let d = &param_descs(EffectKind::Cabinet)[usize::from(AMP)];
+        assert_eq!(d.max as usize, dsp::pedal::AmpKind::ALL.len());
+        assert_eq!(d.default, 0.0);
     }
 }

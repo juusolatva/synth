@@ -63,12 +63,13 @@ const DRIVE: [Key; 5] = [
     ("mix", 0.0, 1.0),
 ];
 
-const CABINET: [Key; 5] = [
+const CABINET: [Key; 6] = [
     ("type", 0.0, 3.0),
     ("tone", 0.0, 1.0),
     ("low_res_db", -6.0, 6.0),
     ("mix", 0.0, 1.0),
     ("output_db", -24.0, 12.0),
+    ("amp", 0.0, 3.0),
 ];
 
 /// Every kind with its parameter keys, in table order.

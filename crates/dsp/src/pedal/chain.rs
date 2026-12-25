@@ -2,10 +2,9 @@
 //! control period; the filters, gains, bias, gate and clean blend then move in
 //! a line to where they belong, so that a turned knob does not step.
 
-use super::PedalKind;
 use super::adaa::Adaa;
 use super::shaper::Curve;
-use super::voicing::{Clip, First, STACK, STACKS, Voicing};
+use super::voicing::{Clip, First, STACK, STACKS, Voice, Voicing};
 use crate::biquad::{Biquad, BiquadCoeffs};
 use crate::db::db_to_gain;
 
@@ -145,7 +144,7 @@ impl Shape {
 /// One channel's chain. Nothing here allocates.
 #[derive(Debug, Clone)]
 pub(super) struct Chain {
-    kind: PedalKind,
+    kind: Voice,
     /// The high rate, at which everything here runs.
     rate: f32,
     shape: Shape,
@@ -163,7 +162,7 @@ pub(super) struct Chain {
 }
 
 impl Chain {
-    pub(super) fn new(kind: PedalKind, rate: f32) -> Self {
+    pub(super) fn new(kind: Voice, rate: f32) -> Self {
         Self {
             kind,
             rate,

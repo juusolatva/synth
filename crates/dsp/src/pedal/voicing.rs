@@ -15,8 +15,8 @@
 //! hold a note at about -29 dBFS, a chord at -25 to -29), so the wet path
 //! raises its input by [`INPUT_GAIN`] first. The dry path is not touched.
 
-use super::PedalKind;
 use super::shaper::Curve;
+use super::{AmpKind, PedalKind};
 use crate::biquad::{Band, BiquadCoeffs, BiquadKind};
 use crate::coeff::limit;
 
@@ -138,11 +138,33 @@ impl Knob {
 }
 
 fn stack<const N: usize>(filters: [Filter; N]) -> Stack {
-    let mut all = [Filter::LowPass { hz: 1000.0 }; STACK];
-    all[..N].copy_from_slice(&filters);
-    Stack {
-        filters: all,
-        len: N,
+    Stack::of(&filters)
+}
+
+impl Stack {
+    /// At most [`STACK`] filters.
+    pub(super) fn of(filters: &[Filter]) -> Self {
+        let len = filters.len();
+        let mut all = [Filter::LowPass { hz: 1000.0 }; STACK];
+        all[..len].copy_from_slice(filters);
+        Self { filters: all, len }
+    }
+}
+
+/// What a chain plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Voice {
+    Pedal(PedalKind),
+    Amp(AmpKind),
+}
+
+impl Voice {
+    /// The chain with the Drive at `drive_db`, which an amp does not have.
+    pub(super) fn voicing(self, drive_db: f32) -> Voicing {
+        match self {
+            Self::Pedal(kind) => kind.voicing(drive_db),
+            Self::Amp(kind) => kind.voicing(),
+        }
     }
 }
 

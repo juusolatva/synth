@@ -338,28 +338,43 @@ fn park_and_guard_reset_is_cheap_for_delay() {
     );
 }
 
-/// Sends `value` to parameter 0 of every insert of `kind` in [`layout`].
-fn set_first_param(h: &mut EngineHandle, kind: EffectKind, value: f32) {
+/// A parameter of a kind of insert and the value to send it.
+struct Turn {
+    kind: EffectKind,
+    param: u16,
+    value: f32,
+}
+
+/// Sends the value to the parameter of every insert of its kind in [`layout`].
+fn turn(h: &mut EngineHandle, turn: Turn) {
+    let Turn { kind, param, value } = turn;
     for (strip, kinds) in layout() {
         let found = (0u8..).zip(kinds).filter(|(_, k)| **k == kind);
         for (pos, _) in found {
-            let id = param_id(strip, pos, 0);
+            let id = param_id(strip, pos, param);
             h.send(Command::SetParam { id, value }).unwrap();
         }
     }
 }
 
 /// Every Drive goes through all six modes and every Cabinet through all four
-/// types, a block or a few apart, so changes meet running crossfades: both
-/// sides are built beforehand, and a change allocates nothing.
+/// types and amps, a block or a few apart, so changes meet running
+/// crossfades: nothing a change needs is allocated or freed.
 #[test]
-fn drive_mode_and_cabinet_type_changes_never_allocate() {
+fn drive_mode_and_cabinet_changes_never_allocate() {
     let (mut e, mut h) = all_effects_rig();
     let mut buf = vec![0.0f32; 2 * 4096];
     let before = violations();
     for i in 0..400 {
-        set_first_param(&mut h, EffectKind::Drive, ((i * 5) % 6) as f32);
-        set_first_param(&mut h, EffectKind::Cabinet, ((i * 3) % 4) as f32);
+        let turns = [
+            (EffectKind::Drive, 0, (i * 5) % 6),
+            (EffectKind::Cabinet, 0, (i * 3) % 4),
+            (EffectKind::Cabinet, 5, (i / 3) % 4),
+        ];
+        for (kind, param, value) in turns {
+            let value = value as f32;
+            turn(&mut h, Turn { kind, param, value });
+        }
         e.process(&mut buf[..2 * SIZES[i % SIZES.len()]]);
         h.collect_garbage();
     }

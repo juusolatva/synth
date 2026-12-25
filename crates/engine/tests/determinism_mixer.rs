@@ -320,29 +320,59 @@ fn callback_size_invariance_with_pedal_modes() {
 /// Changes of the Cabinet's type and knobs on track 0, some types asked for
 /// while the crossfade of the one before still runs (it takes about 15
 /// blocks).
-fn cabinet_script() -> Vec<(usize, Command)> {
-    let set = |block, param, value| {
-        let id = ParamId::track_insert(0, 4, param);
-        (block, Command::SetParam { id, value })
+const CABINET_SCRIPT: [(usize, u16, f32); 9] = [
+    (50, 0, 3.0),
+    (120, 0, 0.0),
+    (123, 0, 2.0),
+    (126, 0, 1.0),
+    (200, 1, 1.0),
+    (201, 0, 0.0),
+    (280, 2, 6.0),
+    (360, 3, 0.5),
+    (440, 4, -12.0),
+];
+
+/// The render of `changes` of the Cabinet on track 0, the same in callbacks of
+/// every size.
+fn assert_cabinet_script_invariant(changes: &[(usize, u16, f32)]) {
+    let render = |sizes: &[usize]| {
+        let pair = Engine::bare(EngineConfig { sample_rate: SR });
+        render_on(pair, sizes, effects_upfront(), on_the_cabinet(changes))
     };
-    vec![
-        set(50, 0, 3.0),
-        set(120, 0, 0.0),
-        set(123, 0, 2.0),
-        set(126, 0, 1.0),
-        set(200, 1, 1.0),
-        set(201, 0, 0.0),
-        set(280, 2, 6.0),
-        set(360, 3, 0.5),
-        set(440, 4, -12.0),
-    ]
+    assert_size_invariant(0.05, render);
+}
+
+/// `(block, parameter, value)` changes of the Cabinet on track 0.
+fn on_the_cabinet(changes: &[(usize, u16, f32)]) -> Vec<(usize, Command)> {
+    changes
+        .iter()
+        .map(|&(block, param, value)| {
+            let id = ParamId::track_insert(0, 4, param);
+            (block, Command::SetParam { id, value })
+        })
+        .collect()
 }
 
 #[test]
 fn callback_size_invariance_with_cabinet_changes() {
-    let render = |sizes: &[usize]| {
-        let pair = Engine::bare(EngineConfig { sample_rate: SR });
-        render_on(pair, sizes, effects_upfront(), cabinet_script())
-    };
-    assert_size_invariant(0.05, render);
+    assert_cabinet_script_invariant(&CABINET_SCRIPT);
+}
+
+/// Changes of the Cabinet's amp on track 0, some with a change of type and
+/// some while a crossfade still runs.
+const AMP_SCRIPT: [(usize, u16, f32); 9] = [
+    (50, 5, 1.0),
+    (120, 5, 2.0),
+    (123, 5, 3.0),
+    (126, 0, 3.0),
+    (200, 5, 0.0),
+    (280, 5, 3.0),
+    (281, 0, 2.0),
+    (360, 3, 0.5),
+    (440, 5, 2.0),
+];
+
+#[test]
+fn callback_size_invariance_with_amp_changes() {
+    assert_cabinet_script_invariant(&AMP_SCRIPT);
 }

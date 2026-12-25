@@ -35,6 +35,7 @@ fn swept() -> Project {
         ("low_res_db".to_owned(), across(-6.0, 6.0)),
         ("mix".to_owned(), across(0.5, 1.0)),
         ("output_db".to_owned(), across(-6.0, 3.0)),
+        ("amp".to_owned(), across(0.0, 3.0)),
     ]
     .into();
     p
@@ -76,7 +77,8 @@ fn a_still_lane_sounds_like_the_knob() {
 
 #[test]
 fn a_saved_and_loaded_cabinet_sounds_the_same() {
-    for project in [held(&[("type", 0.0), ("tone", 0.9)]), swept()] {
+    let amped = held(&[("type", 2.0), ("amp", 2.0)]);
+    for project in [held(&[("type", 0.0), ("tone", 0.9)]), amped, swept()] {
         let text = project_to_ron(&project);
         assert!(text.contains("version: 7,"), "{text}");
         let loaded = project_from_ron(&text).expect("loads");

@@ -4,6 +4,7 @@ use super::shaper::Curve;
 use super::*;
 
 mod alias;
+mod amps;
 mod safety;
 mod voiced;
 

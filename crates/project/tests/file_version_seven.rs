@@ -6,6 +6,7 @@
 mod common;
 
 use common::lanes::lane;
+use project::effect_param::{param_descs, param_index};
 use project::ids::{PatchId, ReturnId};
 use project::model::{EffectKind, InsertModel, Project, ReturnModel, StripModel};
 use project::patch::SoundModel;
@@ -137,6 +138,28 @@ fn a_cabinet_on_any_strip_is_version_seven() {
             assert_eq!(loaded, project, "{on:?}");
         }
     }
+}
+
+/// A Cabinet saved without an `amp` key, as before the amps, has no amp, and
+/// one with an amp keeps it in a version 7 file.
+#[test]
+fn a_cabinet_without_an_amp_key_has_no_amp() {
+    let text = project_to_ron(&song(On::Master, cabinet()));
+    assert!(!text.contains("\"amp\""), "{text}");
+    let loaded = project_from_ron(&text).expect("loads");
+    let insert = &loaded.mixer.master.inserts[0];
+    assert!(!insert.params.contains_key("amp"));
+    let index = param_index(EffectKind::Cabinet, "amp").expect("an amp knob");
+    let desc = param_descs(EffectKind::Cabinet)[usize::from(index)];
+    assert_eq!(desc.default, 0.0);
+    let amped = InsertModel {
+        params: [("amp".to_owned(), 3.0)].into(),
+        ..cabinet()
+    };
+    let project = song(On::Master, amped);
+    assert_eq!(saved_version(&project), 7);
+    let loaded = project_from_ron(&project_to_ron(&project)).expect("loads");
+    assert_eq!(loaded, project);
 }
 
 /// A patch with another sound model than the synth alone is version 6; with a

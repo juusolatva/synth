@@ -5,7 +5,7 @@
 //! the top Drive. The whole pedals are far worse than a single clipper where a
 //! second clipper follows the first (Distortion, Fuzz): it squares up the edges
 //! the first one made again, at the high rate, so their limits are lower
-//! (PLAN.md 5.3).
+//! (PLAN.md 5.3). The amps clip gently and keep far lower limits.
 
 use super::*;
 use crate::pedal::adaa::Adaa;
@@ -98,9 +98,20 @@ impl Probe {
         self.alias_db(|x| pedal.process(x, drive_db).wet)
     }
 
+    fn amp(self, kind: AmpKind) -> f64 {
+        let mut amp = Amp::new(kind, self.rate);
+        self.alias_db(|x| amp.process(x))
+    }
+
+    fn naive_amp(self, kind: AmpKind) -> f64 {
+        let mut amp = Amp::new(kind, self.rate);
+        amp.path.chain.naive = true;
+        self.alias_db(|x| amp.process(x))
+    }
+
     fn naive_pedal(self, kind: PedalKind, drive_db: f32) -> f64 {
         let mut pedal = Pedal::new(kind, self.rate);
-        pedal.chain.naive = true;
+        pedal.path.chain.naive = true;
         self.alias_db(|x| pedal.process(x, drive_db).wet)
     }
 }
@@ -214,8 +225,22 @@ fn check_pedal(rate: f32, limits: &Limits) {
     }
 }
 
+/// Frequencies of the input, each with the most an amp's aliases may be, in
+/// dB below its whole output. The input is far hotter than any pedal sends on.
+const AMP_LIMITS: [(f64, f64); 3] = [(1245.0, -100.0), (2489.0, -90.0), (4978.0, -78.0)];
+
+fn check_amps(rate: f32) {
+    for (hz, limit_db) in AMP_LIMITS {
+        for kind in AmpKind::ALL {
+            let got = Probe::new(rate, hz).amp(kind);
+            assert!(got <= limit_db, "{kind:?} {hz} Hz at {rate}: {got:.1} dB");
+        }
+    }
+}
+
 fn check_alias_limits(rate: f32) {
     check_clippers(rate);
+    check_amps(rate);
     for limits in &LIMITS {
         check_pedal(rate, limits);
     }
@@ -253,6 +278,18 @@ fn alias_limits_fail_without_adaa() {
                 let what = format!("{:?} {hz} Hz at {rate}", limits.kind);
                 assert!(got > limit_db, "{what}: {got:.1} dB");
             }
+        }
+    }
+}
+
+/// The amps' limit on a high note needs the antialiasing too.
+#[test]
+fn amp_alias_limits_fail_without_adaa() {
+    let (hz, limit_db) = AMP_LIMITS[2];
+    for rate in [48_000.0, 192_000.0] {
+        for kind in AmpKind::ALL {
+            let got = Probe::new(rate, hz).naive_amp(kind);
+            assert!(got > limit_db, "{kind:?} {hz} Hz at {rate}: {got:.1} dB");
         }
     }
 }

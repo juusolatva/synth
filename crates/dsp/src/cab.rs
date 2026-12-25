@@ -1,25 +1,29 @@
 //! The speaker cabinets of the cabinet effect (PLAN.md 5.3), made from filters
 //! only: no recorded impulse response. Every type is the same chain of nine
 //! biquads and one feed-forward reflection, so a type is a set of numbers
-//! ([`voicing`]) and a change of type crossfades two such chains.
+//! ([`voicing`]) and a change of type crossfades two such chains. An amp
+//! ([`crate::pedal::Amp`]) can stand in front of the speaker; a change of it
+//! crossfades in the same way.
 //!
 //! Nothing allocates after [`Cabinet::new`], and the output does not depend on
 //! how the input is cut into calls.
 
 use crate::coeff::{limit, sanitize};
 use crate::db::db_to_gain;
+use crate::pedal::AmpKind;
 use crate::smoothed::Smoothed;
 
 mod bank;
+mod side;
 pub mod voicing;
 
-use bank::Bank;
+use side::{Next, Side};
 use voicing::{Knobs, TYPES};
 
 /// Samples between two looks at the knobs and the type: the filters are
 /// designed at most this often and ramped between.
 const CONTROL: usize = 32;
-/// Length of the crossfade of a type change.
+/// Length of the crossfade of a change of type or amp.
 const FADE_S: f32 = 0.020;
 /// Time constant of every knob.
 const SMOOTH_S: f32 = 0.020;
@@ -88,12 +92,14 @@ struct Fade {
 #[derive(Debug, Clone)]
 pub struct Cabinet {
     sr: f32,
-    banks: [Bank; 2],
+    sides: [Side; 2],
     live: usize,
     fade: Option<Fade>,
     fade_step: f32,
     /// The type last asked for; a running fade finishes before it is followed.
     want: usize,
+    /// The amp last asked for, followed like the type.
+    want_amp: Option<AmpKind>,
     glides: Glides,
     /// The knobs the banks were last designed for.
     applied: Knobs,
@@ -112,11 +118,12 @@ impl Cabinet {
     pub fn new(sample_rate: f32) -> Self {
         let mut cab = Self {
             sr: sample_rate,
-            banks: [Bank::new(), Bank::new()],
+            sides: [Side::new(), Side::new()],
             live: 0,
             fade: None,
             fade_step: 0.0,
             want: voicing::DEFAULT_TYPE,
+            want_amp: None,
             glides: Glides::new(sample_rate),
             applied: Knobs::DEFAULT,
             tick: 0,
@@ -140,6 +147,13 @@ impl Cabinet {
         self.want = ty.min(TYPES.len() - 1);
     }
 
+    /// The amp before the speaker: 0 is none, then [`AmpKind::ALL`]; larger
+    /// ones take the last.
+    pub fn set_amp(&mut self, amp: usize) {
+        let kinds = &AmpKind::ALL;
+        self.want_amp = amp.checked_sub(1).map(|i| kinds[i.min(kinds.len() - 1)]);
+    }
+
     /// Mic position: 0 at the centre of the cone, 1 at its edge.
     pub fn set_tone(&mut self, tone: f32) {
         self.glides.tone.set_target(tone);
@@ -161,18 +175,21 @@ impl Cabinet {
 
     /// Clears every filter. Cheap and allocation free.
     pub fn reset(&mut self) {
-        self.banks.iter_mut().for_each(Bank::reset);
+        self.sides.iter_mut().for_each(|side| side.bank.reset());
         self.fade = None;
         self.tick = 0;
         self.pos = 0;
         self.fresh = true;
     }
 
-    /// Jumps to every knob and the type asked for.
+    /// Jumps to every knob, and the type and amp asked for.
     fn settle(&mut self) {
         self.glides.snap();
         self.applied = self.glides.knobs();
-        self.banks[self.live].configure(self.spec(self.want), self.applied);
+        let spec = self.spec(self.want);
+        let side = &mut self.sides[self.live];
+        side.set_amp(self.want_amp, self.sr);
+        side.bank.configure(spec, self.applied);
         self.fresh = false;
     }
 
@@ -184,25 +201,42 @@ impl Cabinet {
     }
 
     /// Once per control period: glides the filter knobs and starts a change of
-    /// type that is due.
+    /// type or amp that is due.
     fn control(&mut self) {
         self.glides.tone.next_value();
         self.glides.res_db.next_value();
         let knobs = self.glides.knobs();
         if knobs != self.applied {
             self.applied = knobs;
-            self.banks[self.live].aim(knobs, self.sr);
+            self.sides[self.live].bank.aim(knobs, self.sr);
             if self.fade.is_some() {
-                self.banks[1 - self.live].aim(knobs, self.sr);
+                self.sides[1 - self.live].bank.aim(knobs, self.sr);
             }
         }
-        if self.fade.is_none() && self.want != self.banks[self.live].ty() {
-            let spec = self.spec(self.want);
-            let other = &mut self.banks[1 - self.live];
-            other.reset();
-            other.configure(spec, knobs);
-            self.fade = Some(Fade { weight: 0.0 });
+        if self.fade.is_none() && self.change_due() {
+            self.start_fade(knobs);
         }
+    }
+
+    fn change_due(&self) -> bool {
+        let live = &self.sides[self.live];
+        self.want != live.bank.ty() || self.want_amp != live.amp_kind()
+    }
+
+    fn start_fade(&mut self, knobs: Knobs) {
+        let next = Next {
+            amp: self.want_amp,
+            spec: self.spec(self.want),
+            knobs,
+        };
+        let [first, second] = &mut self.sides;
+        let (live, other) = if self.live == 0 {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        other.follow(live, next);
+        self.fade = Some(Fade { weight: 0.0 });
     }
 
     /// Filters `left` and `right` in place, as far as the shorter one goes.
@@ -222,10 +256,10 @@ impl Cabinet {
             self.control();
         }
         self.tick = (self.tick + 1) % CONTROL;
-        let mut wet = self.banks[self.live].frame(x, self.pos);
+        let mut wet = self.sides[self.live].frame(x, self.pos);
         if let Some(mut fade) = self.fade {
             fade.weight = (fade.weight + self.fade_step).min(1.0);
-            let next = self.banks[1 - self.live].frame(x, self.pos);
+            let next = self.sides[1 - self.live].frame(x, self.pos);
             wet = [0, 1].map(|ch| wet[ch] + (next[ch] - wet[ch]) * fade.weight);
             self.fade = Some(fade);
             if fade.weight >= 1.0 {
@@ -242,3 +276,5 @@ impl Cabinet {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_amp;

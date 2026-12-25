@@ -283,8 +283,11 @@ static DRIVE_PARAMS: [ParamDesc; 5] = [
 /// The cabinets of `dsp::cab`, in its order.
 const CABINET_TYPES: &[&str] = &["1x8", "1x12", "2x12", "4x12"];
 
+/// The amps of `dsp::pedal`, in its order, after none.
+const CABINET_AMPS: &[&str] = &["None", "Clean", "Crunch", "Modern"];
+
 /// Cabinet parameter table (index == `u16` id).
-static CABINET_PARAMS: [ParamDesc; 5] = [
+static CABINET_PARAMS: [ParamDesc; 6] = [
     desc(
         ("type", "Type"),
         ParamUnit::Choice(CABINET_TYPES),
@@ -307,6 +310,12 @@ static CABINET_PARAMS: [ParamDesc; 5] = [
         ParamScale::Linear,
     )
     .stepped(0.5),
+    desc(
+        ("amp", "Amp"),
+        ParamUnit::Choice(CABINET_AMPS),
+        (0.0, 3.0, 0.0),
+        ParamScale::Stepped,
+    ),
 ];
 
 /// The parameters of `kind`.
