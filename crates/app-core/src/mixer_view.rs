@@ -144,6 +144,7 @@ fn kind_names(kind: EffectKind) -> (&'static str, &'static str) {
         EffectKind::Delay => ("DL", "Delay"),
         EffectKind::Reverb => ("RV", "Reverb"),
         EffectKind::Drive => ("DR", "Drive"),
+        EffectKind::Cabinet => ("CB", "Cabinet"),
     }
 }
 

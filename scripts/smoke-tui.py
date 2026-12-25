@@ -432,13 +432,15 @@ def run_mixer_save_reload(label):
         os.write(fd, b"a\r")  # an EQ
         os.write(fd, b"a" + b"j" * 2 + b"\r")  # a compressor
         expect_on_screen(app, cap, "CP")
+        os.write(fd, b"a" + b"j" * 6 + b"\r")  # a cabinet
+        expect_on_screen(app, cap, "CB")
 
     def reopen(app, cap):
         os.write(app[1], b"4")
-        for text in ("Reverb", "Master", "EQ", "CP"):
+        for text in ("Reverb", "Master", "EQ", "CP", "CB"):
             expect_on_screen(app, cap, text)
 
-    run_save_reload(label, first, reopen, "saved a return and a master chain, reopened them from the argument")
+    run_save_reload(label, first, reopen, "saved a return and a master chain with a cabinet, reopened them from the argument")
 
 
 def run_matrix(label):

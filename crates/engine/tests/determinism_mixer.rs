@@ -199,7 +199,7 @@ fn multi_track_mixer_is_callback_size_invariant() {
 }
 
 /// A ghost kick (key-only track 3) keys a compressor on the bass (track 0);
-/// the bass also has an EQ, a delay and a drive; two pads send to a reverb
+/// the bass also has an EQ, a delay, a drive and a cabinet; two pads send to a reverb
 /// return. All real effects.
 fn effects_upfront() -> Vec<Command> {
     use common::rig::*;
@@ -207,7 +207,7 @@ fn effects_upfront() -> Vec<Command> {
         StripInit,
         StripRef::{Return, Track},
     };
-    use project::model::EffectKind::{Compressor, Delay, Drive, Eq, Reverb};
+    use project::model::EffectKind::{Cabinet, Compressor, Delay, Drive, Eq, Reverb};
     let presets = presets::factory();
     let comp = [
         ("threshold_db", -30.0),
@@ -239,6 +239,7 @@ fn effects_upfront() -> Vec<Command> {
         real_insert(Track(0), 1, Eq, &[]),
         real_insert(Track(0), 2, Delay, &[("time_ms", 180.0), ("mix", 0.4)]),
         real_insert(Track(0), 3, Drive, &[("drive_db", 12.0)]),
+        real_insert(Track(0), 4, Cabinet, &[]),
         Command::SetRouting(mixer_table(true)),
         Command::SetScore(common::song_a()),
         Command::Transport(engine::TransportCmd::Play),
@@ -304,6 +305,36 @@ fn callback_size_invariance_with_pedal_modes() {
     let render = |sizes: &[usize]| {
         let pair = Engine::bare(EngineConfig { sample_rate: SR });
         render_on(pair, sizes, effects_upfront(), pedal_script())
+    };
+    assert_size_invariant(0.05, render);
+}
+
+/// Changes of the Cabinet's type and knobs on track 0, some types asked for
+/// while the crossfade of the one before still runs (it takes about 15
+/// blocks).
+fn cabinet_script() -> Vec<(usize, Command)> {
+    let set = |block, param, value| {
+        let id = ParamId::track_insert(0, 4, param);
+        (block, Command::SetParam { id, value })
+    };
+    vec![
+        set(50, 0, 3.0),
+        set(120, 0, 0.0),
+        set(123, 0, 2.0),
+        set(126, 0, 1.0),
+        set(200, 1, 1.0),
+        set(201, 0, 0.0),
+        set(280, 2, 6.0),
+        set(360, 3, 0.5),
+        set(440, 4, -12.0),
+    ]
+}
+
+#[test]
+fn callback_size_invariance_with_cabinet_changes() {
+    let render = |sizes: &[usize]| {
+        let pair = Engine::bare(EngineConfig { sample_rate: SR });
+        render_on(pair, sizes, effects_upfront(), cabinet_script())
     };
     assert_size_invariant(0.05, render);
 }

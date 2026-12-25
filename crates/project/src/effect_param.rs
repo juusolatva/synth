@@ -273,6 +273,35 @@ static DRIVE_PARAMS: [ParamDesc; 5] = [
     pct("mix", "Mix", 1.0),
 ];
 
+/// The cabinets of `dsp::cab`, in its order.
+const CABINET_TYPES: &[&str] = &["1x8 Open", "1x12 Open", "2x12 Open", "4x12 Closed"];
+
+/// Cabinet parameter table (index == `u16` id).
+static CABINET_PARAMS: [ParamDesc; 5] = [
+    desc(
+        ("type", "Type"),
+        ParamUnit::Choice(CABINET_TYPES),
+        (0.0, 3.0, 1.0),
+        ParamScale::Stepped,
+    ),
+    pct("tone", "Mic position", 0.35),
+    desc(
+        ("low_res_db", "Low resonance"),
+        ParamUnit::Db,
+        (-6.0, 6.0, 0.0),
+        ParamScale::Linear,
+    )
+    .stepped(0.5),
+    pct("mix", "Mix", 1.0),
+    desc(
+        ("output_db", "Output"),
+        ParamUnit::Db,
+        (-24.0, 12.0, 0.0),
+        ParamScale::Linear,
+    )
+    .stepped(0.5),
+];
+
 /// The parameters of `kind`.
 #[must_use]
 pub fn param_descs(kind: EffectKind) -> &'static [ParamDesc] {
@@ -283,6 +312,7 @@ pub fn param_descs(kind: EffectKind) -> &'static [ParamDesc] {
         EffectKind::Delay => &DELAY_PARAMS,
         EffectKind::Reverb => &REVERB_PARAMS,
         EffectKind::Drive => &DRIVE_PARAMS,
+        EffectKind::Cabinet => &CABINET_PARAMS,
     }
 }
 

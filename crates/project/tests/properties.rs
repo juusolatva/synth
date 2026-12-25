@@ -549,6 +549,7 @@ fn insert_from(p: &Project, op: &Op) -> InsertModel {
         EffectKind::Compressor,
         EffectKind::Compressor,
         EffectKind::Delay,
+        EffectKind::Cabinet,
     ];
     let mut params = BTreeMap::new();
     params.insert("k".to_string(), op.fv);

@@ -1,12 +1,14 @@
-//! File version 7: the pedal modes of the Drive insert (PLAN.md 7.1). A song
-//! is saved as 7 when a Drive of any strip is set above mode 1, by knob or by
-//! lane, and as before when not.
+//! File version 7: the pedal modes of the Drive insert and the Cabinet insert
+//! (PLAN.md 7.1). A song is saved as 7 when a Drive of any strip is set above
+//! mode 1, by knob or by lane, or any strip has a Cabinet, and as before when
+//! not.
 
 mod common;
 
 use common::lanes::lane;
 use project::ids::{PatchId, ReturnId};
 use project::model::{EffectKind, InsertModel, Project, ReturnModel, StripModel};
+use project::patch::SoundModel;
 use project::{PROJECT_VERSION, ProjectError, project_from_ron, project_to_ron};
 
 /// The strips an insert can be on.
@@ -112,6 +114,40 @@ fn a_lane_to_a_pedal_mode_is_version_seven() {
     let insert = &mut muted.tracks[0].strip.inserts[0];
     insert.automation.get_mut("mode").expect("the lane").muted = true;
     assert_eq!(saved_version(&muted), 7);
+}
+
+fn cabinet() -> InsertModel {
+    InsertModel {
+        kind: EffectKind::Cabinet,
+        ..InsertModel::default()
+    }
+}
+
+#[test]
+fn a_cabinet_on_any_strip_is_version_seven() {
+    for on in STRIPS {
+        for bypass in [false, true] {
+            let insert = InsertModel {
+                bypass,
+                ..cabinet()
+            };
+            let project = song(on, insert);
+            assert_eq!(saved_version(&project), 7, "{on:?}");
+            let loaded = project_from_ron(&project_to_ron(&project)).expect("loads");
+            assert_eq!(loaded, project, "{on:?}");
+        }
+    }
+}
+
+/// A patch with another sound model than the synth alone is version 6; with a
+/// Cabinet on a channel or the master the song is 7.
+#[test]
+fn a_ride_song_with_a_cabinet_is_version_seven() {
+    for on in [On::Channel, On::Master] {
+        let mut project = song(on, cabinet());
+        project.patches[0].model = SoundModel::Ride;
+        assert_eq!(saved_version(&project), 7, "{on:?}");
+    }
 }
 
 /// A `mode` of another kind of insert has its own meaning.

@@ -1,4 +1,4 @@
-//! The six real effects on the audio thread never allocate or free (PLAN.md
+//! The real effects on the audio thread never allocate or free (PLAN.md
 //! 10, AGENTS.md): processing, parameter storms, key route changes, insert
 //! swaps and the retirement of big delay and reverb buffers.
 //!
@@ -40,15 +40,15 @@ const HOSTILE: [f32; 9] = [
 /// Every strip with its inserts, compressors first (the key table names
 /// position 0). Every kind appears on a track, a return and the master.
 fn layout() -> [(StripRef, &'static [EffectKind]); 4] {
-    use EffectKind::{Compressor, Delay, Drive, Eq, Filter, Reverb};
+    use EffectKind::{Cabinet, Compressor, Delay, Drive, Eq, Filter, Reverb};
     [
         (
             StripRef::Track(0),
-            &[Compressor, Eq, Filter, Delay, Reverb, Drive],
+            &[Compressor, Eq, Filter, Delay, Reverb, Drive, Cabinet],
         ),
         (StripRef::Track(1), &[Compressor, Drive, Delay]),
-        (StripRef::Return(0), &[Compressor, Reverb, Delay]),
-        (StripRef::Master, &[Compressor, Drive, Eq, Reverb]),
+        (StripRef::Return(0), &[Compressor, Reverb, Delay, Cabinet]),
+        (StripRef::Master, &[Compressor, Drive, Eq, Reverb, Cabinet]),
     ]
 }
 
@@ -172,7 +172,13 @@ fn ninth_insert_rejected_and_retired_for_new_kinds() {
     }
     send_and_process(&mut e, &mut h, vec![]);
     let before = violations();
-    for kind in [EffectKind::Delay, EffectKind::Reverb, EffectKind::Drive] {
+    let rejected = [
+        EffectKind::Delay,
+        EffectKind::Reverb,
+        EffectKind::Drive,
+        EffectKind::Cabinet,
+    ];
+    for kind in rejected {
         let freed = send_and_process(
             &mut e,
             &mut h,
@@ -332,30 +338,31 @@ fn park_and_guard_reset_is_cheap_for_delay() {
     );
 }
 
-/// Sends the mode `value` to every Drive of [`layout`].
-fn set_drive_modes(h: &mut EngineHandle, value: f32) {
+/// Sends `value` to parameter 0 of every insert of `kind` in [`layout`].
+fn set_first_param(h: &mut EngineHandle, kind: EffectKind, value: f32) {
     for (strip, kinds) in layout() {
-        let drives = (0u8..).zip(kinds).filter(|(_, k)| **k == EffectKind::Drive);
-        for (pos, _) in drives {
+        let found = (0u8..).zip(kinds).filter(|(_, k)| **k == kind);
+        for (pos, _) in found {
             let id = param_id(strip, pos, 0);
             h.send(Command::SetParam { id, value }).unwrap();
         }
     }
 }
 
-/// Every Drive goes through all five modes, a block or a few apart, so changes
-/// meet running crossfades: the pedals are built beforehand, and a change
-/// allocates nothing.
+/// Every Drive goes through all five modes and every Cabinet through all four
+/// types, a block or a few apart, so changes meet running crossfades: both
+/// sides are built beforehand, and a change allocates nothing.
 #[test]
-fn drive_mode_changes_never_allocate() {
+fn drive_mode_and_cabinet_type_changes_never_allocate() {
     let (mut e, mut h) = all_effects_rig();
     let mut buf = vec![0.0f32; 2 * 4096];
     let before = violations();
     for i in 0..400 {
-        set_drive_modes(&mut h, ((i * 3) % 5) as f32);
+        set_first_param(&mut h, EffectKind::Drive, ((i * 3) % 5) as f32);
+        set_first_param(&mut h, EffectKind::Cabinet, ((i * 3) % 4) as f32);
         e.process(&mut buf[..2 * SIZES[i % SIZES.len()]]);
         h.collect_garbage();
     }
-    assert_eq!(violations() - before, 0, "a mode change allocated or freed");
+    assert_eq!(violations() - before, 0, "a change allocated or freed");
     assert_eq!(h.shared.dropped_commands(), 0);
 }

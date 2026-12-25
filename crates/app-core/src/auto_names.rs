@@ -37,7 +37,9 @@ pub(crate) fn long_name(project: &Project, track: &Track, target: &LaneTarget) -
 }
 
 /// The words [`fitted`] shortens, in this order.
-const SHORT_WORDS: [(&str, &str); 26] = [
+const SHORT_WORDS: [(&str, &str); 28] = [
+    ("Low resonance", "Low res"),
+    ("Mic position", "Mic pos"),
     ("High shelf", "Hi"),
     ("Low shelf", "Lo"),
     ("Pitch noise rate", "P n rate"),

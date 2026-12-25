@@ -101,7 +101,7 @@ impl std::error::Error for ProjectError {
 /// instrument channels, version 4 for automation lanes and version 5 for
 /// unison, pink noise, LFO sync, LFO 2, the mod envelope and the mod slots,
 /// version 6 for a patch that is not a synth sound and version 7 for a pedal
-/// mode of the Drive insert.
+/// mode of the Drive insert or a Cabinet.
 pub mod legacy {}
 
 /// Turns the text of a file of `version` (1..=[`PROJECT_VERSION`]) into the
@@ -161,14 +161,19 @@ fn inserts(project: &Project) -> impl Iterator<Item = &InsertModel> {
         .chain(&project.mixer.master.inserts)
 }
 
-/// Whether `insert` needs version 7: a Drive set to a pedal mode, above 1, by
-/// its knob or by any point of its lane. A version 6 build would play it as a
-/// hard clip and clamp the lane, and save that.
+/// Whether `insert` needs version 7: a Cabinet, which a version 6 build cannot
+/// read, or a Drive set to a pedal mode, above 1, by its knob or by any point
+/// of its lane, which that build would play as a hard clip, clamp the lane and
+/// save that.
 fn needs_version_seven(insert: &InsertModel) -> bool {
     let knob = insert.params.get("mode").into_iter().copied();
     let lane = insert.automation.get("mode").into_iter();
     let points = lane.flat_map(|l| l.points.iter().map(|p| p.value));
-    insert.kind == EffectKind::Drive && knob.chain(points).any(|mode| mode > 1.0)
+    match insert.kind {
+        EffectKind::Cabinet => true,
+        EffectKind::Drive => knob.chain(points).any(|mode| mode > 1.0),
+        _ => false,
+    }
 }
 
 /// The version `project` is saved as, the newest that anything in it needs: 7
