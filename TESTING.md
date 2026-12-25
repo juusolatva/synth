@@ -7,6 +7,7 @@ What still has to be tried by a person. The automated tests cover the rest.
 | [A](#a-automation) | Automation lanes | kitty, mouse, speakers | M16 |
 | [U](#u-unison-tempo-sync-pink-noise-and-mod-slots) | Unison, tempo sync, pink noise, mod slots | stereo speakers or headphones, mouse | M17 |
 | [V](#v-the-ride-cymbal) | The ride cymbal | speakers or headphones | M17 |
+| [D](#d-distortion-and-cabinet) | Distortion and cabinet | speakers or headphones, a slow laptop for the CPU figure | M17b |
 | [P](#p-playing-live) | Playing live | kitty, speakers | M14 |
 | [R](#r-recording) | Recording | kitty, headphones | M14 |
 | [X](#x-export) | Export | kitty, speakers | M14 |
@@ -63,6 +64,20 @@ The Drum Kit now has a Ride as its top row. Use a new song, because older songs 
 4. [ ] **V4 Its tone.** Make the ride darker, then brighter, with an effect on its own channel, and move it to one side → it does what you expect. **Write down** if you miss a setting on the sound itself.
 5. [ ] **V5 The screens.** Look at the Ride pad's sound, its Mod page and the help page `instrument` → you can tell what acts on the sound and what does not.
 6. [ ] **V6 Export and load.** Export a song that ends on a ride hit and play the file → the ride rings out as in the song. **Write down** the CPU figure with the beat playing, on the slow laptop in particular.
+
+## D Distortion and cabinet
+
+Start from a new song with a saw sound, for example Sub Pluck Bass or a lead, and a short riff in the loop, and have it playing while you change things. Put the effects on the sound's Channel page: a Drive first, then a Cabinet. The voicing is not chosen yet, so **write down** what you would change rather than passing or failing the sound.
+
+1. [ ] **D1 An amp.** Play single notes and two notes together, low and high, through each of Overdrive, Distortion and Fuzz, with little and much drive, with and without the Cabinet → each mode distorts in its own way, more drive distorts more, and nothing crackles, drops out or keeps sounding after Stop.
+2. [ ] **D2 Changing the mode.** Hold a long note and change the Drive's mode between all five, in both directions → no click and no gap. **Write down** which modes are clearly louder or quieter than Tanh.
+3. [ ] **D3 The mode in a lane.** With the Drive on the track's strip on the Mixer instead, make a lane that moves its mode during the loop, faster than you would ever want → it follows without clicks, and ends on the mode the lane ends on.
+4. [ ] **D4 The knobs.** Turn Drive, Tone, Output and Mix while a note sounds → smooth, without steps. **Write down** if mixing a pedal mode with the dry sound makes it hollow or thin.
+5. [ ] **D5 Cabinets.** With a note sounding, go through the four cabinet types, move the mic position from the middle to the edge, and change the low resonance → no clicks, the edge is darker than the middle, and you can tell the types apart. **Write down** which you would use, and what is missing.
+6. [ ] **D6 High notes.** Play high notes through Distortion and then through HardClip at the same drive → **write down** whether you hear false tones moving against the note in either.
+7. [ ] **D7 Keeping it.** Save, restart with the file, and `:export!` → the effects are as you left them, and the song and the WAV file sound as before you saved.
+8. [ ] **D8 A heavy song.** Put a pedal mode and a Cabinet on four tracks that play at once → **write down** the CPU figure and whether the sound breaks up, on the slow laptop in particular.
+9. [ ] **D9 Sizes.** Look at the effect list, both effect editors and the help page `insert editor` at 100x30 and at your usual size → everything is readable and nothing is cut off or overlaps.
 
 ## P Playing live
 
