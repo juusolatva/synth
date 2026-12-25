@@ -23,10 +23,19 @@ pub(crate) struct Matrix {
 
 impl Matrix {
     /// A slot is in use when it has a source and a destination, whatever its
-    /// amount: a lane on the amount may start at 0.
-    pub(super) fn new(mods: &ModSlots) -> Self {
+    /// amount: a lane on the amount may start at 0. One that moves the level of
+    /// an oscillator past the sound's `osc_count` does nothing: it would bring
+    /// in a wave that cannot be seen or edited.
+    ///
+    /// Kept apart from its caller: inlined there, it made every voice 1 to 2 %
+    /// slower, although it only runs when a patch changes.
+    #[inline(never)]
+    pub(super) fn new(mods: &ModSlots, osc_count: u8) -> Self {
         let mut matrix = Self::default();
-        let wired = |s: &&ModSlot| s.from != ModSource::Off && s.to != ModDest::Off;
+        let missing =
+            |to| level_of(to).is_some_and(|k| (usize::from(osc_count)..OSCS).contains(&k));
+        let wired =
+            |s: &&ModSlot| s.from != ModSource::Off && s.to != ModDest::Off && !missing(s.to);
         for slot in mods.0.iter().filter(wired) {
             matrix.slots[matrix.len] = *slot;
             matrix.len += 1;

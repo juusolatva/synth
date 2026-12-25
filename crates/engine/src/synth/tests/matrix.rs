@@ -6,7 +6,7 @@ use dsp::pitch::midi_to_hz;
 use project::patch::{LfoSync, ModDest, ModSlot, ModSource, NoiseKind};
 
 use super::*;
-use crate::synth::{DrumKit, PadConfig};
+use crate::synth::{DrumKit, PadConfig, compile_patch};
 
 fn slot(from: ModSource, to: ModDest, amount: f32) -> ModSlot {
     ModSlot {
@@ -124,6 +124,25 @@ fn levels_and_volume_are_clamped_and_pan_cannot_bring_back_a_side() {
     let slots = [slot(ModSource::Velocity, ModDest::Pan, 1.0)];
     let out = play(with_slots(left, &slots), LOW_A);
     assert_eq!(peak(&out), 0.0);
+}
+
+#[test]
+fn a_level_slot_does_not_bring_in_an_oscillator_the_sound_lacks() {
+    let mut spec = project::patch::PatchSpec::default();
+    spec.oscs.truncate(2);
+    let plain = compile_patch(&spec);
+    let quiet = play(plain, LOW_A);
+    let raise = |to| {
+        play(
+            with_slots(plain, &[slot(ModSource::Velocity, to, 0.5)]),
+            LOW_A,
+        )
+    };
+    assert_eq!(raise(ModDest::Osc3Level), quiet);
+    // The noise comes after the oscillators and is always there.
+    for there in [ModDest::Osc2Level, ModDest::NoiseLevel] {
+        assert!(difference(&raise(there), &quiet) > 0.02, "{there:?}");
+    }
 }
 
 #[test]

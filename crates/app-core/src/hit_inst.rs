@@ -9,8 +9,8 @@ use crate::hit_matrix::hit_matrix;
 use crate::view::{InstPage, InstrumentView};
 
 /// What the absolute cell is over: a pad arrow, a page name, a part of the
-/// Mod page's table, of the effect editor or of a list row. `None` elsewhere: on section headers,
-/// blank and note lines, the borders and the plots.
+/// Mod page's table, of the effect editor or of a list row. `None` elsewhere:
+/// on section headers, blank and note lines, the borders and the plots.
 #[must_use]
 pub fn hit_inst(geom: &InstGeom, view: &InstrumentView, cell: (u16, u16)) -> Option<Target> {
     if let Some(target) = hit_chrome(geom, view, cell) {

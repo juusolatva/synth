@@ -119,32 +119,28 @@ fn can_raise(slot: ModSlot, automated: bool) -> bool {
     slot.from != ModSource::Off && (automated || slot.amount > 0.0 || swings_up)
 }
 
-/// Whether oscillator `k` (from 0) makes a sound: it has a level, a lane moves
-/// the level, or a slot can raise it.
+/// Whether oscillator `k` (from 0) makes a sound: the patch has it, and it has
+/// a level, a lane moves the level, or a slot can raise it.
 fn sounds(patch: &PatchSpec, lane: Lanes, k: usize) -> bool {
+    let Some(osc) = patch.oscs.get(k) else {
+        return false;
+    };
     let raised = patch.mods.0.iter().zip(0u8..).any(|(s, i)| {
         oscillator(s.to) == Some((k, true))
             && can_raise(*s, lane(ids::mod_slot(i, ModField::Amount)))
     });
     let level = |k: u8| lane(ids::osc(k, ids::OSC_LEVEL));
-    raised || patch.oscs.get(k).is_some_and(|o| o.level > 0.0) || u8::try_from(k).is_ok_and(level)
+    raised || osc.level > 0.0 || u8::try_from(k).is_ok_and(level)
 }
 
 /// Why nothing is heard of a move of oscillator `k`, if so.
 fn dead_oscillator(patch: &PatchSpec, lane: Lanes, k: usize, level: bool) -> Option<String> {
     let n = k + 1;
-    let heard = sounds(patch, lane, k);
     if k >= patch.oscs.len() {
-        // The engine has all three, so a level brings the missing one in.
-        return match (heard, level) {
-            (false, _) => Some(format!("the patch has no oscillator {n}")),
-            (true, true) => Some(format!(
-                "the patch has no oscillator {n}: this plays a plain saw in its place"
-            )),
-            (true, false) => None,
-        };
+        return Some(format!("the patch has no oscillator {n}"));
     }
-    (!level && !heard).then(|| format!("oscillator {n} has level 0, so its pitch is not heard"))
+    (!level && !sounds(patch, lane, k))
+        .then(|| format!("oscillator {n} has level 0, so its pitch is not heard"))
 }
 
 /// Why the destination of `slot` does nothing, if it does not.

@@ -161,7 +161,7 @@ impl PatchRuntime {
         self.bp.lfo = self.patch.lfo;
         self.bp.lfo2 = self.patch.lfo2;
         self.bp.routing = self.patch.routing;
-        self.bp.matrix = Matrix::new(&self.patch.mods);
+        self.bp.matrix = Matrix::new(&self.patch.mods, self.patch.osc_count);
         self.bp.pink = self.patch.noise_kind == NoiseKind::Pink;
     }
 

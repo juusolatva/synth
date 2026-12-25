@@ -233,10 +233,9 @@ fn a_destination_that_does_nothing_says_why() {
         reason(ModDest::Osc3Pitch, two).unwrap(),
         "the patch has no oscillator 3"
     );
-    assert!(
-        reason(ModDest::Osc3Level, two)
-            .unwrap()
-            .contains("plain saw")
+    assert_eq!(
+        reason(ModDest::Osc3Level, two).unwrap(),
+        "the patch has no oscillator 3"
     );
     assert_eq!(
         reason(ModDest::Osc1Pitch, |p| p.oscs[0].level = 0.0).unwrap(),
@@ -326,13 +325,12 @@ fn a_level_slot_counts_only_when_it_can_raise_a_silent_oscillator() {
 }
 
 #[test]
-fn a_missing_oscillator_that_nothing_raises_plays_no_saw() {
-    for amount in [0.0, -0.5] {
-        let slot = ModSlot {
-            from: ModSource::AmpEnv,
-            ..wired(ModDest::Osc3Level, amount)
-        };
-        let app = with_slot(slot, |p| p.oscs.truncate(2));
+fn a_level_slot_does_not_make_the_pitch_of_a_missing_oscillator_heard() {
+    for amount in [0.0, 0.5, -0.5] {
+        let app = with_slot(wired(ModDest::Osc3Pitch, 0.5), |p| {
+            p.oscs.truncate(2);
+            p.mods.0[1] = wired(ModDest::Osc3Level, amount);
+        });
         assert_eq!(
             page(&app).reason.as_deref(),
             Some("the patch has no oscillator 3")

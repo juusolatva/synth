@@ -176,6 +176,9 @@ pub struct SynthPatch {
     /// Mono only: pitch glide time constant (0 = jump).
     pub glide_s: f32,
     pub oscs: [OscSettings; OSCS],
+    /// Oscillators the sound has; the rest stay silent, and no mod slot can
+    /// raise their level.
+    pub osc_count: u8,
     pub noise_level: f32,
     /// One-shot noise level decay (0 = off).
     pub noise_env_decay_s: f32,
@@ -237,6 +240,7 @@ impl Default for SynthPatch {
                     ..OscSettings::default()
                 },
             ],
+            osc_count: OSCS as u8,
             noise_level: 0.0,
             noise_env_decay_s: 0.0,
             noise_env_hold_s: 0.0,
