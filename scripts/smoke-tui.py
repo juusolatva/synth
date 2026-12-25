@@ -307,7 +307,7 @@ def run_ride(label):
     expect_on_screen(app, cap, "drums")
     expect_gone(app, cap, "enter:choose")
     os.write(fd, b"K3")
-    for text in ("pad Ride", "Velocity sens", "Trim"):
+    for text in ("pad Ride", "Velocity sens", "Pan", "Trim"):
         expect_on_screen(app, cap, text)
     expect_gone(app, cap, "Cutoff")
     os.write(fd, b"m")

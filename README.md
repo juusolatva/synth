@@ -215,7 +215,7 @@ In a new song (`cargo run --release -p tui`):
 
 ### The ride cymbal
 
-The Basic Kit has it as its sixth pad (note 51, `h` in piano mode), and `p` offers `Ride` for any pad or synth track. Hits add to what already rings, so fast playing builds up a wash, and a harder hit is brighter as well as louder. Notes of a chord count as one hit, and every key plays the same cymbal. It rings for several seconds; stop cuts it off with a short fade.
+The Basic Kit has it as its sixth pad (note 51, `h` in piano mode), and `p` offers `Ride` for any pad or synth track. Hits add to what already rings, so fast playing builds up a wash, and a harder hit is brighter as well as louder. Notes that start at the same moment, as a chord in a pattern does, count as one hit, and every key plays the same cymbal. It rings for several seconds; stop cuts it off with a short fade.
 
 Only velocity, pan and trim act on it (and their lanes): pitch, pad tune, note length, envelopes, filter, LFOs, mod slots and unison do nothing. Shape its tone with an EQ on the Channel page (`f`).
 

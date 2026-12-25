@@ -10,7 +10,8 @@ use dsp::ride::{LEVEL, Ride};
 use super::VOICE_GAIN;
 use super::voice::{BlockParams, CHOKE_S, PANIC_RELEASE_S};
 
-/// A hit this soon after the last is the same hit, so a chord is one hit.
+/// A hit this soon after the last is the same hit: the notes of a sequenced
+/// chord are one hit, while keys pressed by hand can be far enough apart to add.
 const REPEAT_S: f32 = 0.005;
 /// This long after the last hit nothing is heard: cleared, it costs nothing.
 const IDLE_S: f32 = 10.0;

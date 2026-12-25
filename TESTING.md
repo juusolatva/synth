@@ -59,7 +59,7 @@ The Drum Kit now has a Ride as its top row. Use a new song, because older songs 
 
 1. [ ] **V1 In a beat.** Make a simple rock beat with kick and snare, and let the ride play eighth notes, harder on the beats → it sounds like one cymbal that keeps ringing, you hear the accents, and nothing clicks or breaks off. **Write down** if it is too loud or too soft beside the other drums.
 2. [ ] **V2 Stopping it.** Stop the song while the ride rings, then start again at once → it ends quickly without a click, and the first hit sounds as it should.
-3. [ ] **V3 On a synth track.** Choose the Ride sound for a synth track and play it in piano mode, soft and fast, also two keys at once → every key is the same cymbal, two keys at once are one hit, and letting go does not stop it.
+3. [ ] **V3 On a synth track.** Choose the Ride sound for a synth track and play it in piano mode, soft and fast, also two keys at once → every key is the same cymbal, two keys at once still sound like one cymbal, and letting go does not stop it.
 4. [ ] **V4 Its tone.** Make the ride darker, then brighter, with an effect on its own channel, and move it to one side → it does what you expect. **Write down** if you miss a setting on the sound itself.
 5. [ ] **V5 The screens.** Look at the Ride pad's sound, its Mod page and the help page `instrument` → you can tell what acts on the sound and what does not.
 6. [ ] **V6 Export and load.** Export a song that ends on a ride hit and play the file → the ride rings out as in the song. **Write down** the CPU figure with the beat playing, on the slow laptop in particular.
