@@ -221,6 +221,32 @@ pub fn reference_plus_fx_project(load: Load, returns: usize) -> Project {
     project
 }
 
+/// Tracks that play through the amp in [`reference_plus_amp_project`].
+pub const AMP_TRACKS: usize = 4;
+
+/// The reference project with a distortion pedal and a cabinet after the
+/// inserts of the first [`AMP_TRACKS`] tracks (M17b). The tone is turned down
+/// so that its filter runs too.
+///
+/// # Panics
+/// If `load` has fewer than [`AMP_TRACKS`] tracks.
+#[must_use]
+pub fn reference_plus_amp_project(load: Load) -> Project {
+    assert!(load.tracks >= AMP_TRACKS);
+    let mut project = reference_project(load);
+    let amp = [
+        insert(
+            EffectKind::Drive,
+            &[("mode", 3.0), ("drive_db", 24.0), ("tone_hz", 6000.0)],
+        ),
+        insert(EffectKind::Cabinet, &[]),
+    ];
+    for track in &mut project.tracks[..AMP_TRACKS] {
+        track.strip.inserts.extend(amp.clone());
+    }
+    project
+}
+
 /// Ids of the kit, its pattern and its track in [`reference_plus_kit_project`],
 /// clear of the reference's; the pads' patches follow [`FIRST_PAD_PATCH`].
 const KIT_ID: u32 = 100;
