@@ -115,3 +115,21 @@ impl App {
         self.edit(&label, Edit::Group(edits), None);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use project::model::EffectKind;
+
+    use super::*;
+
+    /// The picker always lists the preset being loaded, so only a direct call
+    /// has a chain that is the preset's own and in no list.
+    #[test]
+    fn a_chain_already_set_as_the_preset_sets_it_is_not_said_to_be_replaced() {
+        let chain = [InsertModel {
+            kind: EffectKind::Delay,
+            ..InsertModel::default()
+        }];
+        assert_eq!(chain_change(&chain, &chain, &[]), ChainChange::Added);
+    }
+}
