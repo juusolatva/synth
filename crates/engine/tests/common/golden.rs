@@ -329,3 +329,32 @@ pub fn drive_open() -> Project {
     drive.automation = [("tone_hz".to_owned(), held_at(open_then_closed, 0))].into();
     held_into(drive)
 }
+
+/// A pedal `mode` on the held note, with a lane that turns its Drive from the
+/// low setting to the top and back to the high one.
+fn pedal(mode: f32) -> Project {
+    let mut drive = InsertModel {
+        kind: EffectKind::Drive,
+        params: [("mode".to_owned(), mode)].into(),
+        ..InsertModel::default()
+    };
+    let knob = points(&[(0, 3.6), (2 * BEAT, 36.0), (3 * BEAT, 27.0)]);
+    drive.automation = [("drive_db".to_owned(), knob)].into();
+    held_into(drive)
+}
+
+pub fn overdrive() -> Project {
+    pedal(2.0)
+}
+
+pub fn distortion() -> Project {
+    pedal(3.0)
+}
+
+pub fn fuzz() -> Project {
+    pedal(4.0)
+}
+
+pub fn octave_fuzz() -> Project {
+    pedal(5.0)
+}

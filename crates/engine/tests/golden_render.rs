@@ -46,7 +46,7 @@ const SAMPLE_RATES: [SampleRate; 2] = [SampleRate(44_100), SampleRate(48_000)];
 const PRESETS: [&str; 3] = ["Sub Pluck Bass", "Saw Lead", "Warm Pad"];
 
 /// Hash of every sample's bits, in the order of [`scenes`].
-const HASHES: [(&str, u64); 44] = [
+const HASHES: [(&str, u64); 52] = [
     ("Sub Pluck Bass @ 44100", 0xe3cb_856c_31e6_f449),
     ("Sub Pluck Bass @ 48000", 0x3524_697f_b2ea_0ad5),
     ("Saw Lead @ 44100", 0xc3d1_f5b0_7be0_ce95),
@@ -91,6 +91,14 @@ const HASHES: [(&str, u64); 44] = [
     ("drive switch @ 48000", 0x9191_a185_b95f_3769),
     ("drive open @ 44100", 0x739c_ced3_c31a_a1c9),
     ("drive open @ 48000", 0x68fa_34eb_02b2_d851),
+    ("overdrive @ 44100", 0x8856_ac05_5f78_d805),
+    ("overdrive @ 48000", 0xda2c_b6da_09d5_5ae9),
+    ("distortion @ 44100", 0xc812_c871_98a3_8469),
+    ("distortion @ 48000", 0x17de_8699_b90d_fddd),
+    ("fuzz @ 44100", 0x15a8_d5bf_0eb3_9069),
+    ("fuzz @ 48000", 0xdcd6_3ef2_a64c_8a1d),
+    ("octave fuzz @ 44100", 0xce4a_f25d_728d_1dbd),
+    ("octave fuzz @ 48000", 0xec45_4566_91c5_4241),
 ];
 
 /// Saved songs of the file versions after the first, each looping its first
@@ -133,6 +141,14 @@ const DRIVE_SONGS: [SongScene; 3] = [
     ("drive clip", golden::drive_clip),
     ("drive switch", golden::drive_switch),
     ("drive open", golden::drive_open),
+];
+
+/// A song per pedal mode of the Drive insert, its Drive moved by a lane.
+const PEDAL_SONGS: [SongScene; 4] = [
+    ("overdrive", golden::overdrive),
+    ("distortion", golden::distortion),
+    ("fuzz", golden::fuzz),
+    ("octave fuzz", golden::octave_fuzz),
 ];
 
 /// Frames between two dumped frames. A prime, so the dump does not stay in
@@ -423,7 +439,7 @@ fn scenes() -> Vec<Scene> {
         .find(|p| p.name == "Ride")
         .expect("a factory preset");
     scenes.extend(at_both_rates("ride", |sr| render_preset(ride, sr)));
-    for (name, song) in DRIVE_SONGS {
+    for (name, song) in DRIVE_SONGS.into_iter().chain(PEDAL_SONGS) {
         let song = song();
         scenes.extend(at_both_rates(name, |sr| render_loop(&song, sr)));
     }
