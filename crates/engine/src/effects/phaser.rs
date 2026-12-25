@@ -269,7 +269,7 @@ impl Effect for Phaser {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{SR, run, sine};
+    use super::super::test_util::{SR, max_step, run, sine};
     use super::*;
 
     fn phaser(params: &[(u16, f32)]) -> Phaser {
@@ -388,6 +388,47 @@ mod tests {
             let peak = after.fold(0.0f32, |m, x| m.max(x.abs()));
             assert!(peak < 1e-3, "{params:?}: {peak} after {tail}");
         }
+    }
+
+    /// The largest step of a 220 Hz sine through a phaser at `params` while
+    /// `id` is switched between `a` and `b`, at instants all over the sine's
+    /// cycle.
+    fn step_of_switching(params: &[(u16, f32)], id: u16, [a, b]: [f32; 2]) -> f32 {
+        let mut fx = phaser(params);
+        fx.set_param(id, a);
+        let signal = sine(220.0);
+        let mut all = run(&mut fx, 9600, &signal).0;
+        for (turn, value) in [b, a, b, a, b, a].into_iter().enumerate() {
+            fx.set_param(id, value);
+            let from = all.len();
+            all.extend(run(&mut fx, 4800 + turn * 37, |i| signal(from + i)).0);
+        }
+        max_step(&all[4800..])
+    }
+
+    #[test]
+    fn a_change_of_the_stage_count_does_not_click() {
+        let params = [(DEPTH, 0.0), (FEEDBACK, 0.0), (MIX, 1.0)];
+        let step = step_of_switching(&params, STAGES, [0.0, 2.0]);
+        // 0.88 if the taps were switched; the sine itself steps by 0.0144.
+        assert!(step < 0.03, "{step}");
+    }
+
+    #[test]
+    fn a_jump_of_the_feedback_does_not_click() {
+        let params = [(DEPTH, 0.0), (CENTER, 200.0), (MIX, 1.0)];
+        let step = step_of_switching(&params, FEEDBACK, [0.9, -0.9]);
+        // 2.1 if the feedback were switched.
+        assert!(step < 0.1, "{step}");
+    }
+
+    #[test]
+    fn a_jump_of_the_corner_does_not_click() {
+        let params = [(DEPTH, 0.0), (FEEDBACK, 0.0), (STAGES, 2.0), (MIX, 1.0)];
+        let step = step_of_switching(&params, CENTER, [100.0, 5000.0]);
+        // 1.4 if the corner jumped; a sweep of 5.6 octaves in 4 ms is heard
+        // as a fast bend, not as a step.
+        assert!(step < 0.25, "{step}");
     }
 
     #[test]
