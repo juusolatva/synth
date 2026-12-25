@@ -555,7 +555,7 @@ const INSERT_EDITOR_TABLES: [(Mode, Scope); 2] = [
     (Mode::Normal, Scope::ChannelEditor),
 ];
 const INSERT_NOTES: [(&str, &str); 4] = [
-    ("Drive", "Overdrive to Fuzz oversample"),
+    ("Drive", "the four pedals oversample"),
     ("Drive", "Tanh and HardClip do not"),
     ("Cabinet", "a guitar speaker, from filters"),
     ("Cabinet", "place it after a Drive"),

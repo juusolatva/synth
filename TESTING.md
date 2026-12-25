@@ -67,10 +67,10 @@ The Drum Kit now has a Ride as its top row. Use a new song, because older songs 
 
 ## D Distortion and cabinet
 
-Start from a new song with a saw sound, for example Sub Pluck Bass or a lead, and a short riff in the loop, and have it playing while you change things. Put the effects on the sound's Channel page: a Drive first, then a Cabinet. The voicing is not chosen yet, so **write down** what you would change rather than passing or failing the sound.
+Start from a new song with a saw sound, for example Sub Pluck Bass or a lead, and a short riff in the loop, and have it playing while you change things. Put the effects on the sound's Channel page: a Drive first, then a Cabinet. The cabinet's voicing is not chosen yet, so **write down** what you would change in it rather than passing or failing it. The pedals are the sounds you chose.
 
-1. [ ] **D1 An amp.** Play single notes and two notes together, low and high, through each of Overdrive, Distortion and Fuzz, with little and much drive, with and without the Cabinet → each mode distorts in its own way, more drive distorts more, and nothing crackles, drops out or keeps sounding after Stop.
-2. [ ] **D2 Changing the mode.** Hold a long note and change the Drive's mode between all five, in both directions → no click and no gap. **Write down** which modes are clearly louder or quieter than Tanh.
+1. [ ] **D1 An amp.** Play single notes and two notes together, low and high, through each of Overdrive, Distortion, Fuzz and OctaveFuzz, with little, much and the most drive, with and without the Cabinet → each mode distorts in its own way, more drive distorts more (at 3.6 and 27 dB they sound like your low and high choices), and nothing crackles, drops out or keeps sounding after Stop.
+2. [ ] **D2 Changing the mode.** Hold a long note and change the Drive's mode between all six, in both directions → no click and no gap. **Write down** which modes are clearly louder or quieter than Tanh.
 3. [ ] **D3 The mode in a lane.** With the Drive on the track's strip on the Mixer instead, make a lane that moves its mode during the loop, faster than you would ever want → it follows without clicks, and ends on the mode the lane ends on.
 4. [ ] **D4 The knobs.** Turn Drive, Tone, Output and Mix while a note sounds → smooth, without steps. **Write down** if mixing a pedal mode with the dry sound makes it hollow or thin.
 5. [ ] **D5 Cabinets.** With a note sounding, go through the four cabinet types, move the mic position from the middle to the edge, and change the low resonance → no clicks, the edge is darker than the middle, and you can tell the types apart. **Write down** which you would use, and what is missing.
