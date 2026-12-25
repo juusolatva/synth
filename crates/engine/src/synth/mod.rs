@@ -138,6 +138,9 @@ impl SynthInstrument {
     }
 
     /// Hits the ride at any pitch. Voices left from an earlier sound are cut.
+    // Out of line for the same reason as `render_ride`.
+    #[cold]
+    #[inline(never)]
     fn strike(&mut self, gain: f32) {
         for v in self.voices.iter_mut().filter(|v| !v.is_idle()) {
             v.choke();
