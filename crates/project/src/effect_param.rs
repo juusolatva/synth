@@ -243,14 +243,16 @@ static REVERB_PARAMS: [ParamDesc; 5] = [
     pct("dry", "Dry", 1.0),
 ];
 
-const DRIVE_MODES: &[&str] = &["Tanh", "HardClip"];
+/// Modes 0 and 1 are waveshapers at the sample rate; the rest are oversampled
+/// pedals.
+const DRIVE_MODES: &[&str] = &["Tanh", "HardClip", "Overdrive", "Distortion", "Fuzz"];
 
 /// Drive parameter table (index == `u16` id).
 static DRIVE_PARAMS: [ParamDesc; 5] = [
     desc(
         ("mode", "Mode"),
         ParamUnit::Choice(DRIVE_MODES),
-        (0.0, 1.0, 0.0),
+        (0.0, 4.0, 0.0),
         ParamScale::Stepped,
     ),
     desc(

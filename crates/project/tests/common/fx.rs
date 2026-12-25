@@ -56,7 +56,7 @@ const REVERB: [Key; 5] = [
     ("dry", 0.0, 1.0),
 ];
 const DRIVE: [Key; 5] = [
-    ("mode", 0.0, 1.0),
+    ("mode", 0.0, 4.0),
     ("drive_db", 0.0, 36.0),
     ("tone_hz", 200.0, 20000.0),
     ("output_db", -24.0, 12.0),

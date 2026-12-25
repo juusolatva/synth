@@ -279,7 +279,7 @@ fn with_channels() -> Project {
 
 #[test]
 fn version_three_only_with_channels() {
-    assert_eq!(PROJECT_VERSION, 6);
+    assert_eq!(PROJECT_VERSION, 7);
     let plain = project_to_ron(&common::base());
     assert!(plain.contains("version: 1,"), "{plain}");
     assert!(!plain.contains("channels"));

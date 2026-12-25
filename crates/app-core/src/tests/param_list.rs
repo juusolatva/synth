@@ -50,6 +50,9 @@ fn param_row_from_effect_percent_and_choice() {
     assert_eq!(mode.unit, UnitKind::Choice);
     assert_eq!(format_value(&mode, 1.0), "HardClip");
     assert_eq!(parse_entry(&mode, "hard"), Ok(1.0));
+    let names = [2.0, 3.0, 4.0].map(|v| format_value(&mode, v));
+    assert_eq!(names, ["Overdrive", "Distortion", "Fuzz"]);
+    assert_eq!(parse_entry(&mode, "fuzz"), Ok(4.0));
     let ratio = effect_row(EffectKind::Compressor, "ratio");
     assert_eq!(format_value(&ratio, 4.0), "4.0:1");
     let attack = effect_row(EffectKind::Compressor, "attack_ms");
@@ -86,7 +89,8 @@ fn stepped_value_log_and_linear_effect_rows() {
     assert_eq!(stepped_value(&time, 1.0, StepSize::Coarse, -1.0), time.min);
     let mode = effect_row(EffectKind::Drive, "mode");
     assert_eq!(stepped_value(&mode, 0.0, StepSize::Fine, 1.0), 1.0);
-    assert_eq!(stepped_value(&mode, 1.0, StepSize::Coarse, 1.0), 1.0);
+    assert_eq!(stepped_value(&mode, 1.0, StepSize::Coarse, 1.0), 2.0);
+    assert_eq!(stepped_value(&mode, 4.0, StepSize::Coarse, 1.0), 4.0);
 }
 
 #[test]

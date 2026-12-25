@@ -276,3 +276,34 @@ fn callback_size_invariance_with_all_effects() {
     };
     assert_size_invariant(0.05, render);
 }
+
+/// Changes of the Drive's mode on track 0, to and from pedals, some of them
+/// while the crossfade of the change before still runs (it takes about four
+/// blocks).
+fn pedal_script() -> Vec<(usize, Command)> {
+    let mode = |block, value| {
+        let id = ParamId::track_insert(0, 3, 0);
+        (block, Command::SetParam { id, value })
+    };
+    vec![
+        mode(50, 2.0),
+        mode(120, 3.0),
+        mode(121, 4.0),
+        mode(122, 1.0),
+        mode(200, 0.0),
+        mode(280, 4.0),
+        mode(360, 2.0),
+        mode(362, 4.0),
+        mode(440, 1.0),
+        mode(520, 3.0),
+    ]
+}
+
+#[test]
+fn callback_size_invariance_with_pedal_modes() {
+    let render = |sizes: &[usize]| {
+        let pair = Engine::bare(EngineConfig { sample_rate: SR });
+        render_on(pair, sizes, effects_upfront(), pedal_script())
+    };
+    assert_size_invariant(0.05, render);
+}

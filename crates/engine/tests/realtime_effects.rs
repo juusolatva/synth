@@ -331,3 +331,31 @@ fn park_and_guard_reset_is_cheap_for_delay() {
         "slowest block {cheapest:?} vs scanning the line {scan:?}"
     );
 }
+
+/// Sends the mode `value` to every Drive of [`layout`].
+fn set_drive_modes(h: &mut EngineHandle, value: f32) {
+    for (strip, kinds) in layout() {
+        let drives = (0u8..).zip(kinds).filter(|(_, k)| **k == EffectKind::Drive);
+        for (pos, _) in drives {
+            let id = param_id(strip, pos, 0);
+            h.send(Command::SetParam { id, value }).unwrap();
+        }
+    }
+}
+
+/// Every Drive goes through all five modes, a block or a few apart, so changes
+/// meet running crossfades: the pedals are built beforehand, and a change
+/// allocates nothing.
+#[test]
+fn drive_mode_changes_never_allocate() {
+    let (mut e, mut h) = all_effects_rig();
+    let mut buf = vec![0.0f32; 2 * 4096];
+    let before = violations();
+    for i in 0..400 {
+        set_drive_modes(&mut h, ((i * 3) % 5) as f32);
+        e.process(&mut buf[..2 * SIZES[i % SIZES.len()]]);
+        h.collect_garbage();
+    }
+    assert_eq!(violations() - before, 0, "a mode change allocated or freed");
+    assert_eq!(h.shared.dropped_commands(), 0);
+}
