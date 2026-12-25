@@ -209,6 +209,16 @@ impl SynthInstrument {
     }
 }
 
+impl SynthInstrument {
+    // Marked cold although it may run every block: with the call in the usual
+    // place the voices of a synth sound render about 2 % slower.
+    #[cold]
+    #[inline(never)]
+    fn render_ride(&mut self, out: &mut StereoBuf, from: usize, to: usize) {
+        self.ride.render(&self.runtime.bp, out, from..to);
+    }
+}
+
 impl BlockRender for SynthInstrument {
     fn start_ramps(&mut self) {
         self.runtime.start_ramps();
@@ -220,7 +230,9 @@ impl BlockRender for SynthInstrument {
             for v in self.voices.iter_mut() {
                 v.render(&self.runtime.bp, out, from..to);
             }
-            self.ride.render(&self.runtime.bp, out, from..to);
+            if self.ride.is_ringing() {
+                self.render_ride(out, from, to);
+            }
         }
     }
 }
