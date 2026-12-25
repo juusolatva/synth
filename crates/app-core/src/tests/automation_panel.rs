@@ -4,18 +4,20 @@
 use engine::{Command, TransportCmd};
 use project::automation::{AutoLane, AutoPoint, BYPASS_KEY, LaneTarget, TrackParam};
 use project::dirty::StripParam;
+use project::effect_param::param_descs;
 use project::ids::{ReturnId, synth};
-use project::model::{EffectKind, InsertModel, ReturnModel, SendModel};
-use project::patch_param::PatchParamId;
+use project::model::{EffectKind, InsertModel, ReturnModel, SendModel, Track};
+use project::patch_param::{PATCH_PARAMS, PatchParamId};
 
 use super::drum_grid::drum_app;
 use super::hit::{body_of, set_body};
-use super::pointer_arr::{BAR, cell, clip, down, ruler_cell, song, up};
+use super::pointer_arr::{BAR, cell, clip, down, gesture, mouse, ruler_cell, song, spans, up};
 use super::{press, sent, status, type_command};
 use crate::auto_names::{long_name, short_name};
 use crate::auto_state::AutoPanel;
+use crate::mixer_inserts::INSERT_KINDS;
 use crate::{
-    App, ArrGeom, AutoGeom, AutomationView, Button, Modifiers, Pointer, PointerKind, Scope,
+    App, ArrGeom, AutoGeom, AutomationView, Button, Modifiers, Pointer, PointerKind, Scope, Wheel,
 };
 
 const HALL: ReturnId = ReturnId(500);
@@ -325,8 +327,15 @@ fn the_panel_has_its_own_snap() {
     }
     assert_eq!(status(&app), "Automation snap 1/64");
     assert!(panel(&app).title.contains("snap 1/64"));
-    assert_eq!(app.view().transport.snap_label, "1/64");
+    let snaps = |app: &App| {
+        let view = app.view();
+        let arr = view.arrangement.unwrap().snap_label;
+        (view.transport.snap_label, arr)
+    };
+    assert_eq!(snaps(&app), ("1/64", "1/64"));
     assert_eq!(app.ui.arr.snap_index, clips, "the clips keep theirs");
+    press(&mut app, "esc");
+    assert_eq!(snaps(&app), ("bar", "bar"));
 }
 
 #[test]
@@ -597,6 +606,102 @@ fn every_kind_of_parameter_has_a_long_and_a_short_name() {
         long_name(&app.project, &synth_track, &cutoff),
         "Pad C2 Filter cutoff"
     );
+}
+
+/// The short names of `targets` on `track`: each in full and unlike the
+/// others.
+fn assert_told_apart(app: &App, track: &Track, targets: &[LaneTarget]) {
+    let mut seen = std::collections::HashMap::new();
+    for target in targets {
+        let name = short_name(&app.project, track, (target, 13));
+        assert!(!name.contains('\u{2026}'), "{target:?}: {name}");
+        assert!(name.chars().count() <= 13, "{target:?}: {name}");
+        if let Some(other) = seen.insert(name.clone(), target) {
+            panic!("{name}: {other:?} and {target:?}");
+        }
+    }
+}
+
+#[test]
+fn the_short_names_of_a_sounds_parameters_all_differ() {
+    let app = drum_app(Vec::new());
+    let track = &app.project.tracks[0];
+    let notes = app.project.drum_kits[0].pads.iter().map(|p| Some(p.note));
+    for pad in std::iter::once(None).chain(notes) {
+        let targets: Vec<_> = PATCH_PARAMS.iter().map(|d| sound(pad, d.id.0)).collect();
+        assert_told_apart(&app, track, &targets);
+    }
+}
+
+#[test]
+fn the_short_names_of_an_effects_parameters_all_differ() {
+    let mut app = app_of((100, 30));
+    for kind in INSERT_KINDS {
+        app.project.tracks[0].strip.inserts[0].kind = kind;
+        let keys = param_descs(kind).iter().map(|d| d.key);
+        let targets: Vec<_> = keys.chain([BYPASS_KEY]).map(of_insert).collect();
+        assert_told_apart(&app, &app.project.tracks[0], &targets);
+    }
+}
+
+#[test]
+fn a_bypass_reads_on_while_the_effect_is_bypassed() {
+    let mut app = app_of((100, 30));
+    add_lanes(&mut app, &[(of_insert(BYPASS_KEY), lane(&[(0, 1.0)]))]);
+    press(&mut app, "A");
+    assert_eq!(
+        panel(&app).title,
+        "Automation  1 Filter: Bypass  On  Off .. On  snap 1/16"
+    );
+}
+
+#[test]
+fn the_wheel_and_the_pointer_keep_to_the_tracks_above_the_panel() {
+    let mut app = app_of((100, 30));
+    for _ in 0..12 {
+        press(&mut app, "T");
+    }
+    press(&mut app, "1");
+    app.ui.arr.row = 0;
+    app.ensure_arr_visible();
+    press(&mut app, "A");
+    press(&mut app, "esc");
+    let shown = |app: &App| -> Vec<usize> {
+        let arr = app.view().arrangement.unwrap();
+        arr.tracks.iter().map(|t| t.index).collect()
+    };
+    let over = cell(&app, 1, 0);
+    for _ in 0..10 {
+        mouse(&mut app, PointerKind::Wheel(Wheel::Down), over);
+    }
+    assert_eq!(shown(&app), [7, 8, 9, 10, 11, 12, 13]);
+
+    let (row, tick) = (app.ui.arr.row, cursor(&app));
+    let (graph, names) = (geom(&app).graph(), geom(&app).lanes());
+    for y in graph.y..graph.y + graph.h {
+        for x in [names.x, graph.x + 40] {
+            down(&mut app, (x, y));
+            up(&mut app, (x, y));
+        }
+    }
+    assert_eq!((app.ui.arr.row, cursor(&app)), (row, tick));
+}
+
+#[test]
+fn a_clip_dragged_over_the_panel_stops_at_the_last_track_in_view() {
+    let mut app = app_of((100, 30));
+    for _ in 0..12 {
+        press(&mut app, "T");
+    }
+    press(&mut app, "1");
+    app.ui.arr.row = 0;
+    app.ensure_arr_visible();
+    press(&mut app, "A");
+    press(&mut app, "esc");
+    let from = cell(&app, 0, 0);
+    let graph = geom(&app).graph();
+    gesture(&mut app, from, &[(from.0, graph.y + graph.h - 1)]);
+    assert_eq!(spans(&app, 6), [(0, BAR)]);
 }
 
 #[test]

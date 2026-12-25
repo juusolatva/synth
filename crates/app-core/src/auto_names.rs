@@ -36,8 +36,37 @@ pub(crate) fn long_name(project: &Project, track: &Track, target: &LaneTarget) -
     }
 }
 
-/// [`long_name`] for a column of `cells` cells: an effect's kind and a pad's
-/// `Filter` go, and a pad's name is cut to leave room for the parameter.
+/// The words [`fitted`] shortens, in this order.
+const SHORT_WORDS: [(&str, &str); 21] = [
+    ("High shelf", "Hi"),
+    ("Low shelf", "Lo"),
+    ("Pitch noise rate", "P n rate"),
+    ("Pitch noise", "P noise"),
+    ("pulse width", "PW"),
+    ("level decay", "decay"),
+    ("fixed freq", "fixed"),
+    ("Osc ", "O"),
+    ("Filter ", "Flt "),
+    ("Velocity", "Vel"),
+    ("Sound ", "Snd "),
+    (" to ", ">"),
+    (">cutoff", ">cut"),
+    (" attack", " atk"),
+    (" decay", " dec"),
+    (" sustain", " sus"),
+    (" release", " rel"),
+    (" hold", " hld"),
+    (" amount", " amt"),
+    (" retrigger", " trig"),
+    (" fade in", " fade"),
+];
+
+/// The cells a pad's name keeps at least, and the blank after it.
+const PAD_CELLS: usize = 4;
+
+/// [`long_name`] for a column of `cells` cells: an effect's kind goes, words
+/// are shortened where the name does not fit, a pad loses `Filter` before its
+/// filter's parameters, and its name is cut to leave room for the parameter.
 pub(crate) fn short_name(
     project: &Project,
     track: &Track,
@@ -49,18 +78,47 @@ pub(crate) fn short_name(
             param,
         }) => {
             let name = sound_name(*param);
-            let name = name.strip_prefix("Filter ").map_or(name.as_str(), |n| n);
+            let name = name.strip_prefix(filter_prefix(*param)).unwrap_or(&name);
+            let name = fitted(name, cells.saturating_sub(PAD_CELLS));
             let room = cells.saturating_sub(name.chars().count() + 1).max(3);
             let pad: String = pad_name(project, track, *note).chars().take(room).collect();
-            format!("{} {}", pad.trim_end(), capitalized(name))
+            format!("{} {}", pad.trim_end(), capitalized(&name))
         }
         LaneTarget::Insert { index, key } => match track.strip.inserts.get(*index) {
-            Some(insert) => format!("{} {}", index + 1, effect_param_name(insert.kind, key)),
+            Some(insert) => {
+                let number = format!("{} ", index + 1);
+                let room = cells.saturating_sub(number.len());
+                number + &fitted(effect_param_name(insert.kind, key), room)
+            }
             None => long_name(project, track, target),
         },
+        LaneTarget::Track(TrackParam::Sound { .. }) => {
+            fitted(&long_name(project, track, target), cells)
+        }
+        // A return's name is the user's own.
         LaneTarget::Track(_) => long_name(project, track, target),
     };
     cut(&name, cells)
+}
+
+/// What a pad's parameter name can do without: the pad's name says enough
+/// for a parameter of its filter, but not for one of the filter's envelope.
+fn filter_prefix(param: PatchParamId) -> &'static str {
+    match desc(param) {
+        Some(row) if row.section == Section::Filter => "Filter ",
+        _ => "",
+    }
+}
+
+/// `name`, with its words shortened if it is longer than `cells`.
+fn fitted(name: &str, cells: usize) -> String {
+    let mut name = name.to_owned();
+    if name.chars().count() > cells {
+        for (long, short) in SHORT_WORDS {
+            name = name.replace(long, short);
+        }
+    }
+    name
 }
 
 /// `name` in at most `cells` cells, one for each character.

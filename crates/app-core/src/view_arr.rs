@@ -238,7 +238,11 @@ impl App {
             ticks_per_col: window.ticks_per_col,
             scroll_tick: ui.scroll_tick,
             cols: window.cols,
-            snap_label: ui.snap().label(),
+            snap_label: if self.auto_focused() {
+                self.auto_snap().label
+            } else {
+                ui.snap().label()
+            },
             ruler: ruler_marks(ts, columns, Tick::MAX, beat_cols >= BEAT_MARK_COLS),
             tracks,
             row_top: ui.row_top,
