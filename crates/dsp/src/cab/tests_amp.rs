@@ -1,6 +1,6 @@
 //! The cabinet with an amp before its speaker.
 
-use super::*;
+use super::Cabinet;
 use crate::pedal::{Amp, AmpKind};
 
 /// The values of the amp knob that put an amp in.

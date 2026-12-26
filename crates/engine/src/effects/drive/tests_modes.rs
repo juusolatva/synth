@@ -3,7 +3,7 @@
 use dsp::pedal::{Pedal, PedalKind};
 
 use super::tests::{SR, ctx, drive_with, max_step, render, rms, sine};
-use super::*;
+use super::{DRIVE, Drive, Effect, FADE_S, MIX, MODE, OUTPUT, StereoBuf, TONE};
 
 const PEDAL_MODES: [f32; 4] = [2.0, 3.0, 4.0, 5.0];
 const MODES: [f32; 6] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];

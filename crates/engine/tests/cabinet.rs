@@ -3,26 +3,13 @@
 
 mod common;
 
-use common::lanes::{lane, looped};
-use common::rig::drum_project;
-use common::{BAR, BEAT, clip, note, pattern};
-use engine::offline::{RenderOptions, RenderRange, VecSink, render_project};
-use project::ids::PatchId;
-use project::model::{EffectKind, InsertModel, InstrumentRef, Project};
-use project::{project_from_ron, project_to_ron};
+use common::held::{assert_survives_a_file, peak, render};
+use common::lanes::lane;
+use common::{BAR, BEAT};
+use project::model::{EffectKind, Project};
 
-/// One bar of a held note through a Cabinet with `params`.
 fn held(params: &[(&str, f32)]) -> Project {
-    let mut p = drum_project(InstrumentRef::Synth(PatchId(2)));
-    p.patterns = vec![pattern(1, BAR, 0.0, vec![note(0, BAR - BEAT / 4, 45, 110)])];
-    p.tracks[0].clips = vec![clip(1, 0, BAR, 0)];
-    let cabinet = InsertModel {
-        kind: EffectKind::Cabinet,
-        params: params.iter().map(|&(k, v)| (k.to_owned(), v)).collect(),
-        ..InsertModel::default()
-    };
-    p.tracks[0].strip.inserts = vec![cabinet];
-    looped(p, (0, BAR))
+    common::held::held(EffectKind::Cabinet, params)
 }
 
 /// [`held`] with a lane on every knob.
@@ -39,22 +26,6 @@ fn swept() -> Project {
     ]
     .into();
     p
-}
-
-fn render(project: &Project, sample_rate: u32) -> Vec<f32> {
-    let options = RenderOptions {
-        sample_rate,
-        range: RenderRange::Loop,
-        max_tail_s: 0.0,
-        ..RenderOptions::default()
-    };
-    let mut sink = VecSink::default();
-    render_project(project, &options, &mut sink, None).expect("renders");
-    sink.samples
-}
-
-fn peak(audio: &[f32]) -> f32 {
-    audio.iter().fold(0.0f32, |m, y| m.max(y.abs()))
 }
 
 #[test]
@@ -79,11 +50,6 @@ fn a_still_lane_sounds_like_the_knob() {
 fn a_saved_and_loaded_cabinet_sounds_the_same() {
     let amped = held(&[("type", 2.0), ("amp", 2.0)]);
     for project in [held(&[("type", 0.0), ("tone", 0.9)]), amped, swept()] {
-        let text = project_to_ron(&project);
-        assert!(text.contains("version: 7,"), "{text}");
-        let loaded = project_from_ron(&text).expect("loads");
-        for sample_rate in [44_100, 48_000, 96_000, 192_000] {
-            assert_eq!(render(&loaded, sample_rate), render(&project, sample_rate));
-        }
+        assert_survives_a_file(&project);
     }
 }

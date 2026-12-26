@@ -37,142 +37,87 @@ fn level(level_db: f32) -> Tone {
     }
 }
 
-/// A pedal at a Drive, and how loud each tone comes out against the reference,
-/// in dB.
-struct Chosen {
-    kind: PedalKind,
-    drive: f32,
-    levels: &'static [(f32, f32, f32)],
-}
+/// `(hz, input dBFS)` of the tones [`CHOSEN`] gives a level for. The first six
+/// are the response, the last three where clipping sets in.
+const PROBES: [(f32, f32); 9] = [
+    (110.0, -28.0),
+    (220.0, -28.0),
+    (880.0, -28.0),
+    (1760.0, -28.0),
+    (3520.0, -28.0),
+    (7040.0, -28.0),
+    (440.0, -52.0),
+    (440.0, -40.0),
+    (440.0, -16.0),
+];
 
-/// `(hz, input dBFS, output dB)`, at the two Drives the sounds were chosen at.
-/// The first rows of each are the response, the last three (at 440 Hz) where
-/// clipping sets in. The Octave Fuzz is silent above the notes listed.
+/// Too quiet to matter: the Octave Fuzz on high notes.
+const GONE: f32 = f32::NEG_INFINITY;
+
+/// A pedal at one of the two Drives its sound was chosen at, and how loud each
+/// of [`PROBES`] comes out against [`REFERENCE`], in dB.
+type Chosen = (PedalKind, f32, [f32; PROBES.len()]);
+
 const CHOSEN: [Chosen; 8] = [
-    Chosen {
-        kind: PedalKind::Overdrive,
-        drive: 3.6,
-        levels: &[
-            (110.0, -28.0, -38.49),
-            (220.0, -28.0, -12.26),
-            (880.0, -28.0, 6.50),
-            (1760.0, -28.0, -0.45),
-            (3520.0, -28.0, -8.81),
-            (7040.0, -28.0, -20.62),
-            (440.0, -52.0, -19.49),
-            (440.0, -40.0, -8.02),
-            (440.0, -16.0, 2.70),
+    (
+        PedalKind::Overdrive,
+        3.6,
+        [
+            -38.49, -12.26, 6.50, -0.45, -8.81, -20.62, -19.49, -8.02, 2.70,
         ],
-    },
-    Chosen {
-        kind: PedalKind::Overdrive,
-        drive: 27.0,
-        levels: &[
-            (110.0, -28.0, -19.01),
-            (220.0, -28.0, -4.36),
-            (880.0, -28.0, 2.85),
-            (1760.0, -28.0, -0.60),
-            (3520.0, -28.0, -3.16),
-            (7040.0, -28.0, -9.41),
-            (440.0, -52.0, -6.67),
-            (440.0, -40.0, -1.28),
-            (440.0, -16.0, 0.21),
+    ),
+    (
+        PedalKind::Overdrive,
+        27.0,
+        [-19.01, -4.36, 2.85, -0.60, -3.16, -9.41, -6.67, -1.28, 0.21],
+    ),
+    (
+        PedalKind::Distortion,
+        3.6,
+        [7.73, 3.44, 2.14, 5.67, 9.63, 9.83, -12.26, -2.19, 1.42],
+    ),
+    (
+        PedalKind::Distortion,
+        27.0,
+        [7.12, 0.23, 2.42, 5.29, 10.11, 11.57, -2.08, -0.28, 0.03],
+    ),
+    (
+        PedalKind::Fuzz,
+        3.6,
+        [3.68, 2.11, -0.79, -1.43, -4.24, -17.72, -12.49, -1.60, 0.13],
+    ),
+    (
+        PedalKind::Fuzz,
+        27.0,
+        [
+            5.55, 3.36, -4.01, -9.49, -23.83, -45.96, -13.28, -0.33, 0.02,
         ],
-    },
-    Chosen {
-        kind: PedalKind::Distortion,
-        drive: 3.6,
-        levels: &[
-            (110.0, -28.0, 7.73),
-            (220.0, -28.0, 3.44),
-            (880.0, -28.0, 2.14),
-            (1760.0, -28.0, 5.67),
-            (3520.0, -28.0, 9.63),
-            (7040.0, -28.0, 9.83),
-            (440.0, -52.0, -12.26),
-            (440.0, -40.0, -2.19),
-            (440.0, -16.0, 1.42),
-        ],
-    },
-    Chosen {
-        kind: PedalKind::Distortion,
-        drive: 27.0,
-        levels: &[
-            (110.0, -28.0, 7.12),
-            (220.0, -28.0, 0.23),
-            (880.0, -28.0, 2.42),
-            (1760.0, -28.0, 5.29),
-            (3520.0, -28.0, 10.11),
-            (7040.0, -28.0, 11.57),
-            (440.0, -52.0, -2.08),
-            (440.0, -40.0, -0.28),
-            (440.0, -16.0, 0.03),
-        ],
-    },
-    Chosen {
-        kind: PedalKind::Fuzz,
-        drive: 3.6,
-        levels: &[
-            (110.0, -28.0, 3.68),
-            (220.0, -28.0, 2.11),
-            (880.0, -28.0, -0.79),
-            (1760.0, -28.0, -1.43),
-            (3520.0, -28.0, -4.24),
-            (7040.0, -28.0, -17.72),
-            (440.0, -52.0, -12.49),
-            (440.0, -40.0, -1.60),
-            (440.0, -16.0, 0.13),
-        ],
-    },
-    Chosen {
-        kind: PedalKind::Fuzz,
-        drive: 27.0,
-        levels: &[
-            (110.0, -28.0, 5.55),
-            (220.0, -28.0, 3.36),
-            (880.0, -28.0, -4.01),
-            (1760.0, -28.0, -9.49),
-            (3520.0, -28.0, -23.83),
-            (7040.0, -28.0, -45.96),
-            (440.0, -52.0, -13.28),
-            (440.0, -40.0, -0.33),
-            (440.0, -16.0, 0.02),
-        ],
-    },
-    Chosen {
-        kind: PedalKind::OctaveFuzz,
-        drive: 3.6,
-        levels: &[
-            (110.0, -28.0, -2.81),
-            (220.0, -28.0, -1.49),
-            (880.0, -28.0, -21.46),
-            (440.0, -40.0, -15.14),
-            (440.0, -16.0, 3.07),
-        ],
-    },
-    Chosen {
-        kind: PedalKind::OctaveFuzz,
-        drive: 27.0,
-        levels: &[
-            (110.0, -28.0, -3.71),
-            (220.0, -28.0, -2.52),
-            (880.0, -28.0, -1.80),
-            (1760.0, -28.0, -42.26),
-            (440.0, -52.0, -9.00),
-            (440.0, -40.0, -0.71),
-            (440.0, -16.0, 0.05),
-        ],
-    },
+    ),
+    (
+        PedalKind::OctaveFuzz,
+        3.6,
+        [-2.81, -1.49, -21.46, GONE, GONE, GONE, GONE, -15.14, 3.07],
+    ),
+    (
+        PedalKind::OctaveFuzz,
+        27.0,
+        [-3.71, -2.52, -1.80, -42.26, GONE, GONE, -9.00, -0.71, 0.05],
+    ),
 ];
 
 #[test]
 fn response_and_clip_onset_are_the_chosen_ones() {
-    for chosen in &CHOSEN {
-        let reference = wet_db(chosen.kind, chosen.drive, REFERENCE);
-        for &(hz, level_db, want) in chosen.levels {
-            let got = wet_db(chosen.kind, chosen.drive, Tone { hz, level_db }) - reference;
-            let what = format!("{:?} at {}: {hz} Hz {level_db}", chosen.kind, chosen.drive);
-            assert!((got - want).abs() < 0.5, "{what}: {got:.2}, not {want}");
+    for (kind, drive, levels) in CHOSEN {
+        let reference = wet_db(kind, drive, REFERENCE);
+        for ((hz, level_db), want) in PROBES.into_iter().zip(levels) {
+            let got = wet_db(kind, drive, Tone { hz, level_db }) - reference;
+            let right = if want == GONE {
+                got < -40.0
+            } else {
+                (got - want).abs() < 0.5
+            };
+            let what = format!("{kind:?} at {drive}: {hz} Hz {level_db}");
+            assert!(right, "{what}: {got:.2}, not {want}");
         }
     }
 }
