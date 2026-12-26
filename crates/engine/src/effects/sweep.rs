@@ -231,15 +231,16 @@ mod tests {
 
     #[test]
     fn a_loop_wrap_inside_a_block_moves_the_phase() {
-        // The loop ends at frame 20 and starts again at tick 0.
+        // The loop ends at frame 20 and starts again half a cycle on, where
+        // running straight ahead would not be.
         let clock = BeatClock {
-            wrap: Some((20, 0.0)),
+            wrap: Some((20, 480.0)),
             ..running(2879.2)
         };
         let got = points(&mut synced(), &clock, 64);
         assert_cycles(got[0].phase, (2879.2 + 16.0 * 0.04) / 960.0);
         for p in &got[1..] {
-            assert_cycles(p.phase, (p.frames.end - 20) as f64 * 0.04 / 960.0);
+            assert_cycles(p.phase, 0.5 + (p.frames.end - 20) as f64 * 0.04 / 960.0);
         }
     }
 

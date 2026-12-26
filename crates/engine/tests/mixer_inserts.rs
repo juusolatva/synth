@@ -11,7 +11,7 @@ use engine::mixer::{StripInit, StripRef};
 use engine::synth::SynthPatch;
 use engine::{Command, EngineHandle};
 use project::ids::{ParamId, insert, strip};
-use project::model::InsertModel;
+use project::model::{EffectKind, InsertModel};
 
 #[test]
 fn flat_eq_insert_nulls_through_the_whole_mixer() {
@@ -281,6 +281,58 @@ fn the_ninth_insert_is_rejected_and_retired_and_ranges_are_checked() {
     };
     assert_eq!(send_and_collect(&mut e, &mut h, vec![removed]), 1);
     assert_eq!(inserts(&e), 7);
+}
+
+/// A hard clip on track 0 that raises its input by `drive_db` and its output
+/// by `output_db`.
+fn clip_at(slot: u8, drive_db: f32, output_db: f32) -> Command {
+    let params = [
+        ("mode", 1.0),
+        ("drive_db", drive_db),
+        ("output_db", output_db),
+    ];
+    let model = InsertModel {
+        kind: EffectKind::Drive,
+        params: params.map(|(k, v)| (k.to_owned(), v)).into(),
+        ..InsertModel::default()
+    };
+    Command::InsertEffect(engine::build::insert_swap(
+        SR,
+        StripRef::Track(0),
+        slot,
+        &model,
+    ))
+}
+
+/// The two clips do not commute, so moving one changes the level, and so does
+/// removing one.
+#[test]
+fn moving_and_removing_an_insert_under_a_signal_do_not_step() {
+    let strip = StripRef::Track(0);
+    let (mut e, mut h) = bare();
+    send_batch(&mut h, vec![strip_cmd(strip, &neutral()), dc_cmd(0, 0.3)]);
+    send(&mut h, vec![clip_at(0, 0.0, -12.0), clip_at(1, 20.0, 0.0)]);
+    let mut level = *render_blocks(&mut e, 40).last().unwrap();
+    let changes = [
+        Command::MoveInsert {
+            strip,
+            from: 0,
+            to: 1,
+        },
+        Command::RemoveInsert { strip, slot: 0 },
+    ];
+    for (change, what) in changes.into_iter().zip(["move", "remove"]) {
+        send(&mut h, vec![change]);
+        let mut largest = 0.0f32;
+        let start = level;
+        // The right channel of every frame.
+        for &x in render_blocks(&mut e, 40).iter().skip(1).step_by(2) {
+            largest = largest.max((x - level).abs());
+            level = x;
+        }
+        assert!((level - start).abs() > 0.1, "{what}: {start} to {level}");
+        assert!(largest < 0.01, "{what}: a step of {largest}");
+    }
 }
 
 #[test]
