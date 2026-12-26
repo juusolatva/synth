@@ -3,14 +3,14 @@
 
 use engine::effects::param_descs;
 use project::edit::Edit;
-use project::ids::StripId;
+use project::ids::{MAX_INSERTS, StripId};
 use project::model::{EffectKind, InsertModel, SidechainModel, Tap};
 
 use super::mixer_screen::{mixer_app, press_keys};
 use super::{press, status, type_command};
 use crate::App;
 
-const KINDS: [EffectKind; 7] = [
+const KINDS: [EffectKind; 10] = [
     EffectKind::Eq,
     EffectKind::Filter,
     EffectKind::Compressor,
@@ -18,6 +18,9 @@ const KINDS: [EffectKind; 7] = [
     EffectKind::Reverb,
     EffectKind::Drive,
     EffectKind::Cabinet,
+    EffectKind::Chorus,
+    EffectKind::Phaser,
+    EffectKind::Tremolo,
 ];
 
 /// Adds an insert of `KINDS[kind]` to the cursor strip through the picker.
@@ -51,7 +54,12 @@ fn compressor_app() -> App {
 #[test]
 fn add_insert_picker_adds_each_kind() {
     let mut app = mixer_app(1, 1, 8);
+    // A strip holds fewer inserts than there are kinds: the rest are added
+    // after an undo has made room.
     for (n, kind) in KINDS.iter().enumerate() {
+        if n >= MAX_INSERTS {
+            press(&mut app, "u");
+        }
         press(&mut app, "a");
         assert_eq!(app.view().picker.unwrap().title, "Insert");
         assert_eq!(app.view().picker.unwrap().items.len(), KINDS.len());
@@ -64,11 +72,14 @@ fn add_insert_picker_adds_each_kind() {
         assert!(added.params.is_empty(), "defaults are not saved");
         assert!(!added.bypass && added.sidechain.is_none());
         assert_eq!(
-            app.ui.mixer.insert as usize, n,
+            app.ui.mixer.insert as usize,
+            n.min(MAX_INSERTS - 1),
             "the new insert is selected"
         );
     }
-    assert_eq!(kinds(&app), KINDS);
+    let mut want = KINDS[..MAX_INSERTS - 1].to_vec();
+    want.extend(KINDS.last());
+    assert_eq!(kinds(&app), want);
     // A return and the master take inserts the same way.
     press(&mut app, "u");
     press_keys(&mut app, "l");
@@ -228,6 +239,27 @@ pub(super) fn editing_app() -> App {
 
 fn param(app: &App, key: &str) -> Option<f32> {
     inserts(app)[0].params.get(key).copied()
+}
+
+#[test]
+fn the_rate_row_of_a_synced_sweep_says_synced_and_keeps_the_rate() {
+    for kind in [7, 8, 9] {
+        let mut app = mixer_app(1, 0, 8);
+        add_kind(&mut app, kind);
+        press(&mut app, "e");
+        let rate = |app: &App| {
+            app.view().mixer.unwrap().editor.unwrap().rows[0]
+                .value_text
+                .clone()
+        };
+        let free = rate(&app);
+        assert!(free.ends_with("Hz"), "{free}");
+        press(&mut app, "j");
+        press(&mut app, "l");
+        assert_eq!(rate(&app), "synced", "{:?}", KINDS[kind]);
+        press(&mut app, "0");
+        assert_eq!(rate(&app), free);
+    }
 }
 
 #[test]

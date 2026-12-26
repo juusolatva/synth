@@ -247,6 +247,54 @@ pub fn reference_plus_amp_project(load: Load) -> Project {
     project
 }
 
+/// The reference project with a whole pedalboard in the instrument channels of
+/// the first [`AMP_TRACKS`] tracks (M17b): a distortion pedal, the Modern amp
+/// and a cabinet, a chorus with all its voices and a phaser with all its
+/// stages. Each of those tracks gets a sound of its own to have a channel.
+///
+/// # Panics
+/// If `load` has fewer than [`AMP_TRACKS`] tracks.
+#[must_use]
+pub fn reference_plus_board_project(load: Load) -> Project {
+    assert!(load.tracks >= AMP_TRACKS);
+    let mut project = reference_project(load);
+    let board = vec![
+        insert(
+            EffectKind::Drive,
+            &[("mode", 3.0), ("drive_db", 24.0), ("tone_hz", 6000.0)],
+        ),
+        insert(EffectKind::Cabinet, &[("type", 3.0), ("amp", 3.0)]),
+        insert(EffectKind::Chorus, &[("voices", 4.0)]),
+        insert(EffectKind::Phaser, &[("stages", 2.0)]),
+    ];
+    let sound = project.patches[0].clone();
+    for (i, id) in (2..).map(PatchId).take(AMP_TRACKS).enumerate() {
+        project.patches.push(PatchSpec {
+            id,
+            ..sound.clone()
+        });
+        project.tracks[i].instrument = InstrumentRef::Synth(id);
+        let channel = StripModel {
+            inserts: board.clone(),
+            ..StripModel::default()
+        };
+        project.channels.insert(id, channel);
+    }
+    project.recompute_next_id();
+    project
+}
+
+/// The reference project plus one insert of `kind`, at its defaults, on every
+/// track: the measure of one modulation effect (M17b).
+#[must_use]
+pub fn reference_plus_insert_project(load: Load, kind: EffectKind) -> Project {
+    let mut project = reference_project(load);
+    for track in &mut project.tracks {
+        track.strip.inserts.push(insert(kind, &[]));
+    }
+    project
+}
+
 /// Ids of the kit, its pattern and its track in [`reference_plus_kit_project`],
 /// clear of the reference's; the pads' patches follow [`FIRST_PAD_PATCH`].
 const KIT_ID: u32 = 100;

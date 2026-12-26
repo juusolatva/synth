@@ -295,9 +295,12 @@ fn revalidate_after_undo_clamps_row() {
     app.dispatch(one);
     app.ui.picker.as_mut().unwrap().purpose =
         crate::ui_model::PickerPurpose::Patch(vec![crate::ui_model::PickChoice::Patch(Box::new(
-            PatchSpec {
-                name: "One".into(),
-                ..one_osc
+            project::patch::Preset {
+                patch: PatchSpec {
+                    name: "One".into(),
+                    ..one_osc
+                },
+                effects: Vec::new(),
             },
         ))]);
     press(&mut app, "enter");

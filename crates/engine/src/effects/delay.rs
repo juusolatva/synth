@@ -21,7 +21,7 @@ const MAX_TIME_S: f32 = 4.0;
 /// Largest read-position move per sample: the read rate stays in 0.5 ..= 1.5.
 const SLEW: f32 = 0.5;
 /// "100%" feedback is allowed in the UI and bounded here.
-const MAX_FEEDBACK: f32 = 0.98;
+pub(crate) const MAX_FEEDBACK: f32 = 0.98;
 /// Repeats are counted until they fall below -100 dB.
 const TAIL_LEVEL: f32 = 1e-5;
 /// The tail estimate never exceeds this many seconds.
@@ -195,6 +195,7 @@ mod tests {
             sidechain: None,
             bpm: 120.0,
             playing: false,
+            clock: Default::default(),
         }
     }
 

@@ -1,4 +1,4 @@
-//! Insert fixtures with real parameter keys for all seven effect kinds.
+//! Insert fixtures with real parameter keys for every effect kind.
 //!
 //! `project` cannot depend on `engine`, so the keys and ranges of
 //! `engine::effects::param_descs` are copied here; `engine/tests/param_keys.rs`
@@ -72,8 +72,37 @@ const CABINET: [Key; 6] = [
     ("amp", 0.0, 3.0),
 ];
 
+const CHORUS: [Key; 7] = [
+    ("rate_hz", 0.05, 5.0),
+    ("sync", 0.0, 15.0),
+    ("depth_ms", 0.0, 10.0),
+    ("delay_ms", 1.0, 30.0),
+    ("voices", 1.0, 4.0),
+    ("stereo", 0.0, 1.0),
+    ("mix", 0.0, 1.0),
+];
+
+const PHASER: [Key; 8] = [
+    ("rate_hz", 0.02, 10.0),
+    ("sync", 0.0, 15.0),
+    ("depth_oct", 0.0, 4.0),
+    ("center_hz", 100.0, 5000.0),
+    ("feedback", -0.9, 0.9),
+    ("stages", 0.0, 2.0),
+    ("stereo", 0.0, 1.0),
+    ("mix", 0.0, 1.0),
+];
+
+const TREMOLO: [Key; 5] = [
+    ("rate_hz", 0.1, 20.0),
+    ("sync", 0.0, 15.0),
+    ("depth", 0.0, 1.0),
+    ("shape", 0.0, 3.0),
+    ("mode", 0.0, 1.0),
+];
+
 /// Every kind with its parameter keys, in table order.
-pub const KEYS: [(EffectKind, &[Key]); 7] = [
+pub const KEYS: [(EffectKind, &[Key]); 10] = [
     (EffectKind::Eq, &EQ),
     (EffectKind::Filter, &FILTER),
     (EffectKind::Compressor, &COMPRESSOR),
@@ -81,6 +110,9 @@ pub const KEYS: [(EffectKind, &[Key]); 7] = [
     (EffectKind::Reverb, &REVERB),
     (EffectKind::Drive, &DRIVE),
     (EffectKind::Cabinet, &CABINET),
+    (EffectKind::Chorus, &CHORUS),
+    (EffectKind::Phaser, &PHASER),
+    (EffectKind::Tremolo, &TREMOLO),
 ];
 
 /// The keys of `kind`.

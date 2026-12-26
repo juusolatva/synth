@@ -8,9 +8,10 @@ use project::{PROJECT_VERSION, project_from_ron, project_to_ron};
 mod common;
 
 fn ride() -> PatchSpec {
-    let ride = presets::factory().pop().expect("presets");
-    assert_eq!(ride.name, "Ride");
-    ride
+    presets::factory()
+        .into_iter()
+        .find(|p| p.name == "Ride")
+        .expect("Ride")
 }
 
 fn with_patch(patch: PatchSpec) -> Project {
@@ -32,7 +33,7 @@ fn a_synth_sound_is_not_written_and_keeps_the_version() {
 
 #[test]
 fn a_ride_round_trips_in_a_version_six_file() {
-    assert_eq!(PROJECT_VERSION, 7);
+    assert_eq!(PROJECT_VERSION, 8);
     let project = with_patch(ride());
     let text = project_to_ron(&project);
     assert!(text.contains("version: 6,"), "{text}");

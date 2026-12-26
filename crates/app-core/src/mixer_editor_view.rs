@@ -2,7 +2,7 @@
 //! insert being edited, with the Instrument screen's row type.
 
 use engine::effects::param_descs;
-use project::automation::LaneTarget;
+use project::automation::{LaneTarget, rate_is_synced};
 use project::ids::StripId;
 use project::model::Tap;
 
@@ -47,6 +47,9 @@ impl App {
             let index = usize::from(at.index);
             mark_of(track?, &LaneTarget::Insert { index, key })
         };
+        // A synced sweep takes its rate from the tempo, so the number on its
+        // Rate row would not be heard.
+        let synced = rate_is_synced(insert);
         let rows = param_descs(insert.kind)
             .iter()
             .map(|desc| {
@@ -55,7 +58,11 @@ impl App {
                 ParamRowView {
                     section: ParamSection::Global,
                     label: desc.name.to_owned(),
-                    value_text: format_value(&row, stored),
+                    value_text: if synced && desc.key == "rate_hz" {
+                        "synced".to_owned()
+                    } else {
+                        format_value(&row, stored)
+                    },
                     fill: fill(&row, stored),
                     is_default: is_default(&row, stored),
                     header: false,

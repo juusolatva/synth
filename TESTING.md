@@ -8,6 +8,7 @@ What still has to be tried by a person. The automated tests cover the rest.
 | [U](#u-unison-tempo-sync-pink-noise-and-mod-slots) | Unison, tempo sync, pink noise, mod slots | stereo speakers or headphones, mouse | M17 |
 | [V](#v-the-ride-cymbal) | The ride cymbal | speakers or headphones | M17 |
 | [D](#d-distortion-and-cabinet) | Distortion and cabinet | speakers or headphones, a slow laptop for the CPU figure | M17b |
+| [G](#g-guitars-chorus-phaser-and-tremolo) | Guitars, chorus, phaser and tremolo | stereo speakers or headphones | M17b |
 | [P](#p-playing-live) | Playing live | kitty, speakers | M14 |
 | [R](#r-recording) | Recording | kitty, headphones | M14 |
 | [X](#x-export) | Export | kitty, speakers | M14 |
@@ -81,6 +82,19 @@ Start from a new song with a saw sound, for example Sub Pluck Bass or a lead, an
 10. [ ] **D10 The amp in a lane.** With the Cabinet on the track's strip on the Mixer, make a lane that moves its amp during the loop → it follows without clicks, and ends on the amp the lane ends on.
 11. [ ] **D11 A heavy song.** Put a pedal mode and a Cabinet with the Modern amp on four tracks that play at once → **write down** the CPU figure and whether the sound breaks up, on the slow laptop in particular.
 12. [ ] **D12 Sizes.** Look at the effect list, both effect editors and the help page `insert editor` at 100x30 and at your usual size → everything is readable and nothing is cut off or overlaps.
+
+## G Guitars, chorus, phaser and tremolo
+
+A new song with a few bars of chords or a riff in the loop, playing while you change things.
+
+1. [ ] **G1 The guitars.** Give the track each of the four guitar sounds and play chords, single notes and long notes → each sounds as in the listening files, its effects are on the sound's Channel page, and none is much louder or quieter than the Saw Lead.
+2. [ ] **G2 Coming and going.** While the riff plays, change between the guitars, a pad and a bass, and undo and redo that → no click, the pedals come and go with the sound, and the status line says so.
+3. [ ] **G3 Your own pedals.** On a guitar change a pedal's knob or add an effect, then load a sound without effects → your effects stay and the status line says so. Then load another guitar → it replaces them, and one undo brings them back.
+4. [ ] **G4 Chorus and phaser.** Put each on a clean sound and turn every knob while it sounds → smooth, without steps or clicks. **Write down** what you would change in the defaults.
+5. [ ] **G5 Tremolo.** Try it with every shape, as a tremolo and as a pan, with much depth → the square shape does not click, and the pan goes evenly to both sides.
+6. [ ] **G6 In time.** Sync each of the three to a note length, start playback in different places, and change the tempo → the movement always falls on the beat, and the Rate row says it is synced.
+7. [ ] **G7 Keeping it.** Save, restart with the file, and `:export!` → the sounds, the effects and the WAV file are as before you saved.
+8. [ ] **G8 Sizes.** Look at the sound list, the effect list and the three effect editors at 100x30 and at your usual size → everything is readable and nothing is cut off.
 
 ## P Playing live
 

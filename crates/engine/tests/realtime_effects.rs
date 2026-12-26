@@ -40,15 +40,28 @@ const HOSTILE: [f32; 9] = [
 /// Every strip with its inserts, compressors first (the key table names
 /// position 0). Every kind appears on a track, a return and the master.
 fn layout() -> [(StripRef, &'static [EffectKind]); 4] {
-    use EffectKind::{Cabinet, Compressor, Delay, Drive, Eq, Filter, Reverb};
+    use EffectKind::{
+        Cabinet, Chorus, Compressor, Delay, Drive, Eq, Filter, Phaser, Reverb, Tremolo,
+    };
     [
         (
             StripRef::Track(0),
             &[Compressor, Eq, Filter, Delay, Reverb, Drive, Cabinet],
         ),
-        (StripRef::Track(1), &[Compressor, Drive, Delay]),
-        (StripRef::Return(0), &[Compressor, Reverb, Delay, Cabinet]),
-        (StripRef::Master, &[Compressor, Drive, Eq, Reverb, Cabinet]),
+        (
+            StripRef::Track(1),
+            &[Compressor, Drive, Delay, Chorus, Phaser, Tremolo],
+        ),
+        (
+            StripRef::Return(0),
+            &[Compressor, Reverb, Delay, Cabinet, Chorus, Phaser, Tremolo],
+        ),
+        (
+            StripRef::Master,
+            &[
+                Compressor, Drive, Eq, Reverb, Cabinet, Chorus, Phaser, Tremolo,
+            ],
+        ),
     ]
 }
 
@@ -113,7 +126,7 @@ fn param_storm(h: &mut EngineHandle, round: usize) {
     let mut k = round;
     for (strip, kinds) in layout() {
         for (pos, _) in (0u8..).zip(kinds) {
-            for p in (0..13u16).chain([insert::BYPASS]) {
+            for p in (0..16u16).chain([insert::BYPASS]) {
                 k += 1;
                 let value = HOSTILE[k % HOSTILE.len()];
                 let id = param_id(strip, pos, p);
@@ -177,6 +190,9 @@ fn ninth_insert_rejected_and_retired_for_new_kinds() {
         EffectKind::Reverb,
         EffectKind::Drive,
         EffectKind::Cabinet,
+        EffectKind::Chorus,
+        EffectKind::Phaser,
+        EffectKind::Tremolo,
     ];
     for kind in rejected {
         let freed = send_and_process(

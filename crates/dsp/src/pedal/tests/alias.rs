@@ -138,7 +138,7 @@ const CLIPPERS: [Clipper; 4] = [
         bias: 0.0,
     },
     Clipper {
-        curve: Curve::Fuzz { gap: 2.468 },
+        curve: Curve::Fuzz { gap: 1.172 },
         gain: 602.6,
         bias: 0.53,
     },
@@ -183,14 +183,14 @@ const LIMITS: [Limits; 4] = [
         ],
     },
     // Its low-passes take a high note's own harmonics away but not what folds
-    // below them, so the figure is poor at 4978 Hz.
+    // below them, so the figure is worse at 4978 Hz.
     Limits {
         kind: PedalKind::Fuzz,
         hz: [1245.0, 2489.0, 4978.0],
         db: [
-            [-62.0, -53.0, -41.0],
-            [-44.0, -36.0, -12.0],
-            [-40.0, -31.0, -9.0],
+            [-62.0, -54.0, -43.0],
+            [-45.0, -44.0, -27.0],
+            [-44.0, -43.0, -25.0],
         ],
     },
     // Lower notes: the low-pass before the rectifier leaves nothing of the

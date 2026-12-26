@@ -253,6 +253,7 @@ mod tests {
             sidechain: key,
             bpm: 120.0,
             playing: false,
+            clock: Default::default(),
         }
     }
 

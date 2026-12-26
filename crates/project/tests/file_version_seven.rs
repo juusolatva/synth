@@ -10,7 +10,7 @@ use project::effect_param::{param_descs, param_index};
 use project::ids::{PatchId, ReturnId};
 use project::model::{EffectKind, InsertModel, Project, ReturnModel, StripModel};
 use project::patch::SoundModel;
-use project::{PROJECT_VERSION, ProjectError, project_from_ron, project_to_ron};
+use project::{project_from_ron, project_to_ron};
 
 /// The strips an insert can be on.
 #[derive(Debug, Clone, Copy)]
@@ -74,7 +74,6 @@ fn saved_version(project: &Project) -> u32 {
 
 #[test]
 fn a_pedal_mode_on_any_strip_is_version_seven() {
-    assert_eq!(PROJECT_VERSION, 7);
     for on in STRIPS {
         for mode in [2.0, 3.0, 4.0] {
             let project = song(on, drive(mode));
@@ -182,14 +181,4 @@ fn the_mode_of_a_filter_does_not_count() {
         ..InsertModel::default()
     };
     assert_eq!(saved_version(&song(On::Master, filter)), 1);
-}
-
-#[test]
-fn a_version_above_seven_is_too_new() {
-    let text = project_to_ron(&song(On::Master, drive(4.0)));
-    let newer = text.replacen("version: 7,", "version: 8,", 1);
-    assert!(matches!(
-        project_from_ron(&newer),
-        Err(ProjectError::TooNew(8))
-    ));
 }

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use common::{Load, REFERENCE};
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
+use project::model::EffectKind;
 
 const SR: u32 = 48_000;
 const BLOCK_FRAMES: usize = 64;
@@ -77,5 +78,22 @@ fn time_blocks(project: &project::Project, iters: u64) -> Duration {
     total
 }
 
-criterion_group!(benches, bench_load);
+/// The modulation effects of M17b.
+const MODULATION: [EffectKind; 3] = [EffectKind::Chorus, EffectKind::Phaser, EffectKind::Tremolo];
+
+/// The reference load with one effect more on every track, to set against
+/// `process_64/tracks16_inserts4_voices4`.
+fn bench_modulation(c: &mut Criterion) {
+    let mut group = c.benchmark_group("modulation_64");
+    group.throughput(Throughput::Elements(BLOCK_FRAMES as u64));
+    for kind in MODULATION {
+        let project = common::reference_plus_insert_project(REFERENCE, kind);
+        group.bench_function(format!("{kind:?}"), |b| {
+            b.iter_custom(|iters| time_blocks(&project, iters))
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench_load, bench_modulation);
 criterion_main!(benches);

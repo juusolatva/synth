@@ -286,6 +286,7 @@ impl Engine {
             sidechain: None,
             bpm: self.tempo_at_playhead().bpm,
             playing: self.playing,
+            clock: self.clock,
         };
         self.mixer.begin_block();
         let mut bad = 0;

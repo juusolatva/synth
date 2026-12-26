@@ -19,7 +19,7 @@ pub const PROJECT_FORMAT: &str = "synth-project";
 /// The newest file version this build reads. It writes this one only for a
 /// project that needs it, else version 6, 5, 4, 3, 2 or 1 (see
 /// [`project_to_ron`]).
-pub const PROJECT_VERSION: u32 = 7;
+pub const PROJECT_VERSION: u32 = 8;
 
 /// The first thing read from a file. serde skips every other field, so this
 /// works even when `project` has a shape this build does not know. It is named
@@ -100,12 +100,12 @@ impl std::error::Error for ProjectError {
 /// dropping the new fields or failing to parse. Version 3 does the same for
 /// instrument channels, version 4 for automation lanes and version 5 for
 /// unison, pink noise, LFO sync, LFO 2, the mod envelope and the mod slots,
-/// version 6 for a patch that is not a synth sound and version 7 for a pedal
-/// mode of the Drive insert or a Cabinet.
+/// version 6 for a patch that is not a synth sound, version 7 for a pedal
+/// mode of the Drive insert or a Cabinet, and version 8 for a modulation effect.
 pub mod legacy {}
 
 /// Turns the text of a file of `version` (1..=[`PROJECT_VERSION`]) into the
-/// current model. Versions 1 to 7 are all read directly.
+/// current model. Versions 1 to 8 are all read directly.
 fn migrate(version: u32, text: &str) -> Result<Project, ProjectError> {
     debug_assert!((1..=PROJECT_VERSION).contains(&version));
     let file: ProjectFile = ron::from_str(text).map_err(|e| ProjectError::Parse(e.to_string()))?;
@@ -176,21 +176,49 @@ fn needs_version_seven(insert: &InsertModel) -> bool {
     }
 }
 
-/// The version `project` is saved as, the newest that anything in it needs: 7
-/// if an insert [`needs_version_seven`], else 6 if a patch has another [`SoundModel`]
+/// Whether `insert`, bypassed or not, needs version 8: it is a modulation
+/// effect, which an older build cannot parse.
+fn needs_version_eight(insert: &InsertModel) -> bool {
+    matches!(
+        insert.kind,
+        EffectKind::Chorus | EffectKind::Phaser | EffectKind::Tremolo
+    )
+}
+
+/// The version an insert of `project` needs, if any does: 8 before 7.
+fn insert_version(project: &Project) -> Option<u32> {
+    if inserts(project).any(needs_version_eight) {
+        Some(8)
+    } else if inserts(project).any(needs_version_seven) {
+        Some(7)
+    } else {
+        None
+    }
+}
+
+/// The version `project` is saved as, the newest that anything in it needs: what
+/// [`insert_version`] says, else 6 if a patch has another [`SoundModel`]
 /// than the synth, which an older build would silently play as a synth, else 5
 /// if [`needs_version_five`], else 4 if it has an automation lane, else 3 if
 /// it has an instrument channel, else 2 if it has a drum kit or a patch uses a
 /// percussion field, else 1, so that older builds still open it.
 fn file_version(project: &Project) -> u32 {
-    // Newest first: a check for a version above 7 goes before this one.
-    if inserts(project).any(needs_version_seven) {
-        7
+    // Newest first: a check for a version above 8 goes into `insert_version`,
+    // or before it.
+    if let Some(version) = insert_version(project) {
+        version
     } else if project.patches.iter().any(|p| p.model != SoundModel::Synth) {
         6
     } else if needs_version_five(project) {
         5
-    } else if project.tracks.iter().any(Track::has_lanes) {
+    } else {
+        version_up_to_four(project)
+    }
+}
+
+/// The version of a `project` that needs nothing newer than 4.
+fn version_up_to_four(project: &Project) -> u32 {
+    if project.tracks.iter().any(Track::has_lanes) {
         4
     } else if !project.channels.is_empty() {
         3

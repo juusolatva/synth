@@ -108,16 +108,24 @@ fn key_only_output_is_written_and_read_back() {
 #[test]
 fn every_kind_with_every_key_round_trips() {
     let mut p = example();
-    p.tracks[0].strip.inserts.clear();
-    for (i, (kind, keys)) in KEYS.iter().enumerate() {
-        let mut insert = insert_from(*kind, i as u32);
-        for (key, lo, hi) in *keys {
-            insert.params.insert((*key).to_string(), (lo + hi) * 0.5);
+    // Over two tracks: there are more kinds than one strip holds.
+    for (track, chunk) in p.tracks.iter_mut().zip(KEYS.chunks(4)) {
+        track.strip.inserts.clear();
+        for (kind, keys) in chunk {
+            let mut insert = insert_from(*kind, track.strip.inserts.len() as u32);
+            for (key, lo, hi) in *keys {
+                insert.params.insert((*key).to_string(), (lo + hi) * 0.5);
+            }
+            track.strip.inserts.push(insert);
         }
-        p.tracks[0].strip.inserts.push(insert);
     }
     let q = project_from_ron(&project_to_ron(&p)).expect("loads");
     assert_eq!(q, p);
-    assert_eq!(q.tracks[0].strip.inserts.len(), KEYS.len());
+    let kinds = q
+        .tracks
+        .iter()
+        .flat_map(|t| &t.strip.inserts)
+        .map(|i| i.kind);
+    assert!(KEYS.iter().all(|(k, _)| kinds.clone().any(|got| got == *k)));
     assert_eq!(project_to_ron(&q), project_to_ron(&p));
 }

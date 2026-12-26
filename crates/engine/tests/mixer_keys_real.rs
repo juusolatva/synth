@@ -616,6 +616,9 @@ fn all_effects_report_zero_latency_via_create() {
         EffectKind::Reverb,
         EffectKind::Drive,
         EffectKind::Cabinet,
+        EffectKind::Chorus,
+        EffectKind::Phaser,
+        EffectKind::Tremolo,
     ] {
         for sr in [44_100.0, 48_000.0, 96_000.0] {
             assert_eq!(engine::effects::create(kind, sr).latency(), 0, "{kind:?}");

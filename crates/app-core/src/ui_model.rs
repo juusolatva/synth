@@ -4,7 +4,7 @@ use crate::recover::Offers;
 use project::automation::LaneTarget;
 use project::ids::synth::ModField;
 use project::ids::{PatternId, StripId, TrackId};
-use project::patch::PatchSpec;
+use project::patch::Preset;
 
 use crate::arr_state::ArrUi;
 use crate::auto_state::AutoUi;
@@ -26,9 +26,9 @@ pub const STATUS_MS: u64 = 4000;
 /// One entry of the patch picker.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PickChoice {
-    /// Load this patch: onto the synth, or onto the current pad.
+    /// Load this preset: onto the synth, or onto the current pad.
     /// Boxed: the other entries carry nothing.
-    Patch(Box<PatchSpec>),
+    Patch(Box<Preset>),
     /// Make the track a drum track.
     DrumKit,
     /// Make the drum track a synth track.

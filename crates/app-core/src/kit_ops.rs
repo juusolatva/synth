@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use project::edit::Edit;
 use project::ids::{ClipId, KitId, PatchId, PatternId, TrackId};
 use project::model::{Clip, InstrumentRef, KitSpec, PadSource, PadSpec, Pattern, Track};
-use project::patch::{PatchSpec, presets};
+use project::patch::{PatchSpec, Preset, presets, same_chain};
 use project::patch_param::PatchParamDesc;
 use project::timing::Tick;
 
@@ -44,7 +44,7 @@ fn same_sound(a: &PatchSpec, b: &PatchSpec) -> bool {
 
 fn choice_label(choice: &PickChoice) -> String {
     match choice {
-        PickChoice::Patch(patch) => patch.name.clone(),
+        PickChoice::Patch(preset) => preset.patch.name.clone(),
         PickChoice::DrumKit => DRUM_KIT_ITEM.to_owned(),
         PickChoice::Synth => SYNTH_ITEM.to_owned(),
     }
@@ -156,16 +156,13 @@ impl App {
             return;
         };
         let on_kit = self.edited_kit().is_some();
-        let mut specs = vec![init_patch()];
-        specs.extend(presets::factory());
-        let selected = specs.iter().position(|p| {
-            if on_kit {
-                same_sound(p, &current)
-            } else {
-                p.name == current.name
-            }
-        });
-        let mut choices: Vec<PickChoice> = specs
+        let mut offered = vec![Preset {
+            patch: init_patch(),
+            effects: Vec::new(),
+        }];
+        offered.extend(presets::with_effects());
+        let selected = self.preset_of(&offered, &current);
+        let mut choices: Vec<PickChoice> = offered
             .into_iter()
             .map(|p| PickChoice::Patch(Box::new(p)))
             .collect();
@@ -192,6 +189,24 @@ impl App {
         }
     }
 
+    /// Which of `offered` the sound `current` is: a synth's by its name, a
+    /// pad's by how it sounds. Of several, the one with the channel's effects.
+    pub(crate) fn preset_of(&self, offered: &[Preset], current: &PatchSpec) -> Option<usize> {
+        let on_kit = self.edited_kit().is_some();
+        let chain = self.channel_chain(current.id);
+        let matches = |p: &Preset| {
+            if on_kit {
+                same_sound(&p.patch, current)
+            } else {
+                p.patch.name == current.name
+            }
+        };
+        offered
+            .iter()
+            .position(|p| matches(p) && same_chain(&p.effects, chain))
+            .or_else(|| offered.iter().position(matches))
+    }
+
     /// Removes the picker's status once the picker is closed. Another message
     /// that has replaced it stays.
     pub(crate) fn clear_sound_status(&mut self) {
@@ -206,32 +221,18 @@ impl App {
         if selected >= choices.len() {
             return;
         }
+        let chains: Vec<_> = choices
+            .iter()
+            .filter_map(|choice| match choice {
+                PickChoice::Patch(p) if !p.effects.is_empty() => Some(p.effects.clone()),
+                _ => None,
+            })
+            .collect();
         match choices.swap_remove(selected) {
-            PickChoice::Patch(patch) => self.load_patch(*patch),
+            PickChoice::Patch(preset) => self.load_preset(*preset, &chains),
             PickChoice::DrumKit => self.switch_to_kit(),
             PickChoice::Synth => self.switch_to_synth(),
         }
-    }
-
-    /// Replaces the edited patch with `chosen`. A pad's patch keeps its name,
-    /// which is the pad's.
-    fn load_patch(&mut self, chosen: PatchSpec) {
-        let on_kit = self.edited_kit().is_some();
-        let Some(current) = self.edited_patch_spec() else {
-            return;
-        };
-        let label = format!("Patch: {}", chosen.name);
-        let name = if on_kit {
-            current.name.clone()
-        } else {
-            chosen.name.clone()
-        };
-        let patch = PatchSpec {
-            id: current.id,
-            name,
-            ..chosen
-        };
-        self.edit(&label, Edit::SetPatch { patch }, None);
     }
 
     // ---- switching the instrument -----------------------------------------

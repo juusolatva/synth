@@ -15,7 +15,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). M17b (pedals and amp) is in progress: the distortion modes, the amps and the cabinet are built, the voicing of the cabinet's speakers is not chosen yet, and the modulation effects and guitar presets are still to come. [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
+M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). So is M17b (pedals and amp: distortion modes, amps and a cabinet, chorus, phaser and tremolo, and four guitar presets that carry their effects). [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -42,7 +42,7 @@ See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0
 
 ## Mixer
 
-The engine has a strip per track (trim, fader, pan with four pan laws, mute, solo, solo-safe, up to 8 inserts, up to 8 sends), up to 8 return buses, and a master chain: inserts, fader, then a brickwall limiter. The built-in insert effects are an EQ (high-pass, four bands, low-pass), a multimode filter, a compressor (with a sidechain key from another track), a delay, a reverb, a drive and a speaker cabinet. A track can be key-only (heard nowhere, feeding sidechains) and routing is rejected when it would form a cycle. Every strip and the master have peak, RMS and clip meters that a UI reads without missing a peak. The mixer is edited with `Edit`s (so it is undoable) and has a TUI screen (`4`): strips with eighth-block meters, a fader and gain-reduction column, insert and send rows, return buses, the pinned master and an insert editor panel. Keys are listed below.
+The engine has a strip per track (trim, fader, pan with four pan laws, mute, solo, solo-safe, up to 8 inserts, up to 8 sends), up to 8 return buses, and a master chain: inserts, fader, then a brickwall limiter. The built-in insert effects are an EQ (high-pass, four bands, low-pass), a multimode filter, a compressor (with a sidechain key from another track), a delay, a reverb, a drive, a speaker cabinet, a chorus, a phaser and a tremolo. A track can be key-only (heard nowhere, feeding sidechains) and routing is rejected when it would form a cycle. Every strip and the master have peak, RMS and clip meters that a UI reads without missing a peak. The mixer is edited with `Edit`s (so it is undoable) and has a TUI screen (`4`): strips with eighth-block meters, a fader and gain-reduction column, insert and send rows, return buses, the pinned master and an insert editor panel. Keys are listed below.
 
 ## Layout
 
@@ -52,7 +52,7 @@ The engine has a strip per track (trim, fader, pan with four pan laws, mute, sol
 crates/
   dsp/       pure DSP building blocks
   project/   song model, undo, timing, compile to Score
-  engine/    synth, sequencer, mixer (strips, returns, routing, meters), effects (EQ, Filter, Compressor, Delay, Reverb, Drive, Cabinet), offline render
+  engine/    synth, sequencer, mixer (strips, returns, routing, meters), effects (EQ, Filter, Compressor, Delay, Reverb, Drive, Cabinet, Chorus, Phaser, Tremolo), offline render
   audio-io/  cpal and midir device I/O (the only crate that touches them)
   app-core/  frontend-independent application logic
   tui/       terminal frontend (binary)
@@ -91,7 +91,7 @@ The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar patter
 | Channel page | the effects of the pad or synth sound, and a pad's level, pan, mute and sends: `j k` row, `h l` `H L` level, pan or send level, `0` 0 dB or centre, `Enter` type a value, open an effect, add one or toggle mute, `i` add effect, `e` edit effect, `x` remove, `b` bypass, `<` `>` move, `m` mute, `S` add send, `p` pre/post, `R` new return with a reverb, `a` audition, `K J` pad, `f` back. In the effect editor `j k` row, `h l` `H L` step, `0` default, `Enter` type a value, `b` bypass, `a` audition, `e` or `Esc` close |
 | `Space` | play / stop (stop returns to the play start); `P` plays from the cursor; `Home` to the start (bar 1) |
 | `Ctrl-l` | loop on / off |
-| `p` | patch picker (Init, the factory presets and `Drum Kit`; on a drum track the pad's sound and `Synth track`); `{` `}` switch pattern |
+| `p` | patch picker (Init, the factory presets and `Drum Kit`; on a drum track the pad's sound and `Synth track`); a preset with effects puts them on the sound's effect list, and one without takes away only effects still set as a preset brought them; `{` `}` switch pattern |
 | Drum track | on the Pattern screen `h l` step, `H L` bar, `j k` pad, `K J` top / bottom pad, `Enter` toggle a hit, `x` delete, `[ ]` velocity, `Shift`+arrows move, `v` select, `Ctrl-p` paste; on the Instrument screen `K J` next / previous pad and `a` plays it |
 | `u` / `Ctrl-r` | undo / redo |
 | `1`-`4`, `Tab` | switch screen (Arrangement, Pattern, Instrument and Mixer) |
@@ -149,10 +149,23 @@ A song whose sounds use any of unison, the slots, LFO 2, the mod envelope, tempo
 
 Both are effects like the others: on a track, a return or the master on the Mixer, or on a pad or synth sound on the Channel page. For a guitar-like amp, pick an `Amp` on a Cabinet, and put a Drive before it for more distortion. The sounds of the pedals and the amps were chosen by ear; the speakers' numbers are provisional, so how they sound can still change.
 
-- **Drive.** `Mode` is `Tanh`, `HardClip`, `Overdrive`, `Distortion`, `Fuzz` or `OctaveFuzz`. The last four are pedals: filters and one or two clipping stages (the octave fuzz adds the octave above a single low note), whose tone moves with `Drive` too, and oversampling, which keeps the false tones that distortion makes on high notes low (4x up to a 50 kHz device rate, 2x up to 100 kHz, none above). `Tanh` and `HardClip` are not oversampled and sound as they did before. At high `Drive`, `Distortion` and `Fuzz` still leave some false tones on high notes: faint up to about 2.5 kHz, but with `Fuzz` loud on notes near 5 kHz. `Distortion` cuts the deep end before it clips, so a soft, round bass note stays nearly clean at little `Drive`. `OctaveFuzz` is made for low notes: at little `Drive` it is much quieter from about 880 Hz up and all but gone an octave above that, and more `Drive` brings back only part of them. A pedal expects the level of a synth sound as it comes, so a much quieter input distorts less. In a pedal mode `Mix` at 0 is not the input bit for bit, because the dry part goes through the same resampler.
+- **Drive.** `Mode` is `Tanh`, `HardClip`, `Overdrive`, `Distortion`, `Fuzz` or `OctaveFuzz`. The last four are pedals: filters and one or two clipping stages (the octave fuzz adds the octave above a single low note), whose tone moves with `Drive` too, and oversampling, which keeps the false tones that distortion makes on high notes low (4x up to a 50 kHz device rate, 2x up to 100 kHz, none above). `Tanh` and `HardClip` are not oversampled and sound as they did before. At high `Drive`, `Distortion` and `Fuzz` still leave some false tones on high notes: faint up to about 2.5 kHz, a little clearer with `Fuzz` on notes near 5 kHz. `Distortion` cuts the deep end before it clips, so a soft, round bass note stays nearly clean at little `Drive`. `OctaveFuzz` is made for low notes: at little `Drive` it is much quieter from about 880 Hz up and all but gone an octave above that, and more `Drive` brings back only part of them. A pedal expects the level of a synth sound as it comes, so a much quieter input distorts less. In a pedal mode `Mix` at 0 is not the input bit for bit, because the dry part goes through the same resampler.
 - **Cabinet** (`CB`). `Type` is the speakers, `1x8`, `1x12`, `2x12` (open-back) or `4x12` (closed). `Mic position` goes from the middle of the cone (0) to its edge (1), `Low resonance` adds to the low bump or takes from it, and there are `Mix` and `Output`. `Amp` is `None` (as a new Cabinet has it), `Clean`, `Crunch` or `Modern`: tone controls and a gently clipping output stage before the speaker, independent of `Type` (they were chosen as Clean with the 2x12, Crunch with the 1x12 and Modern with the 4x12). A pedal before an amp drives it harder than a plain synth sound does; turn the pedal's `Output` down by about 6 dB for less. All of it is made of filters and curves, not of recordings or measurements of real gear.
 
 A song with a Cabinet, or with a Drive in one of the pedal modes (also only in a lane), is saved as file version 7, which older builds refuse to open.
+
+### Chorus, phaser and tremolo
+
+Three effects that move the sound by themselves, used in the same places.
+
+- **Chorus** (`CH`) adds one to four slightly detuned copies, `Stereo` spreads them. **Phaser** (`PH`) sweeps notches through the sound around `Center`; `Stages` and `Feedback` make them more and sharper. **Tremolo** (`TR`) moves the loudness up and down, or with `Mode` at `Pan` from side to side.
+- `Rate` is the speed in Hz. With `Sync` at a note length the sweep follows the song's tempo and position instead, and the Rate row says so.
+
+A song with one of these is saved as file version 8, which older builds refuse to open.
+
+### Guitars
+
+`p` offers `Clean Guitar`, `Crunch Guitar`, `Heavy Guitar` and `Lead Guitar`. Each is a synth sound with its effects, which land on the sound's Channel page (`f`), where they can be changed like any others. Loading one replaces the effects the sound had there, in one undo step, and the status line says what happened. Loading a preset without effects takes a preset's effects away again, unless you have changed them. Play the Heavy Guitar softly for dark, muted notes; on the Lead Guitar, notes that overlap slide into each other.
 
 ### Automation
 
@@ -249,7 +262,7 @@ Without the TUI, `cargo run -p audio-io --example beep -- --gain-db -12 --second
 cargo run --release -p audio-io --example keyboard
 ```
 
-`a w s e d f t g y h u j k o l p ; '` are a piano (`a` is C, the upper row holds the black keys; on a Nordic layout `ö` `ä` work as `;` `'`), `z` `x` shift by an octave, `1`-`4` pick the waveform (sine, triangle, saw, square), `5` toggles mono, `6` legato, `7` cycles glide, `8` toggles noise, `[` `]` move the filter cutoff a quarter octave down and up, `,` `.` the resonance by 0.05, `9` cycles the filter mode (LP, HP, BP, notch), `0` cycles the LFO-to-cutoff depth (0, 1, 2, 4 octaves) and `c` the filter-envelope depth (0, 2, 4 octaves), `v` loads the next preset (Init, then the factory presets in the order of the program's sound list; the other keys then continue from the preset's values), `-` and `=` (or `+`) move the master fader down and up by 3 dB, Space is panic and Esc or Ctrl-C quits. In kitty (or another terminal with the kitty keyboard protocol) notes sustain while held and chords work. Elsewhere, and with `--no-kitty`, each press plays for a fixed gate (`--gate-ms`, default 300) that key repeat extends; tapping a key again within its gate only extends the note, so use a shorter gate for fast repeats. If the example is killed by a signal, run `reset` to restore the terminal. It takes the same `--host`, `--device` and `--buffer` options as the TUI.
+`a w s e d f t g y h u j k o l p ; '` are a piano (`a` is C, the upper row holds the black keys; on a Nordic layout `ö` `ä` work as `;` `'`), `z` `x` shift by an octave, `1`-`4` pick the waveform (sine, triangle, saw, square), `5` toggles mono, `6` legato, `7` cycles glide, `8` toggles noise, `[` `]` move the filter cutoff a quarter octave down and up, `,` `.` the resonance by 0.05, `9` cycles the filter mode (LP, HP, BP, notch), `0` cycles the LFO-to-cutoff depth (0, 1, 2, 4 octaves) and `c` the filter-envelope depth (0, 2, 4 octaves), `v` loads the next preset (Init, then the factory presets in the order of the program's sound list, leaving out any with effects, which this example cannot play; the other keys then continue from the preset's values), `-` and `=` (or `+`) move the master fader down and up by 3 dB, Space is panic and Esc or Ctrl-C quits. In kitty (or another terminal with the kitty keyboard protocol) notes sustain while held and chords work. Elsewhere, and with `--no-kitty`, each press plays for a fixed gate (`--gate-ms`, default 300) that key repeat extends; tapping a key again within its gate only extends the note, so use a shorter gate for fast repeats. If the example is killed by a signal, run `reset` to restore the terminal. It takes the same `--host`, `--device` and `--buffer` options as the TUI.
 
 ### Rendering and playing a song
 
@@ -258,7 +271,7 @@ cargo run --release -p engine --example render -- [SONG.song.ron] [-o OUT.wav] [
 cargo run --release -p audio-io --example play -- [SONG.song.ron] [--loop] [--host NAME] [--device ID] [--buffer FRAMES]
 ```
 
-`render` is the same renderer as `:export`, without the app. It writes a WAV file (default `demo.wav` for the embedded demo song, 48 kHz, 32-bit float) and prints the duration, peak, render speed and counters. `--range loop` renders the loop region once, and the tail continues until the output stays below -80 dBFS for half a second, or a little longer than the longest delay time (at most `--tail-s`, default 10). Repeated renders on one machine are byte-identical. `play` plays the song through the audio device and shows the position, CPU load and xruns; it stops 2 s after the song end, or with `--loop` repeats the loop region until Ctrl-C.
+`render` is the same renderer as `:export`, without the app. It writes a WAV file (default `demo.wav` for the embedded demo song, 48 kHz, 32-bit float) and prints the duration, peak, render speed and counters. `--range loop` renders the loop region once, and the tail continues until the output stays below -80 dBFS for half a second, or a little longer than the longest delay time and deep slow tremolo cycle (at most `--tail-s`, default 10). Repeated renders on one machine are byte-identical. `play` plays the song through the audio device and shows the position, CPU load and xruns; it stops 2 s after the song end, or with `--loop` repeats the loop region until Ctrl-C.
 
 ## Checks (same as CI)
 

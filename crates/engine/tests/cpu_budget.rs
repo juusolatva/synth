@@ -33,7 +33,9 @@
 //! The unison gate (`reference_plus_unison_within_budget`) stacks both saws of
 //! every track seven high in stereo: the added load under 0.08. The amp gate
 //! (`reference_plus_amp_within_budget`, M17b) puts a Distortion pedal and a
-//! Cabinet with the Modern amp on 4 tracks: the added load under 0.12.
+//! Cabinet with the Modern amp on 4 tracks: the added load under 0.12. The
+//! pedalboard gate (`reference_plus_board_within_budget`) adds a Chorus and a
+//! Phaser and puts all four in instrument channels: under 0.15.
 //!
 //! The timing tests share one process and one thread pool, so they would
 //! inflate each other's wall-clock figures. Every measurement therefore holds
@@ -85,6 +87,9 @@ const DEFAULT_UNISON_DELTA: f64 = 0.08;
 /// reference load (PLAN.md section 10, which says how it was set), scaled like
 /// [`DEFAULT_FX_DELTA`].
 const DEFAULT_AMP_DELTA: f64 = 0.12;
+/// The most a whole pedalboard in the channels of 4 tracks may add to the
+/// reference load (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
+const DEFAULT_BOARD_DELTA: f64 = 0.15;
 const P99_LIMIT: f64 = 0.60;
 const SOUNDING_PEAK: f32 = 0.01;
 
@@ -190,6 +195,11 @@ fn reference_plus_unison_project_sounds_and_differs_from_the_reference() {
 #[test]
 fn reference_plus_amp_project_sounds_and_differs_from_the_reference() {
     assert_changes_the_output(load::AMP_TRACKS, load::reference_plus_amp_project);
+}
+
+#[test]
+fn reference_plus_board_project_sounds_and_differs_from_the_reference() {
+    assert_changes_the_output(load::AMP_TRACKS, load::reference_plus_board_project);
 }
 
 #[test]
@@ -539,6 +549,15 @@ fn reference_plus_unison_within_budget() {
 fn reference_plus_amp_within_budget() {
     let add = load::reference_plus_amp_project;
     assert_adds_to_reference("reference+amp/64", add, DEFAULT_AMP_DELTA);
+}
+
+/// The pedalboard gate: the amp gate's effects, a chorus and a phaser in the
+/// instrument channels of 4 tracks.
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_plus_board_within_budget() {
+    let add = load::reference_plus_board_project;
+    assert_adds_to_reference("reference+board/64", add, DEFAULT_BOARD_DELTA);
 }
 
 #[test]

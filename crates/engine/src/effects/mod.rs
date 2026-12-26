@@ -1,7 +1,7 @@
 //! Insert effects (PLAN.md 5.3): the [`Effect`] trait, parameter descriptions
 //! and the constructors. Every [`EffectKind`] has a real implementation:
-//! [`Eq`], [`FilterFx`], [`Compressor`], [`Delay`], [`Reverb`], [`Drive`] and
-//! [`Cabinet`].
+//! [`Eq`], [`FilterFx`], [`Compressor`], [`Delay`], [`Reverb`], [`Drive`],
+//! [`Cabinet`], [`Chorus`], [`Phaser`] and [`Tremolo`].
 
 use std::collections::BTreeMap;
 
@@ -9,24 +9,37 @@ use dsp::StereoBuf;
 use dsp::smoothed::Smoothed;
 use project::model::EffectKind;
 
+use crate::instrument::BeatClock;
+
 mod cabinet;
+mod chorus;
 mod compressor;
 mod delay;
 mod drive;
 mod eq;
 mod filter;
+mod glide;
+mod phaser;
 mod reverb;
+pub mod sweep;
+#[cfg(test)]
+mod test_util;
+mod tremolo;
 
 pub use cabinet::Cabinet;
+pub use chorus::Chorus;
 pub use compressor::Compressor;
 pub use delay::Delay;
+pub(crate) use delay::MAX_FEEDBACK;
 pub use drive::Drive;
 pub use eq::Eq;
 pub use filter::FilterFx;
+pub use phaser::Phaser;
 pub use project::effect_param::{
     MAX_EFFECT_PARAMS, ParamDesc, ParamScale, ParamUnit, param_descs, param_index,
 };
 pub use reverb::Reverb;
+pub use tremolo::Tremolo;
 
 /// Per-block context handed to [`Effect::process`].
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +48,8 @@ pub struct ProcessCtx<'a> {
     pub sidechain: Option<&'a StereoBuf>,
     pub bpm: f32,
     pub playing: bool,
+    /// Where the song is in this block, for what is locked to it.
+    pub clock: BeatClock,
 }
 
 /// An insert effect. `Send` only; it lives on the audio thread.
@@ -60,7 +75,7 @@ pub trait Effect: Send {
     }
 }
 
-/// Whether `kind` has a real implementation (all seven do).
+/// Whether `kind` has a real implementation (all of them do).
 #[must_use]
 pub fn is_implemented(kind: EffectKind) -> bool {
     match kind {
@@ -70,7 +85,10 @@ pub fn is_implemented(kind: EffectKind) -> bool {
         | EffectKind::Delay
         | EffectKind::Reverb
         | EffectKind::Drive
-        | EffectKind::Cabinet => true,
+        | EffectKind::Cabinet
+        | EffectKind::Chorus
+        | EffectKind::Phaser
+        | EffectKind::Tremolo => true,
     }
 }
 
@@ -95,6 +113,9 @@ pub fn create(kind: EffectKind, sample_rate: f32) -> Box<dyn Effect> {
         EffectKind::Reverb => Box::new(Reverb::new(sample_rate)),
         EffectKind::Drive => Box::new(Drive::new(sample_rate)),
         EffectKind::Cabinet => Box::new(Cabinet::new(sample_rate)),
+        EffectKind::Chorus => Box::new(Chorus::new(sample_rate)),
+        EffectKind::Phaser => Box::new(Phaser::new(sample_rate)),
+        EffectKind::Tremolo => Box::new(Tremolo::new(sample_rate)),
     };
     fx.prepare(sample_rate, crate::BLOCK_FRAMES);
     fx
@@ -137,7 +158,7 @@ pub fn create_configured(
 mod tests {
     use super::*;
 
-    const ALL: [EffectKind; 7] = [
+    const ALL: [EffectKind; 10] = [
         EffectKind::Eq,
         EffectKind::Filter,
         EffectKind::Compressor,
@@ -145,6 +166,9 @@ mod tests {
         EffectKind::Reverb,
         EffectKind::Drive,
         EffectKind::Cabinet,
+        EffectKind::Chorus,
+        EffectKind::Phaser,
+        EffectKind::Tremolo,
     ];
 
     #[test]
@@ -214,6 +238,9 @@ mod tests {
             EffectKind::Reverb => 4,
             EffectKind::Drive => 5,
             EffectKind::Cabinet => 6,
+            EffectKind::Chorus => 7,
+            EffectKind::Phaser => 8,
+            EffectKind::Tremolo => 9,
         }
     }
 
@@ -230,6 +257,7 @@ mod tests {
             sidechain: None,
             bpm: 120.0,
             playing: false,
+            clock: BeatClock::default(),
         };
         let mut bits = Vec::new();
         for block in 0..4 {
@@ -293,6 +321,7 @@ mod tests {
             sidechain: None,
             bpm: 120.0,
             playing: false,
+            clock: BeatClock::default(),
         };
         for kind in ALL {
             assert!(is_implemented(kind), "{kind:?}");
@@ -328,6 +357,7 @@ mod tests {
             sidechain: None,
             bpm: 120.0,
             playing: false,
+            clock: BeatClock::default(),
         };
         let mut impulse = StereoBuf::SILENT;
         impulse.l[0] = 1.0;

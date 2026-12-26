@@ -74,6 +74,8 @@ mod pointer_mixer;
 mod pointer_picker;
 mod pointer_roll;
 mod pointer_roll_drag;
+mod preset_click;
+mod preset_effects;
 mod record;
 mod record_sessions;
 mod record_song;

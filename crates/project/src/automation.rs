@@ -252,6 +252,10 @@ fn sound_info(param: PatchParamId) -> Option<AutoParam> {
     })
 }
 
+/// The keys of a modulation effect's sweep.
+const RATE_KEY: &str = "rate_hz";
+const SYNC_KEY: &str = "sync";
+
 fn effect_info(kind: EffectKind, key: &str) -> Option<AutoParam> {
     if key == BYPASS_KEY {
         return Some(AutoParam::stepped((0.0, 1.0, 0.0)));
@@ -326,6 +330,25 @@ fn sound_address(
     })
 }
 
+/// Whether the sweep of `insert` follows the tempo all the time, so that its
+/// free rate does nothing: its `sync` lane says so, or without one its knob.
+#[must_use]
+pub fn rate_is_synced(insert: &InsertModel) -> bool {
+    let Some(desc) =
+        param_index(insert.kind, SYNC_KEY).map(|i| param_descs(insert.kind)[usize::from(i)])
+    else {
+        return false;
+    };
+    let on = |value: f32| desc.clamp(value) >= 1.0;
+    match insert.automation.get(SYNC_KEY) {
+        Some(lane) if !lane.muted && !lane.points.is_empty() => {
+            lane.points.iter().all(|p| on(p.value))
+        }
+        _ => on(insert.params.get(SYNC_KEY).copied().unwrap_or(desc.default)),
+    }
+}
+
+/// `None` if the insert has no such parameter.
 fn insert_address(track: &Track, index: usize, key: &str) -> Option<Address> {
     let kind = track.strip.inserts.get(index)?.kind;
     let param = if key == BYPASS_KEY {
@@ -353,15 +376,23 @@ fn lane_address(project: &Project, track: &Track, target: &LaneTarget) -> Option
     }
 }
 
-/// Whether a lane of `target` would drive a parameter of `track` as it is
-/// now. One that would not is inert.
+/// Whether a lane of `target` would be heard on `track` as it is now. One that
+/// would not is inert. The lane of a synced sweep's rate is, but the engine
+/// gets it all the same: a knob can hold the `sync` lane off as the song plays.
 #[must_use]
 pub fn drives_a_parameter(project: &Project, track: &Track, target: &LaneTarget) -> bool {
-    lane_address(project, track, target).is_some()
+    lane_address(project, track, target).is_some() && !is_unused_rate(track, target)
 }
 
-/// The compiled curve of the lane of `target`, also of a muted or an inert one
-/// (which gets [`NO_ADDRESS`] if it has nothing to drive). `None` if the track
+fn is_unused_rate(track: &Track, target: &LaneTarget) -> bool {
+    let LaneTarget::Insert { index, key } = target else {
+        return false;
+    };
+    key == RATE_KEY && track.strip.inserts.get(*index).is_some_and(rate_is_synced)
+}
+
+/// The compiled curve of the lane of `target`, also of a muted one or
+/// one that is not heard (which gets [`NO_ADDRESS`] if it has nothing to drive). `None` if the track
 /// has no such lane or its parameter is unknown.
 #[must_use]
 pub fn compile_lane(project: &Project, track: &Track, target: &LaneTarget) -> Option<ScoreLane> {
