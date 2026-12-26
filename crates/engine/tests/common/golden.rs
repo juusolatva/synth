@@ -1,15 +1,16 @@
 //! Patches and a song for the golden render, for what the factory presets do
 //! not reach: tremolo, sample and hold, mono legato, the pitch envelope, pitch
-//! noise, notes that start inside a block, the mod slots, synced LFOs, unison
-//! and the Drive insert.
+//! noise, notes that start inside a block, the mod slots, synced LFOs, unison,
+//! the Drive and Cabinet inserts, the modulation inserts and the effects a
+//! preset brings.
 #![allow(dead_code)] // each test binary uses a different subset
 
 use project::automation::{AutoLane, AutoPoint, TrackParam};
 use project::ids::{PatchId, synth};
-use project::model::{EffectKind, InsertModel, InstrumentRef, Project, TempoPoint};
+use project::model::{EffectKind, InsertModel, InstrumentRef, Project, StripModel, TempoPoint};
 use project::patch::{
     AdsrSpec, FixedRouting, LfoSpec, LfoSync, LfoWave, ModDest, ModSlot, ModSource, NoiseKind,
-    NoiseSpec, OscSpec, PatchSpec, PitchEnvSpec, UnisonSpec, Wave,
+    NoiseSpec, OscSpec, PatchSpec, PitchEnvSpec, UnisonSpec, Wave, presets,
 };
 use project::patch_param::PatchParamId;
 
@@ -399,4 +400,32 @@ pub fn amp_switch() -> Project {
     let amps = [(0, 0.0), (BEAT, 1.0), (2 * BEAT, 2.0), (3 * BEAT, 3.0)];
     insert.automation = [("amp".to_owned(), points(&amps))].into();
     held_into(insert)
+}
+
+/// A `kind` insert with nothing changed on it.
+pub fn as_it_comes(kind: EffectKind) -> Project {
+    held_into(InsertModel {
+        kind,
+        ..InsertModel::default()
+    })
+}
+
+/// The held note on the factory preset `name`, with its effects in the
+/// instrument channel as picking it puts them there.
+pub fn guitar(name: &str) -> Project {
+    let preset = presets::with_effects()
+        .into_iter()
+        .find(|p| p.patch.name == name)
+        .expect("a factory preset");
+    assert!(!preset.effects.is_empty(), "{name} has effects");
+    let mut p = held_into_chain(Vec::new());
+    let id = PatchId(300);
+    p.patches.push(PatchSpec { id, ..preset.patch });
+    p.tracks[0].instrument = InstrumentRef::Synth(id);
+    let channel = StripModel {
+        inserts: preset.effects,
+        ..StripModel::default()
+    };
+    p.channels.insert(id, channel);
+    p
 }

@@ -84,14 +84,12 @@ const CHOSEN: [Chosen; 8] = [
     (
         PedalKind::Fuzz,
         3.6,
-        [3.68, 2.11, -0.79, -1.43, -4.24, -17.72, -12.49, -1.60, 0.13],
+        [3.67, 2.10, -0.78, -1.39, -3.84, -16.49, -11.89, -1.52, 0.13],
     ),
     (
         PedalKind::Fuzz,
         27.0,
-        [
-            5.55, 3.36, -4.01, -9.49, -23.83, -45.96, -13.28, -0.33, 0.02,
-        ],
+        [5.39, 3.24, -3.49, -5.24, -11.05, -27.93, -1.47, -0.10, 0.01],
     ),
     (
         PedalKind::OctaveFuzz,
@@ -180,8 +178,8 @@ fn the_fuzz_gate_cuts_only_far_below_a_note() {
         wet_db(PedalKind::Fuzz, drive, level(level_db)) - wet_db(PedalKind::Fuzz, drive, REFERENCE)
     };
     for drive in [27.0, 36.0] {
-        assert!(under(drive, -40.0) > -3.0, "{drive}");
-        assert!(under(drive, -60.0) < -40.0, "{drive}");
+        assert!(under(drive, -52.0) > -3.0, "{drive}");
+        assert!(under(drive, -68.0) < -40.0, "{drive}");
     }
 }
 

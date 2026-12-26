@@ -332,9 +332,6 @@ const SYNC: ParamDesc = desc(
     ParamScale::Stepped,
 );
 
-// The defaults of the modulation effects are starting points until they have
-// been chosen by ear.
-
 /// Chorus parameter table (index == `u16` id).
 static CHORUS_PARAMS: [ParamDesc; 7] = [
     hz("rate_hz", "Rate", (0.05, 5.0, 0.8)).stepped(0.1),

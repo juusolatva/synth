@@ -46,7 +46,7 @@ const SAMPLE_RATES: [SampleRate; 2] = [SampleRate(44_100), SampleRate(48_000)];
 const PRESETS: [&str; 3] = ["Sub Pluck Bass", "Saw Lead", "Warm Pad"];
 
 /// Hash of every sample's bits, in the order of [`scenes`].
-const HASHES: [(&str, u64); 60] = [
+const HASHES: [(&str, u64); 74] = [
     ("Sub Pluck Bass @ 44100", 0xe3cb_856c_31e6_f449),
     ("Sub Pluck Bass @ 48000", 0x3524_697f_b2ea_0ad5),
     ("Saw Lead @ 44100", 0xc3d1_f5b0_7be0_ce95),
@@ -95,8 +95,8 @@ const HASHES: [(&str, u64); 60] = [
     ("overdrive @ 48000", 0xda2c_b6da_09d5_5ae9),
     ("distortion @ 44100", 0xc812_c871_98a3_8469),
     ("distortion @ 48000", 0x17de_8699_b90d_fddd),
-    ("fuzz @ 44100", 0x15a8_d5bf_0eb3_9069),
-    ("fuzz @ 48000", 0xdcd6_3ef2_a64c_8a1d),
+    ("fuzz @ 44100", 0xe00a_0513_8313_95ad),
+    ("fuzz @ 48000", 0x885f_92c6_ce78_9ef1),
     ("octave fuzz @ 44100", 0xce4a_f25d_728d_1dbd),
     ("octave fuzz @ 48000", 0xec45_4566_91c5_4241),
     ("clean amp @ 44100", 0x2f17_e928_7e3c_e3e9),
@@ -107,6 +107,20 @@ const HASHES: [(&str, u64); 60] = [
     ("modern amp @ 48000", 0x523e_3426_b0ab_f5f9),
     ("amp switch @ 44100", 0x3732_559e_2a0f_5aa1),
     ("amp switch @ 48000", 0x9ee9_1679_559b_65a5),
+    ("clean guitar @ 44100", 0x3932_be4c_3e86_088c),
+    ("clean guitar @ 48000", 0x51de_7afb_08ad_5883),
+    ("crunch guitar @ 44100", 0x5a6e_30a2_07d0_8c45),
+    ("crunch guitar @ 48000", 0x7db6_77f5_a18f_7d89),
+    ("heavy guitar @ 44100", 0xf535_7d97_58d7_761d),
+    ("heavy guitar @ 48000", 0x4779_4ed1_f5c1_5fcd),
+    ("lead guitar @ 44100", 0x78fe_67f7_dd7f_8735),
+    ("lead guitar @ 48000", 0x4877_db3a_837e_ac51),
+    ("chorus @ 44100", 0xaff9_0a0d_9152_4217),
+    ("chorus @ 48000", 0x0486_6c65_e942_45d6),
+    ("phaser @ 44100", 0x6359_f85c_c83b_daf7),
+    ("phaser @ 48000", 0x6de0_037c_2454_ee32),
+    ("tremolo effect @ 44100", 0x0935_6165_96e5_b959),
+    ("tremolo effect @ 48000", 0x28b3_5aad_fff1_d6d9),
 ];
 
 /// Saved songs of the file versions after the first, each looping its first
@@ -165,6 +179,23 @@ const AMP_SONGS: [SongScene; 4] = [
     ("crunch amp", golden::crunch_amp),
     ("modern amp", golden::modern_amp),
     ("amp switch", golden::amp_switch),
+];
+
+/// The factory guitars through the effects they bring.
+const GUITAR_SONGS: [SongScene; 4] = [
+    ("clean guitar", || golden::guitar("Clean Guitar")),
+    ("crunch guitar", || golden::guitar("Crunch Guitar")),
+    ("heavy guitar", || golden::guitar("Heavy Guitar")),
+    ("lead guitar", || golden::guitar("Lead Guitar")),
+];
+
+/// Songs with a modulation effect as a new one comes.
+const MODULATION_SONGS: [SongScene; 3] = [
+    ("chorus", || golden::as_it_comes(EffectKind::Chorus)),
+    ("phaser", || golden::as_it_comes(EffectKind::Phaser)),
+    ("tremolo effect", || {
+        golden::as_it_comes(EffectKind::Tremolo)
+    }),
 ];
 
 /// Frames between two dumped frames. A prime, so the dump does not stay in
@@ -455,8 +486,8 @@ fn scenes() -> Vec<Scene> {
         .find(|p| p.name == "Ride")
         .expect("a factory preset");
     scenes.extend(at_both_rates("ride", |sr| render_preset(ride, sr)));
-    let drive_songs = DRIVE_SONGS.into_iter().chain(PEDAL_SONGS);
-    for (name, song) in drive_songs.chain(AMP_SONGS) {
+    let songs = DRIVE_SONGS.into_iter().chain(PEDAL_SONGS).chain(AMP_SONGS);
+    for (name, song) in songs.chain(GUITAR_SONGS).chain(MODULATION_SONGS) {
         let song = song();
         scenes.extend(at_both_rates(name, |sr| render_loop(&song, sr)));
     }

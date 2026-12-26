@@ -108,7 +108,7 @@ fn amplitude(level_db: f32) -> f32 {
 #[test]
 fn antiderivatives_match_numeric_integrals() {
     const STEP: f64 = 1e-4;
-    let fuzz = [0.02, 0.12, 0.5, 2.47].map(|gap| Curve::Fuzz { gap });
+    let fuzz = [0.02, 0.12, 0.5, 1.17].map(|gap| Curve::Fuzz { gap });
     for curve in [Curve::Soft, Curve::Hard].into_iter().chain(fuzz) {
         assert_eq!(curve.value(0.0), 0.0);
         assert_eq!(curve.integral(0.0), 0.0);

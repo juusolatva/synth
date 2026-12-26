@@ -257,8 +257,7 @@ fn distortion(knob: Knob) -> Voicing {
 }
 
 /// The knob moves the gain, the bias, the gate and the tone together. The gate
-/// grows about as fast as the gain above 0.9, so it cuts no more of a note
-/// there.
+/// grows no faster than the gain above 0.9, so it cuts no more of a note there.
 fn fuzz(knob: Knob) -> Voicing {
     let Knob { turn, tone } = knob;
     Voicing {
@@ -276,16 +275,16 @@ fn fuzz(knob: Knob) -> Voicing {
                     q: 0.8,
                 },
                 LowPass {
-                    hz: 4200.0 - 3000.0 * tone,
+                    hz: 4200.0 - 1500.0 * tone,
                 },
                 LowPass {
-                    hz: 6000.0 - 3200.0 * tone,
+                    hz: 6000.0 - 1200.0 * tone,
                 },
             ]),
         ],
         first: First::Clip(Clip {
             curve: Curve::Fuzz {
-                gap: 0.02 + 1.7 * turn * turn,
+                gap: 0.02 + 0.8 * turn * turn,
             },
             gain_db: knob.gain_db([26.0, 44.0]),
             bias: 0.05 + 0.4 * turn,
