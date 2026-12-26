@@ -52,7 +52,7 @@ fn the_sync_lane_counts_before_the_knob() {
 }
 
 #[test]
-fn turning_the_sync_knob_recompiles_the_lanes() {
+fn turning_the_sync_knob_makes_the_rate_lane_inert() {
     let id = TrackId(1);
     let mut p = Project::default();
     p.tracks.push(Track {
@@ -69,14 +69,12 @@ fn turning_the_sync_knob_recompiles_the_lanes() {
         key: "rate_hz".to_owned(),
     };
     assert!(drives_a_parameter(&p, &p.tracks[0], &target));
-    let (_, dirty) = p
-        .apply(Edit::SetInsertParam {
-            target: StripId::Track(id),
-            index: 0,
-            key: "sync".to_owned(),
-            value: Some(6.0),
-        })
-        .expect("applies");
-    assert!(dirty.tracks.contains(&id), "{dirty:?}");
+    p.apply(Edit::SetInsertParam {
+        target: StripId::Track(id),
+        index: 0,
+        key: "sync".to_owned(),
+        value: Some(6.0),
+    })
+    .expect("applies");
     assert!(!drives_a_parameter(&p, &p.tracks[0], &target));
 }

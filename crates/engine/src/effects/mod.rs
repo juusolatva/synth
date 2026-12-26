@@ -30,6 +30,7 @@ pub use cabinet::Cabinet;
 pub use chorus::Chorus;
 pub use compressor::Compressor;
 pub use delay::Delay;
+pub(crate) use delay::MAX_FEEDBACK;
 pub use drive::Drive;
 pub use eq::Eq;
 pub use filter::FilterFx;

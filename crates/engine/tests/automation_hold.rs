@@ -50,6 +50,22 @@ fn a_value_sent_again_holds_nothing() {
     assert_eq!(song.value(&fader()), Some(LANE_DB));
 }
 
+/// A knob can hold the Sync lane off, and then the rate is heard.
+#[test]
+fn the_rate_lane_under_a_sync_lane_is_followed() {
+    let (sync, rate) = (of_insert(0, "sync"), of_insert(0, "rate_hz"));
+    let p = with_insert(song(), EffectKind::Chorus);
+    let p = with_lane(p, &sync, constant(6.0));
+    let mut song = Song::new(with_lane(p, &rate, constant(2.0)));
+    song.blocks(1);
+    // The knob is at 0 already, so it has to turn away first.
+    song.param(&sync, 3.0);
+    song.param(&sync, 0.0);
+    song.blocks(1);
+    assert_eq!(song.value(&sync), None, "held off");
+    assert_eq!(song.value(&rate), Some(2.0));
+}
+
 #[test]
 fn a_bypass_sent_again_holds_nothing() {
     let target = of_insert(0, "bypass");

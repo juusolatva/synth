@@ -317,7 +317,6 @@ fn a_tail_waits_out_the_quiet_half_of_a_slow_tremolo() {
     assert_heard_after_the_trough(&trembling(delay, &synced), "synced");
 }
 
-/// The rate, sync, depth and mode may each come from a lane over the knob.
 #[test]
 fn a_tail_waits_out_a_delay_and_a_tremolo_one_after_the_other() {
     // Echoes 3.05 s apart under a 4 s tremolo: the first two fall in its quiet
@@ -334,6 +333,23 @@ fn a_tail_waits_out_a_delay_and_a_tremolo_one_after_the_other() {
     assert!(peak_at(&samples, 9.15) > 1e-3, "the tail is cut");
 }
 
+/// Echoes 3.5 s apart come half a second earlier in a 4 s cycle each time, so
+/// three in a row fall in its quiet half and the fourth on its edge.
+#[test]
+fn a_tail_waits_out_every_echo_that_a_tremolo_hides_in_a_row() {
+    let delay = echoed(3500.0, 0.9).tracks[0].strip.inserts.remove(0);
+    let long = RenderOptions {
+        max_tail_s: 40.0,
+        ..opts()
+    };
+    let (samples, _) = render_vec(&trembling(delay, SLOW), &long);
+    for quiet_s in [3.5, 7.0, 10.5] {
+        assert!(peak_at(&samples, quiet_s) < 1e-3, "hidden at {quiet_s} s");
+    }
+    assert!(peak_at(&samples, 17.5) > 1e-3, "the tail is cut");
+}
+
+/// The rate, sync, depth and mode may each come from a lane over the knob.
 #[test]
 fn a_tail_waits_out_a_tremolo_set_by_its_lanes() {
     let delay = echoed(250.0, 0.9).tracks[0].strip.inserts.remove(0);

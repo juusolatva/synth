@@ -6,7 +6,7 @@ use project::model::{EffectKind, InsertModel, Project};
 use project::note_len::NOTE_LENGTHS;
 use project::timing::PPQ;
 
-use crate::effects::param_descs;
+use crate::effects::{MAX_FEEDBACK, param_descs};
 
 /// A tail ends when the output stays below this (-80 dBFS) ...
 const TAIL_SILENCE_PEAK: f32 = 1e-4;
@@ -25,6 +25,14 @@ const TAIL_FADE_S: f64 = 0.05;
 /// for part of its cycle (its trough is 20 dB down or more).
 const DEEP_TREMOLO: f32 = 0.9;
 
+/// The part of a tremolo's cycle in which it can hide an echo: half of it.
+/// Outside that it takes less than 6 dB away, for every shape.
+const TREMOLO_QUIET: f64 = 0.5;
+
+/// Echoes that move by less of the tremolo's cycle than this in all, until
+/// they are gone, are taken as standing still in it.
+const LOCKED_DRIFT: f64 = 0.01;
+
 /// Every insert of every strip that sounds at some time.
 fn sounding_inserts(project: &Project) -> impl Iterator<Item = &InsertModel> {
     let strips = project.tracks.iter().map(|t| &t.strip);
@@ -37,23 +45,69 @@ fn sounding_inserts(project: &Project) -> impl Iterator<Item = &InsertModel> {
         .filter(|insert| sounds(insert))
 }
 
-/// The longest time of a delay that sounds, on any strip, in seconds (0 without
-/// one), with what automation lanes make of it.
-pub(super) fn longest_delay_s(project: &Project) -> f64 {
-    sounding_inserts(project)
-        .filter_map(delay_s)
-        .fold(0.0, f64::max)
+/// A time that automation lanes or the tempo may change.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Period {
+    longest_s: f64,
+    /// It never changes.
+    steady: bool,
 }
 
-/// The longest cycle of a tremolo that sounds and can near silence its strip,
-/// in seconds (0 without one), with what automation lanes make of it.
-pub(super) fn longest_tremolo_s(project: &Project) -> f64 {
-    // A synced cycle is longest at the slowest tempo of the song.
-    let tempo = project.timing.tempo.iter().map(|p| p.bpm);
-    let slowest = tempo.reduce(f32::min).unwrap_or(120.0);
-    sounding_inserts(project)
-        .filter_map(|insert| tremolo_s(insert, slowest))
-        .fold(0.0, f64::max)
+/// The echoes of a delay.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Echoes {
+    period: Period,
+    /// How many a full-scale sound leaves above the silence threshold.
+    count: f64,
+}
+
+impl Echoes {
+    /// The longest quiet between two of them that are heard through a tremolo
+    /// with the cycle `cycle`.
+    ///
+    /// Each echo falls later in the cycle than the one before, by `step`, so
+    /// several in a row can fall in its quiet part. No gap is longer than all
+    /// the echoes together.
+    fn gap_under(&self, cycle: Period) -> f64 {
+        let delay_s = self.period.longest_s;
+        let one_after_the_other = delay_s + cycle.longest_s;
+        let all = delay_s * self.count;
+        let hidden = if self.period.steady && cycle.steady {
+            let turns = delay_s / cycle.longest_s;
+            let step = (turns - turns.round()).abs();
+            if step * self.count < LOCKED_DRIFT {
+                return one_after_the_other;
+            }
+            delay_s * ((TREMOLO_QUIET / step).floor() + 2.0)
+        } else {
+            all
+        };
+        hidden.min(all).max(one_after_the_other)
+    }
+}
+
+/// The longest quiet that the delays and the deep tremolos of `project` can
+/// leave in a tail that goes on, in seconds (0 without them), with what
+/// automation lanes make of them. Any tremolo may follow any delay.
+pub(super) fn longest_gap_s(project: &Project) -> f64 {
+    let tremolos: Vec<Period> = sounding_inserts(project)
+        .filter_map(|insert| tremolo_cycle(insert, tempo_range(project)))
+        .collect();
+    let mut longest = tremolos.iter().fold(0.0, |s, t| t.longest_s.max(s));
+    for echoes in sounding_inserts(project).filter_map(echoes) {
+        longest = echoes.period.longest_s.max(longest);
+        for &cycle in &tremolos {
+            longest = echoes.gap_under(cycle).max(longest);
+        }
+    }
+    longest
+}
+
+/// The slowest and the fastest tempo of the song.
+fn tempo_range(project: &Project) -> (f32, f32) {
+    let tempo = || project.timing.tempo.iter().map(|p| p.bpm);
+    let slowest = tempo().reduce(f32::min).unwrap_or(120.0);
+    (slowest, tempo().reduce(f32::max).unwrap_or(slowest))
 }
 
 /// The least and the most that `key` of `insert` is set to: by its lane in
@@ -76,9 +130,9 @@ fn range(insert: &InsertModel, key: &str) -> Option<(f32, f32)> {
     Some((desc.clamp(low), desc.clamp(high)))
 }
 
-/// The longest cycle of `insert`, if it is a tremolo that is ever deep enough
-/// and not a pan. `bpm` is the tempo of a synced cycle.
-fn tremolo_s(insert: &InsertModel, bpm: f32) -> Option<f64> {
+/// The cycle of `insert`, if it is a tremolo that is ever deep enough and not
+/// a pan. A synced cycle is longest at the slowest tempo.
+fn tremolo_cycle(insert: &InsertModel, (slowest, fastest): (f32, f32)) -> Option<Period> {
     if insert.kind != EffectKind::Tremolo {
         return None;
     }
@@ -90,11 +144,18 @@ fn tremolo_s(insert: &InsertModel, bpm: f32) -> Option<f64> {
     // A lower index is a longer note.
     let synced = (longest >= 1.0).then(|| {
         let ticks = NOTE_LENGTHS[(shortest.max(1.0) as usize - 1).min(NOTE_LENGTHS.len() - 1)].1;
-        ticks as f64 / PPQ as f64 * 60.0 / f64::from(bpm)
+        ticks as f64 / PPQ as f64 * 60.0 / f64::from(slowest)
     });
-    let rate_hz = range(insert, "rate_hz")?.0;
+    let (rate_hz, top_rate_hz) = range(insert, "rate_hz")?;
     let free = (shortest < 1.0).then(|| 1.0 / f64::from(rate_hz));
-    synced.into_iter().chain(free).reduce(f64::max)
+    let steady = shortest == longest
+        && if synced.is_some() {
+            slowest == fastest
+        } else {
+            rate_hz == top_rate_hz
+        };
+    let longest_s = synced.into_iter().chain(free).reduce(f64::max)?;
+    Some(Period { longest_s, steady })
 }
 
 /// The lane of `key` of `insert` that is followed.
@@ -111,12 +172,21 @@ fn sounds(insert: &InsertModel) -> bool {
     }
 }
 
-/// The longest delay time of `insert`, if it is a delay.
-fn delay_s(insert: &InsertModel) -> Option<f64> {
+/// The echoes of `insert`, if it is a delay.
+fn echoes(insert: &InsertModel) -> Option<Echoes> {
     if insert.kind != EffectKind::Delay {
         return None;
     }
-    Some(f64::from(range(insert, "time_ms")?.1) / 1000.0)
+    let (shortest, longest) = range(insert, "time_ms")?;
+    let feedback = f64::from(range(insert, "feedback")?.1.min(MAX_FEEDBACK));
+    // The first echo is as loud as the sound; without feedback it is the only
+    // one (the logarithm of 0 is minus infinity).
+    let count = 1.0 + (f64::from(TAIL_SILENCE_PEAK).ln() / feedback.ln()).ceil();
+    let period = Period {
+        longest_s: f64::from(longest) / 1000.0,
+        steady: shortest == longest,
+    };
+    Some(Echoes { period, count })
 }
 
 /// Tracks the tail: where it starts, how long it is and how long the output
@@ -147,7 +217,7 @@ impl Tail {
 
     /// Waits for more quiet than a gap of `gap_s` in a tail that goes on:
     /// that between the echoes of a delay, or the quiet part of a tremolo's
-    /// cycle, or both one after the other.
+    /// cycle, or what both make together ([`longest_gap_s`]).
     pub(super) fn outlast_gaps(mut self, sample_rate: u32, gap_s: f64) -> Self {
         let frames = (f64::from(sample_rate) * gap_s * TAIL_GAP_MARGIN).ceil() as u64;
         self.quiet_needed = self.quiet_needed.max(frames);
@@ -261,24 +331,24 @@ mod tests {
             ..StripModel::default()
         };
         let mut p = Project::default();
-        assert_eq!(longest_delay_s(&p), 0.0);
+        assert_eq!(longest_gap_s(&p), 0.0);
         p.tracks.push(project::model::Track {
             strip: strip(delay(700.0)),
             ..Default::default()
         });
-        assert!((longest_delay_s(&p) - 0.7).abs() < 1e-6);
+        assert!((longest_gap_s(&p) - 0.7).abs() < 1e-6);
         p.mixer.returns.push(ReturnModel {
             strip: strip(delay(900.0)),
             ..ReturnModel::default()
         });
-        assert!((longest_delay_s(&p) - 0.9).abs() < 1e-6);
+        assert!((longest_gap_s(&p) - 0.9).abs() < 1e-6);
         p.channels
             .insert(project::ids::PatchId(1), strip(delay(1100.0)));
-        assert!((longest_delay_s(&p) - 1.1).abs() < 1e-6);
+        assert!((longest_gap_s(&p) - 1.1).abs() < 1e-6);
         p.mixer.master.inserts.push(delay(9000.0));
-        assert!((longest_delay_s(&p) - 4.0).abs() < 1e-6, "clamped");
+        assert!((longest_gap_s(&p) - 4.0).abs() < 1e-6, "clamped");
         p.mixer.master.inserts[0].bypass = true;
-        assert!((longest_delay_s(&p) - 1.1).abs() < 1e-6);
+        assert!((longest_gap_s(&p) - 1.1).abs() < 1e-6);
         p.mixer.master.inserts[0] = InsertModel {
             kind: EffectKind::Delay,
             ..InsertModel::default()
@@ -286,7 +356,7 @@ mod tests {
         p.channels.clear();
         p.mixer.returns.clear();
         p.tracks.clear();
-        assert!((longest_delay_s(&p) - 0.25).abs() < 1e-6, "the default");
+        assert!((longest_gap_s(&p) - 0.25).abs() < 1e-6, "the default");
     }
 
     #[test]
@@ -324,7 +394,7 @@ mod tests {
                 strip,
                 ..Track::default()
             });
-            (longest_delay_s(&p) * 1000.0).round()
+            (longest_gap_s(&p) * 1000.0).round()
         };
         let time = |values| [("time_ms", lane(values))];
         assert_eq!(longest(false, &time(&[100.0, 900.0, 200.0])), 900.0);
@@ -346,7 +416,9 @@ mod tests {
             params: params.iter().map(|&(k, v)| (k.to_owned(), v)).collect(),
             ..InsertModel::default()
         };
-        let cycle = |params: &[(&str, f32)]| tremolo_s(&insert(params), 60.0);
+        let cycle = |params: &[(&str, f32)]| {
+            tremolo_cycle(&insert(params), (60.0, 60.0)).map(|c| c.longest_s)
+        };
         let deep = |key, value| cycle(&[("depth", 1.0), (key, value)]);
         assert_eq!(deep("rate_hz", 0.5), Some(2.0));
         // 1/1 at 60 bpm.
@@ -354,6 +426,49 @@ mod tests {
         assert_eq!(cycle(&[("depth", 0.85), ("rate_hz", 0.1)]), None);
         assert_eq!(deep("mode", 1.0), None, "a pan");
         assert_eq!(cycle(&[]), None, "the default depth");
+    }
+
+    #[test]
+    fn echoes_that_fall_in_the_quiet_part_one_after_another_widen_the_gap() {
+        let steady = |longest_s| Period {
+            longest_s,
+            steady: true,
+        };
+        let gap = |delay_s, count, cycle| {
+            let period = steady(delay_s);
+            Echoes { period, count }.gap_under(cycle)
+        };
+        let moving = Period {
+            steady: false,
+            ..steady(0.5)
+        };
+        let cases = [
+            // An eighth of the cycle back each time: up to five are hidden.
+            ((3.5, 100.0, steady(4.0)), 6.0 * 3.5, "five hidden"),
+            ((3.5, 4.0, steady(4.0)), 4.0 * 3.5, "all there are"),
+            ((0.5, 50.0, steady(0.5)), 1.0, "always at one place"),
+            ((0.25, 1.0, steady(4.0)), 4.25, "no less than both"),
+            ((0.5, 50.0, moving), 25.0, "no telling which"),
+        ];
+        for ((delay_s, count, cycle), want, what) in cases {
+            assert_eq!(gap(delay_s, count, cycle), want, "{what}");
+        }
+    }
+
+    #[test]
+    fn echoes_are_counted_down_to_the_silence_threshold() {
+        let count = |feedback: f32| {
+            let insert = InsertModel {
+                kind: EffectKind::Delay,
+                params: [("feedback".to_owned(), feedback)].into(),
+                ..InsertModel::default()
+            };
+            echoes(&insert).map(|e| e.count)
+        };
+        assert_eq!(count(0.0), Some(1.0));
+        // 0.35^9 is under 1e-4, 0.35^8 is not.
+        assert_eq!(count(0.35), Some(10.0));
+        assert!(count(1.0).is_some_and(|n| n > 400.0 && n < 500.0));
     }
 
     #[test]
@@ -369,7 +484,7 @@ mod tests {
             params: [("depth".to_owned(), 1.0), ("sync".to_owned(), 3.0)].into(),
             ..InsertModel::default()
         });
-        assert_eq!(longest_tremolo_s(&p), 4.0);
+        assert_eq!(longest_gap_s(&p), 4.0);
     }
 
     #[test]
