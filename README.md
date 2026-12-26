@@ -8,13 +8,14 @@ A small music-making app written in Rust:
 - **Live playing and recording**: the computer keyboard as a piano, MIDI keyboards, step-by-step note entry, and recording into clips with a count-in and a metronome.
 - **Automation**: lanes of points that move a sound parameter, the fader, pan, a send or an effect over the song, edited under the arrangement with keys or the mouse.
 - **Instrument effects**: every drum pad and synth sound can have up to 4 effects of its own, and a pad also its own level, pan, mute and sends to the returns.
+- **Distortion and cabinet**: overdrive, distortion, fuzz and octave fuzz modes on the Drive effect, and a guitar amp and speaker cabinet made of filters.
 - **Mixer**: one channel strip per track (gain, pan, mute/solo, insert effects, sends), return buses, and a master chain ending in a limiter, with metering.
 
 The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a UI-agnostic library, so an egui GUI can be added later without changing it.
 
 ## Status
 
-M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
+M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). M17b (pedals and amp) is in progress: the distortion modes, the amps and the cabinet are built, the voicing of the cabinet's speakers is not chosen yet, and the modulation effects and guitar presets are still to come. [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -41,7 +42,7 @@ See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0
 
 ## Mixer
 
-The engine has a strip per track (trim, fader, pan with four pan laws, mute, solo, solo-safe, up to 8 inserts, up to 8 sends), up to 8 return buses, and a master chain: inserts, fader, then a brickwall limiter. The built-in insert effects are an EQ (high-pass, four bands, low-pass), a multimode filter, a compressor (with a sidechain key from another track), a delay, a reverb and a drive. A track can be key-only (heard nowhere, feeding sidechains) and routing is rejected when it would form a cycle. Every strip and the master have peak, RMS and clip meters that a UI reads without missing a peak. The mixer is edited with `Edit`s (so it is undoable) and has a TUI screen (`4`): strips with eighth-block meters, a fader and gain-reduction column, insert and send rows, return buses, the pinned master and an insert editor panel. Keys are listed below.
+The engine has a strip per track (trim, fader, pan with four pan laws, mute, solo, solo-safe, up to 8 inserts, up to 8 sends), up to 8 return buses, and a master chain: inserts, fader, then a brickwall limiter. The built-in insert effects are an EQ (high-pass, four bands, low-pass), a multimode filter, a compressor (with a sidechain key from another track), a delay, a reverb, a drive and a speaker cabinet. A track can be key-only (heard nowhere, feeding sidechains) and routing is rejected when it would form a cycle. Every strip and the master have peak, RMS and clip meters that a UI reads without missing a peak. The mixer is edited with `Edit`s (so it is undoable) and has a TUI screen (`4`): strips with eighth-block meters, a fader and gain-reduction column, insert and send rows, return buses, the pinned master and an insert editor panel. Keys are listed below.
 
 ## Layout
 
@@ -51,7 +52,7 @@ The engine has a strip per track (trim, fader, pan with four pan laws, mute, sol
 crates/
   dsp/       pure DSP building blocks
   project/   song model, undo, timing, compile to Score
-  engine/    synth, sequencer, mixer (strips, returns, routing, meters), effects (EQ, Filter, Compressor, Delay, Reverb, Drive), offline render
+  engine/    synth, sequencer, mixer (strips, returns, routing, meters), effects (EQ, Filter, Compressor, Delay, Reverb, Drive, Cabinet), offline render
   audio-io/  cpal and midir device I/O (the only crate that touches them)
   app-core/  frontend-independent application logic
   tui/       terminal frontend (binary)
@@ -143,6 +144,15 @@ These are rows of the Instrument screen's Sound list, on synth sounds and drum p
 - **Lanes.** Only amounts can be automated (`A`). Clearing a slot keeps its lane.
 
 A song whose sounds use any of unison, the slots, LFO 2, the mod envelope, tempo sync or pink noise, or whose lanes move one, is saved as file version 5 or later, which older builds refuse to open. Other songs are saved as before.
+
+### Distortion and cabinet
+
+Both are effects like the others: on a track, a return or the master on the Mixer, or on a pad or synth sound on the Channel page. For a guitar-like amp, pick an `Amp` on a Cabinet, and put a Drive before it for more distortion. The sounds of the pedals and the amps were chosen by ear; the speakers' numbers are provisional, so how they sound can still change.
+
+- **Drive.** `Mode` is `Tanh`, `HardClip`, `Overdrive`, `Distortion`, `Fuzz` or `OctaveFuzz`. The last four are pedals: filters and one or two clipping stages (the octave fuzz adds the octave above a single low note), whose tone moves with `Drive` too, and oversampling, which keeps the false tones that distortion makes on high notes low (4x up to a 50 kHz device rate, 2x up to 100 kHz, none above). `Tanh` and `HardClip` are not oversampled and sound as they did before. At high `Drive`, `Distortion` and `Fuzz` still leave some false tones on high notes: faint up to about 2.5 kHz, but with `Fuzz` loud on notes near 5 kHz. `Distortion` cuts the deep end before it clips, so a soft, round bass note stays nearly clean at little `Drive`. `OctaveFuzz` is made for low notes: at little `Drive` it is much quieter from about 880 Hz up and all but gone an octave above that, and more `Drive` brings back only part of them. A pedal expects the level of a synth sound as it comes, so a much quieter input distorts less. In a pedal mode `Mix` at 0 is not the input bit for bit, because the dry part goes through the same resampler.
+- **Cabinet** (`CB`). `Type` is the speakers, `1x8`, `1x12`, `2x12` (open-back) or `4x12` (closed). `Mic position` goes from the middle of the cone (0) to its edge (1), `Low resonance` adds to the low bump or takes from it, and there are `Mix` and `Output`. `Amp` is `None` (as a new Cabinet has it), `Clean`, `Crunch` or `Modern`: tone controls and a gently clipping output stage before the speaker, independent of `Type` (they were chosen as Clean with the 2x12, Crunch with the 1x12 and Modern with the 4x12). A pedal before an amp drives it harder than a plain synth sound does; turn the pedal's `Output` down by about 6 dB for less. All of it is made of filters and curves, not of recordings or measurements of real gear.
+
+A song with a Cabinet, or with a Drive in one of the pedal modes (also only in a lane), is saved as file version 7, which older builds refuse to open.
 
 ### Automation
 

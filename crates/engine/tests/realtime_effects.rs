@@ -1,4 +1,4 @@
-//! The six real effects on the audio thread never allocate or free (PLAN.md
+//! The real effects on the audio thread never allocate or free (PLAN.md
 //! 10, AGENTS.md): processing, parameter storms, key route changes, insert
 //! swaps and the retirement of big delay and reverb buffers.
 //!
@@ -40,15 +40,15 @@ const HOSTILE: [f32; 9] = [
 /// Every strip with its inserts, compressors first (the key table names
 /// position 0). Every kind appears on a track, a return and the master.
 fn layout() -> [(StripRef, &'static [EffectKind]); 4] {
-    use EffectKind::{Compressor, Delay, Drive, Eq, Filter, Reverb};
+    use EffectKind::{Cabinet, Compressor, Delay, Drive, Eq, Filter, Reverb};
     [
         (
             StripRef::Track(0),
-            &[Compressor, Eq, Filter, Delay, Reverb, Drive],
+            &[Compressor, Eq, Filter, Delay, Reverb, Drive, Cabinet],
         ),
         (StripRef::Track(1), &[Compressor, Drive, Delay]),
-        (StripRef::Return(0), &[Compressor, Reverb, Delay]),
-        (StripRef::Master, &[Compressor, Drive, Eq, Reverb]),
+        (StripRef::Return(0), &[Compressor, Reverb, Delay, Cabinet]),
+        (StripRef::Master, &[Compressor, Drive, Eq, Reverb, Cabinet]),
     ]
 }
 
@@ -172,7 +172,13 @@ fn ninth_insert_rejected_and_retired_for_new_kinds() {
     }
     send_and_process(&mut e, &mut h, vec![]);
     let before = violations();
-    for kind in [EffectKind::Delay, EffectKind::Reverb, EffectKind::Drive] {
+    let rejected = [
+        EffectKind::Delay,
+        EffectKind::Reverb,
+        EffectKind::Drive,
+        EffectKind::Cabinet,
+    ];
+    for kind in rejected {
         let freed = send_and_process(
             &mut e,
             &mut h,
@@ -330,4 +336,48 @@ fn park_and_guard_reset_is_cheap_for_delay() {
         cheapest * 4 < scan,
         "slowest block {cheapest:?} vs scanning the line {scan:?}"
     );
+}
+
+/// A parameter of a kind of insert and the value to send it.
+struct Turn {
+    kind: EffectKind,
+    param: u16,
+    value: f32,
+}
+
+/// Sends the value to the parameter of every insert of its kind in [`layout`].
+fn turn(h: &mut EngineHandle, turn: Turn) {
+    let Turn { kind, param, value } = turn;
+    for (strip, kinds) in layout() {
+        let found = (0u8..).zip(kinds).filter(|(_, k)| **k == kind);
+        for (pos, _) in found {
+            let id = param_id(strip, pos, param);
+            h.send(Command::SetParam { id, value }).unwrap();
+        }
+    }
+}
+
+/// Every Drive goes through all six modes and every Cabinet through all four
+/// types and amps, a block or a few apart, so changes meet running
+/// crossfades: nothing a change needs is allocated or freed.
+#[test]
+fn drive_mode_and_cabinet_changes_never_allocate() {
+    let (mut e, mut h) = all_effects_rig();
+    let mut buf = vec![0.0f32; 2 * 4096];
+    let before = violations();
+    for i in 0..400 {
+        let turns = [
+            (EffectKind::Drive, 0, (i * 5) % 6),
+            (EffectKind::Cabinet, 0, (i * 3) % 4),
+            (EffectKind::Cabinet, 5, (i / 3) % 4),
+        ];
+        for (kind, param, value) in turns {
+            let value = value as f32;
+            turn(&mut h, Turn { kind, param, value });
+        }
+        e.process(&mut buf[..2 * SIZES[i % SIZES.len()]]);
+        h.collect_garbage();
+    }
+    assert_eq!(violations() - before, 0, "a change allocated or freed");
+    assert_eq!(h.shared.dropped_commands(), 0);
 }

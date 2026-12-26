@@ -243,14 +243,23 @@ static REVERB_PARAMS: [ParamDesc; 5] = [
     pct("dry", "Dry", 1.0),
 ];
 
-const DRIVE_MODES: &[&str] = &["Tanh", "HardClip"];
+/// Modes 0 and 1 are waveshapers at the sample rate; the rest are oversampled
+/// pedals.
+const DRIVE_MODES: &[&str] = &[
+    "Tanh",
+    "HardClip",
+    "Overdrive",
+    "Distortion",
+    "Fuzz",
+    "OctaveFuzz",
+];
 
 /// Drive parameter table (index == `u16` id).
 static DRIVE_PARAMS: [ParamDesc; 5] = [
     desc(
         ("mode", "Mode"),
         ParamUnit::Choice(DRIVE_MODES),
-        (0.0, 1.0, 0.0),
+        (0.0, 5.0, 0.0),
         ParamScale::Stepped,
     ),
     desc(
@@ -271,6 +280,44 @@ static DRIVE_PARAMS: [ParamDesc; 5] = [
     pct("mix", "Mix", 1.0),
 ];
 
+/// The cabinets of `dsp::cab`, in its order.
+const CABINET_TYPES: &[&str] = &["1x8", "1x12", "2x12", "4x12"];
+
+/// The amps of `dsp::pedal`, in its order, after none.
+const CABINET_AMPS: &[&str] = &["None", "Clean", "Crunch", "Modern"];
+
+/// Cabinet parameter table (index == `u16` id).
+static CABINET_PARAMS: [ParamDesc; 6] = [
+    desc(
+        ("type", "Type"),
+        ParamUnit::Choice(CABINET_TYPES),
+        (0.0, 3.0, 1.0),
+        ParamScale::Stepped,
+    ),
+    pct("tone", "Mic position", 0.35),
+    desc(
+        ("low_res_db", "Low resonance"),
+        ParamUnit::Db,
+        (-6.0, 6.0, 0.0),
+        ParamScale::Linear,
+    )
+    .stepped(0.5),
+    pct("mix", "Mix", 1.0),
+    desc(
+        ("output_db", "Output"),
+        ParamUnit::Db,
+        (-24.0, 12.0, 0.0),
+        ParamScale::Linear,
+    )
+    .stepped(0.5),
+    desc(
+        ("amp", "Amp"),
+        ParamUnit::Choice(CABINET_AMPS),
+        (0.0, 3.0, 0.0),
+        ParamScale::Stepped,
+    ),
+];
+
 /// The parameters of `kind`.
 #[must_use]
 pub fn param_descs(kind: EffectKind) -> &'static [ParamDesc] {
@@ -281,6 +328,7 @@ pub fn param_descs(kind: EffectKind) -> &'static [ParamDesc] {
         EffectKind::Delay => &DELAY_PARAMS,
         EffectKind::Reverb => &REVERB_PARAMS,
         EffectKind::Drive => &DRIVE_PARAMS,
+        EffectKind::Cabinet => &CABINET_PARAMS,
     }
 }
 

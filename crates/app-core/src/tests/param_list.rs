@@ -2,6 +2,7 @@
 //! parameters, the stepping over both, and the typed entry target.
 
 use engine::effects::param_descs;
+use project::effect_param::ParamUnit;
 use project::ids::synth;
 use project::model::EffectKind;
 use project::patch_param::{PatchParamId, desc};
@@ -11,7 +12,7 @@ use super::press;
 use crate::param_list::{
     EntryTarget, ParamRow, ScaleKind, StepSize, UnitKind, format_value, parse_entry, stepped_value,
 };
-use crate::{App, default_song};
+use crate::{App, VALUE_CHARS, default_song};
 
 fn effect_row(kind: EffectKind, key: &str) -> ParamRow {
     let d = param_descs(kind)
@@ -50,6 +51,17 @@ fn param_row_from_effect_percent_and_choice() {
     assert_eq!(mode.unit, UnitKind::Choice);
     assert_eq!(format_value(&mode, 1.0), "HardClip");
     assert_eq!(parse_entry(&mode, "hard"), Ok(1.0));
+    let names = [2.0, 3.0, 4.0, 5.0].map(|v| format_value(&mode, v));
+    assert_eq!(names, ["Overdrive", "Distortion", "Fuzz", "OctaveFuzz"]);
+    assert_eq!(parse_entry(&mode, "fuzz"), Ok(4.0));
+    assert_eq!(parse_entry(&mode, "oct"), Ok(5.0));
+    let speaker = effect_row(EffectKind::Cabinet, "type");
+    assert_eq!(format_value(&speaker, 1.0), "1x12");
+    assert_eq!(parse_entry(&speaker, "4x12"), Ok(3.0));
+    let amp = effect_row(EffectKind::Cabinet, "amp");
+    let names = [0.0, 1.0, 2.0, 3.0].map(|v| format_value(&amp, v));
+    assert_eq!(names, ["None", "Clean", "Crunch", "Modern"]);
+    assert_eq!(parse_entry(&amp, "mod"), Ok(3.0));
     let ratio = effect_row(EffectKind::Compressor, "ratio");
     assert_eq!(format_value(&ratio, 4.0), "4.0:1");
     let attack = effect_row(EffectKind::Compressor, "attack_ms");
@@ -59,6 +71,22 @@ fn param_row_from_effect_percent_and_choice() {
         Ok(20.0),
         "effect ms are stored as ms"
     );
+}
+
+/// A parameter row cuts its value to `VALUE_CHARS`, so a longer name of a
+/// choice would be shown cut off.
+#[test]
+fn effect_choice_names_fit_the_value_column() {
+    for kind in crate::mixer_inserts::INSERT_KINDS {
+        for d in param_descs(kind) {
+            let ParamUnit::Choice(names) = d.unit else {
+                continue;
+            };
+            for name in names {
+                assert!(name.chars().count() <= VALUE_CHARS, "{kind:?}: {name}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -86,7 +114,8 @@ fn stepped_value_log_and_linear_effect_rows() {
     assert_eq!(stepped_value(&time, 1.0, StepSize::Coarse, -1.0), time.min);
     let mode = effect_row(EffectKind::Drive, "mode");
     assert_eq!(stepped_value(&mode, 0.0, StepSize::Fine, 1.0), 1.0);
-    assert_eq!(stepped_value(&mode, 1.0, StepSize::Coarse, 1.0), 1.0);
+    assert_eq!(stepped_value(&mode, 1.0, StepSize::Coarse, 1.0), 2.0);
+    assert_eq!(stepped_value(&mode, 5.0, StepSize::Coarse, 1.0), 5.0);
 }
 
 #[test]

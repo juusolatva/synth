@@ -292,6 +292,7 @@ pub enum EffectKind {
     Delay,
     Reverb,
     Drive,
+    Cabinet,
 }
 
 impl EffectKind {

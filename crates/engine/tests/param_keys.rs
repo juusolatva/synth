@@ -21,7 +21,7 @@ fn copied_keys_equal_param_descs() {
 #[test]
 fn every_kind_is_listed_once() {
     use project::model::EffectKind::*;
-    for kind in [Eq, Filter, Compressor, Delay, Reverb, Drive] {
+    for kind in [Eq, Filter, Compressor, Delay, Reverb, Drive, Cabinet] {
         assert_eq!(fx::KEYS.iter().filter(|(k, _)| *k == kind).count(), 1);
         assert!(!fx::keys_of(kind).is_empty());
     }

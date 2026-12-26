@@ -10,13 +10,14 @@ use super::mixer_screen::{mixer_app, press_keys};
 use super::{press, status, type_command};
 use crate::App;
 
-const KINDS: [EffectKind; 6] = [
+const KINDS: [EffectKind; 7] = [
     EffectKind::Eq,
     EffectKind::Filter,
     EffectKind::Compressor,
     EffectKind::Delay,
     EffectKind::Reverb,
     EffectKind::Drive,
+    EffectKind::Cabinet,
 ];
 
 /// Adds an insert of `KINDS[kind]` to the cursor strip through the picker.
@@ -295,6 +296,27 @@ fn editor_param_keys_step_clamp_and_default_removes_key() {
         press(&mut app, "j");
     }
     assert_eq!(app.ui.mixer.editor.unwrap().row, 8, "stops at the last row");
+}
+
+#[test]
+fn editor_picks_a_cabinet_amp_and_undoes_it() {
+    let mut app = mixer_app(1, 0, 8);
+    add_kind(&mut app, 6);
+    press(&mut app, "e");
+    for _ in 0..5 {
+        press(&mut app, "j");
+    }
+    let shown = |app: &App| {
+        let editor = app.view().mixer.unwrap().editor.unwrap();
+        let row = &editor.rows[5];
+        (row.label.clone(), row.value_text.clone())
+    };
+    assert_eq!(shown(&app), ("Amp".to_owned(), "None".to_owned()));
+    press(&mut app, "l");
+    assert_eq!(param(&app, "amp"), Some(1.0));
+    assert_eq!(shown(&app).1, "Clean");
+    press(&mut app, "u");
+    assert_eq!(param(&app, "amp"), None);
 }
 
 #[test]

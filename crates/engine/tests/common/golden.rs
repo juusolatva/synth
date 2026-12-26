@@ -1,20 +1,21 @@
 //! Patches and a song for the golden render, for what the factory presets do
 //! not reach: tremolo, sample and hold, mono legato, the pitch envelope, pitch
-//! noise, notes that start inside a block, the mod slots, synced LFOs and unison.
+//! noise, notes that start inside a block, the mod slots, synced LFOs, unison
+//! and the Drive insert.
 #![allow(dead_code)] // each test binary uses a different subset
 
 use project::automation::{AutoLane, AutoPoint, TrackParam};
 use project::ids::{PatchId, synth};
-use project::model::{InstrumentRef, Project, TempoPoint};
+use project::model::{EffectKind, InsertModel, InstrumentRef, Project, TempoPoint};
 use project::patch::{
     AdsrSpec, FixedRouting, LfoSpec, LfoSync, LfoWave, ModDest, ModSlot, ModSource, NoiseKind,
     NoiseSpec, OscSpec, PatchSpec, PitchEnvSpec, UnisonSpec, Wave,
 };
 use project::patch_param::PatchParamId;
 
-use super::lanes::looped;
+use super::lanes::{held_at, lane as points, looped};
 use super::rig::drum_project;
-use super::{BAR, clip, note, pattern};
+use super::{BAR, BEAT, clip, note, pattern};
 
 fn lfo_patch(lfo: LfoSpec, routing: FixedRouting) -> PatchSpec {
     PatchSpec {
@@ -254,4 +255,148 @@ pub fn unison() -> PatchSpec {
         },
         ..PatchSpec::default()
     }
+}
+
+/// Ticks between the two mode changes of [`drive_switch`] that fall inside one
+/// 5 ms crossfade: about two engine blocks at its tempo.
+pub const DRIVE_TURN_BACK: (i64, i64) = (3 * BEAT, 3 * BEAT + 6);
+
+/// One bar of a held saw note through `drive` as the track's insert.
+fn held_into(drive: InsertModel) -> Project {
+    held_into_chain(vec![drive])
+}
+
+/// One bar of a held saw note through `inserts` on the track.
+fn held_into_chain(inserts: Vec<InsertModel>) -> Project {
+    // Patch 2 is the Saw Lead, which sustains while its note is held.
+    let mut p = drum_project(InstrumentRef::Synth(PatchId(2)));
+    p.timing.tempo = vec![TempoPoint {
+        tick: 0,
+        bpm: 133.0,
+    }];
+    p.patterns = vec![pattern(1, BAR, 0.0, vec![note(0, BAR - BEAT / 4, 45, 110)])];
+    p.tracks[0].clips = vec![clip(1, 0, BAR, 0)];
+    p.tracks[0].strip.inserts = inserts;
+    looped(p, (0, BAR))
+}
+
+/// A hard-clip Drive with a drive, tone, output and mix that are not the
+/// defaults.
+fn hard_clip() -> InsertModel {
+    let params = [
+        ("mode", 1.0),
+        ("drive_db", 24.0),
+        ("tone_hz", 2500.0),
+        ("output_db", -3.0),
+        ("mix", 0.7),
+    ];
+    InsertModel {
+        kind: EffectKind::Drive,
+        params: params.map(|(k, v)| (k.to_owned(), v)).into(),
+        ..InsertModel::default()
+    }
+}
+
+/// [`hard_clip`] as it is from the start to the end.
+pub fn drive_clip() -> Project {
+    held_into(hard_clip())
+}
+
+/// [`hard_clip`] with lanes that change the mode under the held note, both
+/// ways and then back again before the crossfade has ended, and the drive.
+pub fn drive_switch() -> Project {
+    let mut drive = hard_clip();
+    let (there, back) = DRIVE_TURN_BACK;
+    let modes = [
+        (0, 0.0),
+        (BEAT, 1.0),
+        (2 * BEAT, 0.0),
+        (there, 1.0),
+        (back, 0.0),
+    ];
+    let drives = [(0, 18.0), (2 * BEAT + BEAT / 2, 30.0)];
+    drive.automation = [("mode", points(&modes)), ("drive_db", points(&drives))]
+        .map(|(k, l)| (k.to_owned(), l))
+        .into();
+    held_into(drive)
+}
+
+/// A tanh Drive whose tone is open, at its default, until a lane closes it in
+/// the middle of the note: the filter starts from the state it kept following
+/// while it was skipped.
+pub fn drive_open() -> Project {
+    let mut drive = InsertModel {
+        kind: EffectKind::Drive,
+        params: [("drive_db".to_owned(), 18.0)].into(),
+        ..InsertModel::default()
+    };
+    let open_then_closed = points(&[(0, 20_000.0), (2 * BEAT, 1500.0)]);
+    drive.automation = [("tone_hz".to_owned(), held_at(open_then_closed, 0))].into();
+    held_into(drive)
+}
+
+/// A pedal `mode` on the held note, with a lane that turns its Drive from the
+/// low setting to the top and back to the high one.
+fn pedal(mode: f32) -> Project {
+    let mut drive = InsertModel {
+        kind: EffectKind::Drive,
+        params: [("mode".to_owned(), mode)].into(),
+        ..InsertModel::default()
+    };
+    let knob = points(&[(0, 3.6), (2 * BEAT, 36.0), (3 * BEAT, 27.0)]);
+    drive.automation = [("drive_db".to_owned(), knob)].into();
+    held_into(drive)
+}
+
+pub fn overdrive() -> Project {
+    pedal(2.0)
+}
+
+pub fn distortion() -> Project {
+    pedal(3.0)
+}
+
+pub fn fuzz() -> Project {
+    pedal(4.0)
+}
+
+pub fn octave_fuzz() -> Project {
+    pedal(5.0)
+}
+
+/// A Cabinet of `ty` with `amp`.
+fn cabinet(ty: f32, amp: f32) -> InsertModel {
+    InsertModel {
+        kind: EffectKind::Cabinet,
+        params: [("type".to_owned(), ty), ("amp".to_owned(), amp)].into(),
+        ..InsertModel::default()
+    }
+}
+
+/// The Clean amp into the 2x12 on the held note.
+pub fn clean_amp() -> Project {
+    held_into(cabinet(2.0, 1.0))
+}
+
+/// The Crunch amp into the 1x12.
+pub fn crunch_amp() -> Project {
+    held_into(cabinet(1.0, 2.0))
+}
+
+/// The Modern amp into the 4x12, after a Distortion pedal.
+pub fn modern_amp() -> Project {
+    let drive = InsertModel {
+        kind: EffectKind::Drive,
+        params: [("mode".to_owned(), 3.0)].into(),
+        ..InsertModel::default()
+    };
+    held_into_chain(vec![drive, cabinet(3.0, 3.0)])
+}
+
+/// A Cabinet whose lane goes through none and every amp under the held note.
+pub fn amp_switch() -> Project {
+    let mut insert = cabinet(1.0, 0.0);
+    let amps = [(0, 0.0), (BEAT, 1.0), (2 * BEAT, 2.0), (3 * BEAT, 3.0)];
+    insert.automation = [("amp".to_owned(), points(&amps))].into();
+    held_into(insert)
 }

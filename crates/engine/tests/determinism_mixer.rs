@@ -199,7 +199,7 @@ fn multi_track_mixer_is_callback_size_invariant() {
 }
 
 /// A ghost kick (key-only track 3) keys a compressor on the bass (track 0);
-/// the bass also has an EQ, a delay and a drive; two pads send to a reverb
+/// the bass also has an EQ, a delay, a drive and a cabinet; two pads send to a reverb
 /// return. All real effects.
 fn effects_upfront() -> Vec<Command> {
     use common::rig::*;
@@ -207,7 +207,7 @@ fn effects_upfront() -> Vec<Command> {
         StripInit,
         StripRef::{Return, Track},
     };
-    use project::model::EffectKind::{Compressor, Delay, Drive, Eq, Reverb};
+    use project::model::EffectKind::{Cabinet, Compressor, Delay, Drive, Eq, Reverb};
     let presets = presets::factory();
     let comp = [
         ("threshold_db", -30.0),
@@ -239,6 +239,7 @@ fn effects_upfront() -> Vec<Command> {
         real_insert(Track(0), 1, Eq, &[]),
         real_insert(Track(0), 2, Delay, &[("time_ms", 180.0), ("mix", 0.4)]),
         real_insert(Track(0), 3, Drive, &[("drive_db", 12.0)]),
+        real_insert(Track(0), 4, Cabinet, &[]),
         Command::SetRouting(mixer_table(true)),
         Command::SetScore(common::song_a()),
         Command::Transport(engine::TransportCmd::Play),
@@ -275,4 +276,103 @@ fn callback_size_invariance_with_all_effects() {
         render_on(pair, sizes, effects_upfront(), effects_script())
     };
     assert_size_invariant(0.05, render);
+}
+
+/// Changes of the Drive's mode on track 0, to and from pedals, some of them
+/// while the crossfade of the change before still runs (it takes about four
+/// blocks).
+fn pedal_script() -> Vec<(usize, Command)> {
+    let mode = |block, value| {
+        let id = ParamId::track_insert(0, 3, 0);
+        (block, Command::SetParam { id, value })
+    };
+    let drive = |block, value| {
+        let id = ParamId::track_insert(0, 3, 1);
+        (block, Command::SetParam { id, value })
+    };
+    vec![
+        mode(50, 2.0),
+        mode(120, 3.0),
+        mode(121, 4.0),
+        mode(122, 1.0),
+        mode(200, 0.0),
+        mode(280, 4.0),
+        mode(360, 2.0),
+        mode(362, 4.0),
+        mode(440, 1.0),
+        mode(520, 3.0),
+        drive(560, 36.0),
+        mode(600, 5.0),
+        drive(640, 3.0),
+        drive(641, 30.0),
+    ]
+}
+
+#[test]
+fn callback_size_invariance_with_pedal_modes() {
+    let render = |sizes: &[usize]| {
+        let pair = Engine::bare(EngineConfig { sample_rate: SR });
+        render_on(pair, sizes, effects_upfront(), pedal_script())
+    };
+    assert_size_invariant(0.05, render);
+}
+
+/// Changes of the Cabinet's type and knobs on track 0, some types asked for
+/// while the crossfade of the one before still runs (it takes about 15
+/// blocks).
+const CABINET_SCRIPT: [(usize, u16, f32); 9] = [
+    (50, 0, 3.0),
+    (120, 0, 0.0),
+    (123, 0, 2.0),
+    (126, 0, 1.0),
+    (200, 1, 1.0),
+    (201, 0, 0.0),
+    (280, 2, 6.0),
+    (360, 3, 0.5),
+    (440, 4, -12.0),
+];
+
+/// The render of `changes` of the Cabinet on track 0, the same in callbacks of
+/// every size.
+fn assert_cabinet_script_invariant(changes: &[(usize, u16, f32)]) {
+    let render = |sizes: &[usize]| {
+        let pair = Engine::bare(EngineConfig { sample_rate: SR });
+        render_on(pair, sizes, effects_upfront(), on_the_cabinet(changes))
+    };
+    assert_size_invariant(0.05, render);
+}
+
+/// `(block, parameter, value)` changes of the Cabinet on track 0.
+fn on_the_cabinet(changes: &[(usize, u16, f32)]) -> Vec<(usize, Command)> {
+    changes
+        .iter()
+        .map(|&(block, param, value)| {
+            let id = ParamId::track_insert(0, 4, param);
+            (block, Command::SetParam { id, value })
+        })
+        .collect()
+}
+
+#[test]
+fn callback_size_invariance_with_cabinet_changes() {
+    assert_cabinet_script_invariant(&CABINET_SCRIPT);
+}
+
+/// Changes of the Cabinet's amp on track 0, some with a change of type and
+/// some while a crossfade still runs.
+const AMP_SCRIPT: [(usize, u16, f32); 9] = [
+    (50, 5, 1.0),
+    (120, 5, 2.0),
+    (123, 5, 3.0),
+    (126, 0, 3.0),
+    (200, 5, 0.0),
+    (280, 5, 3.0),
+    (281, 0, 2.0),
+    (360, 3, 0.5),
+    (440, 5, 2.0),
+];
+
+#[test]
+fn callback_size_invariance_with_amp_changes() {
+    assert_cabinet_script_invariant(&AMP_SCRIPT);
 }

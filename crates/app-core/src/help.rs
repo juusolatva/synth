@@ -30,6 +30,8 @@ enum Body {
     Instrument,
     /// The Mod page: its own table and the keys it shares with Sound.
     Matrix,
+    /// The insert editor's tables, and what an effect's rows do not say.
+    InsertEditor,
     /// The fixed layouts of the letter keys.
     PianoInsert,
     Commands,
@@ -60,13 +62,7 @@ const PAGES: [(&str, Body); 14] = [
     ("matrix", Body::Matrix),
     ("channel", Body::Tables(&[(Mode::Normal, Scope::Channel)])),
     ("mixer", Body::Tables(&[(Mode::Normal, Scope::Mixer)])),
-    (
-        "insert editor",
-        Body::Tables(&[
-            (Mode::Normal, Scope::MixerEditor),
-            (Mode::Normal, Scope::ChannelEditor),
-        ]),
-    ),
+    ("insert editor", Body::InsertEditor),
     ("piano and insert", Body::PianoInsert),
     (
         "overlays",
@@ -278,6 +274,7 @@ impl App {
             Body::Tables(tables) => self.table_groups(tables),
             Body::Instrument => self.instrument_page(),
             Body::Matrix => self.matrix_page(),
+            Body::InsertEditor => self.insert_editor_page(),
             Body::PianoInsert => vec![piano::help_group(), insert::help_group()],
             Body::Commands => vec![command_group()],
             Body::Mouse => mouse_page(),
@@ -307,6 +304,12 @@ impl App {
     fn instrument_page(&self) -> Vec<HelpGroup> {
         let mut groups = self.table_groups(&[(Mode::Normal, Scope::Instrument)]);
         add_notes(&mut groups, &INSTRUMENT_NOTES);
+        groups
+    }
+
+    fn insert_editor_page(&self) -> Vec<HelpGroup> {
+        let mut groups = self.table_groups(&INSERT_EDITOR_TABLES);
+        add_notes(&mut groups, &INSERT_NOTES);
         groups
     }
 
@@ -544,6 +547,19 @@ const MATRIX_NOTES: [(&str, &str); 4] = [
     ("Scaled by", "a second source scales the move"),
     ("piano mode", "up/down slot, left/right change"),
     ("piano mode", "[ ] column, bksp clears"),
+];
+
+/// The insert editor's two tables: in the Mixer and on the Channel page.
+const INSERT_EDITOR_TABLES: [(Mode, Scope); 2] = [
+    (Mode::Normal, Scope::MixerEditor),
+    (Mode::Normal, Scope::ChannelEditor),
+];
+const INSERT_NOTES: [(&str, &str); 5] = [
+    ("Drive", "the four pedals oversample"),
+    ("Drive", "Tanh and HardClip do not"),
+    ("Cabinet", "a guitar speaker, from filters"),
+    ("Cabinet", "place it after a Drive"),
+    ("Cabinet", "Amp is off until you pick one"),
 ];
 
 /// Puts `notes` after the entries of the first of `groups`.

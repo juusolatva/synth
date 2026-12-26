@@ -1,6 +1,7 @@
 //! Insert effects (PLAN.md 5.3): the [`Effect`] trait, parameter descriptions
 //! and the constructors. Every [`EffectKind`] has a real implementation:
-//! [`Eq`], [`FilterFx`], [`Compressor`], [`Delay`], [`Reverb`] and [`Drive`].
+//! [`Eq`], [`FilterFx`], [`Compressor`], [`Delay`], [`Reverb`], [`Drive`] and
+//! [`Cabinet`].
 
 use std::collections::BTreeMap;
 
@@ -8,6 +9,7 @@ use dsp::StereoBuf;
 use dsp::smoothed::Smoothed;
 use project::model::EffectKind;
 
+mod cabinet;
 mod compressor;
 mod delay;
 mod drive;
@@ -15,6 +17,7 @@ mod eq;
 mod filter;
 mod reverb;
 
+pub use cabinet::Cabinet;
 pub use compressor::Compressor;
 pub use delay::Delay;
 pub use drive::Drive;
@@ -57,7 +60,7 @@ pub trait Effect: Send {
     }
 }
 
-/// Whether `kind` has a real implementation (all six do).
+/// Whether `kind` has a real implementation (all seven do).
 #[must_use]
 pub fn is_implemented(kind: EffectKind) -> bool {
     match kind {
@@ -66,7 +69,8 @@ pub fn is_implemented(kind: EffectKind) -> bool {
         | EffectKind::Compressor
         | EffectKind::Delay
         | EffectKind::Reverb
-        | EffectKind::Drive => true,
+        | EffectKind::Drive
+        | EffectKind::Cabinet => true,
     }
 }
 
@@ -90,6 +94,7 @@ pub fn create(kind: EffectKind, sample_rate: f32) -> Box<dyn Effect> {
         EffectKind::Delay => Box::new(Delay::new(sample_rate)),
         EffectKind::Reverb => Box::new(Reverb::new(sample_rate)),
         EffectKind::Drive => Box::new(Drive::new(sample_rate)),
+        EffectKind::Cabinet => Box::new(Cabinet::new(sample_rate)),
     };
     fx.prepare(sample_rate, crate::BLOCK_FRAMES);
     fx
@@ -132,13 +137,14 @@ pub fn create_configured(
 mod tests {
     use super::*;
 
-    const ALL: [EffectKind; 6] = [
+    const ALL: [EffectKind; 7] = [
         EffectKind::Eq,
         EffectKind::Filter,
         EffectKind::Compressor,
         EffectKind::Delay,
         EffectKind::Reverb,
         EffectKind::Drive,
+        EffectKind::Cabinet,
     ];
 
     #[test]
@@ -207,6 +213,7 @@ mod tests {
             EffectKind::Delay => 3,
             EffectKind::Reverb => 4,
             EffectKind::Drive => 5,
+            EffectKind::Cabinet => 6,
         }
     }
 
@@ -290,8 +297,12 @@ mod tests {
         for kind in ALL {
             assert!(is_implemented(kind), "{kind:?}");
         }
-        // Reverb and Drive change the signal (they are not pass-throughs).
-        for (kind, wet_id) in [(EffectKind::Reverb, 3), (EffectKind::Drive, 4)] {
+        // Reverb, Drive and Cabinet change the signal (they are not pass-throughs).
+        for (kind, wet_id) in [
+            (EffectKind::Reverb, 3),
+            (EffectKind::Drive, 4),
+            (EffectKind::Cabinet, 3),
+        ] {
             let mut fx = create(kind, 48_000.0);
             assert!(!fx.accepts_sidechain() && fx.meter().is_none());
             fx.set_param(wet_id, 1.0);
@@ -334,6 +345,8 @@ mod tests {
         let reverb = create(EffectKind::Reverb, 48_000.0);
         assert!(reverb.tail_samples() > 0 && reverb.meter().is_none());
         assert_eq!(create(EffectKind::Drive, 48_000.0).tail_samples(), 0);
+        let cabinet = create(EffectKind::Cabinet, 48_000.0);
+        assert!(cabinet.tail_samples() == 4800 && !cabinet.accepts_sidechain());
     }
 
     #[test]

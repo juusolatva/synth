@@ -118,6 +118,6 @@ fn every_kind_with_every_key_round_trips() {
     }
     let q = project_from_ron(&project_to_ron(&p)).expect("loads");
     assert_eq!(q, p);
-    assert_eq!(q.tracks[0].strip.inserts.len(), 6);
+    assert_eq!(q.tracks[0].strip.inserts.len(), KEYS.len());
     assert_eq!(project_to_ron(&q), project_to_ron(&p));
 }

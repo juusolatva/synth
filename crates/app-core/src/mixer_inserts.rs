@@ -19,13 +19,14 @@ use crate::ui_model::{Picker, PickerItem, PickerPurpose};
 const NO_INSERT: &str = "no insert selected";
 
 /// The kinds the picker offers, in order.
-pub(crate) const INSERT_KINDS: [EffectKind; 6] = [
+pub(crate) const INSERT_KINDS: [EffectKind; 7] = [
     EffectKind::Eq,
     EffectKind::Filter,
     EffectKind::Compressor,
     EffectKind::Delay,
     EffectKind::Reverb,
     EffectKind::Drive,
+    EffectKind::Cabinet,
 ];
 
 /// One insert of one strip.

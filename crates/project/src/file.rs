@@ -10,16 +10,16 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::automation::TrackParam;
-use crate::model::{Project, Track};
+use crate::model::{EffectKind, InsertModel, Project, Track};
 use crate::patch::{PatchSpec, SoundModel};
 use crate::validate::validate_and_normalize;
 
 /// The `format` value of a project file.
 pub const PROJECT_FORMAT: &str = "synth-project";
 /// The newest file version this build reads. It writes this one only for a
-/// project that needs it, else version 5, 4, 3, 2 or 1 (see
+/// project that needs it, else version 6, 5, 4, 3, 2 or 1 (see
 /// [`project_to_ron`]).
-pub const PROJECT_VERSION: u32 = 6;
+pub const PROJECT_VERSION: u32 = 7;
 
 /// The first thing read from a file. serde skips every other field, so this
 /// works even when `project` has a shape this build does not know. It is named
@@ -100,11 +100,12 @@ impl std::error::Error for ProjectError {
 /// dropping the new fields or failing to parse. Version 3 does the same for
 /// instrument channels, version 4 for automation lanes and version 5 for
 /// unison, pink noise, LFO sync, LFO 2, the mod envelope and the mod slots,
-/// and version 6 for a patch that is not a synth sound.
+/// version 6 for a patch that is not a synth sound and version 7 for a pedal
+/// mode of the Drive insert or a Cabinet.
 pub mod legacy {}
 
 /// Turns the text of a file of `version` (1..=[`PROJECT_VERSION`]) into the
-/// current model. Versions 1 to 6 are all read directly.
+/// current model. Versions 1 to 7 are all read directly.
 fn migrate(version: u32, text: &str) -> Result<Project, ProjectError> {
     debug_assert!((1..=PROJECT_VERSION).contains(&version));
     let file: ProjectFile = ron::from_str(text).map_err(|e| ProjectError::Parse(e.to_string()))?;
@@ -149,13 +150,43 @@ fn needs_version_five(project: &Project) -> bool {
         })
 }
 
-/// The version `project` is saved as: 6 if a patch has another [`SoundModel`]
+/// The inserts of every strip: tracks, returns, instrument channels and master.
+fn inserts(project: &Project) -> impl Iterator<Item = &InsertModel> {
+    let tracks = project.tracks.iter().map(|t| &t.strip);
+    let returns = project.mixer.returns.iter().map(|r| &r.strip);
+    tracks
+        .chain(returns)
+        .chain(project.channels.values())
+        .flat_map(|strip| &strip.inserts)
+        .chain(&project.mixer.master.inserts)
+}
+
+/// Whether `insert` needs version 7: a Cabinet, which a version 6 build cannot
+/// read, or a Drive set to a pedal mode, above 1, by its knob or by any point
+/// of its lane, which that build would play as a hard clip, clamp the lane and
+/// save that.
+fn needs_version_seven(insert: &InsertModel) -> bool {
+    let knob = insert.params.get("mode").into_iter().copied();
+    let lane = insert.automation.get("mode").into_iter();
+    let points = lane.flat_map(|l| l.points.iter().map(|p| p.value));
+    match insert.kind {
+        EffectKind::Cabinet => true,
+        EffectKind::Drive => knob.chain(points).any(|mode| mode > 1.0),
+        _ => false,
+    }
+}
+
+/// The version `project` is saved as, the newest that anything in it needs: 7
+/// if an insert [`needs_version_seven`], else 6 if a patch has another [`SoundModel`]
 /// than the synth, which an older build would silently play as a synth, else 5
 /// if [`needs_version_five`], else 4 if it has an automation lane, else 3 if
 /// it has an instrument channel, else 2 if it has a drum kit or a patch uses a
 /// percussion field, else 1, so that older builds still open it.
 fn file_version(project: &Project) -> u32 {
-    if project.patches.iter().any(|p| p.model != SoundModel::Synth) {
+    // Newest first: a check for a version above 7 goes before this one.
+    if inserts(project).any(needs_version_seven) {
+        7
+    } else if project.patches.iter().any(|p| p.model != SoundModel::Synth) {
         6
     } else if needs_version_five(project) {
         5

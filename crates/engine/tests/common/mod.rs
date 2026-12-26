@@ -193,6 +193,7 @@ pub fn with_bpm(score: &Arc<Score>, bpm: f32) -> Arc<Score> {
 pub mod callbacks;
 pub mod clock;
 pub mod golden;
+pub mod held;
 pub mod lanes;
 pub mod mixer_util;
 pub mod rig;

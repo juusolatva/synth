@@ -31,7 +31,9 @@
 //! The matrix gate (`reference_plus_matrix_within_budget`) does the same with
 //! all eight mod slots in use on every track: the added load under 0.015.
 //! The unison gate (`reference_plus_unison_within_budget`) stacks both saws of
-//! every track seven high in stereo: the added load under 0.08.
+//! every track seven high in stereo: the added load under 0.08. The amp gate
+//! (`reference_plus_amp_within_budget`, M17b) puts a Distortion pedal and a
+//! Cabinet with the Modern amp on 4 tracks: the added load under 0.12.
 //!
 //! The timing tests share one process and one thread pool, so they would
 //! inflate each other's wall-clock figures. Every measurement therefore holds
@@ -79,6 +81,10 @@ const DEFAULT_MATRIX_DELTA: f64 = 0.015;
 /// The most two stereo stacks of seven on every track may add to the reference
 /// load (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
 const DEFAULT_UNISON_DELTA: f64 = 0.08;
+/// The most a distortion pedal, an amp and a cabinet on 4 tracks may add to the
+/// reference load (PLAN.md section 10, which says how it was set), scaled like
+/// [`DEFAULT_FX_DELTA`].
+const DEFAULT_AMP_DELTA: f64 = 0.12;
 const P99_LIMIT: f64 = 0.60;
 const SOUNDING_PEAK: f32 = 0.01;
 
@@ -179,6 +185,11 @@ fn reference_plus_matrix_project_sounds_and_differs_from_the_reference() {
 #[test]
 fn reference_plus_unison_project_sounds_and_differs_from_the_reference() {
     assert_changes_the_output(2, |load| load::reference_plus_unison_project(load, 2));
+}
+
+#[test]
+fn reference_plus_amp_project_sounds_and_differs_from_the_reference() {
+    assert_changes_the_output(load::AMP_TRACKS, load::reference_plus_amp_project);
 }
 
 #[test]
@@ -520,6 +531,14 @@ fn reference_plus_matrix_within_budget() {
 fn reference_plus_unison_within_budget() {
     let add = |load| load::reference_plus_unison_project(load, 2);
     assert_adds_to_reference("reference+unison/64", add, DEFAULT_UNISON_DELTA);
+}
+
+/// The amp gate: a distortion pedal, the Modern amp and a cabinet on 4 tracks.
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_plus_amp_within_budget() {
+    let add = load::reference_plus_amp_project;
+    assert_adds_to_reference("reference+amp/64", add, DEFAULT_AMP_DELTA);
 }
 
 #[test]

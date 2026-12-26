@@ -84,6 +84,13 @@ impl LaneHold {
         self.held.contains(&id)
     }
 
+    /// Whether a lane the engine may hold waits for a held knob to be let go:
+    /// `FollowLanes` ends every hold, so it goes out with that knob's release.
+    #[cfg(test)]
+    pub(crate) fn stray_waits(&self) -> bool {
+        self.stray && !self.held.is_empty()
+    }
+
     /// Takes in the knobs turned at `now_ms`. Returns the first that was not
     /// held yet.
     fn turn(&mut self, ids: &[ParamId], now_ms: u64) -> Option<ParamId> {

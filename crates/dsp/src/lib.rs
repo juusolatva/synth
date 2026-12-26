@@ -7,6 +7,7 @@
 pub mod adsr;
 pub mod biquad;
 pub mod buf;
+pub mod cab;
 pub mod coeff;
 pub mod comb;
 pub mod db;
@@ -18,7 +19,9 @@ pub mod limiter;
 pub mod noise;
 pub mod onepole;
 pub mod osc;
+pub mod oversample;
 pub mod pan;
+pub mod pedal;
 pub mod pitch;
 pub mod ramp;
 pub mod ride;

@@ -249,6 +249,69 @@ impl Biquad {
     }
 }
 
+/// The same filter for the left and the right channel, bit for bit two
+/// [`Biquad`]s with one set of coefficients. Side by side they cost little more
+/// than one: a processor computes both at once.
+#[derive(Debug, Clone)]
+pub struct StereoBiquad {
+    c: BiquadCoeffs,
+    z1: [f64; 2],
+    z2: [f64; 2],
+}
+
+impl StereoBiquad {
+    #[must_use]
+    pub fn new(c: BiquadCoeffs) -> Self {
+        Self {
+            c,
+            z1: [0.0; 2],
+            z2: [0.0; 2],
+        }
+    }
+
+    /// Swaps the coefficients and keeps the state.
+    pub fn set_coeffs(&mut self, c: BiquadCoeffs) {
+        self.c = c;
+    }
+
+    pub fn reset(&mut self) {
+        self.z1 = [0.0; 2];
+        self.z2 = [0.0; 2];
+    }
+
+    /// The next sample of each channel. Both must be finite.
+    #[inline]
+    #[must_use]
+    pub fn process(&mut self, x: [f32; 2]) -> [f32; 2] {
+        let mut run = [x];
+        self.process_run(&mut run);
+        run[0]
+    }
+
+    /// Filters a run of samples in place, all of them finite. One long run is
+    /// faster than many short ones: the state stays in registers.
+    #[inline]
+    pub fn process_run(&mut self, run: &mut [[f32; 2]]) {
+        let c = self.c;
+        let (mut z1, mut z2) = (self.z1, self.z2);
+        for v in run {
+            let x = v.map(f64::from);
+            let y = [c.b0 * x[0] + z1[0], c.b0 * x[1] + z1[1]];
+            z1 = [
+                flush(c.b1 * x[0] - c.a1 * y[0] + z2[0]),
+                flush(c.b1 * x[1] - c.a1 * y[1] + z2[1]),
+            ];
+            z2 = [
+                flush(c.b2 * x[0] - c.a2 * y[0]),
+                flush(c.b2 * x[1] - c.a2 * y[1]),
+            ];
+            *v = [y[0] as f32, y[1] as f32];
+        }
+        self.z1 = z1;
+        self.z2 = z2;
+    }
+}
+
 #[inline]
 fn flush(z: f64) -> f64 {
     if z.abs() < DENORMAL_FLOOR { 0.0 } else { z }
@@ -398,6 +461,52 @@ mod tests {
         assert_eq!(b.process(f32::NAN), 0.0);
         assert_eq!((b.z1, b.z2), (0.0, 0.0));
         assert_eq!(b.process(f32::INFINITY), 0.0);
+    }
+
+    /// `input` through the filters `before`, then `after` from sample `at` on.
+    fn two_single_filters(
+        input: &[[f32; 2]],
+        [before, after]: [BiquadCoeffs; 2],
+        at: usize,
+    ) -> Vec<[f32; 2]> {
+        let (first, rest) = input.split_at(at);
+        let mut single = [Biquad::new(before), Biquad::new(before)];
+        let mut run = |part: &[[f32; 2]], c| -> Vec<[f32; 2]> {
+            single.iter_mut().for_each(|f| f.set_coeffs(c));
+            let frame = |x: &[f32; 2]| [single[0].process(x[0]), single[1].process(x[1])];
+            part.iter().map(frame).collect()
+        };
+        [run(first, before), run(rest, after)].concat()
+    }
+
+    /// Two channels in runs of any length, with a change of coefficients under
+    /// way, are bit for bit two single filters.
+    #[test]
+    fn stereo_matches_two_single_filters() {
+        let coeffs = [300.0, 2000.0].map(|freq_hz| {
+            let band = Band {
+                sample_rate: SR,
+                freq_hz,
+                q: 0.9,
+            };
+            BiquadCoeffs::design(BiquadKind::Peaking { gain_db: 9.0 }, band)
+        });
+        let input: Vec<[f32; 2]> = (0..1000)
+            .map(|i| [(i as f32 * 0.05).sin(), (i as f32 * 0.31).cos() * 1e-3])
+            .collect();
+        let mut pair = StereoBiquad::new(coeffs[0]);
+        let mut out = input.clone();
+        let (first, rest) = out.split_at_mut(142);
+        for run in first.chunks_mut(5) {
+            pair.process_run(run);
+        }
+        pair.set_coeffs(coeffs[1]);
+        for run in rest.chunks_mut(64) {
+            pair.process_run(run);
+        }
+        let bits =
+            |v: &[[f32; 2]]| -> Vec<u32> { v.as_flattened().iter().map(|x| x.to_bits()).collect() };
+        assert_eq!(bits(&out), bits(&two_single_filters(&input, coeffs, 142)));
     }
 
     #[test]
