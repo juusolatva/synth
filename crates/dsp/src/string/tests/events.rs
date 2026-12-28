@@ -95,3 +95,72 @@ fn a_release_damps_the_loops_gradually() {
     string.play(hz, Secs(0.05));
     assert!(moved(&string) > 0.99);
 }
+
+/// How far the pickup sits from the bridge, in samples of travel.
+fn pickup_delay(string: &StringVoice) -> f32 {
+    let [line, _, share] = places(string);
+    line * share
+}
+
+/// Moves to `to` by legato and glides there as the engine does. The delay of
+/// the pickup at every tick of the glide, the first before it.
+fn glide(string: &mut StringVoice, from: Note, to: Note) -> Vec<f32> {
+    string.legato(to.0);
+    let mut delays = vec![pickup_delay(string)];
+    let mut pitch = f32::from(from.0);
+    for _ in 0..SR.frames(Secs(0.5)) / TICK {
+        pitch += (f32::from(to.0) - pitch) * TICK as f32 / (0.05 * SR.0);
+        string.tick(crate::pitch::midi_to_hz(pitch), TICK);
+        advance(string, TICK);
+        delays.push(pickup_delay(string));
+    }
+    delays
+}
+
+/// The pickup is screwed to the guitar: a finger that bends a string or slides
+/// along it does not move it. When it moved, the bend was noisy.
+#[test]
+fn a_bend_on_one_string_leaves_the_pickup_where_it_is() {
+    for (from, to) in [(64, 66), (74, 76), (47, 45), (40, 43)] {
+        let mut string = Note(from).plucked(SR);
+        string.play(Note(from).hz(), Secs(0.05));
+        let delays = glide(&mut string, Note(from), Note(to));
+        for delay in &delays {
+            let moved = (delay - delays[0]).abs();
+            assert!(moved < 0.1, "{from} to {to}: {moved} samples");
+        }
+    }
+}
+
+/// The tone of a note must not depend on the notes that led to it.
+#[test]
+fn a_note_reached_by_legato_has_the_pickup_of_a_plucked_one() {
+    for (from, to) in [(58, 61), (45, 69), (76, 40), (28, 31), (40, 88), (64, 66)] {
+        let mut string = Note(from).plucked(SR);
+        string.play(Note(from).hz(), Secs(0.05));
+        let delays = glide(&mut string, Note(from), Note(to));
+        let mut plucked = Note(to).plucked(SR);
+        plucked.play(Note(to).hz(), Secs(0.05));
+        let (got, want) = (delays[delays.len() - 1], pickup_delay(&plucked));
+        assert!(
+            (got - want).abs() < 0.02 * want,
+            "{from} to {to}: {got} {want}"
+        );
+        // on the way there it moves smoothly
+        let step = delays.windows(2).map(|w| (w[1] - w[0]).abs());
+        let most = step.fold(0.0, f32::max);
+        assert!(most < 1.0, "{from} to {to}: {most} samples in a tick");
+    }
+}
+
+#[test]
+fn a_pluck_after_a_legato_change_forgets_it() {
+    let mut string = Note(58).plucked(SR);
+    string.play(Note(58).hz(), Secs(0.05));
+    glide(&mut string, Note(58), Note(61));
+    string.pluck(Note(61).hz().0, 61, 0.8);
+    string.play(Note(61).hz(), Secs(0.01));
+    let mut fresh = Note(61).plucked(SR);
+    fresh.play(Note(61).hz(), Secs(0.01));
+    assert_eq!(places(&string), places(&fresh));
+}

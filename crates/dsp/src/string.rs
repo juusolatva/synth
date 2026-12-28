@@ -28,6 +28,7 @@ mod tests;
 
 use crate::coeff::{flush, limit, time_const_coeff};
 use crate::noise::WhiteNoise;
+use crate::pitch::midi_to_hz;
 use bloom::Bloom;
 use burst::{Burst, Pick};
 use coeffs::{Coeffs, Design, Hz, MIX, Rate, SIDES, Tone};
@@ -59,6 +60,9 @@ const PICKUP_LIMIT: f32 = 0.45;
 /// How far `pickup_pos` moves in a second under a ringing note. A jump within
 /// one control span sweeps the comb so fast that it clicks.
 const PICKUP_SLEW: f32 = 10.0;
+/// Time constant of the pickup settling on the string of a note reached by
+/// legato.
+const ANCHOR_S: f32 = 0.05;
 
 /// The string's sound in natural units. Out-of-range values are limited when
 /// they are set.
@@ -197,6 +201,9 @@ struct State {
     released: bool,
     /// The nominal note, which places the pickup.
     note: u8,
+    /// From a legato change to the next pluck, the pickup's share per hertz in
+    /// place of the note's: its delay then stays put while the pitch glides.
+    anchor: Option<f32>,
     /// The pitch asked for last.
     hz: Hz,
     /// The pitch the loops were designed at.
@@ -227,6 +234,7 @@ impl State {
             stale: false,
             released: false,
             note: OPEN_NOTES[5],
+            anchor: None,
             hz: Hz::default(),
             design_hz: Hz::default(),
             loops: [Coeffs::default(); 2],
@@ -244,6 +252,14 @@ impl State {
             tail: Tail::default(),
         }
     }
+}
+
+/// The open string's length over the fretted one's, for `note` on the highest
+/// string that reaches it.
+fn fret_ratio(note: u8) -> f32 {
+    let open = OPEN_NOTES.into_iter().find(|&open| note >= open);
+    let fret = note.saturating_sub(open.unwrap_or(OPEN_NOTES[5]));
+    (f32::from(fret) / 12.0).exp2()
 }
 
 /// One string. [`StringVoice::new`] allocates its two delay lines.
@@ -309,6 +325,7 @@ impl StringVoice {
         let pick = self.draw_pick(period, limit(vel, 0.0, 1.0));
         self.state.burst = Burst::new(pick, self.sample_rate);
         self.state.note = note;
+        self.state.anchor = None;
         self.state.released = false;
         self.state.bloom.restart();
         (self.state.peak, self.state.peak_frames) = (0.0, 0);
@@ -378,11 +395,12 @@ impl StringVoice {
     /// Where the pickup sits under the note: it stays put while the fret
     /// shortens the string.
     fn pickup_share(&self) -> f32 {
-        let note = self.state.note;
-        let open = OPEN_NOTES.into_iter().find(|&open| note >= open);
-        let fret = note.saturating_sub(open.unwrap_or(OPEN_NOTES[5]));
-        let share = self.state.pickup_pos * (f32::from(fret) / 12.0).exp2();
-        share.min(PICKUP_LIMIT)
+        let st = &self.state;
+        let ratio = match st.anchor {
+            Some(per_hz) => per_hz * st.hz.0,
+            None => fret_ratio(st.note),
+        };
+        (st.pickup_pos * ratio).min(PICKUP_LIMIT)
     }
 
     /// Jumps the lines and the pickup to where they belong.
@@ -398,6 +416,10 @@ impl StringVoice {
     /// Moves a held string to another note without a pick. The next tick ramps
     /// there.
     pub fn legato(&mut self, note: u8) {
+        let st = &mut self.state;
+        if st.anchor.is_none() && st.hz.0 > 0.0 {
+            st.anchor = Some(fret_ratio(st.note) / st.hz.0);
+        }
         self.state.note = note;
         self.state.released = false;
         self.state.bloom.hold();
@@ -451,12 +473,24 @@ impl StringVoice {
         let most = PICKUP_SLEW * frames as f32 / self.sample_rate;
         let step = self.settings.pickup_pos - self.state.pickup_pos;
         self.state.pickup_pos += limit(step, -most, most);
+        self.settle_anchor(frames);
         let (share, rate) = (self.pickup_share(), self.rate());
         let st = &mut self.state;
         for (line, coeffs) in st.line.iter_mut().zip(&st.loops) {
             line.aim(coeffs.line(st.hz, rate), frames);
         }
         st.pickup.aim(share, frames);
+    }
+
+    /// Moves the pickup of a note reached by legato to where a pluck of that
+    /// note has it. On one string that is where it is already.
+    fn settle_anchor(&mut self, frames: usize) {
+        let note = self.state.note;
+        if let Some(anchor) = &mut self.state.anchor {
+            let target = fret_ratio(note) / midi_to_hz(f32::from(note));
+            let kept = time_const_coeff(ANCHOR_S, self.sample_rate / frames.max(1) as f32);
+            *anchor = target + (*anchor - target) * kept;
+        }
     }
 
     /// Puts a string that has died away to sleep.
