@@ -14,6 +14,7 @@ CHAIN = "Smoke Board"
 BROKEN = b"not a preset"
 BROKEN_FILE = "broken.ron"
 PICKER = "enter:choose"
+ONE_EFFECT = "EFFECTS  1 of 4"
 
 
 def expect_files(app, folder, wanted):
@@ -39,7 +40,7 @@ def save(app, cap, home):
     os.write(fd, b"f")
     expect_on_screen(app, cap, "i:add effect")
     os.write(fd, b"i\r")
-    expect_on_screen(app, cap, "EFFECTS  1 of 4")
+    expect_on_screen(app, cap, ONE_EFFECT)
     os.write(fd, b"W")
     expect_on_screen(app, cap, "Save effects as:")
     os.write(fd, CLEAR + CHAIN.encode() + b"\r")
@@ -61,7 +62,7 @@ def load_and_delete_chain(app, cap, home):
     os.write(fd, b"P")
     expect_on_screen(app, cap, PICKER)
     os.write(fd, b"\r")
-    expect_on_screen(app, cap, "EFFECTS  1 of 4")
+    expect_on_screen(app, cap, ONE_EFFECT)
     os.write(fd, b"PD")
     expect_on_screen(app, cap, "Delete this effect chain?")
     os.write(fd, b"y")
@@ -81,7 +82,7 @@ def load(app, cap):
     expect_gone(app, cap, PICKER)
     expect_on_screen(app, cap, f"patch: {NAME}")
     os.write(fd, b"f")
-    expect_on_screen(app, cap, "EFFECTS  1 of 4")
+    expect_on_screen(app, cap, ONE_EFFECT)
     os.write(fd, b"f")  # `p` is another key on this page
     expect_on_screen(app, cap, "[Sound]")
 
