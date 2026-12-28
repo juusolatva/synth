@@ -37,7 +37,7 @@ pub(crate) fn long_name(project: &Project, track: &Track, target: &LaneTarget) -
 }
 
 /// The words [`fitted`] shortens, in this order.
-const SHORT_WORDS: [(&str, &str); 28] = [
+const SHORT_WORDS: [(&str, &str); 34] = [
     ("Low resonance", "Low res"),
     ("Mic position", "Mic pos"),
     ("High shelf", "Hi"),
@@ -66,6 +66,13 @@ const SHORT_WORDS: [(&str, &str); 28] = [
     (" retrigger", " trig"),
     (" fade in", " fade"),
     (" from", " src"),
+    // The string's, short enough for a pad's lane.
+    ("String ", "Str "),
+    ("Pickup pos", "Pickup"),
+    (" position", " pos"),
+    (" hardness", " hard"),
+    ("Brightness", "Bright"),
+    ("Uneven pick", "Uneven"),
 ];
 
 /// The cells a pad's name keeps at least, and the blank after it.
@@ -179,6 +186,7 @@ fn sound_name(param: PatchParamId) -> String {
     let lower = || row.name.to_lowercase();
     match (row.section, row.osc) {
         (Section::Lfo2, _) => row_label(row),
+        (Section::String, None) => row_label(row),
         (_, Some(_)) => {
             let label = row_label(row);
             let (osc, name) = label.split_at(label.len() - row.name.len());

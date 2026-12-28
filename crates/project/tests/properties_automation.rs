@@ -49,6 +49,7 @@ fn target(op: &Op) -> LaneTarget {
         synth::GLIDE_S,
         synth::PAN,
         synth::osc(2, synth::OSC_LEVEL),
+        synth::STRING_MUTE,
     ];
     match op.b % 6 {
         0 => fader(),
@@ -179,13 +180,14 @@ fn instrument_edit(p: &Project, op: &Op) -> Edit {
     }
 }
 
-/// Gives a patch one or three oscillators, or makes it a ride and back.
+/// Gives a patch one or three oscillators, or the next sound model.
 fn osc_edit(p: &Project, op: &Op) -> Edit {
     let mut patch = p.patches[op.a % p.patches.len()].clone();
     if op.b.is_multiple_of(3) {
         patch.model = match patch.model {
             SoundModel::Synth => SoundModel::Ride,
-            SoundModel::Ride => SoundModel::Synth,
+            SoundModel::Ride => SoundModel::String,
+            SoundModel::String => SoundModel::Synth,
         };
     } else if patch.oscs.len() > 1 {
         patch.oscs.truncate(1);

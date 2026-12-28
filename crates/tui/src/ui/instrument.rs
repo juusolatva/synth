@@ -210,12 +210,15 @@ fn draw_plots(frame: &mut Frame, area: Rect, inst: &InstrumentView) {
         "FILTER  20 Hz..20 kHz, cutoff marked",
         &[(&inst.filter, Color::Cyan)],
     );
-    plot_panel(
-        frame,
-        wave,
-        "WAVE  one cycle, selected oscillator",
-        &[(&inst.wave, Color::Magenta)],
-    );
+    // A sound without a wave to show, such as a string, gets no caption.
+    if !inst.wave.points.is_empty() {
+        plot_panel(
+            frame,
+            wave,
+            "WAVE  one cycle, selected oscillator",
+            &[(&inst.wave, Color::Magenta)],
+        );
+    }
 }
 
 /// A caption line over a plot of `curves` (the first curve's marks are drawn).

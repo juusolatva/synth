@@ -17,9 +17,9 @@ use crate::validate::validate_and_normalize;
 /// The `format` value of a project file.
 pub const PROJECT_FORMAT: &str = "synth-project";
 /// The newest file version this build reads. It writes this one only for a
-/// project that needs it, else version 6, 5, 4, 3, 2 or 1 (see
+/// project that needs it, else version 8, 7, 6, 5, 4, 3, 2 or 1 (see
 /// [`project_to_ron`]).
-pub const PROJECT_VERSION: u32 = 8;
+pub const PROJECT_VERSION: u32 = 9;
 
 /// The first thing read from a file. serde skips every other field, so this
 /// works even when `project` has a shape this build does not know. It is named
@@ -101,11 +101,12 @@ impl std::error::Error for ProjectError {
 /// instrument channels, version 4 for automation lanes and version 5 for
 /// unison, pink noise, LFO sync, LFO 2, the mod envelope and the mod slots,
 /// version 6 for a patch that is not a synth sound, version 7 for a pedal
-/// mode of the Drive insert or a Cabinet, and version 8 for a modulation effect.
+/// mode of the Drive insert or a Cabinet, version 8 for a modulation effect and
+/// version 9 for a plucked string.
 pub mod legacy {}
 
 /// Turns the text of a file of `version` (1..=[`PROJECT_VERSION`]) into the
-/// current model. Versions 1 to 8 are all read directly.
+/// current model. Versions 1 to 9 are all read directly.
 fn migrate(version: u32, text: &str) -> Result<Project, ProjectError> {
     debug_assert!((1..=PROJECT_VERSION).contains(&version));
     let file: ProjectFile = ron::from_str(text).map_err(|e| ProjectError::Parse(e.to_string()))?;
@@ -147,6 +148,18 @@ fn needs_version_five(project: &Project) -> bool {
             t.automation
                 .keys()
                 .any(|target| matches!(target, TrackParam::Sound { param, .. } if param.is_depth()))
+        })
+}
+
+/// Whether a patch is or keeps a string, or a lane names one of its
+/// parameters. As for version 5, an older build would call such a lane invalid
+/// instead of too new, so the lane counts on any sound.
+fn needs_version_nine(project: &Project) -> bool {
+    project.patches.iter().any(PatchSpec::uses_string)
+        || project.tracks.iter().any(|t| {
+            t.automation.keys().any(
+                |target| matches!(target, TrackParam::Sound { param, .. } if param.is_string()),
+            )
         })
 }
 
@@ -196,16 +209,17 @@ fn insert_version(project: &Project) -> Option<u32> {
     }
 }
 
-/// The version `project` is saved as, the newest that anything in it needs: what
-/// [`insert_version`] says, else 6 if a patch has another [`SoundModel`]
+/// The version `project` is saved as, the newest that anything in it needs:
+/// 9 if [`needs_version_nine`], else what [`insert_version`] says, else 6 if a patch has another [`SoundModel`]
 /// than the synth, which an older build would silently play as a synth, else 5
 /// if [`needs_version_five`], else 4 if it has an automation lane, else 3 if
 /// it has an instrument channel, else 2 if it has a drum kit or a patch uses a
 /// percussion field, else 1, so that older builds still open it.
 fn file_version(project: &Project) -> u32 {
-    // Newest first: a check for a version above 8 goes into `insert_version`,
-    // or before it.
-    if let Some(version) = insert_version(project) {
+    // Newest first: a check for a version above 9 goes before this one.
+    if needs_version_nine(project) {
+        9
+    } else if let Some(version) = insert_version(project) {
         version
     } else if project.patches.iter().any(|p| p.model != SoundModel::Synth) {
         6

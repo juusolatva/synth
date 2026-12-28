@@ -387,7 +387,7 @@ fn a_pads_parameter_is_named_after_the_pad() {
     type_command(&mut app, "track");
     press(&mut app, "3");
     press(&mut app, "p");
-    for _ in 0..20 {
+    for _ in 0..40 {
         press(&mut app, "down");
     }
     press(&mut app, "enter");

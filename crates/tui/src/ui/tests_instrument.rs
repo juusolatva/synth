@@ -3,6 +3,8 @@
 use super::tests::{assert_named_colours, assert_shows, render_buffer, render_view, rows};
 use super::{MIN_HEIGHT, MIN_WIDTH};
 use app_core::{Action, App, Mode, ViewSnapshot};
+use project::edit::Edit;
+use project::patch::SoundModel;
 use ratatui::buffer::Buffer;
 
 fn instrument_app() -> App {
@@ -188,7 +190,7 @@ fn too_small_message_at_99x30_on_instrument() {
 fn pad_app() -> App {
     let mut app = App::new();
     app.dispatch(Action::PickerOpen);
-    for _ in 0..20 {
+    for _ in 0..40 {
         app.dispatch(Action::PickerDown);
     }
     app.dispatch(Action::PickerConfirm);
@@ -231,7 +233,7 @@ fn a_shared_drum_pad_shows_both_the_share_and_the_audition() {
 fn the_kit_picker_is_not_cut_off() {
     let mut app = pad_app();
     app.dispatch(Action::PickerOpen);
-    for _ in 0..20 {
+    for _ in 0..40 {
         app.dispatch(Action::PickerDown);
     }
     let out = render_view(&app.view(), MIN_WIDTH, MIN_HEIGHT);
@@ -251,4 +253,40 @@ fn the_envelope_caption_names_the_mod_curve_only_while_it_is_drawn() {
     inst.env_mod = inst.env_filter.clone();
     let out = text(&render_min(&view));
     assert_shows(&out, &["filter (yellow), mod (red), log time"]);
+}
+
+/// The synth sound of a new song, made a string as a preset load would.
+fn string_app() -> App {
+    let song = app_core::default_song();
+    let mut patch = song.patches[0].clone();
+    let mut app = App::with_project(song, None);
+    app.dispatch(Action::ScreenInstrument);
+    patch.model = SoundModel::String;
+    assert!(app.edit("Sound", Edit::SetPatch { patch }, None));
+    app
+}
+
+#[test]
+fn a_string_shows_its_section_and_no_wave_at_100x30() {
+    let app = string_app();
+    let out = text(&render_min(&app.view()));
+    assert_shows(
+        &out,
+        &[
+            "STRING",
+            "Decay",
+            "Brightness",
+            "Pick position",
+            "Pickup position",
+            "Pick hardness",
+            "Palm mute",
+            "Beating",
+            "Uneven picking",
+            "Ringing strings",
+            "Feedback",
+            "ENV  amp (green)",
+            "FILTER  20 Hz",
+        ],
+    );
+    assert!(!out.contains("WAVE"), "{out}");
 }

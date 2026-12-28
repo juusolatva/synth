@@ -16,7 +16,7 @@ use project::model::{
     Clip, EffectKind, InsertModel, InstrumentRef, KitSpec, Note, PadSource, PadSpec, Pattern,
     Project, ReturnModel, SendModel, SidechainModel, StripModel, Tap, Track,
 };
-use project::patch::{ModDest, ModSlot, ModSource, PatchSpec, presets};
+use project::patch::{ModDest, ModSlot, ModSource, PatchSpec, SoundModel, presets};
 use project::patch_param::PatchParamId;
 use project::timing::{PPQ, bar_ticks};
 
@@ -112,6 +112,24 @@ fn long_pattern(voices: usize) -> Pattern {
         notes,
         ..Pattern::default()
     }
+}
+
+/// The notes of [`long_pattern`], struck again every second bar: often enough
+/// that no string dies away and costs nothing, and seldom enough that the
+/// feedback, which starts 0.6 s after a pick, sounds most of the time.
+fn struck_pattern(voices: usize) -> Pattern {
+    let held = long_pattern(voices);
+    let step = bar_ticks(4, 4) * 2;
+    let notes = (0..PATTERN_BARS / 2)
+        .flat_map(|i| {
+            held.notes.iter().map(move |note| Note {
+                start: i * step,
+                length: step,
+                ..note.clone()
+            })
+        })
+        .collect();
+    Pattern { notes, ..held }
 }
 
 fn build_project(load: Load, inserts: &[InsertModel]) -> Project {
@@ -481,6 +499,20 @@ pub fn reference_plus_unison_project(load: Load, oscs: usize) -> Project {
     for osc in &mut patch.oscs[..oscs] {
         osc.unison.voices = 7;
     }
+    project
+}
+
+/// The reference project with a string in place of the oscillators of every
+/// track, its notes struck again every second bar, and the open strings ringing
+/// along at `ring` (M17c).
+#[must_use]
+pub fn reference_plus_string_project(load: Load, ring: f32) -> Project {
+    let mut project = reference_project(load);
+    let patch = &mut project.patches[0];
+    patch.model = SoundModel::String;
+    patch.string.ring = ring;
+    patch.string.feedback = 1.0;
+    project.patterns[0] = struck_pattern(load.voices);
     project
 }
 

@@ -11,7 +11,8 @@ fn snare() -> App {
     let mut app = App::recording(default_song());
     press(&mut app, "3");
     press(&mut app, "p");
-    for _ in 0..20 {
+    // `Drum Kit` is the last entry; the picker stops there.
+    for _ in 0..40 {
         press(&mut app, "j");
     }
     press(&mut app, "enter");

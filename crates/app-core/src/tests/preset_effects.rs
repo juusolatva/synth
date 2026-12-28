@@ -369,7 +369,7 @@ fn a_factory_guitar_brings_its_pedals_and_keeps_them_in_the_file() {
         .into_iter()
         .filter(|p| !p.effects.is_empty())
         .collect();
-    assert_eq!(guitars.len(), 4);
+    assert_eq!(guitars.len(), 7);
     for guitar in guitars {
         let name = &guitar.patch.name;
         assert!(guitar.effects.len() <= 3, "{name} leaves no slot free");

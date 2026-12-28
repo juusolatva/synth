@@ -2512,6 +2512,7 @@ dependencies = [
  "app-core",
  "audio-io",
  "engine",
+ "project",
  "ratatui",
  "signal-hook",
  "unicode-width",

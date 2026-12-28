@@ -38,10 +38,13 @@ const FILTER_MAX_HZ: f32 = 20_000.0;
 /// First time of the envelope axis (see `dsp::adsr::shape`).
 const ENV_MIN_T_S: f32 = 0.001;
 
-/// The name of a section as its header shows it.
-fn section_label(section: ParamSection) -> &'static str {
+/// The name of a section as its header shows it. A string has no oscillator:
+/// only the noise rows are left under that header.
+fn section_label(section: ParamSection, model: SoundModel) -> &'static str {
     match section {
         ParamSection::Global => "GLOBAL",
+        ParamSection::String => "STRING",
+        ParamSection::Osc if model == SoundModel::String => "NOISE",
         ParamSection::Osc => "OSC",
         ParamSection::Filter => "FILTER",
         ParamSection::Env => "ENV",
@@ -49,6 +52,18 @@ fn section_label(section: ParamSection) -> &'static str {
         ParamSection::Lfo2 => "LFO 2",
         ParamSection::Mod => "MOD",
         ParamSection::Matrix => "MATRIX",
+    }
+}
+
+/// The name of a string row where no section header is above it. Some row names
+/// would not say what they mean there, others would not fit a lane's header.
+fn string_label(name: &'static str) -> &'static str {
+    match name {
+        "Decay" => "String decay",
+        "Pickup position" => "Pickup pos",
+        "Uneven picking" => "Uneven pick",
+        "Ringing strings" => "Ringing",
+        _ => name,
     }
 }
 
@@ -60,13 +75,14 @@ pub(crate) fn row_label(row: &PatchParamDesc) -> String {
         None if row.section == ParamSection::Lfo2 => {
             format!("LFO 2 {}", row.name.to_lowercase())
         }
+        None if row.section == ParamSection::String => string_label(row.name).to_owned(),
         None => row.name.to_owned(),
     }
 }
 
 /// The name of a row in the list, under its section's header.
 fn list_label(row: &PatchParamDesc) -> String {
-    if row.section == ParamSection::Lfo2 {
+    if matches!(row.section, ParamSection::Lfo2 | ParamSection::String) {
         row.name.to_owned()
     } else {
         row_label(row)
@@ -79,12 +95,13 @@ pub(crate) fn prompt(row: &PatchParamDesc) -> String {
 }
 
 /// The parameters offered for `patch`. On a drum pad the voice settings are
-/// left out: they do nothing there. A ride offers the few that act on it.
+/// left out, and so are the ringing strings: they do nothing there. A sound
+/// offers what acts on its model.
 pub(crate) fn shown_rows(
     patch: &PatchSpec,
     pad: bool,
 ) -> impl Iterator<Item = &'static PatchParamDesc> {
-    const NOT_ON_PADS: [u16; 3] = [ids::VOICES, ids::LEGATO, ids::GLIDE_S];
+    const NOT_ON_PADS: [u16; 4] = [ids::VOICES, ids::LEGATO, ids::GLIDE_S, ids::STRING_RING];
     let model = patch.model;
     rows_for(patch).filter(move |d| acts_on(model, d.id) && !(pad && NOT_ON_PADS.contains(&d.id.0)))
 }
@@ -100,7 +117,7 @@ struct Plots {
 }
 
 /// The plots of `patch` with parameter `current` selected. They draw what a
-/// synth sound is made of, so a ride has none.
+/// synth sound is made of, so a ride has none, and a string has no wave.
 fn plots(patch: &PatchSpec, current: Option<&PatchParamDesc>, sample_rate: u32) -> Plots {
     if patch.model == SoundModel::Ride {
         return Plots::default();
@@ -112,7 +129,10 @@ fn plots(patch: &PatchSpec, current: Option<&PatchParamDesc>, sample_rate: u32) 
         env_filter,
         env_mod,
         filter: filter_curve(patch, sample_rate),
-        wave: wave_curve(patch, current.and_then(|r| r.osc)),
+        wave: match patch.model {
+            SoundModel::String => Curve::default(),
+            _ => wave_curve(patch, current.and_then(|r| r.osc)),
+        },
     }
 }
 
@@ -166,7 +186,7 @@ fn param_rows(
             section = Some(row.section);
             rows.push(ParamRowView {
                 section: row.section,
-                label: section_label(row.section).to_owned(),
+                label: section_label(row.section, patch.model).to_owned(),
                 value_text: String::new(),
                 fill: 0.0,
                 is_default: true,

@@ -29,7 +29,7 @@ fn synth() -> App {
 fn snare() -> App {
     let mut app = App::new();
     app.dispatch(Action::PickerOpen);
-    for _ in 0..20 {
+    for _ in 0..40 {
         app.dispatch(Action::PickerDown);
     }
     app.dispatch(Action::PickerConfirm);

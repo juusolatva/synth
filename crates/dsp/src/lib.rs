@@ -27,6 +27,7 @@ pub mod ramp;
 pub mod ride;
 pub mod shaper;
 pub mod smoothed;
+pub mod string;
 pub mod svf;
 pub mod unison;
 

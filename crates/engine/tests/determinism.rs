@@ -8,7 +8,7 @@ use engine::live::LiveNote;
 use engine::synth::compile_patch;
 use engine::{Command, Engine, EngineConfig, PatchSwap};
 use project::ids::{ParamId, strip, synth};
-use project::patch::presets;
+use project::patch::{ModDest, ModSource, PatchSpec, SoundModel, presets};
 
 fn fader(db: f32) -> Command {
     Command::SetParam {
@@ -637,6 +637,116 @@ fn a_drum_kit_with_mod_slots_is_callback_size_invariant() {
                     .map(|p| common::rig::pad_param_cmd(common::rig::Pad(pad), p)),
             );
         }
+        v
+    };
+    assert_kit_invariant(setup, drum_script);
+}
+
+fn string_patch() -> PatchSwap {
+    let mut patch = compile_patch(&PatchSpec {
+        model: SoundModel::String,
+        ..PatchSpec::default()
+    });
+    patch.glide_s = 0.02;
+    patch.lfo.rate_hz = 6.0;
+    patch.lfo.fade_s = 0.2;
+    patch.routing.lfo_to_pitch_semis = 0.4;
+    patch.noise_level = 0.05;
+    patch.mods.0[0] = project::patch::ModSlot {
+        from: ModSource::Lfo2,
+        to: ModDest::Pitch,
+        amount: 0.05,
+        ..project::patch::ModSlot::default()
+    };
+    patch.string.ring = 0.8;
+    patch.string.voice.feedback = 1.0;
+    patch.string.voice.unevenness = 1.0;
+    PatchSwap { track: 0, patch }
+}
+
+fn set_string_patch() -> Command {
+    Command::SetPatch(Box::new(string_patch()))
+}
+
+/// Repeats of one note, a change of source under held notes, steals, and mono
+/// with and without legato.
+fn string_script() -> Vec<(usize, Command)> {
+    let mut script: Vec<(usize, Command)> = vec![
+        (0, note_on(40, 110)),
+        (20, note_on(52, 90)),
+        (40, note_on(52, 100)),
+        (41, note_on(52, 100)),
+        (100, set_factory_patch(0)),
+        (120, note_on(52, 100)),
+        (140, set_string_patch()),
+        (150, note_on(52, 80)),
+        (160, synth_param(synth::STRING_MUTE, 0.5)),
+    ];
+    script.extend((0..18).map(|k| (200, note_on(45 + 2 * k, 70 + k))));
+    script.extend([
+        (500, synth_param(synth::VOICES, 1.0)),
+        (501, note_on(45, 100)),
+        (520, note_on(57, 100)),
+        (540, synth_param(synth::LEGATO, 1.0)),
+        (560, note_on(64, 100)),
+        (
+            600,
+            Command::NoteOff {
+                track: 0,
+                pitch: 64,
+            },
+        ),
+        (700, Command::Panic),
+        (705, note_on(45, 100)),
+    ]);
+    script
+}
+
+#[test]
+fn identical_output_for_any_callback_size_with_a_string() {
+    assert_size_invariant(0.05, |sizes| {
+        render_script(sizes, vec![set_string_patch()], string_script())
+    });
+}
+
+/// Strings held through the whole rise of their feedback, which starts 0.6 s
+/// after a pick and takes 1.3 s, then one released and one picked again. At
+/// this sample rate the render lasts 2.3 s.
+fn held_strings(sizes: &[usize], feedback: f32) -> Vec<f32> {
+    let pair = Engine::new(EngineConfig {
+        sample_rate: 22_050,
+    });
+    let mut swap = string_patch();
+    swap.patch.string.voice.feedback = feedback;
+    let release = Command::NoteOff {
+        track: 0,
+        pitch: 40,
+    };
+    let script = vec![
+        (0, note_on(40, 110)),
+        (10, note_on(52, 90)),
+        (700, release),
+        (740, note_on(52, 100)),
+    ];
+    render_on(pair, sizes, vec![Command::SetPatch(Box::new(swap))], script)
+}
+
+#[test]
+fn a_string_feeding_back_is_callback_size_invariant() {
+    assert_ne!(
+        held_strings(SIZES[0], 1.0),
+        held_strings(SIZES[0], 0.0),
+        "the feedback is heard"
+    );
+    assert_size_invariant(0.05, |sizes| held_strings(sizes, 1.0));
+}
+
+#[test]
+fn a_drum_kit_with_a_string_pad_is_callback_size_invariant() {
+    let setup = || {
+        use common::rig::{Pad, pad_patch_cmd};
+        let mut v = vec![common::rig::kit_cmd()];
+        v.extend([0, 4].map(|pad| pad_patch_cmd(Pad(pad), string_patch().patch)));
         v
     };
     assert_kit_invariant(setup, drum_script);

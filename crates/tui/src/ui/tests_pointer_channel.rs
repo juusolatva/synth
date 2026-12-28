@@ -20,7 +20,7 @@ fn snare(size: Size) -> App {
     let mut app = App::new();
     app.set_viewport(viewport_for(size));
     keys(&mut app, "3 p");
-    keys(&mut app, &"j ".repeat(20));
+    keys(&mut app, &"j ".repeat(40));
     keys(&mut app, "enter J J J J K f");
     keys(&mut app, "i j j enter i enter b R R S enter S enter p");
     keys(&mut app, &"k ".repeat(12));

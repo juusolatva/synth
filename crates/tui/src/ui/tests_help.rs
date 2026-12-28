@@ -319,6 +319,24 @@ fn every_row_of_the_named_pages_is_drawn_whole_at_100x30() {
     }
 }
 
+#[test]
+fn the_help_says_how_a_string_bends() {
+    let pages = named_pages();
+    let rows: Vec<&str> = pages
+        .iter()
+        .flat_map(|page| &page.rows)
+        .filter_map(|row| row.trim().strip_prefix("Bend, slide"))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "String: overlap notes with Glide",
+            "set Legato on and Voices to 1"
+        ]
+    );
+}
+
 /// The rows of the letter keys: piano, then Insert.
 const LETTER_KEYS: [&[&str]; 2] = [
     &[

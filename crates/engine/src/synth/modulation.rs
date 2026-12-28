@@ -369,6 +369,12 @@ impl Modulation {
         }
     }
 
+    /// The note a string plays: that of [`Modulation::tuning`] and the `Pitch`
+    /// slots. An oscillator's own pitch slots do not move it.
+    pub(super) fn string_pitch(&self, bp: &BlockParams, glide: f32) -> f32 {
+        self.tuning(bp, glide).pitch + self.bus.all_pitch
+    }
+
     /// Pulse width of oscillator `k` at frame `i`, with the LFO and the mod
     /// slots. The oscillator clamps it.
     pub(super) fn pulse_width(&self, bp: &BlockParams, k: usize, i: usize) -> f32 {

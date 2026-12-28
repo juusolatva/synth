@@ -21,3 +21,7 @@ engine.workspace = true
 ratatui = "0.30"
 unicode-width = "0.2"
 signal-hook = "0.3"
+
+# Tests build sounds that no key makes, with a whole-patch edit.
+[dev-dependencies]
+project.workspace = true

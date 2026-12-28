@@ -117,8 +117,9 @@ fn new_ids() -> Vec<u16> {
             }
         }
     };
-    let ids = PATCH_PARAMS.iter().map(|d| d.id.0);
-    ids.filter(|&id| !old(id)).collect()
+    // The string's came later, with version 9.
+    let ids = PATCH_PARAMS.iter().filter(|d| !d.id.is_string());
+    ids.map(|d| d.id.0).filter(|&id| !old(id)).collect()
 }
 
 #[test]
@@ -143,7 +144,13 @@ fn a_lane_on_a_new_parameter_makes_the_file_version_five() {
             ..AutoLane::default()
         };
         project.tracks[0].automation.insert(target, lane);
-        let version = if new.contains(&row.id.0) { 5 } else { 4 };
+        let version = if row.id.is_string() {
+            9
+        } else if new.contains(&row.id.0) {
+            5
+        } else {
+            4
+        };
         let text = project_to_ron(&project);
         let header = format!("version: {version},");
         assert!(text.contains(&header), "{}: {text}", row.name);
