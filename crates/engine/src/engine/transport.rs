@@ -50,6 +50,9 @@ impl Engine {
         }
         self.playing = true;
         self.automation.follow_all();
+        for slot in self.instruments.iter_mut().flatten() {
+            slot.instrument.0.restart_variations();
+        }
         self.play_start = self.sequencer.position();
         let frames = frame_of(count_in.clamp(0, MAX_TICK), &[self.count_in_tempo()]);
         // Whole blocks, so the song's first event is on its exact frame.

@@ -500,6 +500,10 @@ pub fn render_project(
     let mut score = compile_all(project, options.sample_rate);
     let (seek_to, range_frames) = plan_range(&mut score, options.range)?;
 
+    // A bank is freed with its last holder, so this one is held until the
+    // engine below is gone. An export never stands one buffer in for another.
+    let _crash =
+        crate::crash::needed(project).then(|| crate::crash::prepare_blocking(options.sample_rate));
     let setup = setup_batch(project, options, score, seek_to)?;
     let (mut engine, mut handle) = Engine::bare(EngineConfig {
         sample_rate: options.sample_rate,

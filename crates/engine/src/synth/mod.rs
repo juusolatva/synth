@@ -2,6 +2,7 @@
 //! built from the same voices.
 
 mod compile;
+mod crash;
 mod drum;
 mod layer;
 mod matrix;
@@ -21,6 +22,7 @@ use project::patch::SoundModel;
 
 use crate::instrument::{BeatClock, Instrument, NoteEvent, TimedEvent};
 pub use compile::compile_patch;
+use crash::CrashSound;
 pub use drum::{DrumKit, PadConfig};
 use layer::Layered;
 use note_stack::NoteStack;
@@ -46,6 +48,8 @@ pub struct SynthInstrument {
     held: NoteStack,
     /// Always there, so that a live change to a ride allocates nothing.
     ride: RideSound,
+    /// Always there too, for a live change to a crash.
+    crash: CrashSound,
     /// The open strings ringing along with a string's voices.
     ring: StringRing,
 }
@@ -68,7 +72,7 @@ impl std::ops::DerefMut for SynthInstrument {
 }
 
 impl SynthInstrument {
-    /// Allocates the voice pool and the ride. Call off the audio thread.
+    /// Allocates the voice pool and the cymbals. Call off the audio thread.
     #[must_use]
     pub fn new(sample_rate: f32, patch: SynthPatch) -> Self {
         let runtime = PatchRuntime::new(sample_rate, patch);
@@ -80,6 +84,7 @@ impl SynthInstrument {
             next_age: 0,
             held: NoteStack::default(),
             ride: RideSound::new(sample_rate),
+            crash: CrashSound::new(crate::crash::bank(sample_rate.round() as u32)),
             ring: StringRing::new(sample_rate),
         }
     }
@@ -106,7 +111,10 @@ impl SynthInstrument {
 
     fn note_on(&mut self, pitch: u8, vel: u8) {
         let gain = self.runtime.vel_gain(vel);
-        if self.runtime.patch.model == SoundModel::Ride {
+        if matches!(
+            self.runtime.patch.model,
+            SoundModel::Ride | SoundModel::Crash
+        ) {
             self.strike(gain);
             return;
         }
@@ -142,7 +150,7 @@ impl SynthInstrument {
         self.voices[index].start(pitch, gain, vel_norm, age, false, &self.runtime.bp);
     }
 
-    /// Hits the ride at any pitch. Voices left from an earlier sound are cut.
+    /// Hits the ride or the crash at any pitch. Voices left from an earlier sound are cut.
     // Out of line for the same reason as `render_ride`.
     #[cold]
     #[inline(never)]
@@ -150,7 +158,11 @@ impl SynthInstrument {
         for v in self.voices.iter_mut().filter(|v| !v.is_idle()) {
             v.choke();
         }
-        self.ride.hit(gain);
+        if self.runtime.patch.model == SoundModel::Crash {
+            self.crash.hit(gain);
+        } else {
+            self.ride.hit(gain);
+        }
     }
 
     fn note_off(&mut self, pitch: u8) {
@@ -234,6 +246,12 @@ impl SynthInstrument {
         self.ride.render(&self.runtime.bp, out, from..to);
     }
 
+    #[cold]
+    #[inline(never)]
+    fn render_crash(&mut self, out: &mut StereoBuf, from: usize, to: usize) {
+        self.crash.mix(&self.runtime.bp, out, from..to);
+    }
+
     /// Feeds the ringing strings with the sum of the string voices and adds
     /// what rings to both sides, at the patch's output gain without its pan.
     #[cold]
@@ -267,6 +285,10 @@ impl BlockRender for SynthInstrument {
             }
             if self.ride.is_ringing() {
                 self.render_ride(out, from, to);
+            }
+            self.crash.pass(to - from);
+            if self.crash.is_ringing() {
+                self.render_crash(out, from, to);
             }
             if self.has_ring() {
                 self.render_ring(out, from, to);
@@ -313,7 +335,8 @@ impl Instrument for SynthInstrument {
         }
         self.apply_patch(self.layer.played());
         // With nothing sounding there is nothing to glide from.
-        let quiet = !self.ride.is_ringing() && self.ring.is_idle();
+        let cymbals = self.ride.is_ringing() || self.crash.is_ringing();
+        let quiet = !cymbals && self.ring.is_idle();
         if quiet && self.voices.iter().all(Voice::is_idle) {
             self.runtime.snap_gains();
         }
@@ -331,12 +354,17 @@ impl Instrument for SynthInstrument {
         render_block(self, events, out);
     }
 
+    fn restart_variations(&mut self) {
+        self.crash.restart_variations();
+    }
+
     fn all_notes_off(&mut self) {
         self.held.clear();
         for v in self.voices.iter_mut() {
             v.kill();
         }
         self.ride.stop();
+        self.crash.stop();
         self.ring.stop();
     }
 }

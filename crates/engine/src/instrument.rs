@@ -60,6 +60,10 @@ pub trait Instrument: Send + std::fmt::Debug {
     /// calls it once per block, before [`render`](Self::render). Default:
     /// ignored.
     fn set_clock(&mut self, _clock: &BeatClock) {}
+    /// The transport starts: whatever picks between takes of a sound by
+    /// counting hits starts over, so that playback repeats. The audio thread
+    /// calls it. Default: nothing to restart.
+    fn restart_variations(&mut self) {}
     /// Releases every note quickly (no click) and forgets held keys.
     fn all_notes_off(&mut self);
 }

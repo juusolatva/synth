@@ -10,6 +10,7 @@
 
 pub mod build;
 mod command;
+pub mod crash;
 pub mod effects;
 mod engine;
 mod garbage;
