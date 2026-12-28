@@ -11,6 +11,7 @@ CLEAR = b"\x15"  # ctrl-u, in the name prompt
 NAME = "Smoke Bass"
 NEW_NAME = "Smoke Lead"
 BROKEN = b"not a preset"
+BROKEN_FILE = "broken.ron"
 PICKER = "enter:choose"
 
 
@@ -62,12 +63,12 @@ def rename_and_delete(app, cap, home):
     expect_on_screen(app, cap, "Rename to:")
     os.write(fd, CLEAR + NEW_NAME.encode() + b"\r")
     expect_on_screen(app, cap, f"Renamed to {NEW_NAME}")
-    expect_sounds(app, home, ["broken.ron", "smoke-lead.ron"])
+    expect_sounds(app, home, [BROKEN_FILE, "smoke-lead.ron"])
     os.write(fd, b"D")
     expect_on_screen(app, cap, "Delete this sound?")
     os.write(fd, b"y")
     expect_on_screen(app, cap, "Deleted smoke-lead.ron")
-    expect_sounds(app, home, ["broken.ron"])
+    expect_sounds(app, home, [BROKEN_FILE])
     os.write(fd, b"\x1b")
     expect_gone(app, cap, PICKER)
 
@@ -82,7 +83,7 @@ def run_presets(label):
         os.write(fd, b"\x03")
         quit_cleanly(app, cap)
 
-        broken = os.path.join(home, "synth", "presets", "broken.ron")
+        broken = os.path.join(home, "synth", "presets", BROKEN_FILE)
         with open(broken, "wb") as file:
             file.write(BROKEN)
         pid, fd, cap = start_ui(label, (), spawn_args)
