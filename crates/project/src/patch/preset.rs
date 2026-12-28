@@ -236,7 +236,7 @@ pub mod presets {
     use crate::model::PadSpec;
 
     /// `(file stem, RON text)` of each factory preset, in menu order.
-    pub const FACTORY: [(&str, &str); 19] = [
+    pub const FACTORY: [(&str, &str); 22] = [
         (
             "sub-pluck-bass",
             include_str!("../../../../presets/sub-pluck-bass.ron"),
@@ -294,6 +294,18 @@ pub mod presets {
         (
             "lead-guitar",
             include_str!("../../../../presets/lead-guitar.ron"),
+        ),
+        (
+            "clean-string",
+            include_str!("../../../../presets/clean-string.ron"),
+        ),
+        (
+            "crunch-string",
+            include_str!("../../../../presets/crunch-string.ron"),
+        ),
+        (
+            "lead-string",
+            include_str!("../../../../presets/lead-string.ron"),
         ),
     ];
 
@@ -619,6 +631,9 @@ mod tests {
             "Crunch Guitar",
             "Heavy Guitar",
             "Lead Guitar",
+            "Clean String",
+            "Crunch String",
+            "Lead String",
         ];
         let loaded = presets::with_effects();
         assert_eq!(loaded.len(), names.len());

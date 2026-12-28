@@ -138,7 +138,7 @@ fn a_ride_has_no_fixed_routings_to_show() {
         let mut app = App::new();
         // A kit, and its last pad.
         keys(&mut app, "3 p");
-        keys(&mut app, &"j ".repeat(20));
+        keys(&mut app, &"j ".repeat(40));
         keys(&mut app, "enter K K K K K m");
         let out = text(&draw(&mut app, size));
         assert_shows(
@@ -154,7 +154,7 @@ fn a_drum_pad_and_piano_mode_show_the_same_table() {
     for size in SIZES {
         let mut app = mod_page();
         keys(&mut app, "p");
-        keys(&mut app, &"j ".repeat(20));
+        keys(&mut app, &"j ".repeat(40));
         keys(&mut app, "enter ctrl-k down ] ]");
         let buffer = draw(&mut app, size);
         let out = text(&buffer);

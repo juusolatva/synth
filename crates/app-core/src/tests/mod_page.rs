@@ -520,7 +520,7 @@ fn only_an_amount_gets_a_lane_and_is_marked() {
 fn each_drum_pad_has_its_own_slots() {
     let mut app = on_instrument();
     keys(&mut app, "p");
-    keys(&mut app, &"j ".repeat(20));
+    keys(&mut app, &"j ".repeat(40));
     keys(&mut app, "enter m ] ] l");
     assert_eq!(cells(&app, 0)[2], "5.0 %");
     let pad = app.ui.roll.cursor_pitch;

@@ -20,7 +20,7 @@ fn drum_app(w: u16, h: u16) -> App {
     app.set_viewport(viewport(Rect::new(0, 0, w, h)));
     app.dispatch(Action::PickerOpen);
     // `Drum Kit` is the last entry; the picker stops there.
-    for _ in 0..20 {
+    for _ in 0..40 {
         app.dispatch(Action::PickerDown);
     }
     app.dispatch(Action::PickerConfirm);

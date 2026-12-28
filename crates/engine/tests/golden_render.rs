@@ -46,7 +46,7 @@ const SAMPLE_RATES: [SampleRate; 2] = [SampleRate(44_100), SampleRate(48_000)];
 const PRESETS: [&str; 3] = ["Sub Pluck Bass", "Saw Lead", "Warm Pad"];
 
 /// Hash of every sample's bits, in the order of [`scenes`].
-const HASHES: [(&str, u64); 74] = [
+const HASHES: [(&str, u64); 80] = [
     ("Sub Pluck Bass @ 44100", 0xe3cb_856c_31e6_f449),
     ("Sub Pluck Bass @ 48000", 0x3524_697f_b2ea_0ad5),
     ("Saw Lead @ 44100", 0xc3d1_f5b0_7be0_ce95),
@@ -121,6 +121,12 @@ const HASHES: [(&str, u64); 74] = [
     ("phaser @ 48000", 0x6de0_037c_2454_ee32),
     ("tremolo effect @ 44100", 0x0935_6165_96e5_b959),
     ("tremolo effect @ 48000", 0x28b3_5aad_fff1_d6d9),
+    ("clean string @ 44100", 0xb2e0_d69b_b19e_188d),
+    ("clean string @ 48000", 0x6bba_ed54_5ad6_abbc),
+    ("crunch string @ 44100", 0x463d_4dd8_ee40_db4d),
+    ("crunch string @ 48000", 0xa740_6409_156a_ee2d),
+    ("lead string @ 44100", 0xab4a_0794_2797_1bbd),
+    ("lead string @ 48000", 0x1fc4_1b65_1aa6_3cdd),
 ];
 
 /// Saved songs of the file versions after the first, each looping its first
@@ -187,6 +193,13 @@ const GUITAR_SONGS: [SongScene; 4] = [
     ("crunch guitar", || golden::guitar("Crunch Guitar")),
     ("heavy guitar", || golden::guitar("Heavy Guitar")),
     ("lead guitar", || golden::guitar("Lead Guitar")),
+];
+
+/// The factory strings through the effects they bring.
+const STRING_SONGS: [SongScene; 3] = [
+    ("clean string", || golden::guitar("Clean String")),
+    ("crunch string", || golden::guitar("Crunch String")),
+    ("lead string", || golden::guitar("Lead String")),
 ];
 
 /// Songs with a modulation effect as a new one comes.
@@ -487,7 +500,11 @@ fn scenes() -> Vec<Scene> {
         .expect("a factory preset");
     scenes.extend(at_both_rates("ride", |sr| render_preset(ride, sr)));
     let songs = DRIVE_SONGS.into_iter().chain(PEDAL_SONGS).chain(AMP_SONGS);
-    for (name, song) in songs.chain(GUITAR_SONGS).chain(MODULATION_SONGS) {
+    for (name, song) in songs
+        .chain(GUITAR_SONGS)
+        .chain(MODULATION_SONGS)
+        .chain(STRING_SONGS)
+    {
         let song = song();
         scenes.extend(at_both_rates(name, |sr| render_loop(&song, sr)));
     }

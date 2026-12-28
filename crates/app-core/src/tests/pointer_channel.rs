@@ -27,7 +27,7 @@ pub(super) fn bare_snare() -> App {
     let mut app = App::recording(default_song());
     set_inst_body(&mut app, body_of(SIZES[0].0, SIZES[0].1));
     keys(&mut app, "3 p");
-    keys(&mut app, &"j ".repeat(20));
+    keys(&mut app, &"j ".repeat(40));
     keys(&mut app, "enter J J J J K f");
     app.history.clear();
     app

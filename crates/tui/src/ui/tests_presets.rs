@@ -51,6 +51,13 @@ fn row<'a>(out: &'a str, text: &str) -> &'a str {
     found.unwrap_or_else(|| panic!("{text} in\n{out}"))
 }
 
+/// The part of a row that lies in the picker, found by its mark: a long list
+/// reaches up to the tabs, which have bars of their own.
+fn inside<'a>(row: &'a str, mark: &str) -> &'a str {
+    let mut parts = row.split('\u{2502}');
+    parts.find(|part| part.contains(mark)).unwrap_or_default()
+}
+
 #[test]
 fn own_sounds_are_marked_and_the_longest_names_are_whole() {
     let (mut app, dir) = app_with_folder("marks");
@@ -66,13 +73,10 @@ fn own_sounds_are_marked_and_the_longest_names_are_whole() {
     std::fs::remove_dir_all(dir).unwrap();
     let own = row(&out, &long);
     assert!(own.contains(&format!("> {long} ")), "{own}");
-    let inside = |line: &str| line.split('\u{2502}').nth(1).unwrap_or_default().to_owned();
-    assert!(inside(own).ends_with(" yours "), "{own}");
+    assert!(inside(own, "yours").ends_with(" yours "), "{own}");
     let broken = row(&out, "\u{2026}");
-    assert!(
-        inside(broken).ends_with("f\u{2026}  unreadable "),
-        "{broken}"
-    );
+    let shown = inside(broken, "unreadable");
+    assert!(shown.ends_with("f\u{2026}  unreadable "), "{broken}");
     assert_shows(&out, &["  Init", "  Saw Lead", "r:rename  D:delete"]);
 }
 
@@ -158,7 +162,7 @@ fn a_row_of_wide_letters_keeps_its_mark_and_is_highlighted() {
     std::fs::remove_dir_all(dir).unwrap();
     let rows = rows(&buffer);
     let y = rows.iter().position(|row| row.contains("yours")).unwrap();
-    let inside = rows[y].split('\u{2502}').nth(1).unwrap_or_default();
+    let inside = inside(&rows[y], "yours");
     assert!(inside.starts_with("> \u{97f3}"), "{inside}");
     assert!(inside.ends_with("\u{2026}  yours "), "{inside}");
     let reversed = |y: usize| {

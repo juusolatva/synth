@@ -90,6 +90,10 @@ const DEFAULT_AMP_DELTA: f64 = 0.12;
 /// The most a whole pedalboard in the channels of 4 tracks may add to the
 /// reference load (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
 const DEFAULT_BOARD_DELTA: f64 = 0.15;
+/// The most strings in place of the oscillators of all 64 voices, ringing along
+/// and feeding back, may add to the reference load (PLAN.md section 10), scaled
+/// like [`DEFAULT_FX_DELTA`].
+const DEFAULT_STRING_DELTA: f64 = 0.10;
 const P99_LIMIT: f64 = 0.60;
 const SOUNDING_PEAK: f32 = 0.01;
 
@@ -616,8 +620,16 @@ fn tracks16_voices16_unison_reported() {
     assert!(run.finite);
 }
 
-/// Strings for the reference's voices, without and with the ringing strings,
-/// then 16 of them on every track. Its limit is set in M17c's last stage.
+/// The string gate: every voice of the reference plays a string, with the
+/// ringing strings and the feedback on.
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_plus_string_within_budget() {
+    let add = |load| load::reference_plus_string_project(load, 1.0);
+    assert_adds_to_reference("reference+string/64", add, DEFAULT_STRING_DELTA);
+}
+
+/// Strings without the ringing ones, and then 16 voices of them on every track.
 #[test]
 #[ignore = "reported, not gated: run with --release"]
 fn reference_plus_string_reported() {
@@ -627,8 +639,7 @@ fn reference_plus_string_reported() {
         ..REFERENCE
     };
     for (name, load, ring) in [
-        ("reference+string/64", REFERENCE, 0.0),
-        ("reference+string+ring/64", REFERENCE, 1.0),
+        ("reference+string, no ring/64", REFERENCE, 0.0),
         ("16 tracks x 16 strings, no inserts", full, 0.0),
     ] {
         let run = measure_project(&load::reference_plus_string_project(load, ring), BLOCK);

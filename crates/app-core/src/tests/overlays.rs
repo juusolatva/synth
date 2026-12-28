@@ -31,16 +31,19 @@ fn the_picker_sends_the_chosen_preset() {
             "Crunch Guitar",
             "Heavy Guitar",
             "Lead Guitar",
+            "Clean String",
+            "Crunch String",
+            "Lead String",
             "Drum Kit",
         ]
         .map(String::from)
     );
     assert_eq!(v.selected, 0, "starts on the current patch");
-    for _ in 0..21 {
+    for _ in 0..24 {
         press(&mut app, "j"); // the last press clamps at the end
     }
-    assert_eq!(app.view().picker.unwrap().selected, 20);
-    for _ in 0..18 {
+    assert_eq!(app.view().picker.unwrap().selected, 23);
+    for _ in 0..21 {
         press(&mut app, "k");
     }
     press(&mut app, "enter");
