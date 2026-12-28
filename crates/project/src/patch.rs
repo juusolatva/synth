@@ -7,6 +7,7 @@
 mod chain;
 mod depth;
 mod preset;
+mod string;
 
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +17,7 @@ pub use preset::{
     PATCH_FORMAT, PATCH_VERSION, Preset, PresetError, PresetFile, preset_from_ron, preset_to_ron,
     presets, same_chain,
 };
+pub use string::StringSpec;
 
 use crate::ids::PatchId;
 
@@ -281,6 +283,9 @@ pub enum SoundModel {
     /// The built-in ride cymbal. Of the rest of the patch only the velocity
     /// sensitivity, pan and trim act on it.
     Ride,
+    /// A calculated plucked string in place of the three oscillators, set by
+    /// [`PatchSpec::string`]. The rest of the patch works on it as before.
+    String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -320,6 +325,9 @@ pub struct PatchSpec {
     /// The mod slots, added after the fixed routings.
     #[serde(skip_serializing_if = "is_default")]
     pub mods: ModSlots,
+    /// The string of a [`SoundModel::String`] sound. Others keep it unheard.
+    #[serde(skip_serializing_if = "is_default")]
+    pub string: StringSpec,
 }
 
 /// The [`PatchSpec::unison_spread`] unless set.
@@ -356,6 +364,14 @@ impl PatchSpec {
             || !is_default(&self.lfo2)
             || !is_default(&self.mod_env)
             || !is_default(&self.mods)
+    }
+
+    /// Whether the patch is a string or keeps a string that is not the
+    /// default, which an older build would drop: project file version 9 and
+    /// preset version 3.
+    #[must_use]
+    pub fn uses_string(&self) -> bool {
+        self.model == SoundModel::String || !is_default(&self.string)
     }
 }
 
@@ -407,6 +423,7 @@ impl Default for PatchSpec {
             lfo2: LfoSpec::default(),
             mod_env: AdsrSpec::default(),
             mods: ModSlots::default(),
+            string: StringSpec::default(),
         }
     }
 }

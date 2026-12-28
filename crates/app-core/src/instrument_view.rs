@@ -42,6 +42,7 @@ const ENV_MIN_T_S: f32 = 0.001;
 fn section_label(section: ParamSection) -> &'static str {
     match section {
         ParamSection::Global => "GLOBAL",
+        ParamSection::String => "STRING",
         ParamSection::Osc => "OSC",
         ParamSection::Filter => "FILTER",
         ParamSection::Env => "ENV",

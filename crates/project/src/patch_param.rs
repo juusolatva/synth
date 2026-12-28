@@ -15,6 +15,7 @@
 
 mod depth;
 mod percussion;
+mod string;
 
 use std::ops::RangeInclusive;
 
@@ -23,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use crate::ids::PatchId;
 use crate::ids::synth as p;
 use crate::patch::{FilterMode, LfoWave, PatchSpec, SoundModel, Wave};
+
+pub(crate) use string::STRING_ROWS;
 
 /// The value of an `ids::synth` constant (so ids are not contiguous).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash, Serialize, Deserialize)]
@@ -43,6 +46,8 @@ impl PatchParamId {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub enum Section {
     Global,
+    /// The string that stands in for the oscillators.
+    String,
     Osc,
     Filter,
     Env,
@@ -633,8 +638,9 @@ const NOISE_ROWS: [PatchParamDesc; 6] = [
 ];
 
 /// The row groups before the mod slots, in display order.
-const GROUPS: [&[PatchParamDesc]; 14] = [
+const GROUPS: [&[PatchParamDesc]; 15] = [
     &GLOBAL_ROWS,
+    &STRING_ROWS,
     &OSC_0,
     &OSC_1,
     &OSC_2,
@@ -699,7 +705,8 @@ pub fn rows_for(patch: &PatchSpec) -> impl Iterator<Item = &'static PatchParamDe
 #[must_use]
 pub fn acts_on(model: SoundModel, id: PatchParamId) -> bool {
     match model {
-        SoundModel::Synth => true,
+        SoundModel::Synth => !id.is_string(),
+        SoundModel::String => !id.needs_oscillators(),
         SoundModel::Ride => [p::VEL_SENS, p::PAN, p::TRIM_DB].contains(&id.0),
     }
 }
@@ -767,11 +774,14 @@ fn flag(on: bool) -> f32 {
 /// A reference to every parameter stored as a plain `f32`, shared and
 /// mutable (`$get_osc` is the matching `Vec` accessor).
 macro_rules! f32_slot {
-    ($name:ident, ($get_osc:ident, $amount:ident) $(, $m:tt)?) => {
+    ($name:ident, ($get_osc:ident, $amount:ident, $string:ident) $(, $m:tt)?) => {
         fn $name(&$($m)? self, id: u16) -> Option<&$($m)? f32> {
             // Before the fields below are borrowed.
             if PatchParamId(id).mod_slot().is_some() {
                 return self.$amount(PatchParamId(id));
+            }
+            if PatchParamId(id).is_string() {
+                return self.$string(PatchParamId(id));
             }
             let (f, a, e) = (&$($m)? self.filter, &$($m)? self.amp_env, &$($m)? self.filter_env);
             let (l, r) = (&$($m)? self.lfo, &$($m)? self.routing);
@@ -836,8 +846,8 @@ macro_rules! f32_slot {
 }
 
 impl PatchSpec {
-    f32_slot!(f32_ref, (get, amount_ref));
-    f32_slot!(f32_mut, (get_mut, amount_mut), mut);
+    f32_slot!(f32_ref, (get, amount_ref, string_ref));
+    f32_slot!(f32_mut, (get_mut, amount_mut, string_mut), mut);
 
     /// The value of parameter `id`, in `ids::synth` units. `None` for an
     /// unknown id or an oscillator the patch does not have.

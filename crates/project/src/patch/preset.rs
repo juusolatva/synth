@@ -12,11 +12,15 @@ use crate::validate::clamp_insert;
 
 /// The `format` value of a preset file.
 pub const PATCH_FORMAT: &str = "synth-patch";
-/// The newest preset file version this build reads and writes. A preset without
-/// effects is still written as version 1, which older builds read.
-pub const PATCH_VERSION: u32 = 2;
-/// The version written for a preset without effects.
+/// The newest preset file version this build reads and writes. A preset is
+/// written as the oldest version that can hold it, so older builds read it.
+pub const PATCH_VERSION: u32 = VERSION_WITH_STRING;
+/// The version written for a preset without effects or a string.
 const VERSION_WITHOUT_EFFECTS: u32 = 1;
+/// The version written for a preset with effects and no string.
+const VERSION_WITH_EFFECTS: u32 = 2;
+/// The version written for a preset that [`PatchSpec::uses_string`].
+const VERSION_WITH_STRING: u32 = 3;
 
 /// A preset file: a small header around one patch and its effects.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -99,14 +103,16 @@ fn preset_config() -> ron::ser::PrettyConfig {
 
 impl Preset {
     /// Writes the preset file (patch id forced to 0, ends with a newline). The
-    /// version is 1 without effects and [`PATCH_VERSION`] with them, so an
-    /// older build refuses a preset whose effects it would drop.
+    /// version is 3 for a string, else 2 with effects and 1 without, so an
+    /// older build refuses a preset whose string or effects it would drop.
     #[must_use]
     pub fn to_ron(&self) -> String {
-        let version = if self.effects.is_empty() {
+        let version = if self.patch.uses_string() {
+            VERSION_WITH_STRING
+        } else if self.effects.is_empty() {
             VERSION_WITHOUT_EFFECTS
         } else {
-            PATCH_VERSION
+            VERSION_WITH_EFFECTS
         };
         let file = PresetFile {
             format: PATCH_FORMAT.to_string(),
@@ -548,8 +554,8 @@ mod tests {
             Err(PresetError::WrongFormat(String::new()))
         );
         assert_eq!(
-            preset_from_ron(r#"(format: "synth-patch", version: 3)"#),
-            Err(PresetError::TooNew(3))
+            preset_from_ron(r#"(format: "synth-patch", version: 4)"#),
+            Err(PresetError::TooNew(4))
         );
         for junk in [
             "",
@@ -571,8 +577,8 @@ mod tests {
 
     #[test]
     fn newer_preset_with_an_unknown_shape_is_too_new_not_a_parse_error() {
-        let text = r#"(format: "synth-patch", version: 3, patch: (voices: "many", oscs: 5))"#;
-        assert_eq!(preset_from_ron(text), Err(PresetError::TooNew(3)));
+        let text = r#"(format: "synth-patch", version: 4, patch: (voices: "many", oscs: 5))"#;
+        assert_eq!(preset_from_ron(text), Err(PresetError::TooNew(4)));
     }
 
     #[test]

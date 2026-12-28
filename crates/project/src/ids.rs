@@ -291,6 +291,27 @@ pub mod synth {
     /// Stereo spread of the unison copies of every oscillator, 0..=1.
     pub const UNISON_SPREAD: u16 = 0x0060;
 
+    /// T60 of a string's fundamental at E2 in seconds, 0.3..=20.
+    pub const STRING_DECAY_S: u16 = 0x0080;
+    /// How bright the string's loop keeps the sound, 0..=1.
+    pub const STRING_BRIGHTNESS: u16 = 0x0081;
+    /// Where the string is picked, as a fraction of its length, 0.02..=0.5.
+    pub const STRING_PICK_POS: u16 = 0x0082;
+    /// Where the pickup sits, as a fraction of the open string, 0.02..=0.45.
+    pub const STRING_PICKUP_POS: u16 = 0x0083;
+    /// Pick hardness, 0..=1.
+    pub const STRING_HARDNESS: u16 = 0x0084;
+    /// Palm mute, 0..=1 (0 = open).
+    pub const STRING_MUTE: u16 = 0x0085;
+    /// Distance of the two polarisations in cents, 0..=10.
+    pub const STRING_BEAT_CENTS: u16 = 0x0086;
+    /// How unevenly the plucks come, 0..=1 (0 = all alike).
+    pub const STRING_UNEVENNESS: u16 = 0x0087;
+    /// Level of the open strings ringing along, 0..=1 (0 = off).
+    pub const STRING_RING: u16 = 0x0088;
+    /// How far a held note turns towards its octave, 0..=1 (0 = off).
+    pub const STRING_FEEDBACK: u16 = 0x0089;
+
     /// The second LFO, as the first; it acts only through the mod slots.
     pub const LFO2_WAVE: u16 = 0x0070;
     pub const LFO2_RATE_HZ: u16 = 0x0071;
