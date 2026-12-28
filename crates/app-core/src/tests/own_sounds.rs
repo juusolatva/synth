@@ -12,6 +12,7 @@ use project::patch::{ModDest, ModSlot, ModSource, PatchSpec, Preset, Wave};
 
 use super::kit_ops::choose;
 use super::mirror::{check, settle};
+use super::pointer_arr::{down, up};
 use super::{note, one_bar_song, press, status, type_command};
 use crate::{Action, App, CellRect, KeyChord, PresetConfig, QuestionView, Viewport, default_song};
 
@@ -625,6 +626,62 @@ fn the_picker_starts_on_the_factory_sound_before_a_copy_of_it() {
     assert_eq!(selected(&app), "Kick");
     press(&mut app, "enter");
     assert_eq!(chain(&app), [delay()]);
+    // Also on a pad named as neither.
+    press(&mut app, "K");
+    choose(&mut app, "Kick");
+    press(&mut app, "p");
+    assert_eq!(selected(&app), "Kick");
+}
+
+#[test]
+fn the_mouse_picks_rows_of_the_wide_list_and_answers_no_question() {
+    let home = Home::new();
+    let mut app = home.start();
+    app.set_viewport(Viewport {
+        area: CellRect::new(0, 0, 100, 30),
+        ..Viewport::default()
+    });
+    save_as(&mut app, "Bass");
+    press(&mut app, "p");
+    // The box is 57 wide: this is left of where the narrow one starts.
+    let rect = app
+        .view()
+        .picker
+        .expect("the list")
+        .geom(app.ui.viewport.area)
+        .rect;
+    assert_eq!((rect.x, rect.w), (21, 57));
+    down(&mut app, (rect.x + 1, rect.y + 1));
+    up(&mut app, (rect.x + 1, rect.y + 1));
+    assert_eq!(app.view().picker, None);
+    assert_eq!(
+        app.edited_patch_spec().map(|p| p.name.as_str()),
+        Some("Init")
+    );
+
+    save_as(&mut app, "Bass");
+    let asked = question(&app);
+    assert!(asked.is_some());
+    for at in [(0, 0), (50, 15), (50, 17)] {
+        down(&mut app, at);
+        up(&mut app, at);
+        assert_eq!(question(&app), asked);
+    }
+}
+
+#[test]
+fn saving_under_the_same_name_is_no_undo_step() {
+    let home = Home::new();
+    let mut app = home.start();
+    save_as(&mut app, "Bass");
+    set_sound(&mut app, |p| p.glide_ms = 99.0, &[]);
+    save_as(&mut app, "Bass");
+    press(&mut app, "y");
+    assert_eq!(status(&app), "Saved Bass");
+    press(&mut app, "u");
+    let sound = app.edited_patch_spec().expect("a sound");
+    assert_eq!(sound.name, "Bass");
+    assert_ne!(sound.glide_ms, 99.0, "the last change is undone");
 }
 
 #[test]

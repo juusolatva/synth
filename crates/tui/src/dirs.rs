@@ -7,17 +7,21 @@ use std::path::PathBuf;
 /// For recovery files: `$XDG_STATE_HOME/synth`, else
 /// `$HOME/.local/state/synth`.
 pub fn state() -> Option<PathBuf> {
-    app_dir(var("XDG_STATE_HOME"), var("HOME"), ".local/state")
+    state_from(|name| std::env::var_os(name))
 }
 
 /// For what the user keeps: `$XDG_CONFIG_HOME/synth`, else
 /// `$HOME/.config/synth`.
 pub fn config() -> Option<PathBuf> {
-    app_dir(var("XDG_CONFIG_HOME"), var("HOME"), ".config")
+    config_from(|name| std::env::var_os(name))
 }
 
-fn var(name: &str) -> Option<OsString> {
-    std::env::var_os(name)
+fn state_from(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    app_dir(var("XDG_STATE_HOME"), var("HOME"), ".local/state")
+}
+
+fn config_from(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    app_dir(var("XDG_CONFIG_HOME"), var("HOME"), ".config")
 }
 
 /// `synth` in `xdg`, else in `home`'s folder `fallback`. A relative path
@@ -32,6 +36,17 @@ fn app_dir(xdg: Option<OsString>, home: Option<OsString>, fallback: &str) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_folder_has_its_variable_and_its_place_at_home() {
+        let set = |name: &str| Some(OsString::from(format!("/{name}")));
+        let home = |name: &str| (name == "HOME").then(|| OsString::from("/h"));
+        let dir = |path: &str| Some(PathBuf::from(path));
+        assert_eq!(state_from(set), dir("/XDG_STATE_HOME/synth"));
+        assert_eq!(state_from(home), dir("/h/.local/state/synth"));
+        assert_eq!(config_from(set), dir("/XDG_CONFIG_HOME/synth"));
+        assert_eq!(config_from(home), dir("/h/.config/synth"));
+    }
 
     #[test]
     fn a_folder_follows_xdg() {

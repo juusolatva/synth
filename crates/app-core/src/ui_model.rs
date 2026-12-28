@@ -32,7 +32,7 @@ pub const STATUS_MS: u64 = 4000;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PickChoice {
     /// Load this preset: onto the synth, or onto the current pad.
-    /// Boxed: the other entries carry nothing.
+    /// Boxed, as the other files are: a preset is large.
     Patch(Box<Preset>),
     /// Load this sound of the user's, with exactly the effects it has.
     Own(Box<FileEntry<Preset>>),

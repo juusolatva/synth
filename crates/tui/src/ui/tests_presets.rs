@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 
 use app_core::{Action, App, KeyChord, PresetConfig};
 use ratatui::layout::Rect;
+use ratatui::style::Modifier;
 
-use super::tests::{assert_shows, render_view};
+use super::tests::{assert_shows, render_buffer, render_view, rows};
+use super::tests_recover::question_text;
 use super::{MIN_HEIGHT, MIN_WIDTH, viewport};
 
 fn press(app: &mut App, key: &str) {
@@ -134,15 +136,34 @@ fn the_question_names_the_sound_and_its_file() {
     let out = drawn(&app);
     let path = dir.join("presets/bass.ron").display().to_string();
     std::fs::remove_dir_all(dir).unwrap();
-    assert_shows(
-        &out,
-        &[
-            " Replace this sound? ",
-            " Bass ",
-            &path,
-            " The saved one is lost. Songs that use it keep their copy. ",
-            " y replace   n another name ",
-            "y:yes  n:no",
-        ],
-    );
+    let keys = " y replace   n another name ";
+    assert_shows(&out, &[" Replace this sound? ", keys, "y:yes  n:no"]);
+    // The path is as long as that of the temporary folder, so it may wrap.
+    let shown = question_text(&out, "Replace this sound?", keys);
+    let lines = [
+        "Bass",
+        &path,
+        "The saved one is lost. Songs that use it keep their copy.",
+    ];
+    let whole = lines.concat().replace(' ', "");
+    assert_eq!(shown, whole);
+}
+
+#[test]
+fn a_row_of_wide_letters_keeps_its_mark_and_is_highlighted() {
+    let (mut app, dir) = app_with_folder("wide");
+    save_as(&mut app, &"\u{97f3}".repeat(32));
+    press(&mut app, "p");
+    let buffer = render_buffer(&app.view(), MIN_WIDTH, MIN_HEIGHT);
+    std::fs::remove_dir_all(dir).unwrap();
+    let rows = rows(&buffer);
+    let y = rows.iter().position(|row| row.contains("yours")).unwrap();
+    let inside = rows[y].split('\u{2502}').nth(1).unwrap_or_default();
+    assert!(inside.starts_with("> \u{97f3}"), "{inside}");
+    assert!(inside.ends_with("\u{2026}  yours "), "{inside}");
+    let reversed = |y: usize| {
+        let cell = &buffer[(MIN_WIDTH / 2, u16::try_from(y).unwrap())];
+        cell.modifier.contains(Modifier::REVERSED)
+    };
+    assert_eq!([y - 1, y, y + 1].map(reversed), [false, true, false]);
 }

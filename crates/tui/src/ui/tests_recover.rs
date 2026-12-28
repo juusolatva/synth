@@ -48,6 +48,21 @@ fn a_song_left_unsaved_is_asked_about_at_the_next_start() {
     );
 }
 
+/// What stands in the question between its `title` and its `keys`, without
+/// spaces and line breaks.
+pub(super) fn question_text(out: &str, title: &str, keys: &str) -> String {
+    let title = out.lines().find(|row| row.contains(title)).unwrap();
+    let left = title.chars().position(|c| c == '┌').unwrap();
+    let width = title.chars().skip(left).position(|c| c == '┐').unwrap();
+    out.lines()
+        .skip_while(|row| *row != title)
+        .skip(1)
+        .take_while(|row| !row.contains(keys))
+        .flat_map(|row| row.chars().skip(left + 1).take(width - 1))
+        .filter(|c| !c.is_whitespace())
+        .collect()
+}
+
 #[test]
 fn a_long_path_is_shown_whole() {
     let path = format!("/home/someone/{}/end.song.ron", "music/".repeat(30));
@@ -59,21 +74,7 @@ fn a_long_path_is_shown_whole() {
     });
     let out = render_view(&view, MIN_WIDTH, MIN_HEIGHT);
     assert_shows(&out, &["Recovery file", "Esc continue"]);
-    // What stands inside the overlay's borders, without the line breaks.
-    let title = out
-        .lines()
-        .find(|row| row.contains("Recovery file"))
-        .unwrap();
-    let left = title.chars().position(|c| c == '┌').unwrap();
-    let width = title.chars().skip(left).position(|c| c == '┐').unwrap();
-    let shown: String = out
-        .lines()
-        .skip_while(|row| *row != title)
-        .skip(1)
-        .take_while(|row| !row.contains("Esc continue"))
-        .flat_map(|row| row.chars().skip(left + 1).take(width - 1))
-        .filter(|c| !c.is_whitespace())
-        .collect();
+    let shown = question_text(&out, "Recovery file", "Esc continue");
     let whole: String = view.question.unwrap().lines[0].split_whitespace().collect();
     assert_eq!(shown, whole);
 }
