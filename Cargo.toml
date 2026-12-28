@@ -32,6 +32,11 @@ all = { level = "warn", priority = -1 }
 [profile.dev]
 panic = "abort"
 
+# The crash is calculated, not played back from a file: unoptimised, that takes
+# far too long in debug and test builds (tests inherit this profile).
+[profile.dev.package.dsp]
+opt-level = 3
+
 [profile.release]
 panic = "abort"
 debug = "line-tables-only"
