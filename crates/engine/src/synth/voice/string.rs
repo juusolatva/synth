@@ -180,12 +180,23 @@ impl Voice {
     fn old_frame(&mut self, bp: &BlockParams) -> [f32; 2] {
         if self.strung.on {
             let on = self.noise_is_on(bp);
-            let noise = self.sources.next_noise_alone(bp, on, bp.levels[OSCS].at(0));
+            let level = self.source_level(bp, OSCS, 0);
+            let noise = self.sources.next_noise_alone(bp, on, level);
             [self.strung.next_sample() + noise; 2]
         } else {
             let active = self.active_sources(bp);
-            self.sources
-                .next_stacked(bp, &active, |k| bp.levels[k].at(0))
+            let levels: [f32; SOURCES] = std::array::from_fn(|k| self.source_level(bp, k, 0));
+            self.sources.next_stacked(bp, &active, |k| levels[k])
+        }
+    }
+
+    /// The level of source `k` at frame `i`, with the mod slots if they act.
+    #[inline]
+    fn source_level(&self, bp: &BlockParams, k: usize, i: usize) -> f32 {
+        if self.modulation.is_routed(bp) {
+            self.modulation.level(bp, k, i)
+        } else {
+            bp.levels[k].at(i)
         }
     }
 
@@ -236,11 +247,7 @@ impl Voice {
     #[inline]
     fn string_frame(&mut self, bp: &BlockParams, noise_on: bool, i: usize) -> f32 {
         self.control(bp, i);
-        let level = if self.modulation.is_routed(bp) {
-            self.modulation.level(bp, OSCS, i)
-        } else {
-            bp.levels[OSCS].at(i)
-        };
+        let level = self.source_level(bp, OSCS, i);
         let noise = self.sources.next_noise_alone(bp, noise_on, level);
         self.modulation.next_envs();
         let s = self.filter.process(self.strung.next_sample() + noise);

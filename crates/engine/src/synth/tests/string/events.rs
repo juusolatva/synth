@@ -80,6 +80,30 @@ fn a_change_from_string_to_oscillators_does_not_click() {
     assert_no_click(&held(string, 45), soft(64), Some(sine));
 }
 
+/// With a new source that is silent, only the old output is left: a straight
+/// line to 0 over 2 ms, on past the end of its block.
+#[test]
+fn the_old_source_fades_over_the_whole_2_ms() {
+    let mut silent = SynthPatch::sine();
+    silent.voices = 1;
+    silent.oscs[0].level = 0.0;
+    let mut s = held(string_with(|p| p.voices = 1), 45)();
+    // The level's own glide to 0 is over before the switch.
+    s.set_patch(&string_with(|p| {
+        p.voices = 1;
+        p.oscs[0].level = 0.0;
+    }));
+    play(&mut s, &[], 0.2);
+    s.set_patch(&silent);
+    let out = play(&mut s, &[on(64, 127)], 0.01);
+    let step = out[0] - out[1];
+    let frames = (0.002 * SR) as usize;
+    let straight = |w: &[f32]| (w[0] - w[1] - step).abs() < 0.05 * step.abs();
+    assert!(step.abs() > 2e-5, "nothing to fade: {step}");
+    assert!(out[..frames].windows(2).all(straight));
+    assert_eq!(peak(&out[frames..]), 0.0);
+}
+
 /// Twice the same note: the string rings on under the new pick.
 #[test]
 fn the_same_note_again_rings_on() {
@@ -144,11 +168,31 @@ fn release_damps_the_string() {
     assert!(after(&[off(52)]) < 0.05 * after(&[]));
 }
 
+/// A sounding note picked and let go in one frame: the pick waits for the
+/// next frame, so the release has to reach the string again after it.
 #[test]
 fn a_note_released_before_its_pick_is_damped_too() {
-    let mut s = synth(string_with(|p| p.amp_env.release_s = 5.0));
-    let out = play(&mut s, &[on(52, 127), off(52)], 0.5);
-    assert!(rms(&out[(0.3 * SR) as usize..]) < 0.001);
+    let after = |events: &[TimedEvent]| {
+        let mut s = synth(string_with(|p| p.amp_env.release_s = 5.0));
+        play(&mut s, &[on(52, 127)], 0.2);
+        rms(&play(&mut s, events, 0.5)[(0.3 * SR) as usize..])
+    };
+    assert!(after(&[on(52, 127), off(52)]) < 0.05 * after(&[on(52, 127)]));
+}
+
+#[test]
+fn a_pick_between_two_ticks_sounds_on_its_own_frame() {
+    let mut s = synth(string_with(|p| p.voices = 1));
+    play(&mut s, &[on(45, 127)], 0.25);
+    let late = TimedEvent {
+        frame: 5,
+        event: key(64),
+    };
+    let out = play(&mut s, &[late], 0.01);
+    // Until the next tick there would be only the straight fade of the old.
+    let bend = |w: &[f32]| (w[2] - 2.0 * w[1] + w[0]).abs();
+    let most = out[5..16].windows(3).map(bend).fold(0.0, f32::max);
+    assert!(most > 0.005, "{most}");
 }
 
 fn drum_hit(sustain: f32, events: &[NoteEvent]) -> Vec<f32> {

@@ -7,6 +7,7 @@ use super::*;
 
 mod events;
 mod ringing;
+mod sources;
 
 /// A plain string: no beating, so that it has one pitch, the filter open and
 /// no velocity sensitivity. Sustain 1, so only the string dies.
