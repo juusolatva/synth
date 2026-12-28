@@ -69,6 +69,7 @@ const PAGES: [(&str, Body); 14] = [
         Body::Tables(&[
             (Mode::Normal, Scope::Picker),
             (Mode::Normal, Scope::Help),
+            (Mode::Normal, Scope::Question),
             (Mode::Normal, Scope::Recover),
         ]),
     ),
@@ -601,6 +602,7 @@ fn kept_description(action: Action) -> Option<&'static str> {
         Action::CursorOctaveUp => "Next pad or octave up",
         Action::CursorOctaveDown => "Previous pad or octave",
         Action::PickerOpen => "Choose the sound",
+        Action::SoundSave => "Save the sound as...",
         Action::PatternPrev => "Previous pattern",
         Action::PatternNext => "Next pattern",
         _ => return None,

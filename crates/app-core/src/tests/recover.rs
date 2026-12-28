@@ -14,7 +14,7 @@ use super::mirror::check;
 use super::pointer::{down, up};
 use super::{press, status, type_command};
 use crate::{
-    App, Modifiers, Pointer, PointerKind, RecoveryView, Viewport, Wheel, default_song,
+    App, Modifiers, Pointer, PointerKind, QuestionView, Viewport, Wheel, default_song,
     newest_recovery,
 };
 
@@ -73,11 +73,11 @@ fn restart(desk: &mut Desk) {
     desk.app.check_recovery();
 }
 
-fn question(desk: &Desk) -> Option<RecoveryView> {
-    desk.app.view().recover
+fn question(desk: &Desk) -> Option<QuestionView> {
+    desk.app.view().question
 }
 
-fn asked(desk: &Desk) -> RecoveryView {
+fn asked(desk: &Desk) -> QuestionView {
     question(desk).unwrap_or_else(|| panic!("no question: {}", status(&desk.app)))
 }
 
@@ -198,7 +198,7 @@ fn files_are_offered_newest_first_and_delete_or_stay() {
     let mut second = App::with_project(default_song(), Some(desk.song.clone()));
     second.init_autosave(config(None));
     second.check_recovery();
-    assert_eq!(second.view().recover, None);
+    assert_eq!(second.view().question, None);
     delete(&mut desk);
     assert!(!new.exists());
     let view = asked(&desk);
@@ -504,9 +504,9 @@ fn without_autosave_nothing_is_looked_for() {
     let file = leftover(&desk, &desk.app.project.clone(), MINUTE);
     let mut app = App::with_project(default_song(), Some(desk.song.clone()));
     app.check_recovery();
-    assert_eq!(app.view().recover, None);
+    assert_eq!(app.view().question, None);
     type_command(&mut app, &format!("e {}", desk.song.display()));
-    assert_eq!(app.view().recover, None);
+    assert_eq!(app.view().question, None);
     assert!(file.exists());
 }
 

@@ -90,7 +90,7 @@ fn a_double_click_opens_the_picker_and_a_click_on_a_name_chooses_it() {
     let picker = app.view().picker.expect("the picker");
     assert_eq!(picker.items[2], "LFO 2");
     assert_eq!(picker.selected, 0);
-    let geom = crate::PickerGeom::new(app.ui.viewport.area, picker.items.len(), 0);
+    let geom = picker.geom(app.ui.viewport.area);
     let row = geom.rect.inner().y + 2;
     app.now_ms += 1_000;
     let at = (geom.rect.inner().x + 1, row);

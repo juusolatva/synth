@@ -12,20 +12,11 @@ use project::Project;
 use project::recovery::{Held, LockState, Place, lock_current};
 
 use crate::app::App;
+use crate::view::QuestionView;
 
 /// How long after a file is first offered, or after the last `D`, another `D`
 /// is ignored: a held key repeats, and must not delete files nobody has seen.
 const DELETE_PAUSE_MS: u64 = 700;
-
-/// The recovery question as it is drawn.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecoveryView {
-    pub title: &'static str,
-    /// What was found. A line may be longer than the overlay is wide.
-    pub lines: Vec<String>,
-    /// The keys that answer.
-    pub keys: &'static str,
-}
 
 /// The open question.
 #[derive(Debug)]
@@ -179,7 +170,7 @@ fn age(seconds: u64) -> String {
 }
 
 /// `1 note`, `2 notes`.
-fn counted(count: u64, unit: &str) -> String {
+pub(crate) fn counted(count: u64, unit: &str) -> String {
     let s = if count == 1 { "" } else { "s" };
     format!("{count} {unit}{s}")
 }
@@ -308,7 +299,7 @@ impl App {
         }
     }
 
-    pub(crate) fn recovery_view(&self) -> Option<RecoveryView> {
+    pub(crate) fn recovery_view(&self) -> Option<QuestionView> {
         let offers = self.ui.recover.as_ref()?;
         Some(match offers.queue.front()? {
             Offer::Song(found) => {
@@ -317,13 +308,13 @@ impl App {
                     lines.push("another session may be using it".to_owned());
                 }
                 lines.extend(offers.note.clone());
-                RecoveryView {
+                QuestionView {
                     title: "Unsaved changes found",
                     lines,
                     keys: "Enter recover   D delete   Esc later",
                 }
             }
-            Offer::Unreadable { why, .. } => RecoveryView {
+            Offer::Unreadable { why, .. } => QuestionView {
                 title: "Recovery file",
                 lines: vec![why.clone()],
                 keys: "Esc continue",

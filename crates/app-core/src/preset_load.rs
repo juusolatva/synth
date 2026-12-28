@@ -21,6 +21,16 @@ enum ChainChange {
     Removed,
     /// The user's own effects stay: the preset has none.
     Kept,
+    /// The user's own effects go: the sound was saved without any.
+    Cleared,
+}
+
+/// Who made a preset. A sound the user saved is loaded as a whole, so one
+/// without effects takes away what is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    Factory,
+    User,
 }
 
 /// Decides between the `current` chain of the channel and the chain `new` of
@@ -28,12 +38,13 @@ enum ChainChange {
 /// set as one of them is not the user's own work.
 fn chain_change(
     current: &[InsertModel],
-    new: &[InsertModel],
+    (new, source): (&[InsertModel], Source),
     presets: &[Vec<InsertModel>],
 ) -> ChainChange {
     let own = !current.is_empty() && !presets.iter().any(|chain| same_chain(chain, current));
     match (new.is_empty(), current.is_empty()) {
         (true, true) => ChainChange::Nothing,
+        (true, false) if own && source == Source::User => ChainChange::Cleared,
         (true, false) if own => ChainChange::Kept,
         (true, false) => ChainChange::Removed,
         (false, _) if own && !same_chain(current, new) => ChainChange::Replaced,
@@ -50,6 +61,7 @@ fn chain_message(change: ChainChange, name: &str, count: usize) -> Option<String
         ChainChange::Replaced => format!("{name}: with {count} effect{plural}, yours replaced"),
         ChainChange::Removed => format!("{name}: preset effects removed"),
         ChainChange::Kept => format!("{name}: your effects stay on"),
+        ChainChange::Cleared => format!("{name}: saved without effects, yours removed"),
     };
     Some(text)
 }
@@ -84,7 +96,11 @@ impl App {
     /// the rule of [`chain_change`]; `presets` are the chains of the presets
     /// on offer. A pad's patch keeps its name, which is the pad's. Level, pan,
     /// mute and sends of the channel stay.
-    pub(crate) fn load_preset(&mut self, chosen: Preset, presets: &[Vec<InsertModel>]) {
+    pub(crate) fn load_preset(
+        &mut self,
+        (chosen, source): (Preset, Source),
+        presets: &[Vec<InsertModel>],
+    ) {
         let on_kit = self.edited_kit().is_some();
         let Some(current) = self.edited_patch_spec() else {
             return;
@@ -103,7 +119,7 @@ impl App {
             ..chosen.patch
         };
         let chain = self.channel_chain(id);
-        let change = chain_change(chain, &chosen.effects, presets);
+        let change = chain_change(chain, (&chosen.effects, source), presets);
         let mut edits = vec![Edit::SetPatch { patch }];
         if change != ChainChange::Kept {
             edits.extend(chain_edits(id, chain, &chosen.effects));
@@ -130,6 +146,9 @@ mod tests {
             kind: EffectKind::Delay,
             ..InsertModel::default()
         }];
-        assert_eq!(chain_change(&chain, &chain, &[]), ChainChange::Added);
+        for source in [Source::Factory, Source::User] {
+            let change = chain_change(&chain, (&chain, source), &[]);
+            assert_eq!(change, ChainChange::Added);
+        }
     }
 }

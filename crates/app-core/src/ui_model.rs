@@ -1,21 +1,26 @@
 //! UI-only state: what is shown and where the cursor is. Never saved.
 
-use crate::recover::Offers;
 use project::automation::LaneTarget;
 use project::ids::synth::ModField;
 use project::ids::{PatternId, StripId, TrackId};
+use project::library::{Entry as FileEntry, Unreadable};
 use project::patch::Preset;
 
 use crate::arr_state::ArrUi;
 use crate::auto_state::AutoUi;
 use crate::channel_page::ChannelUi;
 use crate::drag::DragState;
+use crate::geom::CellRect;
+use crate::geom_picker::{PickerGeom, PickerShape};
 use crate::help::HelpState;
 use crate::keymap::{Mode, Scope};
 use crate::mixer_ui::MixerUi;
 use crate::param_list::Entry;
 use crate::piano::PlayMode;
 use crate::pointer::Pointer;
+use crate::prompt::Prompt;
+use crate::question::Question;
+use crate::recover::Offers;
 use crate::roll_state::{RollUi, Viewport};
 use crate::row_map::{RowMap, RowWindow};
 use crate::view::{InstPage, ModCell, Screen};
@@ -29,6 +34,10 @@ pub(crate) enum PickChoice {
     /// Load this preset: onto the synth, or onto the current pad.
     /// Boxed: the other entries carry nothing.
     Patch(Box<Preset>),
+    /// Load this sound of the user's, with exactly the effects it has.
+    Own(Box<FileEntry<Preset>>),
+    /// A file in the user's folder that holds no sound; says why.
+    Unreadable(Box<Unreadable>),
     /// Make the track a drum track.
     DrumKit,
     /// Make the drum track a synth track.
@@ -81,8 +90,7 @@ impl PickerPurpose {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PickerItem {
     pub label: String,
-    /// A second, dimmer text for the line (not drawn yet).
-    #[allow(dead_code)]
+    /// A second, dimmer text at the right of the line; empty for none.
     pub detail: String,
 }
 
@@ -92,6 +100,18 @@ pub(crate) struct Picker {
     pub purpose: PickerPurpose,
     pub items: Vec<PickerItem>,
     pub selected: usize,
+}
+
+impl Picker {
+    /// Where it lies on a terminal of `area`.
+    pub fn geom(&self, area: CellRect) -> PickerGeom {
+        let shape = PickerShape {
+            items: self.items.len(),
+            selected: self.selected,
+            details: self.items.iter().any(|i| !i.detail.is_empty()),
+        };
+        PickerGeom::new(area, shape)
+    }
 }
 
 /// The Instrument screen's cursor.
@@ -137,6 +157,10 @@ pub(crate) struct UiModel {
     pub help: Option<HelpState>,
     /// The open question about unsaved changes.
     pub recover: Option<Offers>,
+    /// The open question before a file is replaced or deleted.
+    pub question: Option<Question>,
+    /// What the text of the command line is for, if it is no command.
+    pub prompt: Option<Prompt>,
     pub command_line: String,
     pub instrument: InstrumentUi,
     pub mixer: MixerUi,
@@ -178,6 +202,8 @@ impl UiModel {
             entry: None,
             help: None,
             recover: None,
+            question: None,
+            prompt: None,
             command_line: String::new(),
             instrument: InstrumentUi::default(),
             mixer: MixerUi::default(),
@@ -204,6 +230,8 @@ impl UiModel {
     pub fn overlay_scope(&self) -> Option<Scope> {
         if self.recover.is_some() {
             Some(Scope::Recover)
+        } else if self.question.is_some() {
+            Some(Scope::Question)
         } else if self.picker.is_some() {
             Some(Scope::Picker)
         } else {

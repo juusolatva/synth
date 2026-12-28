@@ -90,7 +90,11 @@ mod pointer_mixer;
 mod pointer_picker;
 mod pointer_roll;
 mod preset_load;
+mod preset_pick;
+mod preset_store;
+mod prompt;
 mod quantize;
+mod question;
 mod quit;
 mod record;
 mod record_settings;
@@ -135,7 +139,7 @@ pub use geom_inst::{
     PAD_ARROWS, VALUE_CHARS, page_title, scroll_offset,
 };
 pub use geom_matrix::{AMOUNT_CHARS, MatrixGeom};
-pub use geom_picker::PickerGeom;
+pub use geom_picker::{PickerGeom, PickerShape};
 pub use geom_roll::{BORDER_COLS, CHROME_ROWS, KEY_WIDTH, LANE_ROWS, RollGeom};
 pub use grid::{DEFAULT_PITCH, STEP_TICKS};
 pub use help::HELP_GUTTER;
@@ -161,9 +165,10 @@ pub use mixer_view::{InsertSlotView, MeterView, MixerView, SendView, StripKind, 
 pub use names::one_cell_name;
 pub use outbox::{CommandSink, Outbox};
 pub use pointer::{Button, MOUSE_HELP, Pointer, PointerKind, Wheel};
+pub use preset_store::PresetConfig;
 pub use project::ids::synth::ModField;
 pub use project::patch_param::Section as ParamSection;
-pub use recover::{RecoveryView, newest_recovery};
+pub use recover::newest_recovery;
 pub use roll_state::{ClipNote, MixerViewport, RollUi, Viewport};
 pub use snap::{
     ARR_SNAPS, ARR_ZOOMS_TICKS_PER_COL, ArrSnap, DEFAULT_ARR_SNAP_INDEX, DEFAULT_ARR_ZOOM_INDEX,
@@ -172,8 +177,8 @@ pub use snap::{
 pub use song::{INIT_PATCH_NAME, default_song, load_song};
 pub use view::{
     AudioView, Curve, HelpEntry, HelpGroup, HelpView, InstPage, InstrumentView, MatrixView,
-    ModCell, ModSlotView, PadHeader, ParamRowView, PickerView, Screen, TransportView, ViewSnapshot,
-    bar_beat_tick,
+    ModCell, ModSlotView, PadHeader, ParamRowView, PickerView, PromptView, QuestionView, Screen,
+    TransportView, ViewSnapshot, bar_beat_tick,
 };
 pub use view_arr::{ArrangementView, ClipView, TrackRowView};
 pub use view_roll::{

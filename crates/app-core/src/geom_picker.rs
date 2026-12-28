@@ -5,6 +5,18 @@ use crate::geom::CellRect;
 
 /// Width of the box, borders included.
 const PICKER_WIDTH: u16 = 38;
+/// Its width with second texts: beside the longest one a name of the longest
+/// length fits.
+const WIDE_PICKER_WIDTH: u16 = 57;
+
+/// What the box is made for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PickerShape {
+    pub items: usize,
+    pub selected: usize,
+    /// Some item has a second text at its right.
+    pub details: bool,
+}
 
 /// The box in the middle of the terminal and the items it shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,12 +29,17 @@ pub struct PickerGeom {
 }
 
 impl PickerGeom {
-    /// The picker of `items` items on a terminal of `area`, scrolled so that
-    /// the `selected` one shows.
+    /// The picker of this `shape` on a terminal of `area`, scrolled so that
+    /// the selected item shows.
     #[must_use]
-    pub fn new(area: CellRect, items: usize, selected: usize) -> Self {
-        let w = PICKER_WIDTH.min(area.w);
-        let h = u16::try_from(items)
+    pub fn new(area: CellRect, shape: PickerShape) -> Self {
+        let width = if shape.details {
+            WIDE_PICKER_WIDTH
+        } else {
+            PICKER_WIDTH
+        };
+        let w = width.min(area.w);
+        let h = u16::try_from(shape.items)
             .unwrap_or(u16::MAX)
             .saturating_add(2)
             .min(area.h);
@@ -30,8 +47,8 @@ impl PickerGeom {
         let rows = usize::from(rect.inner().h).max(1);
         Self {
             rect,
-            first: selected.saturating_sub(rows - 1),
-            items,
+            first: shape.selected.saturating_sub(rows - 1),
+            items: shape.items,
         }
     }
 
@@ -56,9 +73,29 @@ mod tests {
 
     const AREA: CellRect = CellRect::new(0, 0, 100, 30);
 
+    fn shape(items: usize, selected: usize) -> PickerShape {
+        PickerShape {
+            items,
+            selected,
+            details: false,
+        }
+    }
+
+    #[test]
+    fn second_texts_make_the_box_wider_as_far_as_there_is_room() {
+        let details = PickerShape {
+            details: true,
+            ..shape(4, 0)
+        };
+        let rect = PickerGeom::new(AREA, details).rect;
+        assert_eq!(rect, CellRect::new(21, 12, 57, 6));
+        let narrow = CellRect::new(0, 0, 40, 30);
+        assert_eq!(PickerGeom::new(narrow, details).rect.w, 40);
+    }
+
     #[test]
     fn the_box_is_centred_and_each_row_is_its_item() {
-        let geom = PickerGeom::new(AREA, 4, 0);
+        let geom = PickerGeom::new(AREA, shape(4, 0));
         assert_eq!(geom.rect, CellRect::new(31, 12, 38, 6));
         for item in 0..4 {
             let row = 13 + u16::try_from(item).unwrap();
@@ -72,7 +109,7 @@ mod tests {
 
     #[test]
     fn a_long_list_shows_the_selected_item_on_its_last_row() {
-        let geom = PickerGeom::new(AREA, 40, 39);
+        let geom = PickerGeom::new(AREA, shape(40, 39));
         assert_eq!(geom.shown(), 12..40);
         assert_eq!(geom.item_at(40, 1), Some(12));
         assert_eq!(geom.item_at(40, 28), Some(39));
@@ -80,7 +117,7 @@ mod tests {
 
     #[test]
     fn no_terminal_has_no_items() {
-        let geom = PickerGeom::new(CellRect::default(), 4, 0);
+        let geom = PickerGeom::new(CellRect::default(), shape(4, 0));
         assert_eq!(geom.item_at(0, 0), None);
     }
 }

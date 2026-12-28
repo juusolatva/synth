@@ -109,14 +109,15 @@ def wait_or_kill(pid, label, timeout=5):
 
 
 def state_env(env=None):
-    """`env` with a new, empty XDG_STATE_HOME unless it names one, so that no run
-    leaves a recovery file in the user's home or meets another run's. The
-    directory is removed when the script ends."""
+    """`env` with a new, empty directory for each of XDG_STATE_HOME and
+    XDG_CONFIG_HOME that it does not name, so that no run leaves a recovery file
+    or a preset in the user's home, or meets the user's or another run's. The
+    directories are removed when the script ends."""
     env = dict(env or {})
-    if "XDG_STATE_HOME" not in env:
-        state = tempfile.mkdtemp(prefix="synth-smoke-state-")
-        atexit.register(shutil.rmtree, state, ignore_errors=True)
-        env["XDG_STATE_HOME"] = state
+    for name in ("XDG_STATE_HOME", "XDG_CONFIG_HOME"):
+        if name not in env:
+            env[name] = tempfile.mkdtemp(prefix="synth-smoke-home-")
+            atexit.register(shutil.rmtree, env[name], ignore_errors=True)
     return env
 
 
@@ -152,6 +153,13 @@ def expect_on_screen(app, cap, text):
     pid, fd, label = app
     cap.pump(fd, shown(text), 5)
     check(shown(text)(cap), label, f"expected {text!r} on screen; got {cap.describe()}", pid)
+
+
+def expect_gone(app, cap, text):
+    """Reads until `text` is off the rendered screen; fails (and kills the app) otherwise."""
+    pid, fd, label = app
+    cap.pump(fd, lambda c: text not in c.screen.text(), 5)
+    check(text not in cap.screen.text(), label, f"{text!r} still on screen; got {cap.describe()}", pid)
 
 
 def start_ui(label, extra_args, spawn_args=None):

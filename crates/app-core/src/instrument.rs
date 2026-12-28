@@ -55,6 +55,7 @@ impl App {
             Action::ModColumnPrev => self.mod_column_move(-1),
             Action::ModColumnNext => self.mod_column_move(1),
             Action::ModClear => self.mod_clear(),
+            Action::SoundSave => self.sound_save(),
             _ => {}
         }
     }

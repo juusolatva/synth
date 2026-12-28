@@ -1,10 +1,10 @@
-//! Overlays: the patch picker, the help screen and the recovery question.
+//! Overlays: the pickers, the help screen and the questions.
 
 use super::{cell_rect, rect_of};
-use app_core::{HELP_GUTTER, HelpEntry, HelpGroup, HelpView, PickerGeom, PickerView, RecoveryView};
+use app_core::{HELP_GUTTER, HelpEntry, HelpGroup, HelpView, PickerView, QuestionView};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -27,23 +27,15 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
 }
 
 pub fn picker(frame: &mut Frame, area: Rect, picker: &PickerView) {
-    let geom = PickerGeom::new(cell_rect(area), picker.items.len(), picker.selected);
+    let geom = picker.geom(cell_rect(area));
     let rect = rect_of(geom.rect);
-    let lines: Vec<Line> = picker
-        .items
-        .iter()
-        .enumerate()
-        .take(geom.shown().end)
-        .skip(geom.first)
-        .map(|(i, name)| {
-            if i == picker.selected {
-                Line::styled(
-                    format!("> {name}"),
-                    Style::new().add_modifier(Modifier::REVERSED),
-                )
-            } else {
-                Line::from(format!("  {name}"))
-            }
+    let width = usize::from(geom.rect.inner().w);
+    let lines: Vec<Line> = geom
+        .shown()
+        .filter_map(|i| {
+            let detail = picker.details.get(i).map_or("", String::as_str);
+            let selected = i == picker.selected;
+            Some(picker_row(picker.items.get(i)?, detail, selected, width))
         })
         .collect();
     frame.render_widget(Clear, rect);
@@ -54,12 +46,45 @@ pub fn picker(frame: &mut Frame, area: Rect, picker: &PickerView) {
     );
 }
 
-/// The width of the recovery question.
+/// One item: its name, cut if it has to be, and at the right its detail.
+fn picker_row(name: &str, detail: &str, selected: bool, width: usize) -> Line<'static> {
+    let mark = if selected { "> " } else { "  " };
+    if detail.is_empty() {
+        let line = Line::from(format!("{mark}{name}"));
+        return if selected { line.reversed() } else { line };
+    }
+    let room = width.saturating_sub(mark.width() + detail.width() + 3);
+    let name = cut_to(name, room);
+    let gap = " ".repeat(room.saturating_sub(name.width()) + 2);
+    let line = Line::from(vec![
+        Span::raw(format!("{mark}{name}{gap}")),
+        Span::styled(format!("{detail} "), Style::new().fg(Color::DarkGray)),
+    ]);
+    if selected { line.reversed() } else { line }
+}
+
+/// `text` in at most `width` columns, with an ellipsis for what is cut off.
+fn cut_to(text: &str, width: usize) -> String {
+    if text.width() <= width {
+        return text.to_owned();
+    }
+    let mut kept = String::new();
+    for c in text.chars() {
+        if kept.width() + c.width().unwrap_or(0) + 1 > width {
+            break;
+        }
+        kept.push(c);
+    }
+    kept.push(ELLIPSIS);
+    kept
+}
+
+/// The width of a question.
 const QUESTION_WIDTH: u16 = 72;
 
-/// The question about unsaved changes, as tall as its wrapped lines need.
+/// A question, as tall as its wrapped lines need.
 /// What does not fit on the screen is cut off above the keys.
-pub fn recovery(frame: &mut Frame, area: Rect, question: &RecoveryView) {
+pub fn question(frame: &mut Frame, area: Rect, question: &QuestionView) {
     let width = QUESTION_WIDTH.min(area.width);
     // The borders and a blank cell at each side.
     let text_width = usize::from(width.saturating_sub(4)).max(1);

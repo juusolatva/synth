@@ -50,6 +50,14 @@ pub enum Action {
     PickerDown,
     PickerConfirm,
     PickerCancel,
+    PickerFirst,
+    PickerLast,
+    /// Picker: gives the user's own sound another name.
+    PickerRename,
+    /// Picker: deletes the user's own sound, after a question.
+    PickerDelete,
+    QuestionYes,
+    QuestionNo,
     /// The recovery question: recover the unsaved changes.
     RecoverAccept,
     /// Delete their recovery file.
@@ -97,6 +105,8 @@ pub enum Action {
     ChannelAddEffect,
     /// Channel page: the picker of a new send.
     ChannelAddSend,
+    /// Instrument screen: saves the sound with its effects as a preset file.
+    SoundSave,
     /// Does nothing; binds a key to nothing so it does not fall through (Visual).
     Noop,
     /// Leaves Visual mode; nothing else in Normal mode.
@@ -286,7 +296,7 @@ pub(crate) enum ActionKind {
 
 /// `(action, TOML name, description for the help overlay)`, in declaration
 /// order. The Mixer actions are in `action_mixer::MIXER_TABLE`, which follows.
-const TABLE: [(Action, &str, &str); 153] = [
+const TABLE: [(Action, &str, &str); 160] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -375,6 +385,20 @@ const TABLE: [(Action, &str, &str); 153] = [
     (Action::PickerDown, "picker.down", "Picker: down"),
     (Action::PickerConfirm, "picker.confirm", "Picker: choose"),
     (Action::PickerCancel, "picker.cancel", "Picker: close"),
+    (Action::PickerFirst, "picker.first", "Picker: first row"),
+    (Action::PickerLast, "picker.last", "Picker: last row"),
+    (
+        Action::PickerRename,
+        "picker.rename",
+        "Picker: rename yours",
+    ),
+    (
+        Action::PickerDelete,
+        "picker.delete",
+        "Picker: delete yours",
+    ),
+    (Action::QuestionYes, "question.yes", "Question: yes"),
+    (Action::QuestionNo, "question.no", "Question: no"),
     (Action::RecoverAccept, "recover.accept", "Recovery: recover"),
     (Action::RecoverDelete, "recover.delete", "Recovery: delete"),
     (Action::RecoverLater, "recover.later", "Recovery: later"),
@@ -467,6 +491,7 @@ const TABLE: [(Action, &str, &str); 153] = [
         "channel.add_send",
         "Add a send (pads)",
     ),
+    (Action::SoundSave, "sound.save", "Save the sound as..."),
     (Action::Noop, "noop", "Do nothing"),
     (Action::NormalMode, "normal.mode", "Back to normal mode"),
     (
@@ -766,6 +791,7 @@ impl Action {
         match self {
             // The Channel and Mod pages' own keys; Sound has no use for them.
             Self::ChannelAddEffect
+            | Self::SoundSave
             | Self::ChannelAddSend
             | Self::ModColumnPrev
             | Self::ModColumnNext
