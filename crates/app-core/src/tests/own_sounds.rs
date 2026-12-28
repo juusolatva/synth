@@ -777,6 +777,27 @@ fn rows_that_are_not_the_user_s_are_neither_renamed_nor_deleted() {
 }
 
 #[test]
+fn w_saves_an_effect_while_it_is_tuned_and_the_editor_stays() {
+    let home = Home::new();
+    let mut app = home.start();
+    set_sound(&mut app, |_| {}, &[drive()]);
+    for key in ["f", "enter", "l"] {
+        press(&mut app, key);
+    }
+    let editor = |app: &App| app.ui.instrument.channel.editor.is_some();
+    assert!(editor(&app));
+    let tuned = chain(&app);
+    assert_ne!(tuned, [drive()]);
+    press(&mut app, "w");
+    press(&mut app, "esc");
+    assert!(editor(&app), "esc closed the prompt alone");
+    save_as(&mut app, "Tuned");
+    assert_eq!(status(&app), "Saved Tuned with 1 effect");
+    assert_eq!(home.read("tuned.ron").effects, tuned);
+    assert!(editor(&app));
+}
+
+#[test]
 fn w_saves_from_every_page_and_is_a_note_in_piano_mode() {
     let home = Home::new();
     let mut app = home.start();

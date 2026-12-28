@@ -347,9 +347,11 @@
 "esc" = "mixer.editor_close"
 "A" = "automation.knob"
 
-# The Channel page's editor only: hear the effect while tuning it.
+# The Channel page's editor only: hear the effect while tuning it, and save the
+# sound with it.
 [normal.channel_editor]
 "a" = "instrument.audition"
+"w" = "sound.save"
 
 [normal.picker]
 "j" = "picker.down"

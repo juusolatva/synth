@@ -8,9 +8,11 @@
 //! file has other bytes by now, so nothing is lost that nobody was asked about.
 
 use std::fmt;
+use std::fs::{File, TryLockError};
 use std::io::{self, ErrorKind, Write};
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::file::{TempTarget, move_new, open_regular, read_capped, resolve_save_target};
 use crate::patch::{Chain, ChainError, Preset, PresetError};
@@ -241,6 +243,34 @@ fn file_stem(name: &str) -> String {
     }
 }
 
+/// How often to ask for the folder's lock, and how long to wait in between.
+/// Another session has it for as long as one file takes to write.
+const LOCK_TRIES: u32 = 50;
+const LOCK_WAIT: Duration = Duration::from_millis(20);
+
+/// Locks the folder `dir` until the result is dropped, so that no other session
+/// changes a file between the look at it and the change. `None` where a folder
+/// cannot be locked: the change goes ahead, with only the look to protect it.
+fn lock(dir: &Path) -> io::Result<Option<File>> {
+    let Ok(folder) = File::open(dir) else {
+        return Ok(None);
+    };
+    for attempt in 0..LOCK_TRIES {
+        if attempt > 0 {
+            std::thread::sleep(LOCK_WAIT);
+        }
+        match folder.try_lock() {
+            Ok(()) => return Ok(Some(folder)),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(_)) => return Ok(None),
+        }
+    }
+    Err(io::Error::new(
+        ErrorKind::WouldBlock,
+        "another session is changing the folder",
+    ))
+}
+
 /// `path` as a new file with `text`, or `false` if the name is taken.
 fn write_new(path: &Path, text: &str) -> io::Result<bool> {
     if std::fs::symlink_metadata(path).is_ok() {
@@ -350,6 +380,7 @@ impl<T: Item> Library<T> {
     pub fn save_new(&self, item: &T) -> Result<PathBuf, LibraryError> {
         let text = checked_text(item)?;
         std::fs::create_dir_all(&self.dir)?;
+        let _lock = lock(&self.dir)?;
         let stem = file_stem(item.name());
         let mut path = self.dir.join(format!("{stem}.{EXTENSION}"));
         let mut n = 1_u32;
@@ -363,6 +394,7 @@ impl<T: Item> Library<T> {
     /// Puts `item` in the place of `old`.
     pub fn replace(&self, old: &Entry<T>, item: &T) -> Result<(), LibraryError> {
         let text = checked_text(item)?;
+        let _lock = lock(&self.dir)?;
         old.check_unchanged().map_err(gone_is_changed)?;
         write_over(old, &text)
     }
@@ -372,7 +404,10 @@ impl<T: Item> Library<T> {
     pub fn rename(&self, old: &Entry<T>, name: &str) -> Result<PathBuf, LibraryError> {
         let mut item = old.item.clone();
         item.set_name(name.to_string());
-        self.replace(old, &item)?;
+        let text = checked_text(&item)?;
+        let _lock = lock(&self.dir)?;
+        old.check_unchanged().map_err(gone_is_changed)?;
+        write_over(old, &text)?;
         let path = self.dir.join(format!("{}.{EXTENSION}", file_stem(name)));
         // The name inside is what counts, so a file that keeps its name is no
         // failure.
@@ -386,6 +421,7 @@ impl<T: Item> Library<T> {
     /// Removes the file of an item; of a symlink the link. One that is gone
     /// already is no error.
     pub fn delete(&self, old: &Entry<T>) -> Result<(), LibraryError> {
+        let _lock = lock(&self.dir)?;
         let removed = old
             .check_unchanged()
             .and_then(|()| std::fs::remove_file(&old.path));

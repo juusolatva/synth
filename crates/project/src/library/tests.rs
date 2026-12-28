@@ -332,6 +332,13 @@ fn replacing_changes_only_the_file_that_was_listed() {
     ));
     library.delete(&old).expect("gone is deleted");
     assert_eq!(folder.files(), [""; 0]);
+    // Nor does it matter how much is gone.
+    fs::remove_dir(folder.0.join("presets")).expect("removes");
+    let replaced = library.replace(&old, &new);
+    assert!(matches!(replaced, Err(LibraryError::Changed)));
+    let renamed = library.rename(&old, "Other");
+    assert!(matches!(renamed, Err(LibraryError::Changed)));
+    library.delete(&old).expect("gone is deleted");
 }
 
 #[test]
@@ -422,7 +429,6 @@ fn a_file_that_changes_during_the_write_is_kept() {
     library.save_new(&sound("Lead")).expect("saves");
     let old = only(&library);
     folder.put("lead.ron", "someone's");
-    // What `replace` does after its first look.
     let written = write_over(&old, "mine");
     assert!(matches!(written, Err(LibraryError::Changed)));
     let kept = fs::read(folder.path("lead.ron")).expect("reads");
@@ -465,22 +471,70 @@ fn a_new_file_never_replaces_one_that_appeared_meanwhile() {
     assert_eq!(folder.files(), ["lead.ron", "x.txt"], "no temporary file");
 }
 
+/// Without the folder's lock, as on a disk that has none.
 #[test]
-fn savers_at_the_same_time_each_get_a_file() {
+fn of_savers_at_the_same_time_one_gets_the_name() {
+    let folder = Folder::new();
+    folder.put("x.txt", "");
+    for mover in [move_new, rename_unless_taken] {
+        for round in 0..20 {
+            let to = folder.path(&format!("{round}.ron"));
+            let start = std::sync::Barrier::new(4);
+            let winners: Vec<_> = std::thread::scope(|scope| {
+                let saver = |n: usize| {
+                    let from = folder.path(&format!("from-{n}"));
+                    fs::write(&from, n.to_string()).expect("a file");
+                    start.wait();
+                    mover(&from, &to).is_ok().then(|| n.to_string())
+                };
+                let savers: Vec<_> = (0..4).map(|n| scope.spawn(move || saver(n))).collect();
+                let done = savers.into_iter().map(|s| s.join().expect("no panic"));
+                done.flatten().collect()
+            });
+            assert_eq!(winners, [fs::read_to_string(&to).expect("reads")]);
+            fs::remove_file(&to).expect("removes");
+        }
+    }
+}
+
+/// Another session changes the file while `change` waits for the folder. It
+/// must then find that out, not go by an earlier look.
+fn loses_to_another_session(change: fn(&Library<Preset>, &Entry<Preset>) -> LibraryError) {
     let folder = Folder::new();
     let library = folder.library();
-    let start = std::sync::Barrier::new(8);
+    library.save_new(&sound("Lead")).expect("saves");
+    let old = only(&library);
+    let other = lock(&folder.0.join("presets")).expect("free");
+    assert!(other.is_some(), "a folder can be locked here");
     std::thread::scope(|scope| {
-        for _ in 0..8 {
-            scope.spawn(|| {
-                start.wait();
-                for _ in 0..8 {
-                    library.save_new(&sound("Lead")).expect("saves");
-                }
-            });
-        }
+        let waiting = scope.spawn(|| change(&library, &old));
+        std::thread::sleep(LOCK_WAIT * 5);
+        assert!(!waiting.is_finished());
+        folder.put("lead.ron", "theirs");
+        drop(other);
+        let done = waiting.join().expect("no panic");
+        assert!(matches!(done, LibraryError::Changed), "{done}");
     });
-    assert_eq!(library.list().entries.len(), 64);
+    let kept = fs::read(folder.path("lead.ron")).expect("reads");
+    assert_eq!(kept, b"theirs");
+}
+
+#[test]
+fn a_change_waits_for_another_session_and_then_looks_again() {
+    loses_to_another_session(|library, old| library.replace(old, &old.item).expect_err("changed"));
+    loses_to_another_session(|library, old| library.rename(old, "Solo").expect_err("changed"));
+    loses_to_another_session(|library, old| library.delete(old).expect_err("changed"));
+}
+
+#[test]
+fn a_folder_that_stays_locked_is_an_error_and_nothing_changes() {
+    let folder = Folder::new();
+    let library = folder.library();
+    library.save_new(&sound("Lead")).expect("saves");
+    let _other = lock(&folder.0.join("presets")).expect("free");
+    let e = library.save_new(&sound("Solo")).expect_err("locked");
+    assert_eq!(e.to_string(), "another session is changing the folder");
+    assert_eq!(folder.files(), ["lead.ron"]);
 }
 
 /// An item whose file loses something.

@@ -388,15 +388,13 @@ pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// [`move_new`] in two steps, a look and a rename, between which another
-/// program can still take the name.
+/// [`move_new`] with a rename, which replaces: so the name is first taken with
+/// an empty file, which fails if anything has it, and that file is replaced.
 pub(crate) fn rename_unless_taken(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::io::ErrorKind;
-    match std::fs::symlink_metadata(to) {
-        Err(e) if e.kind() == ErrorKind::NotFound => std::fs::rename(from, to),
-        Err(e) => Err(e),
-        Ok(_) => Err(ErrorKind::AlreadyExists.into()),
-    }
+    std::fs::File::create_new(to)?;
+    std::fs::rename(from, to).inspect_err(|_| {
+        let _ = std::fs::remove_file(to);
+    })
 }
 
 impl Drop for TempTarget {

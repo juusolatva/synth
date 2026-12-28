@@ -230,6 +230,7 @@ const CHANNEL_EDITOR: &[Hint] = &[
     (&[Action::MixerBypass], "bypass"),
     (&[Action::InstrumentAudition], "audition"),
     (&[Action::MixerEditorClose], "close"),
+    SAVE_SOUND,
 ];
 const MIXER_EDITOR: &[Hint] = &[
     (&[Action::MixerEditorDown, Action::MixerEditorUp], "row"),
