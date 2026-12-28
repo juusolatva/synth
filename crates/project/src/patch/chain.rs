@@ -154,6 +154,7 @@ mod tests {
         let text = board().to_ron();
         assert_eq!(Chain::from_ron(&text), Ok(board()));
         assert_eq!(text.lines().count(), 9, "{text}");
+        assert_eq!(Chain::from_ron(&format!("\u{feff}{text}")), Ok(board()));
     }
 
     #[test]

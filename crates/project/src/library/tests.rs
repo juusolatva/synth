@@ -6,6 +6,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
+use crate::file::rename_unless_taken;
 use crate::model::{EffectKind, InsertModel};
 use crate::patch::PatchSpec;
 
@@ -93,7 +94,8 @@ fn is_root(folder: &Folder) -> bool {
 fn a_saved_item_is_listed_equal() {
     let folder = Folder::new();
     let library = folder.library();
-    assert_eq!(library.list().entries, []);
+    let none = library.list();
+    assert_eq!((none.entries, none.unreadable), (vec![], vec![]));
     let path = library.save_new(&sound("My Bass")).expect("saves");
     assert_eq!(path, folder.path("my-bass.ron"));
     let entry = only(&library);
@@ -107,6 +109,7 @@ fn a_saved_item_is_listed_equal() {
 #[test]
 fn file_names_are_made_from_any_name() {
     let long = "\u{e4}".repeat(100);
+    let cut_at_a_gap = format!("{} x", "a".repeat(79));
     let cases = [
         ("My Bass 2", "my-bass-2"),
         ("  A / ../ b.ron ", "a-b-ron"),
@@ -117,6 +120,7 @@ fn file_names_are_made_from_any_name() {
             "\u{e4}\u{e4}ni-\u{97f3}",
         ),
         (long.as_str(), &long[..80]),
+        (&cut_at_a_gap, &cut_at_a_gap[..79]),
     ];
     for (name, stem) in cases {
         assert_eq!(file_stem(name), stem, "{name}");
@@ -173,6 +177,9 @@ fn every_file_that_is_no_preset_has_its_reason_and_hides_nothing() {
     folder.put("song.ron", r#"(format: "synth-project")"#);
     folder.put("bytes.RON", [0xff, 0xfe]);
     folder.put("big.ron", vec![b' '; 256 * 1024 + 1]);
+    let mut full = sound("Full").to_ron().into_bytes();
+    full.resize(256 * 1024, b' ');
+    folder.put("full.ron", full);
     folder.put(".hidden.ron", "x");
     folder.put("notes.txt", "x");
     fs::create_dir(folder.path("dir.ron")).expect("a folder");
@@ -182,7 +189,7 @@ fn every_file_that_is_no_preset_has_its_reason_and_hides_nothing() {
     assert!(fifo.expect("mkfifo runs").success());
 
     let listing = library.list();
-    assert_eq!(names(&listing), ["Good"]);
+    assert_eq!(names(&listing), ["Full", "Good"]);
     let why: Vec<_> = listing
         .unreadable
         .iter()
@@ -231,12 +238,12 @@ fn an_unreadable_file_or_folder_is_reported() {
 fn listing_is_by_name_and_finds_without_regard_to_case() {
     let folder = Folder::new();
     let library = folder.library();
-    for (file, name) in [("1.ron", "beta"), ("2.ron", "Alpha"), ("3.ron", "Beta")] {
+    for (file, name) in [("1.ron", "beta"), ("2.ron", "Alpha"), ("3.ron", " Beta")] {
         folder.put(file, sound(name).to_ron());
     }
     folder.put("no name.ron", sound(" ").to_ron());
     let listing = library.list();
-    assert_eq!(names(&listing), ["Alpha", "beta", "Beta", "no name"]);
+    assert_eq!(names(&listing), ["Alpha", "beta", " Beta", "no name"]);
     let found = listing.find("BETA").expect("found");
     assert_eq!(found.path(), folder.path("1.ron"));
     assert_eq!(listing.find("gamma"), None);
@@ -245,11 +252,14 @@ fn listing_is_by_name_and_finds_without_regard_to_case() {
 #[test]
 fn a_hand_written_sound_is_listed_clamped() {
     let folder = Folder::new();
-    let text = r#"(format: "synth-patch", patch: (name: "X", filter: (cutoff_hz: 1e9)))"#;
+    let text = r#"(format: "synth-patch", patch: (name: "X", filter: (cutoff_hz: 1e9),
+        oscs: [(), (), (level: NaN), (level: NaN)]))"#;
     folder.put("x.ron", text);
-    let item = only(&folder.library()).item;
-    assert!(item.patch.filter.cutoff_hz < 1e6);
-    assert_eq!(item.clone().normalized(), Ok(item));
+    let entry = only(&folder.library());
+    assert!(entry.item.patch.filter.cutoff_hz < 1e6);
+    assert_eq!(entry.item.patch.oscs.len(), 3);
+    assert_eq!(entry.item.clone().normalized(), Ok(entry.item.clone()));
+    folder.library().rename(&entry, "Y").expect("renames");
 }
 
 #[test]
@@ -392,24 +402,117 @@ fn a_linked_preset_is_changed_where_it_is_and_only_its_link_moves() {
     let text = fs::read_to_string(&outside).expect("still there");
     assert_eq!(text, sound("Solo").to_ron());
 
-    library.delete(&only(&library)).expect("deletes");
+    let linked = only(&library);
+    library.delete(&linked).expect("deletes");
     assert_eq!(folder.files(), ["x.txt"]);
     assert!(outside.exists());
+
+    // The link is there, though the file it leads to is gone.
+    symlink(&outside, folder.path("solo.ron")).expect("a link");
+    fs::remove_file(outside).expect("removes");
+    let deleted = library.delete(&linked);
+    assert!(matches!(deleted, Err(LibraryError::Changed)));
+    assert_eq!(folder.files(), ["solo.ron", "x.txt"]);
 }
 
 #[test]
-fn moving_never_replaces() {
+fn a_file_that_changes_during_the_write_is_kept() {
     let folder = Folder::new();
-    folder.put("from", "a");
-    folder.put("to", "b");
-    symlink("nowhere", folder.path("link")).expect("a link");
-    for taken in ["to", "link", "from"] {
-        let moved = move_new(&folder.path("from"), &folder.path(taken));
-        assert_eq!(moved.expect_err("taken").kind(), ErrorKind::AlreadyExists);
+    let library = folder.library();
+    library.save_new(&sound("Lead")).expect("saves");
+    let old = only(&library);
+    folder.put("lead.ron", "someone's");
+    // What `replace` does after its first look.
+    let written = write_over(&old, "mine");
+    assert!(matches!(written, Err(LibraryError::Changed)));
+    let kept = fs::read(folder.path("lead.ron")).expect("reads");
+    assert_eq!(
+        (kept, folder.files()),
+        (b"someone's".to_vec(), vec!["lead.ron".into()])
+    );
+}
+
+#[test]
+fn moving_never_replaces_with_or_without_hard_links() {
+    for mover in [move_new, rename_unless_taken] {
+        let folder = Folder::new();
+        folder.put("from", "a");
+        folder.put("to", "b");
+        symlink("nowhere", folder.path("link")).expect("a link");
+        for taken in ["to", "link", "from"] {
+            let moved = mover(&folder.path("from"), &folder.path(taken));
+            assert_eq!(moved.expect_err("taken").kind(), ErrorKind::AlreadyExists);
+        }
+        assert_eq!(folder.files(), ["from", "link", "to"]);
+        assert_eq!(fs::read(folder.path("to")).expect("reads"), b"b");
+        mover(&folder.path("from"), &folder.path("free")).expect("moves");
+        assert_eq!(folder.files(), ["free", "link", "to"]);
+        assert_eq!(fs::read(folder.path("free")).expect("reads"), b"a");
     }
-    assert_eq!(folder.files(), ["from", "link", "to"]);
-    move_new(&folder.path("from"), &folder.path("free")).expect("moves");
-    assert_eq!(folder.files(), ["free", "link", "to"]);
+}
+
+#[test]
+fn a_new_file_never_replaces_one_that_appeared_meanwhile() {
+    let folder = Folder::new();
+    folder.put("x.txt", "");
+    let target = folder.path("lead.ron");
+    let tmp = TempTarget::create(&target).expect("a temporary file");
+    tmp.file().write_all(b"mine").expect("writes");
+    folder.put("lead.ron", "someone's");
+    let done = tmp.commit_new();
+    assert_eq!(done.expect_err("taken").kind(), ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(&target).expect("reads"), b"someone's");
+    assert_eq!(folder.files(), ["lead.ron", "x.txt"], "no temporary file");
+}
+
+#[test]
+fn savers_at_the_same_time_each_get_a_file() {
+    let folder = Folder::new();
+    let library = folder.library();
+    let start = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                start.wait();
+                for _ in 0..8 {
+                    library.save_new(&sound("Lead")).expect("saves");
+                }
+            });
+        }
+    });
+    assert_eq!(library.list().entries.len(), 64);
+}
+
+/// An item whose file loses something.
+#[derive(Debug, Clone, PartialEq)]
+struct Forgetful(u8);
+
+impl Item for Forgetful {
+    fn name(&self) -> &str {
+        "x"
+    }
+    fn set_name(&mut self, _: String) {}
+    fn normalized(self) -> Result<Self, String> {
+        Ok(self)
+    }
+    fn to_text(&self) -> String {
+        "text".to_string()
+    }
+    fn from_text(_: &str) -> Result<Self, Refusal> {
+        Ok(Self(0))
+    }
+}
+
+#[test]
+fn what_would_load_as_something_else_is_not_written() {
+    let folder = Folder::new();
+    let library = Library::<Forgetful>::new(folder.0.join("presets"));
+    library.save_new(&Forgetful(0)).expect("saves");
+    let old = library.list().entries.remove(0);
+    let unfit = |done| matches!(done, Err(LibraryError::Unfit(_)));
+    assert!(unfit(library.save_new(&Forgetful(1)).map(|_| ())));
+    assert!(unfit(library.replace(&old, &Forgetful(1))));
+    assert_eq!(folder.files(), ["x.ron"]);
 }
 
 #[test]
@@ -421,16 +524,14 @@ fn a_chain_library_works_the_same() {
         effects: sound("").effects,
     };
     library.save_new(&board).expect("saves");
+    folder.put("new.ron", r#"(format: "synth-chain", version: 2)"#);
     folder.put("sound.ron", sound("Lead").to_ron());
     let listing = library.list();
     assert_eq!(listing.entries.len(), 1);
     assert_eq!(listing.entries[0].item, board);
-    assert!(
-        listing.unreadable[0]
-            .refusal
-            .why
-            .starts_with("not an effect chain")
-    );
+    let refusals: Vec<_> = listing.unreadable.iter().map(|u| &u.refusal).collect();
+    assert!(refusals[0].newer && !refusals[1].newer);
+    assert!(refusals[1].why.starts_with("not an effect chain"));
     let empty = Chain {
         effects: Vec::new(),
         ..board

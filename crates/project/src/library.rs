@@ -254,6 +254,16 @@ fn write_new(path: &Path, text: &str) -> io::Result<bool> {
     }
 }
 
+/// Puts `text` in the file of `old`, unless that has changed by the time the
+/// text is on the disk.
+fn write_over<T>(old: &Entry<T>, text: &str) -> Result<(), LibraryError> {
+    let target = resolve_save_target(&old.path)?;
+    let tmp = TempTarget::create(&target)?;
+    tmp.file().write_all(text.as_bytes())?;
+    tmp.commit_if(|| old.check_unchanged())
+        .map_err(gone_is_changed)
+}
+
 /// The bytes of a regular file, or `None` if it is larger than
 /// [`MAX_FILE_BYTES`].
 fn read_file(path: &Path) -> io::Result<Option<Vec<u8>>> {
@@ -354,11 +364,7 @@ impl<T: Item> Library<T> {
     pub fn replace(&self, old: &Entry<T>, item: &T) -> Result<(), LibraryError> {
         let text = checked_text(item)?;
         old.check_unchanged().map_err(gone_is_changed)?;
-        let target = resolve_save_target(&old.path)?;
-        let tmp = TempTarget::create(&target)?;
-        tmp.file().write_all(text.as_bytes())?;
-        tmp.commit_if(|| old.check_unchanged())
-            .map_err(gone_is_changed)
+        write_over(old, &text)
     }
 
     /// Gives an item another name and, if that is free, the file name made from
@@ -384,7 +390,13 @@ impl<T: Item> Library<T> {
             .check_unchanged()
             .and_then(|()| std::fs::remove_file(&old.path));
         match removed {
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            // Of a link, only the target may be gone.
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                match std::fs::symlink_metadata(&old.path) {
+                    Ok(_) => Err(LibraryError::Changed),
+                    Err(_) => Ok(()),
+                }
+            }
             done => Ok(done?),
         }
     }

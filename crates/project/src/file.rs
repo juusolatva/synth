@@ -381,15 +381,22 @@ pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
             let _ = std::fs::remove_file(to);
         })?,
         Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(e),
-        // No hard links here: look, then rename.
-        Err(_) => match std::fs::symlink_metadata(to) {
-            Err(e) if e.kind() == ErrorKind::NotFound => std::fs::rename(from, to)?,
-            Err(e) => return Err(e),
-            Ok(_) => return Err(ErrorKind::AlreadyExists.into()),
-        },
+        // No hard links here.
+        Err(_) => rename_unless_taken(from, to)?,
     }
     sync_dir_of(to);
     Ok(())
+}
+
+/// [`move_new`] in two steps, a look and a rename, between which another
+/// program can still take the name.
+pub(crate) fn rename_unless_taken(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    match std::fs::symlink_metadata(to) {
+        Err(e) if e.kind() == ErrorKind::NotFound => std::fs::rename(from, to),
+        Err(e) => Err(e),
+        Ok(_) => Err(ErrorKind::AlreadyExists.into()),
+    }
 }
 
 impl Drop for TempTarget {

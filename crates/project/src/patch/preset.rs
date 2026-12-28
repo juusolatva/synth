@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::PatchSpec;
 use crate::effect_param::param_descs;
-use crate::ids::{MAX_CHANNEL_INSERTS, PatchId};
+use crate::ids::{MAX_CHANNEL_INSERTS, PatchId, synth};
 use crate::model::InsertModel;
 use crate::validate::clamp_insert;
 
@@ -124,12 +124,14 @@ impl Preset {
     }
 
     /// The preset as reading its file gives it, with the patch clamped as an
-    /// edit clamps it: id 0 and every known value in its range.
+    /// edit clamps it: id 0, every known value in its range, and none of the
+    /// oscillators past the last one that sounds, whose values no edit clamps.
     pub fn normalized(self) -> Result<Self, PresetError> {
         let mut patch = PatchSpec {
             id: PatchId(0),
             ..self.patch
         };
+        patch.oscs.truncate(usize::from(synth::OSCS));
         patch.clamp_params();
         Ok(Self {
             patch,
