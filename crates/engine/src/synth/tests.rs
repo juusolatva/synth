@@ -7,6 +7,7 @@ use super::*;
 
 mod matrix;
 mod percussion;
+mod string;
 mod unison;
 
 const SR: f32 = 48_000.0;

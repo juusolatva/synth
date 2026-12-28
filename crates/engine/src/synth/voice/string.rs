@@ -291,6 +291,11 @@ impl Voice {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_string_asleep(&self) -> bool {
+        self.strung.on && self.strung.string.is_asleep()
+    }
+
     /// Forgets a feed that nothing took.
     pub(crate) fn drop_feed(&mut self) {
         self.strung.fed = false;
