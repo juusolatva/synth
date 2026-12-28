@@ -218,5 +218,7 @@ fn pole_limit(trip: Trip, read: f64) -> f64 {
     }
     let a = 1.0 - m * m;
     let h = 1.0 - m * m * trip.w.0.cos();
-    ((h - (h * h - a * a).max(0.0).sqrt()) / a).clamp(0.0, 0.999)
+    // The smaller root as a / (h + root), not (h - root) / a: for a long decay
+    // h and the root are nearly equal, and their difference loses digits.
+    (a / (h + (h * h - a * a).max(0.0).sqrt())).clamp(0.0, 0.999)
 }

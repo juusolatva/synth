@@ -668,9 +668,8 @@ fn set_string_patch() -> Command {
     Command::SetPatch(Box::new(string_patch()))
 }
 
-/// Picks inside blocks come from the song; here: a held note long enough to
-/// turn, repeats of one note, a change of source under held notes, steals,
-/// and mono with and without legato.
+/// Repeats of one note, a change of source under held notes, steals, and mono
+/// with and without legato.
 fn string_script() -> Vec<(usize, Command)> {
     let mut script: Vec<(usize, Command)> = vec![
         (0, note_on(40, 110)),
@@ -708,6 +707,38 @@ fn identical_output_for_any_callback_size_with_a_string() {
     assert_size_invariant(0.05, |sizes| {
         render_script(sizes, vec![set_string_patch()], string_script())
     });
+}
+
+/// Strings held through the whole rise of their feedback, which starts 0.6 s
+/// after a pick and takes 1.3 s, then one released and one picked again. At
+/// this sample rate the render lasts 2.3 s.
+fn held_strings(sizes: &[usize], feedback: f32) -> Vec<f32> {
+    let pair = Engine::new(EngineConfig {
+        sample_rate: 22_050,
+    });
+    let mut swap = string_patch();
+    swap.patch.string.voice.feedback = feedback;
+    let release = Command::NoteOff {
+        track: 0,
+        pitch: 40,
+    };
+    let script = vec![
+        (0, note_on(40, 110)),
+        (10, note_on(52, 90)),
+        (700, release),
+        (740, note_on(52, 100)),
+    ];
+    render_on(pair, sizes, vec![Command::SetPatch(Box::new(swap))], script)
+}
+
+#[test]
+fn a_string_feeding_back_is_callback_size_invariant() {
+    assert_ne!(
+        held_strings(SIZES[0], 1.0),
+        held_strings(SIZES[0], 0.0),
+        "the feedback is heard"
+    );
+    assert_size_invariant(0.05, |sizes| held_strings(sizes, 1.0));
 }
 
 #[test]

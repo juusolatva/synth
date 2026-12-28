@@ -141,6 +141,39 @@ fn switching_a_track_between_oscillators_and_string_never_allocates() {
     assert_never_allocates(|_| Vec::new(), track_round);
 }
 
+/// Strings held for a second, so that their feedback sounds (it starts 0.6 s
+/// after a pick), while a knob is turned, the source changes and they are
+/// released.
+#[test]
+fn a_string_feeding_back_never_allocates() {
+    for sample_rate in RATES {
+        let mut rig = Engine::new(EngineConfig { sample_rate });
+        step(&mut rig, vec![track_patch(string())], 64);
+        let before = violations();
+        let turned = [
+            Command::SetParam {
+                id: ParamId::synth(0, synth::STRING_FEEDBACK),
+                value: 1.0,
+            },
+            track_patch(oscillators(0)),
+            Command::NoteOff {
+                track: 0,
+                pitch: 40,
+            },
+        ];
+        for command in turned {
+            step(&mut rig, vec![track_patch(string()), note(40)], 64);
+            for _ in 0..sample_rate / 2048 {
+                step(&mut rig, Vec::new(), 1021);
+            }
+            assert!(step(&mut rig, Vec::new(), 17) > 0.004, "still held");
+            step(&mut rig, vec![command], 333);
+        }
+        assert_eq!(violations() - before, 0, "at {sample_rate}");
+        assert_eq!(rig.1.shared.leaked_garbage(), 0);
+    }
+}
+
 #[test]
 fn switching_a_pad_between_oscillators_and_string_never_allocates() {
     assert_never_allocates(|rate| vec![kit_at(rate)], pad_round);
