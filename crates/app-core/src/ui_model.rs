@@ -3,7 +3,7 @@
 use project::automation::LaneTarget;
 use project::ids::synth::ModField;
 use project::ids::{PatternId, StripId, TrackId};
-use project::library::{Entry as FileEntry, Unreadable};
+use project::library::Unreadable;
 use project::patch::Preset;
 
 use crate::arr_state::ArrUi;
@@ -15,6 +15,7 @@ use crate::geom_picker::{PickerGeom, PickerShape};
 use crate::help::HelpState;
 use crate::keymap::{Mode, Scope};
 use crate::mixer_ui::MixerUi;
+use crate::own_file::OwnFile;
 use crate::param_list::Entry;
 use crate::piano::PlayMode;
 use crate::pointer::Pointer;
@@ -34,9 +35,10 @@ pub(crate) enum PickChoice {
     /// Load this preset: onto the synth, or onto the current pad.
     /// Boxed, as the other files are: a preset is large.
     Patch(Box<Preset>),
-    /// Load this sound of the user's, with exactly the effects it has.
-    Own(Box<FileEntry<Preset>>),
-    /// A file in the user's folder that holds no sound; says why.
+    /// Load this file of the user's: a sound with exactly its effects, or a
+    /// chain of effects.
+    Own(OwnFile),
+    /// A file in the user's folder that cannot be read; says why.
     Unreadable(Box<Unreadable>),
     /// Make the track a drum track.
     DrumKit,
@@ -50,6 +52,8 @@ pub(crate) enum PickerPurpose {
     /// The sound or instrument of the edited track; one choice per item, in
     /// item order.
     Patch(Vec<PickChoice>),
+    /// The effect chain for the edited sound; one choice per item.
+    Chain(Vec<PickChoice>),
     /// The kind of a new insert on the strip.
     InsertKind(StripId),
     /// The return a new send of the strip goes to.
@@ -74,6 +78,7 @@ impl PickerPurpose {
             // On a drum track the entry picks the current pad's sound.
             Self::Patch(choices) if choices.contains(&PickChoice::Synth) => "Sound",
             Self::Patch(_) => "Patch",
+            Self::Chain(_) => "Effect chain",
             Self::InsertKind(StripId::Channel(_)) => "Effect",
             Self::InsertKind(_) => "Insert",
             Self::SendTarget(_) => "Send to",

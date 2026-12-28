@@ -1,12 +1,10 @@
 //! Typing on the command line's row: a `:` command, or a name (PLAN.md 6.5,
 //! M17d), for which a [`Prompt`] says what Enter does with the text.
 
-use project::library::Entry;
-use project::patch::Preset;
-
 use crate::app::App;
 use crate::key::{Key, KeyChord};
 use crate::keymap::Mode;
+use crate::own_file::{OwnFile, OwnKind};
 use crate::preset_pick::StartRow;
 use crate::view::PromptView;
 
@@ -15,14 +13,11 @@ const KEYS: &str = "enter:ok ctrl-u:clear esc:cancel";
 /// What the typed name is for.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Purpose {
-    /// Saving the edited sound.
-    SaveSound,
-    /// Another name for this sound of the user's, which was on `row` of the
-    /// picker.
-    RenameSound {
-        entry: Box<Entry<Preset>>,
-        row: usize,
-    },
+    /// Saving the edited sound, or its effects alone.
+    Save(OwnKind),
+    /// Another name for this file of the user's, which was on `row` of its
+    /// list.
+    Rename { file: OwnFile, row: usize },
 }
 
 /// The open prompt; the text is the command line's.
@@ -102,8 +97,8 @@ impl App {
         };
         self.close_command_line();
         let done = match &purpose {
-            Purpose::SaveSound => self.sound_save_as(&text),
-            Purpose::RenameSound { entry, row } => self.sound_rename_to((entry, *row), &text),
+            Purpose::Save(kind) => self.save_as(*kind, &text),
+            Purpose::Rename { file, row } => self.rename_to((file, *row), &text),
         };
         if let Err(why) = done {
             self.prompt_open(purpose, text);
@@ -113,12 +108,12 @@ impl App {
         }
     }
 
-    /// Closes the prompt; one that came from the picker goes back to it.
+    /// Closes the prompt; one that came from a list goes back to it.
     fn prompt_cancel(&mut self) {
         let prompt = self.ui.prompt.take();
         self.close_command_line();
-        if let Some(Purpose::RenameSound { entry, row }) = prompt.map(|p| p.purpose) {
-            self.picker_open_on(StartRow::File(entry.path(), row));
+        if let Some(Purpose::Rename { file, row }) = prompt.map(|p| p.purpose) {
+            self.own_list_open(file.kind(), StartRow::File(file.path(), row));
         }
     }
 
@@ -126,8 +121,9 @@ impl App {
         let prompt = self.ui.prompt.as_ref()?;
         Some(PromptView {
             label: match prompt.purpose {
-                Purpose::SaveSound => "Save sound as: ",
-                Purpose::RenameSound { .. } => "Rename to: ",
+                Purpose::Save(OwnKind::Sound) => "Save sound as: ",
+                Purpose::Save(OwnKind::Chain) => "Save effects as: ",
+                Purpose::Rename { .. } => "Rename to: ",
             },
             hint: prompt.refusal.clone().unwrap_or_else(|| KEYS.to_owned()),
             refused: prompt.refusal.is_some(),

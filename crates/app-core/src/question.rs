@@ -2,10 +2,8 @@
 //! (PLAN.md 6.5, M17d). It holds the file as it was listed, and the library
 //! refuses if that is not what is there when the answer comes.
 
-use project::library::Entry;
-use project::patch::Preset;
-
 use crate::app::App;
+use crate::own_file::OwnFile;
 use crate::preset_pick::{StartRow, one_line};
 use crate::prompt::Purpose;
 use crate::view::QuestionView;
@@ -13,16 +11,10 @@ use crate::view::QuestionView;
 /// The open question.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Question {
-    /// Whether the edited sound, saved as `name`, takes the place of `old`.
-    ReplaceSound {
-        old: Box<Entry<Preset>>,
-        name: String,
-    },
-    /// Whether to delete this sound, which was on `row` of the picker.
-    DeleteSound {
-        entry: Box<Entry<Preset>>,
-        row: usize,
-    },
+    /// Whether what is saved as `name` takes the place of `old`.
+    Replace { old: OwnFile, name: String },
+    /// Whether to delete this file, which was on `row` of its list.
+    Delete { file: OwnFile, row: usize },
 }
 
 impl App {
@@ -32,8 +24,8 @@ impl App {
 
     pub(crate) fn question_yes(&mut self) {
         match self.ui.question.take() {
-            Some(Question::ReplaceSound { old, name }) => self.store_sound(name, Some(&old)),
-            Some(Question::DeleteSound { entry, row }) => self.delete_sound(&entry, row),
+            Some(Question::Replace { old, name }) => self.save_over(&old, name),
+            Some(Question::Delete { file, row }) => self.delete_own(&file, row),
             None => {}
         }
     }
@@ -41,36 +33,36 @@ impl App {
     /// Back to where the question came from.
     pub(crate) fn question_no(&mut self) {
         match self.ui.question.take() {
-            Some(Question::ReplaceSound { name, .. }) => {
-                self.prompt_open(Purpose::SaveSound, name);
+            Some(Question::Replace { old, name }) => {
+                self.prompt_open(Purpose::Save(old.kind()), name);
             }
-            Some(Question::DeleteSound { entry, row }) => {
-                self.picker_open_on(StartRow::File(entry.path(), row));
+            Some(Question::Delete { file, row }) => {
+                self.own_list_open(file.kind(), StartRow::File(file.path(), row));
             }
             None => {}
         }
     }
 
     pub(crate) fn question_view(&self) -> Option<QuestionView> {
-        let (title, entry, note, keys) = match self.ui.question.as_ref()? {
-            Question::ReplaceSound { old, .. } => (
-                "Replace this sound?",
+        let (verb, file, note, keys) = match self.ui.question.as_ref()? {
+            Question::Replace { old, .. } => (
+                "Replace",
                 old,
                 "The saved one is lost. Songs that use it keep their copy.",
                 "y replace   n another name",
             ),
-            Question::DeleteSound { entry, .. } => (
-                "Delete this sound?",
-                entry,
+            Question::Delete { file, .. } => (
+                "Delete",
+                file,
                 "Songs that use it keep their copy.",
                 "y delete   n keep",
             ),
         };
         Some(QuestionView {
-            title,
+            title: format!("{verb} this {}?", file.kind().noun()),
             lines: vec![
-                one_line(&entry.item.patch.name),
-                entry.path().display().to_string(),
+                one_line(file.name()),
+                file.path().display().to_string(),
                 note.to_owned(),
             ],
             keys,

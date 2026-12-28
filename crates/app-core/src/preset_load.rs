@@ -1,10 +1,11 @@
 //! Loading a preset onto the edited sound (PLAN.md 6.4, M17b): its patch, and
-//! the effects of the sound's instrument channel, as one undo step.
+//! the effects of the sound's instrument channel, as one undo step. Or the
+//! effects alone, from a chain of the user's (M17d).
 
 use project::edit::Edit;
 use project::ids::{PatchId, StripId};
 use project::model::InsertModel;
-use project::patch::{PatchSpec, Preset, same_chain};
+use project::patch::{Chain, PatchSpec, Preset, same_chain};
 
 use crate::app::App;
 
@@ -129,6 +130,26 @@ impl App {
             self.set_status(message);
         }
         self.edit(&label, Edit::Group(edits), None);
+    }
+
+    /// Replaces the effects of the edited sound with those of `chain`; the rest
+    /// of its channel stays. `presets` are the chains that presets bring.
+    pub(crate) fn load_chain(&mut self, chain: &Chain, presets: &[Vec<InsertModel>]) {
+        let Some(id) = self.edited_patch_spec().map(|patch| patch.id) else {
+            return;
+        };
+        let Chain { name, effects } = chain;
+        let current = self.channel_chain(id);
+        let edits = chain_edits(id, current, effects);
+        if edits.is_empty() {
+            return self.set_status(format!("{name}: these effects are on already"));
+        }
+        let change = chain_change(current, (effects, Source::User), presets);
+        // Said first, so that a failure of the edit is said instead.
+        if let Some(message) = chain_message(change, name, effects.len()) {
+            self.set_status(message);
+        }
+        self.edit(&format!("Effects: {name}"), Edit::Group(edits), None);
     }
 }
 

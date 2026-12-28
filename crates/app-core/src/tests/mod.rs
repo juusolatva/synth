@@ -59,6 +59,7 @@ mod mixer_view;
 mod mod_page;
 mod navigation;
 mod overlays;
+mod own_chains;
 mod own_sounds;
 mod param_list;
 mod percussion_params;

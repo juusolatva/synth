@@ -17,10 +17,10 @@ use super::{note, one_bar_song, press, status, type_command};
 use crate::{Action, App, CellRect, KeyChord, PresetConfig, QuestionView, Viewport, default_song};
 
 /// A folder for the user's presets, removed at the end of the test.
-struct Home(PathBuf);
+pub(super) struct Home(PathBuf);
 
 impl Home {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let name = format!("synth-own-sounds-{}-{n}", std::process::id());
@@ -28,7 +28,7 @@ impl Home {
     }
 
     /// A start of the program on `project`, at the Instrument screen.
-    fn start_on(&self, project: Project) -> App {
+    pub(super) fn start_on(&self, project: Project) -> App {
         let mut app = App::mirrored(project);
         app.init_presets(PresetConfig {
             dir: Some(self.0.clone()),
@@ -37,25 +37,25 @@ impl Home {
         app
     }
 
-    fn start(&self) -> App {
+    pub(super) fn start(&self) -> App {
         self.start_on(default_song())
     }
 
-    fn path(&self, file: &str) -> PathBuf {
+    pub(super) fn path(&self, file: &str) -> PathBuf {
         self.0.join("presets").join(file)
     }
 
-    fn put(&self, file: &str, text: &str) {
+    pub(super) fn put(&self, file: &str, text: &str) {
         std::fs::create_dir_all(self.0.join("presets")).expect("a folder");
         std::fs::write(self.path(file), text).expect("a file");
     }
 
-    fn read(&self, file: &str) -> Preset {
+    pub(super) fn read(&self, file: &str) -> Preset {
         let text = std::fs::read_to_string(self.path(file)).expect(file);
         Preset::from_ron(&text).expect("a preset")
     }
 
-    fn files(&self) -> Vec<String> {
+    pub(super) fn files(&self) -> Vec<String> {
         let Ok(dir) = std::fs::read_dir(self.0.join("presets")) else {
             return Vec::new();
         };
@@ -73,49 +73,49 @@ impl Drop for Home {
     }
 }
 
-fn type_text(app: &mut App, text: &str) {
+pub(super) fn type_text(app: &mut App, text: &str) {
     for c in text.chars() {
         app.dispatch_key(KeyChord::char(c));
     }
 }
 
 /// Answers the open prompt with `text`.
-fn answer(app: &mut App, text: &str) {
+pub(super) fn answer(app: &mut App, text: &str) {
     press(app, "ctrl-u");
     type_text(app, text);
     press(app, "enter");
 }
 
-fn save_as(app: &mut App, name: &str) {
+pub(super) fn save_as(app: &mut App, name: &str) {
     press(app, "w");
     answer(app, name);
 }
 
 /// The text of the open prompt with its label.
-fn prompt(app: &App) -> Option<String> {
+pub(super) fn prompt(app: &App) -> Option<String> {
     let view = app.view();
     Some(format!("{}{}", view.prompt?.label, view.command_line?))
 }
 
 /// Why the prompt refused its text.
-fn refusal(app: &App) -> String {
+pub(super) fn refusal(app: &App) -> String {
     let prompt = app.view().prompt.expect("the prompt stays open");
     assert!(prompt.refused, "{prompt:?}");
     prompt.hint
 }
 
-fn question(app: &App) -> Option<QuestionView> {
+pub(super) fn question(app: &App) -> Option<QuestionView> {
     app.view().question
 }
 
 /// The picker's rows of the user's own with their detail.
-fn own_rows(app: &App) -> Vec<(String, String)> {
+pub(super) fn own_rows(app: &App) -> Vec<(String, String)> {
     let picker = app.view().picker.expect("the picker");
     let rows = picker.items.into_iter().zip(picker.details);
     rows.filter(|(_, detail)| !detail.is_empty()).collect()
 }
 
-fn selected(app: &App) -> String {
+pub(super) fn selected(app: &App) -> String {
     let picker = app.view().picker.expect("the picker");
     picker.items[picker.selected].clone()
 }
@@ -131,7 +131,7 @@ fn pick(app: &mut App, label: &str) {
     }
 }
 
-fn effect(kind: EffectKind, params: &[(&str, f32)]) -> InsertModel {
+pub(super) fn effect(kind: EffectKind, params: &[(&str, f32)]) -> InsertModel {
     InsertModel {
         kind,
         params: params.iter().map(|&(k, v)| (k.to_string(), v)).collect(),
@@ -140,7 +140,11 @@ fn effect(kind: EffectKind, params: &[(&str, f32)]) -> InsertModel {
 }
 
 /// Sets the edited sound and its effects.
-fn set_sound(app: &mut App, change: impl FnOnce(&mut PatchSpec), effects: &[InsertModel]) {
+pub(super) fn set_sound(
+    app: &mut App,
+    change: impl FnOnce(&mut PatchSpec),
+    effects: &[InsertModel],
+) {
     let mut patch = app.edited_patch_spec().expect("a sound").clone();
     let target = StripId::Channel(patch.id);
     change(&mut patch);
@@ -157,16 +161,16 @@ fn set_sound(app: &mut App, change: impl FnOnce(&mut PatchSpec), effects: &[Inse
     settle(app);
 }
 
-fn chain(app: &App) -> Vec<InsertModel> {
+pub(super) fn chain(app: &App) -> Vec<InsertModel> {
     let patch = app.edited_patch_spec().expect("a sound").id;
     app.channel_chain(patch).to_vec()
 }
 
-fn drive() -> InsertModel {
+pub(super) fn drive() -> InsertModel {
     effect(EffectKind::Drive, &[("mode", 3.0), ("drive_db", 21.5)])
 }
 
-fn delay() -> InsertModel {
+pub(super) fn delay() -> InsertModel {
     effect(EffectKind::Delay, &[("mix", 0.4)])
 }
 
@@ -733,7 +737,7 @@ fn deleting_asks_and_the_picker_stays_at_the_place() {
     press(&mut app, "D");
     let asked = question(&app).expect("asks");
     assert_eq!(
-        (asked.title, asked.lines[0].as_str()),
+        (asked.title.as_str(), asked.lines[0].as_str()),
         ("Delete this sound?", "Three")
     );
     // A held D is no answer.

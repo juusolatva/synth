@@ -497,6 +497,7 @@ impl App {
         self.clear_sound_status();
         match picker.purpose {
             PickerPurpose::Patch(choices) => self.patch_picked(choices, picker.selected),
+            PickerPurpose::Chain(choices) => self.chain_picked(&choices, picker.selected),
             PickerPurpose::InsertKind(strip) => self.mixer_insert_picked(strip, picker.selected),
             PickerPurpose::SendTarget(strip) => self.mixer_send_picked(strip, picker.selected),
             PickerPurpose::Sidechain { strip, index } => {

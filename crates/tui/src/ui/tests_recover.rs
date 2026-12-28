@@ -68,7 +68,7 @@ fn a_long_path_is_shown_whole() {
     let path = format!("/home/someone/{}/end.song.ron", "music/".repeat(30));
     let mut view = App::new().view();
     view.question = Some(QuestionView {
-        title: "Recovery file",
+        title: "Recovery file".to_owned(),
         lines: vec![format!("{path} cannot be read: cannot parse project")],
         keys: "Esc continue",
     });
@@ -84,7 +84,7 @@ fn a_reason_taller_than_the_screen_is_cut_above_the_keys() {
     let problem = "track \"lead\": pattern 7 does not exist; ";
     let mut view = App::new().view();
     view.question = Some(QuestionView {
-        title: "Recovery file",
+        title: "Recovery file".to_owned(),
         lines: vec![format!("x cannot be read: {}", problem.repeat(100))],
         keys: "Esc continue",
     });
