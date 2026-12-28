@@ -118,8 +118,6 @@ fn a_released_note_dies_and_the_string_sleeps() {
     let after = string.play(hz, Secs(0.3));
     // T60 0.09 s: far more than 60 dB down after 0.3 s
     assert!((after[12_000..].rms() / held[20_000..].rms()).db() < -60.0);
-    // no click into the damping
-    assert!(after[..480].max_step() <= 1.2 * held[20_000..].max_step());
     string.play(hz, Secs(0.3));
     assert!(string.is_asleep());
 }
@@ -203,57 +201,6 @@ fn picking_again_keeps_what_rings_and_does_not_pile_up() {
             most < 2.5 * single,
             "every {every_s} s: {most}, one pluck {single}"
         );
-    }
-}
-
-/// The largest step of a string's ordinary playing, the pick included.
-fn usual_step() -> f32 {
-    [40, 64, 76]
-        .map(Note)
-        .map(|note| note.plucked(SR).play(note.hz(), Secs(0.2)).max_step())
-        .into_iter()
-        .fold(f32::MAX, f32::min)
-}
-
-#[test]
-fn a_hushed_string_fades_within_2_ms() {
-    let hz = Note(40).hz();
-    let mut string = Note(40).plucked(SR);
-    // 4803 frames: off the tick grid
-    let before = string.play(hz, Secs(4803.0 / SR.0));
-    string.hush();
-    let fade = string.play(hz, Secs(0.005));
-    let joined = [&before[4700..], &fade[..]].concat();
-    assert!(joined.max_step() <= before.max_step());
-    assert_eq!(fade[96..].peak(), 0.0);
-    assert!(string.is_asleep());
-}
-
-#[test]
-fn a_jump_to_another_note_does_not_click() {
-    let usual = usual_step();
-    let mut string = Note(40).plucked(SR);
-    let before = string.play(Note(40).hz(), Secs(24_007.0 / SR.0));
-    string.hush();
-    string.pluck(Note(76).hz().0, 76, 0.8);
-    let after = string.play(Note(76).hz(), Secs(0.1));
-    let joined = [&before[24_000..], &after[..]].concat();
-    assert!(joined.max_step() <= 1.2 * usual);
-}
-
-#[test]
-fn a_legato_jump_does_not_click() {
-    let usual = usual_step();
-    for (from, to) in [(40, 76), (76, 40), (52, 53)] {
-        let mut string = Note(from).plucked(SR);
-        let before = string.play(Note(from).hz(), Secs(0.5));
-        string.legato(to);
-        let after = string.play(Note(to).hz(), Secs(0.1));
-        let joined = [&before[23_900..], &after[..]].concat();
-        let step = joined.max_step();
-        assert!(step <= usual, "{from} to {to}: {step}, usual {usual}");
-        // still sounding, if thinned out where the old wave meets the new comb
-        assert!(after[2400..].rms() > 0.001);
     }
 }
 

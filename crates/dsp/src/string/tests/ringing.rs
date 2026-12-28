@@ -69,12 +69,46 @@ fn costs_nothing_and_says_nothing_at_level_0() {
     let dry = phrase(SR, &PHRASE[..2]);
     assert_eq!(ringing(&mut ring, &dry, 0.0).peak(), 0.0);
     assert!(ring.is_idle());
-    // turned down while it rings: no click, then idle
-    let wet = ringing(&mut ring, &dry, 1.0);
-    let tail = ringing(&mut ring, &[0.0; 1000], 0.0);
-    let joined = [&wet[wet.len() - 1000..], &tail[..]].concat();
-    assert!(joined.max_step() <= 1.2 * wet.max_step());
+}
+
+/// Lets `ring` go on in silence at `level` beside a copy left as it was, and
+/// checks that it leaves it by an even ramp over `over`, not at once.
+fn assert_ramps_down(ring: &mut StringRing, mut kept: StringRing, level: f32, over: Secs) {
+    let silence = vec![0.0; SR.frames(Secs(over.0 + 0.01))];
+    let got = ringing(ring, &silence, level);
+    let full = ringing(&mut kept, &silence, 1.0);
+    let frames = SR.frames(over) as f32;
+    let allowed = 3.0 * full.peak() / frames;
+    assert!(full.peak() > 0.004, "{}", full.peak());
+    for (i, (got, full)) in got.iter().zip(&full).enumerate() {
+        let want = full * (1.0 - (i + 1) as f32 / frames).max(0.0);
+        assert!((got - want).abs() <= allowed, "frame {i}: {got}, {want}");
+    }
     assert!(ring.is_idle());
+}
+
+#[test]
+fn turning_the_level_down_ramps_over_10_ms() {
+    let mut ring = StringRing::new(SR.0);
+    ringing(&mut ring, &phrase(SR, &PHRASE[..2]), 1.0);
+    let kept = ring.clone();
+    assert_ramps_down(&mut ring, kept, 0.0, Secs(0.01));
+}
+
+#[test]
+fn rings_on_for_its_t60_of_2_8_s() {
+    let mut ring = StringRing::new(SR.0);
+    let mut noise = WhiteNoise::new(5);
+    let pick: Vec<f32> = (0..600).map(|_| noise.next_sample()).collect();
+    ringing(&mut ring, &pick, 1.0);
+    let out = ringing(&mut ring, &vec![0.0; SR.frames(Secs(2.5))], 1.0);
+    // the fundamental of the lowest string: upper partials die sooner
+    let level = |from: f32| {
+        let part = out.part(SR, Secs(from), Secs(from + 0.5));
+        part.amplitude(SR, Hz(82.407)).db()
+    };
+    let t60 = 60.0 / (level(1.5) - level(0.5)).abs();
+    assert!((t60 - 2.8).abs() < 0.3, "{t60} s");
 }
 
 #[test]
@@ -92,13 +126,10 @@ fn clears_itself_when_it_has_died_away() {
 fn stop_fades_and_leaves_a_fresh_bank() {
     let dry = phrase(SR, &PHRASE[..3]);
     let mut ring = StringRing::new(SR.0);
-    let wet = ringing(&mut ring, &dry, 1.0);
+    ringing(&mut ring, &dry, 1.0);
+    let kept = ring.clone();
     ring.stop();
-    let fade = ringing(&mut ring, &vec![0.0; SR.frames(Secs(0.04))], 1.0);
-    let joined = [&wet[wet.len() - 1000..], &fade[..]].concat();
-    assert!(joined.max_step() <= 1.2 * wet.max_step());
-    assert!(ring.is_idle());
-    assert_eq!(fade[SR.frames(Secs(0.031))..].peak(), 0.0);
+    assert_ramps_down(&mut ring, kept, 1.0, Secs(0.03));
     let again = ringing(&mut ring, &dry, 1.0);
     assert_eq!(again, ringing(&mut StringRing::new(SR.0), &dry, 1.0));
 }

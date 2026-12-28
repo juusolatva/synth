@@ -26,10 +26,10 @@ pub(super) struct Bloom {
     window: (u32, u32),
     squares: f32,
     /// Amplitude of a sine as strong as the string was, 0 until measured.
-    level: f32,
+    pub(super) level: f32,
     released: bool,
     string_gain: LinearRamp,
-    sine_gain: LinearRamp,
+    pub(super) sine_gain: LinearRamp,
     /// A rotating pair, so the sines cost no libm call per sample.
     sine: (f32, f32),
     turn: (f32, f32),
@@ -61,6 +61,11 @@ impl Bloom {
         self.released = false;
         self.string_gain.set_target(1.0);
         self.sine_gain.set_target(0.0);
+    }
+
+    /// The note is held again: the turn goes on from the next tick.
+    pub(super) fn hold(&mut self) {
+        self.released = false;
     }
 
     pub(super) fn release(&mut self) {

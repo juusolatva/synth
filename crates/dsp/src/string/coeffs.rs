@@ -95,7 +95,7 @@ pub(super) struct Tone {
     /// T60 of the string, before the polarisations scale it.
     t60_s: f64,
     /// The loss pole as it would be at 48 kHz.
-    b48: f64,
+    pub(super) b48: f64,
 }
 
 impl Tone {

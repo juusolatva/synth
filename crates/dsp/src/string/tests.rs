@@ -6,8 +6,10 @@ use super::*;
 use crate::denormal::FtzGuard;
 
 mod behaviour;
+mod events;
 mod feedback;
 mod ringing;
+mod settings;
 mod tuning;
 
 const SR: Rate = Rate(48_000.0);

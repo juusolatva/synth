@@ -56,6 +56,9 @@ const SEMITONE: f32 = 1.059_463_1;
 const OPEN_NOTES: [u8; 6] = [64, 59, 55, 50, 45, 40];
 /// The pickup never sits past this share of the sounding string.
 const PICKUP_LIMIT: f32 = 0.45;
+/// How far `pickup_pos` moves in a second under a ringing note. A jump within
+/// one control span sweeps the comb so fast that it clicks.
+const PICKUP_SLEW: f32 = 10.0;
 
 /// The string's sound in natural units. Out-of-range values are limited when
 /// they are set.
@@ -202,6 +205,8 @@ struct State {
     z: [f32; 2],
     gain: [f32; 2],
     line: [Glide; 2],
+    /// `pickup_pos` on its way to the setting.
+    pickup_pos: f32,
     /// The pickup as a share of the sounding string.
     pickup: Glide,
     burst: Burst,
@@ -228,6 +233,7 @@ impl State {
             z: [0.0; 2],
             gain: [0.0; 2],
             line: [Glide::default(); 2],
+            pickup_pos: 0.0,
             pickup: Glide::default(),
             burst: Burst::default(),
             refeed: Refeed::default(),
@@ -345,6 +351,7 @@ impl StringVoice {
         let st = &mut self.state;
         st.bloom = bloom;
         st.awake = true;
+        st.pickup_pos = self.settings.pickup_pos;
         st.z = [0.0; 2];
         st.refeed = Refeed::default();
         st.gain = st.loops.map(|c| c.held);
@@ -374,7 +381,7 @@ impl StringVoice {
         let note = self.state.note;
         let open = OPEN_NOTES.into_iter().find(|&open| note >= open);
         let fret = note.saturating_sub(open.unwrap_or(OPEN_NOTES[5]));
-        let share = self.settings.pickup_pos * (f32::from(fret) / 12.0).exp2();
+        let share = self.state.pickup_pos * (f32::from(fret) / 12.0).exp2();
         share.min(PICKUP_LIMIT)
     }
 
@@ -393,6 +400,7 @@ impl StringVoice {
     pub fn legato(&mut self, note: u8) {
         self.state.note = note;
         self.state.released = false;
+        self.state.bloom.hold();
         self.state.stale = true;
     }
 
@@ -440,6 +448,9 @@ impl StringVoice {
 
     /// Ramps the lines and the pickup there over `frames`.
     fn aim(&mut self, frames: usize) {
+        let most = PICKUP_SLEW * frames as f32 / self.sample_rate;
+        let step = self.settings.pickup_pos - self.state.pickup_pos;
+        self.state.pickup_pos += limit(step, -most, most);
         let (share, rate) = (self.pickup_share(), self.rate());
         let st = &mut self.state;
         for (line, coeffs) in st.line.iter_mut().zip(&st.loops) {

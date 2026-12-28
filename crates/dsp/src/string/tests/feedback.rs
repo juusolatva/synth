@@ -58,11 +58,44 @@ fn a_dead_string_stays_awake_while_it_feeds_back() {
 }
 
 #[test]
-fn picking_again_takes_the_sines_away_without_a_click() {
-    let (mut string, before) = held(1.0, Secs(2.5));
-    let usual = before[..9600].max_step();
+fn the_string_steps_back_for_sines_at_one_two_and_three_times_the_note() {
+    let (_, plain) = held(0.0, Secs(3.0));
+    let (_, turned) = held(1.0, Secs(3.0));
+    // what the turned note has beyond 0.4 of the plain one is the sines
+    let sines: Vec<f32> = turned
+        .iter()
+        .zip(&plain)
+        .map(|(t, p)| t - 0.4 * p)
+        .collect();
+    let late = Secs(2.4);
+    let first = harmonic(&sines, 1.0, late);
+    for (h, share) in [(2.0, 0.7f64 / 0.6), (3.0, 0.12 / 0.6)] {
+        let got = harmonic(&sines, h, late) - first;
+        assert!((got - share.db()).abs() < 0.5, "partial {h}: {got} dB");
+    }
+    // the string's own fourth harmonic is all taken out
+    assert!(harmonic(&sines, 4.0, late) < harmonic(&plain, 4.0, late) - 30.0);
+}
+
+#[test]
+fn picking_again_ramps_the_sines_away_and_measures_anew() {
+    let (mut string, _) = held(1.0, Secs(2.5));
+    let sounding = string.state.bloom.sine_gain.value();
+    assert!(sounding > 0.01, "{sounding}");
     string.pluck(NOTE.hz().0, NOTE.0, 0.8);
-    let after = string.play(NOTE.hz(), Secs(0.1));
-    let joined = [&before[before.len() - 100..], &after[..]].concat();
-    assert!(joined.max_step() <= 1.5 * usual);
+    assert_eq!(string.state.bloom.level, 0.0);
+    string.next_sample();
+    assert!(string.state.bloom.sine_gain.value() > 0.9 * sounding);
+    string.play(NOTE.hz(), Secs(0.1));
+    assert_eq!(string.state.bloom.sine_gain.value(), 0.0);
+}
+
+#[test]
+fn a_released_note_moved_by_legato_feeds_back_again() {
+    let (mut string, _) = held(1.0, Secs(1.0));
+    string.release();
+    string.play(NOTE.hz(), Secs(0.05));
+    string.legato(59);
+    let out = string.play(Note(59).hz(), Secs(3.0));
+    assert!(out[SR.frames(Secs(2.5))..].rms() > 0.01);
 }
