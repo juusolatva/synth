@@ -3,8 +3,8 @@
 # enter, esc, tab, backtab, backspace, delete, left, right, up, down, home, end,
 # pageup, pagedown, f1..f12) and the modifiers ctrl-, alt- (and shift- for
 # named keys; shifted characters are written as the character).
-# Lookup: an open overlay (picker, help, recover) uses only its own scope;
-# otherwise the current screen's scope, then global.
+# Lookup: an open overlay (picker, help, recover, question) uses only its own
+# scope; otherwise the current screen's scope, then global.
 
 [normal.global]
 "q" = "quit"
