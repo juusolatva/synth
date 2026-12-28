@@ -3,7 +3,7 @@
 
 use project::ids::synth::{self as ids, MOD_SLOTS, ModField};
 use project::patch::{LfoSync, ModDest, ModSlot, ModSource, PatchSpec, SoundModel, Wave};
-use project::patch_param::{PatchParamId, desc};
+use project::patch_param::{PatchParamId, acts_on, desc};
 
 use crate::app::App;
 use crate::auto_marks::AutoMark;
@@ -105,6 +105,21 @@ fn oscillator(to: ModDest) -> Option<(usize, bool)> {
     }
 }
 
+/// Why a move of `to` is not heard on a string, which has no oscillators.
+fn not_on_string(to: ModDest) -> Option<&'static str> {
+    match oscillator(to) {
+        Some((_, false)) => Some("oscillator pitch does nothing on a string; Pitch does"),
+        Some((_, true)) => Some("oscillator level does nothing on a string"),
+        None => (to == ModDest::PulseWidth).then_some("pulse width does nothing on a string"),
+    }
+}
+
+/// Whether on a string `to` alone says whether it is heard. A string always
+/// sounds, so its Pitch needs no oscillator.
+fn string_decides(to: ModDest) -> bool {
+    to == ModDest::Pitch || not_on_string(to).is_some()
+}
+
 /// Whether a lane moves the patch row of an id while the song plays.
 type Lanes<'a> = &'a dyn Fn(u16) -> bool;
 
@@ -156,6 +171,16 @@ fn dead_oscillator(patch: &PatchSpec, lane: Lanes, k: usize, level: bool) -> Opt
         .then(|| format!("oscillator {n} has level 0, so its pitch is not heard"))
 }
 
+/// Whether a slot takes the value of `lfo` and moves something heard with it.
+fn read_by_a_slot(patch: &PatchSpec, lane: Lanes, lfo: ModSource, rate: ModDest) -> bool {
+    let string = patch.model == SoundModel::String;
+    patch.mods.0.iter().zip(0u8..).any(|(s, i)| {
+        let reads = s.from == lfo || s.via == lfo;
+        let dead = s.to == rate || string && not_on_string(s.to).is_some();
+        reads && !dead && moves_something(*s, amount_lane(lane, i))
+    })
+}
+
 /// Whether anything takes the value of `lfo`: a slot, or a fixed routing of
 /// LFO 1. A slot that only moves the LFO's own rate does not count, nor does
 /// one whose amount stays at zero.
@@ -167,11 +192,12 @@ fn is_read(patch: &PatchSpec, lane: Lanes, lfo: ModSource, rate: ModDest) -> boo
         (ids::LFO_TO_AMP, r.lfo_to_amp),
         (ids::LFO_TO_PW, r.lfo_to_pw),
     ];
-    let by_slot = patch.mods.0.iter().zip(0u8..).any(|(s, i)| {
-        let reads = s.from == lfo || s.via == lfo;
-        reads && s.to != rate && moves_something(*s, amount_lane(lane, i))
-    });
-    by_slot || lfo == ModSource::Lfo1 && fixed.iter().any(|&(id, amount)| amount != 0.0 || lane(id))
+    let by_slot = read_by_a_slot(patch, lane, lfo, rate);
+    let by_fixed = fixed
+        .iter()
+        .filter(|&&(id, _)| acts_on(patch.model, PatchParamId(id)))
+        .any(|&(id, amount)| amount != 0.0 || lane(id));
+    by_slot || lfo == ModSource::Lfo1 && by_fixed
 }
 
 /// Why a move of the rate of `lfo` (1 or 2) is not heard, if it is not.
@@ -209,6 +235,9 @@ fn sounds_square(patch: &PatchSpec, lane: Lanes, k: usize) -> bool {
 
 /// Why the destination of `slot` does nothing, if it does not.
 fn no_effect(patch: &PatchSpec, lane: Lanes, slot: ModSlot) -> Option<String> {
+    if patch.model == SoundModel::String && string_decides(slot.to) {
+        return not_on_string(slot.to).map(str::to_owned);
+    }
     if let Some((k, level)) = oscillator(slot.to) {
         return dead_oscillator(patch, lane, k, level);
     }
@@ -229,6 +258,9 @@ fn no_effect(patch: &PatchSpec, lane: Lanes, slot: ModSlot) -> Option<String> {
 /// The fixed routings of `patch` that are not zero.
 fn always_on(patch: &PatchSpec) -> Vec<String> {
     let r = &patch.routing;
+    // A string has no pulse width for the LFO to move.
+    let pulse_width = acts_on(patch.model, PatchParamId(ids::LFO_TO_PW));
+    let lfo_to_pw = if pulse_width { r.lfo_to_pw } else { 0.0 };
     [
         (
             r.filter_env_oct,
@@ -251,7 +283,7 @@ fn always_on(patch: &PatchSpec) -> Vec<String> {
             shown(ids::LFO_TO_AMP, r.lfo_to_amp),
         ),
         (
-            r.lfo_to_pw,
+            lfo_to_pw,
             "LFO 1 moves Pulse width",
             shown(ids::LFO_TO_PW, r.lfo_to_pw),
         ),

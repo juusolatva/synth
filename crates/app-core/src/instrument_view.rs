@@ -53,6 +53,18 @@ fn section_label(section: ParamSection) -> &'static str {
     }
 }
 
+/// The name of a string row where no section header is above it. Some row names
+/// would not say what they mean there, others would not fit a lane's header.
+fn string_label(name: &'static str) -> &'static str {
+    match name {
+        "Decay" => "String decay",
+        "Pickup position" => "Pickup pos",
+        "Uneven picking" => "Uneven pick",
+        "Ringing strings" => "Ringing",
+        _ => name,
+    }
+}
+
 /// The name of a row where no section header is above it: oscillator rows
 /// start with `Osc N`, those of the second LFO with `LFO 2`.
 pub(crate) fn row_label(row: &PatchParamDesc) -> String {
@@ -61,13 +73,14 @@ pub(crate) fn row_label(row: &PatchParamDesc) -> String {
         None if row.section == ParamSection::Lfo2 => {
             format!("LFO 2 {}", row.name.to_lowercase())
         }
+        None if row.section == ParamSection::String => string_label(row.name).to_owned(),
         None => row.name.to_owned(),
     }
 }
 
 /// The name of a row in the list, under its section's header.
 fn list_label(row: &PatchParamDesc) -> String {
-    if row.section == ParamSection::Lfo2 {
+    if matches!(row.section, ParamSection::Lfo2 | ParamSection::String) {
         row.name.to_owned()
     } else {
         row_label(row)
@@ -80,12 +93,13 @@ pub(crate) fn prompt(row: &PatchParamDesc) -> String {
 }
 
 /// The parameters offered for `patch`. On a drum pad the voice settings are
-/// left out: they do nothing there. A ride offers the few that act on it.
+/// left out, and so are the ringing strings: they do nothing there. A sound
+/// offers what acts on its model.
 pub(crate) fn shown_rows(
     patch: &PatchSpec,
     pad: bool,
 ) -> impl Iterator<Item = &'static PatchParamDesc> {
-    const NOT_ON_PADS: [u16; 3] = [ids::VOICES, ids::LEGATO, ids::GLIDE_S];
+    const NOT_ON_PADS: [u16; 4] = [ids::VOICES, ids::LEGATO, ids::GLIDE_S, ids::STRING_RING];
     let model = patch.model;
     rows_for(patch).filter(move |d| acts_on(model, d.id) && !(pad && NOT_ON_PADS.contains(&d.id.0)))
 }
@@ -101,7 +115,7 @@ struct Plots {
 }
 
 /// The plots of `patch` with parameter `current` selected. They draw what a
-/// synth sound is made of, so a ride has none.
+/// synth sound is made of, so a ride has none, and a string has no wave.
 fn plots(patch: &PatchSpec, current: Option<&PatchParamDesc>, sample_rate: u32) -> Plots {
     if patch.model == SoundModel::Ride {
         return Plots::default();
@@ -113,7 +127,10 @@ fn plots(patch: &PatchSpec, current: Option<&PatchParamDesc>, sample_rate: u32) 
         env_filter,
         env_mod,
         filter: filter_curve(patch, sample_rate),
-        wave: wave_curve(patch, current.and_then(|r| r.osc)),
+        wave: match patch.model {
+            SoundModel::String => Curve::default(),
+            _ => wave_curve(patch, current.and_then(|r| r.osc)),
+        },
     }
 }
 

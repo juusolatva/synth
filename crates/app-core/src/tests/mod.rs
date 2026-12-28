@@ -91,6 +91,7 @@ mod roll_past_end;
 mod roll_review;
 mod roll_state;
 mod status_errors;
+mod string;
 mod take;
 mod take_place;
 mod take_sessions;

@@ -108,7 +108,8 @@ fn the_list_offers_every_row_but_the_slots_and_the_lanes_their_amounts() {
     let mut app = on_instrument();
     let offered: Vec<_> = app.edited_rows().collect();
     assert!(offered.iter().all(|d| d.section != Section::Matrix));
-    assert_eq!(offered.len(), PATCH_PARAMS.len() - 32);
+    // Neither the 32 slot settings nor the 10 rows of a string.
+    assert_eq!(offered.len(), PATCH_PARAMS.len() - 32 - 10);
     for id in [synth::LFO2_RATE_HZ, synth::MOD_ATTACK_S] {
         assert!(offered.iter().any(|d| d.id.0 == id), "{id:#x}");
     }
