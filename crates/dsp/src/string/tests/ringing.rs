@@ -135,6 +135,30 @@ fn stop_fades_and_leaves_a_fresh_bank() {
 }
 
 #[test]
+fn a_restart_during_a_stop_fades_the_old_and_feeds_in_full() {
+    let dry = phrase(SR, &PHRASE[..3]);
+    let mut ring = StringRing::new(SR.0);
+    ringing(&mut ring, &dry, 1.0);
+    let mut kept = ring.clone();
+    ring.restart();
+    assert_eq!(
+        ringing(&mut ring, &dry[..64], 1.0),
+        ringing(&mut kept, &dry[..64], 1.0),
+        "nothing to do without a stop"
+    );
+    ring.stop();
+    let before = ringing(&mut ring, &[0.0; 64], 1.0)[63];
+    ring.restart();
+    let got = ringing(&mut ring, &dry, 1.0);
+    let fresh = ringing(&mut StringRing::new(SR.0), &dry, 1.0);
+    // the fresh bank's level ramps up over the first 10 ms, the restarted
+    // one's is there already
+    assert_eq!(got[960..], fresh[960..]);
+    let step = (got[0] - before).abs();
+    assert!(before.abs() > 1e-3 && step < 0.1 * before.abs(), "{step}");
+}
+
+#[test]
 fn hostile_input_stays_finite() {
     let mut ring = StringRing::new(f32::NAN);
     for v in [f32::NAN, f32::INFINITY, -1e30, 1e30] {

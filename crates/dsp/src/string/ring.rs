@@ -21,6 +21,8 @@ const GAIN: f32 = 0.0793;
 /// The time for the level to move across its whole range.
 const LEVEL_S: f32 = 0.01;
 const STOP_S: f32 = 0.03;
+/// The old output fades over this when [`StringRing::restart`] cuts a stop short.
+const CUT_S: f32 = 0.002;
 /// Under this, for [`QUIET_S`], the ringing is over.
 const QUIET: f32 = 1e-5;
 const QUIET_S: f32 = 0.05;
@@ -83,6 +85,12 @@ pub struct StringRing {
     peak: f32,
     frames: u32,
     quiet_frames: u32,
+    /// The last sample given out.
+    out: f32,
+    /// What is left of the output cut off by a restart, and its steps to go.
+    tail_step: f32,
+    tail_left: u32,
+    cut_frames: u32,
 }
 
 impl StringRing {
@@ -100,6 +108,10 @@ impl StringRing {
             peak: 0.0,
             frames: 0,
             quiet_frames: (QUIET_S * sample_rate) as u32,
+            out: 0.0,
+            tail_step: 0.0,
+            tail_left: 0,
+            cut_frames: (CUT_S * sample_rate) as u32,
         }
     }
 
@@ -133,7 +145,12 @@ impl StringRing {
         for s in &mut self.strings {
             sum += s.process(drive, self.loss);
         }
-        let out = sum * GAIN * self.level.next_value() * self.fade.next_value();
+        let mut out = sum * GAIN * self.level.next_value() * self.fade.next_value();
+        if self.tail_left > 0 {
+            out += self.tail_step * self.tail_left as f32;
+            self.tail_left -= 1;
+        }
+        self.out = out;
         self.watch(drive.abs().max(sum.abs()));
         out
     }
@@ -164,6 +181,22 @@ impl StringRing {
         }
     }
 
+    /// For a new note while a stop is still fading: forgets what rang, so that
+    /// the note feeds the strings in full. The old output fades over 2 ms.
+    /// Does nothing to a bank that is not stopping.
+    pub fn restart(&mut self) {
+        if self.idle || self.fade.target() != 0.0 {
+            return;
+        }
+        let (out, level) = (self.out, self.level.value());
+        self.clear();
+        self.level.snap(level);
+        self.last = 0.0;
+        self.idle = false;
+        self.tail_step = out / (self.cut_frames + 1) as f32;
+        self.tail_left = self.cut_frames;
+    }
+
     /// Silences everything at once, in constant time.
     pub fn clear(&mut self) {
         self.strings.iter_mut().for_each(Open::clear);
@@ -171,5 +204,6 @@ impl StringRing {
         self.fade.snap(1.0);
         self.idle = true;
         (self.peak, self.frames) = (0.0, 0);
+        (self.out, self.tail_left) = (0.0, 0);
     }
 }

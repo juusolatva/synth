@@ -110,6 +110,8 @@ impl SynthInstrument {
             self.strike(gain);
             return;
         }
+        // A note right after a stop must feed the ringing strings in full.
+        self.ring.restart();
         let vel_norm = PatchRuntime::vel_norm(vel);
         let age = self.take_age();
         if self.is_mono() {
