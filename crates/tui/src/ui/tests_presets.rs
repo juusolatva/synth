@@ -75,6 +75,27 @@ fn own_sounds_are_marked_and_the_longest_names_are_whole() {
 }
 
 #[test]
+fn a_list_longer_than_the_screen_leaves_the_status_line() {
+    let (mut app, dir) = app_with_folder("long");
+    for n in 0..30 {
+        save_as(&mut app, &format!("Sound {n}"));
+    }
+    std::fs::write(dir.join("presets/zz.ron"), "no").unwrap();
+    let mut app = app_in(&dir);
+    press(&mut app, "p");
+    for _ in 0..31 {
+        press(&mut app, "j");
+    }
+    press(&mut app, "enter");
+    let out = drawn(&app);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(row(&out, "> zz.ron").contains("unreadable"));
+    let status = out.lines().last().unwrap_or_default();
+    assert!(status.contains("zz.ron: cannot parse preset: "), "{status}");
+    assert!(!status.contains('\u{2518}'), "{status}");
+}
+
+#[test]
 fn the_prompt_shows_the_end_of_the_name_and_why_it_was_refused() {
     let (mut app, _) = app_with_folder("prompt");
     press(&mut app, "w");

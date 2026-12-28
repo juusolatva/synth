@@ -30,7 +30,8 @@ pub struct PickerGeom {
 
 impl PickerGeom {
     /// The picker of this `shape` on a terminal of `area`, scrolled so that
-    /// the selected item shows.
+    /// the selected item shows. The status line, which is the last row and has
+    /// the messages about an item, stays free, and so does the first.
     #[must_use]
     pub fn new(area: CellRect, shape: PickerShape) -> Self {
         let width = if shape.details {
@@ -42,7 +43,7 @@ impl PickerGeom {
         let h = u16::try_from(shape.items)
             .unwrap_or(u16::MAX)
             .saturating_add(2)
-            .min(area.h);
+            .min(area.h.saturating_sub(2));
         let rect = CellRect::new(area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h);
         let rows = usize::from(rect.inner().h).max(1);
         Self {
@@ -110,9 +111,10 @@ mod tests {
     #[test]
     fn a_long_list_shows_the_selected_item_on_its_last_row() {
         let geom = PickerGeom::new(AREA, shape(40, 39));
-        assert_eq!(geom.shown(), 12..40);
-        assert_eq!(geom.item_at(40, 1), Some(12));
-        assert_eq!(geom.item_at(40, 28), Some(39));
+        assert_eq!(geom.shown(), 14..40);
+        assert_eq!(geom.item_at(40, 2), Some(14));
+        assert_eq!(geom.item_at(40, 27), Some(39));
+        assert_eq!((geom.rect.y, geom.rect.h), (1, 28));
     }
 
     #[test]
