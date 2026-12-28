@@ -168,3 +168,16 @@ fn hostile_input_stays_finite() {
         }
     }
 }
+
+#[test]
+fn what_a_restart_cuts_off_fades_over_2_ms() {
+    let mut ring = StringRing::new(SR.0);
+    ringing(&mut ring, &phrase(SR, &PHRASE[..3]), 1.0);
+    ring.stop();
+    let before = ringing(&mut ring, &[0.0; 64], 1.0)[63];
+    ring.restart();
+    let tail = ringing(&mut ring, &[0.0; 100], 1.0);
+    assert!(before.abs() > 1e-3, "{before}");
+    assert!((tail[47] / before - 0.5).abs() < 0.03, "{}", tail[47]);
+    assert_eq!(tail[96..], [0.0; 4]);
+}

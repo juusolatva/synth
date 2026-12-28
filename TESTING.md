@@ -10,6 +10,7 @@ What still has to be tried by a person. The automated tests cover the rest.
 | [D](#d-distortion-and-cabinet) | Distortion and cabinet | speakers or headphones, a slow laptop for the CPU figure | M17b |
 | [G](#g-guitars-chorus-phaser-and-tremolo) | Guitars, chorus, phaser and tremolo | stereo speakers or headphones | M17b |
 | [S](#s-your-own-sounds) | Your own sounds and effect chains | speakers or headphones, mouse | M17d |
+| [N](#n-the-plucked-string) | The plucked string | kitty, speakers or headphones, a slow laptop for the CPU figure | M17c |
 | [P](#p-playing-live) | Playing live | kitty, speakers | M14 |
 | [R](#r-recording) | Recording | kitty, headphones | M14 |
 | [X](#x-export) | Export | kitty, speakers | M14 |
@@ -110,6 +111,17 @@ A new song with a few bars of chords or a riff in the loop, playing while you ch
 7. [ ] **S7 In use.** Save several sounds while you work, and find them again in the list with keys and mouse → **write down** if the name to begin with, the order of the list or the messages get in your way.
 8. [ ] **S8 Effects alone.** Save the effects of a guitar from its Channel page, and put them on another instrument, a drum for example → that instrument gets those effects and keeps its own sound and level, and one undo takes them off. Rename and delete a saved chain.
 9. [ ] **S9 Sizes.** Look at both lists, the name row and the question at 100x30 and at your usual size → everything is readable and nothing is cut off.
+
+## N The plucked string
+
+Clean String, Crunch String and Lead String are in the sound list. Use a new song with a few chords or a riff in the loop.
+
+1. [ ] **N1 The three sounds.** Play chords and ringing single notes on the Clean String, a riff on the Crunch String, and long notes on the Lead String → each sounds like the one you chose, a held Lead note turns towards its octave, and none is much louder or quieter than the guitars.
+2. [ ] **N2 Bends and slides.** On the Lead String, bend a note: hold it, play a higher one over it, then let go of the higher one; also slide between notes; try both in piano mode and in a pattern → the pitch glides without a new pick and without a burst of noise.
+3. [ ] **N3 Palm mute.** Make a riff with muted and open parts, once with a lane on Palm mute and once with a second sound that has it turned up → the muted notes are short and dark, the open ones ring.
+4. [ ] **N4 Your own string.** Change a string's knobs, save it under a name of your own, restart and load it in a new song → it sounds the same, with its effects. Also save and reopen the song.
+5. [ ] **N5 Changing while playing.** While notes sound, change between string sounds and oscillator sounds, and undo and redo → no click and no stuck note. A note that still rings may lose its ringing when you go to an oscillator sound. **Write down** if that bothers you.
+6. [ ] **N6 CPU.** Play big chords with a string on several tracks on the slow laptop → **write down** the CPU figure and whether the sound breaks up.
 
 ## P Playing live
 

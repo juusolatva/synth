@@ -114,12 +114,13 @@ fn long_pattern(voices: usize) -> Pattern {
     }
 }
 
-/// The notes of [`long_pattern`], struck again every half bar. A string that
-/// is left alone dies away and then costs nothing.
+/// The notes of [`long_pattern`], struck again every second bar: often enough
+/// that no string dies away and costs nothing, and seldom enough that the
+/// feedback, which starts 0.6 s after a pick, sounds most of the time.
 fn struck_pattern(voices: usize) -> Pattern {
     let held = long_pattern(voices);
-    let step = bar_ticks(4, 4) / 2;
-    let notes = (0..PATTERN_BARS * 2)
+    let step = bar_ticks(4, 4) * 2;
+    let notes = (0..PATTERN_BARS / 2)
         .flat_map(|i| {
             held.notes.iter().map(move |note| Note {
                 start: i * step,
@@ -502,7 +503,7 @@ pub fn reference_plus_unison_project(load: Load, oscs: usize) -> Project {
 }
 
 /// The reference project with a string in place of the oscillators of every
-/// track, its notes struck again every half bar, and the open strings ringing
+/// track, its notes struck again every second bar, and the open strings ringing
 /// along at `ring` (M17c).
 #[must_use]
 pub fn reference_plus_string_project(load: Load, ring: f32) -> Project {

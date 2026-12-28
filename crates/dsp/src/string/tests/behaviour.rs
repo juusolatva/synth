@@ -36,20 +36,43 @@ fn the_fundamental_decays_in_the_asked_time() {
     }
 }
 
+/// Between open and fully muted the ring time moves by equal ratios, and a
+/// muted high note is not as much shorter as an open one.
 #[test]
 fn a_palm_mute_shortens_the_note() {
-    let string = string_with(SR, |s| {
-        s.mute = 1.0;
-        s.beat_cents = 0.0;
-    });
-    let [line, _] = lines_of(string, Note(40), Secs(0.3));
+    for (note, mute) in [(40, 1.0), (76, 1.0), (52, 0.6)] {
+        let string = string_with(SR, |s| {
+            s.mute = mute;
+            s.beat_cents = 0.0;
+        });
+        let hz = Note(note).hz();
+        let [line, _] = lines_of(string, Note(note), Secs(0.3));
+        let level = |from: f32| {
+            let part = line.part(SR, Secs(from), Secs(from + 0.05));
+            part.amplitude(SR, hz).db()
+        };
+        let got = 0.15 * 60.0 / (level(0.05) - level(0.2));
+        let ratio = 82.4 / f64::from(hz.0);
+        let (open, muted) = (7.0 * ratio.powf(0.55), 0.04 * 7.0 * ratio.powf(0.3));
+        let want = 1.2 * open.powf(1.0 - f64::from(mute)) * muted.powf(f64::from(mute));
+        let off = got / want - 1.0;
+        assert!(off.abs() < 0.12, "{note} at {mute}: {got} s, not {want} s");
+    }
+}
+
+#[test]
+fn a_released_note_has_a_t60_of_90_ms() {
+    let hz = Note(57).hz();
+    let mut string = Note(57).plucked(SR);
+    string.play(hz, Secs(0.5));
+    string.release();
+    let [line, _] = string.play_lines(hz, Secs(0.15)).1;
     let level = |from: f32| {
-        let part = line.part(SR, Secs(from), Secs(from + 0.05));
-        part.amplitude(SR, Note(40).hz()).db()
+        let part = line.part(SR, Secs(from), Secs(from + 0.04));
+        part.amplitude(SR, hz).db()
     };
-    // 1.2 times 0.04 * 7 s at E2
-    let t60 = 0.15 * 60.0 / (level(0.05) - level(0.2));
-    assert!((t60 - 0.336).abs() < 0.04, "{t60} s");
+    let t60 = 0.06 * 60.0 / (level(0.03) - level(0.09));
+    assert!((t60 - 0.09).abs() < 0.009, "{t60} s");
 }
 
 /// Level of the harmonics 1, 2, 4 and 8, in dB, lost between two windows.

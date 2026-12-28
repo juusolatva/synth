@@ -83,6 +83,13 @@ mod tests {
         assert_eq!(crate::synth::compile_patch(&spec).string, set.string);
     }
 
+    /// The engine keeps its own copy of the defaults.
+    #[test]
+    fn the_defaults_are_those_of_a_patch() {
+        let plain = crate::synth::compile_patch(&PatchSpec::default());
+        assert_eq!(plain.string, StringPatch::default());
+    }
+
     #[test]
     fn hostile_values_are_limited() {
         let mut patch = SynthPatch::default();

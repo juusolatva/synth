@@ -12,7 +12,7 @@ use project::model::{EffectKind, Project};
 use project::patch::{
     PatchSpec, Preset, SoundModel, StringSpec, preset_from_ron, preset_to_ron, presets,
 };
-use project::patch_param::{PATCH_PARAMS, PatchParamId, Section, acts_on};
+use project::patch_param::{PATCH_PARAMS, ParamScale, PatchParamId, Section, acts_on};
 use project::{Edit, PROJECT_VERSION, ProjectError, project_from_ron, project_to_ron};
 
 fn string_patch() -> PatchSpec {
@@ -248,4 +248,33 @@ fn on_a_string_the_lanes_of_the_oscillators_rest_and_those_of_the_string_drive()
     assert_eq!(drives(&project), [false, true]);
     project.apply(inverse).expect("undone");
     assert_eq!(drives(&project), [true, false]);
+}
+
+/// A string at its defaults is not written to a file, so a changed default
+/// would change how saved songs sound. These are frozen.
+#[test]
+fn the_ranges_and_defaults_are_part_of_the_file_format() {
+    let want = [
+        (0x80, 0.3, 20.0, 7.0),
+        (0x81, 0.0, 1.0, 0.7),
+        (0x82, 0.02, 0.5, 0.14),
+        (0x83, 0.02, 0.45, 0.13),
+        (0x84, 0.0, 1.0, 0.6),
+        (0x85, 0.0, 1.0, 0.0),
+        (0x86, 0.0, 10.0, 3.0),
+        (0x87, 0.0, 1.0, 0.0),
+        (0x88, 0.0, 1.0, 0.0),
+        (0x89, 0.0, 1.0, 0.0),
+    ];
+    let rows = PATCH_PARAMS.iter().filter(|row| row.id.is_string());
+    let got: Vec<_> = rows
+        .clone()
+        .map(|row| (row.id.0, row.min, row.max, row.default))
+        .collect();
+    assert_eq!(got, want);
+    let log: Vec<u16> = rows
+        .filter(|row| row.scale == ParamScale::Log)
+        .map(|row| row.id.0)
+        .collect();
+    assert_eq!(log, [0x80], "only the decay is logarithmic");
 }

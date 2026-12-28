@@ -3,6 +3,7 @@
 A small music-making app written in Rust:
 
 - **Synthesizer**: sine, square, saw and triangle oscillators with unison, white or pink noise, a state-variable filter, envelopes, two LFOs that can follow the tempo and 8 mod slots, used to build instrument patches (bass, lead, pad, drums).
+- **Plucked string**: a calculated guitar string in place of the oscillators, with clean, crunch and lead presets. No samples.
 - **Drum kits**: synthesized kick, snare, closed and open hi-hat, crash and ride cymbal (the hats choke each other), a step grid to program them, and every pad's sound editable like any patch.
 - **Sequencer**: a horizontal arrangement timeline of clips on tracks, with a piano-roll / step pattern editor, looping, undo and WAV export.
 - **Live playing and recording**: the computer keyboard as a piano, MIDI keyboards, step-by-step note entry, and recording into clips with a count-in and a metronome.
@@ -15,7 +16,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). So is M17b (pedals and amp: distortion modes, amps and a cabinet, chorus, phaser and tremolo, and four guitar presets that carry their effects). So is M17d (your own sounds and effect chains, saved outside the song). [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
+M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). So is M17b (pedals and amp: distortion modes, amps and a cabinet, chorus, phaser and tremolo, and four guitar presets that carry their effects). So is M17d (your own sounds and effect chains, saved outside the song). So is M17c (a plucked string, with three presets). [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -37,6 +38,7 @@ M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b
 - M15: autosave and recovery of unsaved changes, and a help overlay in scrolling pages that lists every key, `:` command and mouse gesture.
 - M16: automation lanes, their panel on the Arrangement (keys and mouse), and `A` on a parameter of another screen.
 - M17: unison, tempo-synced LFOs, pink noise, a second LFO, a mod envelope, 8 mod slots on the Instrument screen's Mod page, six presets that use them (two leads, two basses, two pads), and a ride cymbal.
+- M17c: a plucked string as a second sound source, and the Clean, Crunch and Lead String presets.
 - M17d: your own sounds and effect chains, saved as files that every song can use.
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
@@ -167,6 +169,15 @@ A song with one of these is saved as file version 8, which older builds refuse t
 ### Guitars
 
 `p` offers `Clean Guitar`, `Crunch Guitar`, `Heavy Guitar` and `Lead Guitar`. Each is a synth sound with its effects, which land on the sound's Channel page (`f`), where they can be changed like any others. Loading one replaces the effects the sound had there, in one undo step, and the status line says what happened. Loading a preset without effects takes a preset's effects away again, unless you have changed them. Play the Heavy Guitar softly for dark, muted notes; on the Lead Guitar, notes that overlap slide into each other.
+
+Three more guitars are played on a calculated string: `Clean String`, `Crunch String` and `Lead String`. They have a STRING section on the Instrument screen (decay, brightness, pick and pickup position, pick hardness, palm mute, beating, uneven picking, ringing strings and feedback) in place of the oscillators.
+
+- **Chords.** Use the Clean String or the Crunch String. The other open strings ring along (`Ringing strings`).
+- **Single notes.** The Lead String plays one note at a time. A held note gets vibrato and turns towards its octave (`Feedback`).
+- **Bends, slides and hammer-ons.** On the Lead String, start the next note before the last one ends. The pitch glides there without a new pick. Let go of it while the first is still held and the pitch goes back. There is no pitch bend wheel.
+- **Palm mute.** Turn up `Palm mute`, to about 0.6 to 1. For muted and open notes in one song, automate it with a lane, or use a second track with a muted copy of the sound.
+
+A sound becomes a string only by loading a string preset. You can then change it and save it as your own. A song with a string sound is saved as file version 9, which older builds refuse to open.
 
 ### Your own sounds
 

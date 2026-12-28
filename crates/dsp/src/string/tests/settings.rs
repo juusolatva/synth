@@ -158,3 +158,16 @@ fn the_first_tick_jumps_to_its_pitch() {
     let want = string.state.loops[0].line(hz, SR);
     assert!((string.state.line[0].value - want).abs() < 0.01);
 }
+
+/// The darkest, the default and the brightest string, as chosen by ear.
+#[test]
+fn brightness_sets_the_loss_pole() {
+    for (brightness, want) in [(0.0, 0.9333), (0.7, 0.28), (1.0, 0.0)] {
+        let settings = StringSettings {
+            brightness,
+            ..StringSettings::default()
+        };
+        let got = Tone::new(&settings, Note(52).hz()).b48;
+        assert!((got - want).abs() < 1e-3, "{brightness}: {got}");
+    }
+}

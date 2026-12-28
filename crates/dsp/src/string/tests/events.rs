@@ -164,3 +164,31 @@ fn a_pluck_after_a_legato_change_forgets_it() {
     fresh.play(Note(61).hz(), Secs(0.01));
     assert_eq!(places(&string), places(&fresh));
 }
+
+/// Picks that follow within one period: the feedback dips and comes back over
+/// 1 ms each way, from wherever the last pick left it.
+#[test]
+fn a_pick_during_the_dip_of_the_last_does_not_step_the_feedback() {
+    let pick = Pick {
+        seed: 1,
+        cutoff_hz: 4000.0,
+        level: 1.0,
+        period: 400,
+        comb: 50,
+    };
+    for again in [20, 200, 430] {
+        let mut refeed = Refeed::default();
+        refeed.start(&pick, SR);
+        let mut gains = vec![1.0];
+        for i in 0..1000 {
+            if i == again {
+                refeed.start(&pick, SR);
+            }
+            gains.push(refeed.next());
+        }
+        let step = gains.max_step();
+        assert!(step < 1.01 * (1.0 - REFEED) / 48.0, "{again}: {step}");
+        let least = gains.iter().copied().fold(1.0, f32::min);
+        assert_eq!((least, gains[1000]), (REFEED, 1.0));
+    }
+}

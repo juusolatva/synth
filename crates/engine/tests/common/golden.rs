@@ -429,3 +429,16 @@ pub fn guitar(name: &str) -> Project {
     p.channels.insert(id, channel);
     p
 }
+
+/// The Lead String with a bend, then the note picked again and another one: the
+/// glide, a pick into a ringing string and a jump.
+pub fn lead_string() -> Project {
+    let mut p = guitar("Lead String");
+    p.patterns[0].notes = vec![
+        note(0, BEAT, 57, 110),
+        note(3 * BEAT / 4, 5 * BEAT / 4, 59, 110),
+        note(2 * BEAT, BEAT / 2, 59, 100),
+        note(5 * BEAT / 2, 5 * BEAT / 4, 52, 110),
+    ];
+    p
+}

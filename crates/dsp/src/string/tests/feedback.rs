@@ -99,3 +99,17 @@ fn a_released_note_moved_by_legato_feeds_back_again() {
     let out = string.play(Note(59).hz(), Secs(3.0));
     assert!(out[SR.frames(Secs(2.5))..].rms() > 0.01);
 }
+
+/// The sines are to be as strong as the string was from 0.3 to 0.6 s, and are
+/// half way there 0.65 s later.
+#[test]
+fn the_sines_rise_over_1_3_s_to_the_level_of_the_string() {
+    let (string, _) = held(1.0, Secs(1.25));
+    let (_, plain) = held(0.0, Secs(0.6));
+    let bloom = &string.state.bloom;
+    let measured = plain.part(SR, Secs(0.3), Secs(0.6)).rms() * 2f64.sqrt();
+    let off = f64::from(bloom.level) / measured - 1.0;
+    assert!(off.abs() < 0.01, "{} for {measured}", bloom.level);
+    let risen = bloom.sine_gain.value() / bloom.level;
+    assert!((risen - 0.5).abs() < 0.02, "{risen}");
+}

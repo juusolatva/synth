@@ -125,8 +125,8 @@ const HASHES: [(&str, u64); 80] = [
     ("clean string @ 48000", 0x6bba_ed54_5ad6_abbc),
     ("crunch string @ 44100", 0x463d_4dd8_ee40_db4d),
     ("crunch string @ 48000", 0xa740_6409_156a_ee2d),
-    ("lead string @ 44100", 0xab4a_0794_2797_1bbd),
-    ("lead string @ 48000", 0x1fc4_1b65_1aa6_3cdd),
+    ("lead string @ 44100", 0x7b37_7a25_1526_dab5),
+    ("lead string @ 48000", 0x1fc0_fc3d_5b8a_b711),
 ];
 
 /// Saved songs of the file versions after the first, each looping its first
@@ -199,7 +199,7 @@ const GUITAR_SONGS: [SongScene; 4] = [
 const STRING_SONGS: [SongScene; 3] = [
     ("clean string", || golden::guitar("Clean String")),
     ("crunch string", || golden::guitar("Crunch String")),
-    ("lead string", || golden::guitar("Lead String")),
+    ("lead string", golden::lead_string),
 ];
 
 /// Songs with a modulation effect as a new one comes.

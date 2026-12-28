@@ -10,9 +10,11 @@ use super::lanes::looped;
 use super::rig::drum_project;
 use super::{BAR, BEAT, clip, note, pattern};
 
-/// The song with an insert of `kind` on its track.
+/// The song with an insert of `kind` on its track, and without the string
+/// presets, which would make its file version 9.
 pub fn held(kind: EffectKind, params: &[(&str, f32)]) -> Project {
     let mut p = drum_project(InstrumentRef::Synth(PatchId(2)));
+    p.patches.retain(|patch| !patch.uses_string());
     p.patterns = vec![pattern(1, BAR, 0.0, vec![note(0, BAR - BEAT / 4, 45, 110)])];
     p.tracks[0].clips = vec![clip(1, 0, BAR, 0)];
     p.tracks[0].strip.inserts = vec![InsertModel {
