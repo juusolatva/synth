@@ -456,6 +456,7 @@ impl App {
         let Some(sample_rate) = self.engine_rate() else {
             return;
         };
+        self.prepare_crash();
         let mut t = ops_to_commands(&self.project, sample_rate, dirty);
         let before = self.lane_hold.score();
         for cmd in self.patch_commands(dirty) {

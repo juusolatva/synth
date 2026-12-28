@@ -475,19 +475,33 @@ fn fit(line: &str, width: usize) -> &str {
         .map_or(line, |(i, _)| &line[..i])
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let opts = parse_args()?;
-    // Keep the stream (or the unused engine) alive until the end.
-    let (_output, _engine, mut handle) = if opts.no_audio {
+/// The running stream or, without audio, the engine that nothing plays, and
+/// the handle to it.
+type Audio = (
+    Option<audio_io::AudioOutput>,
+    Option<engine::Engine>,
+    EngineHandle,
+);
+
+fn open_audio(opts: &Options) -> Result<Audio, audio_io::AudioError> {
+    if opts.no_audio {
         let (engine, handle) = engine::Engine::new(engine::EngineConfig {
             sample_rate: 48_000,
         });
-        (None, Some(engine), handle)
-    } else {
-        let (output, handle) = audio_io::open(&opts.audio)?;
-        println!("stream: {}", output.info());
-        (Some(output), None, handle)
-    };
+        return Ok((None, Some(engine), handle));
+    }
+    let (output, handle) = audio_io::open(&opts.audio)?;
+    println!("stream: {}", output.info());
+    // `v` can load the Crash, which plays calculated buffers. They are made on
+    // their own thread; a hit before they are there is quieter or silent.
+    engine::crash::prepare(handle.sample_rate());
+    Ok((Some(output), None, handle))
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let opts = parse_args()?;
+    // Keep the stream (or the unused engine) alive until the end.
+    let (_output, _engine, mut handle) = open_audio(&opts)?;
 
     // Asks the terminal; times out after a moment where there is no answer.
     let kitty = !opts.no_kitty && supports_keyboard_enhancement().unwrap_or(false);

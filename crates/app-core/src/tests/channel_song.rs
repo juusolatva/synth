@@ -141,8 +141,8 @@ fn save_and_reload(r: &mut Rig) {
     type_command(&mut r.app, &format!("w {}", path.display()));
     assert!(!r.app.status_is_error());
     let saved = std::fs::read_to_string(&path).unwrap();
-    // The factory kit has the ride, which needs version 6.
-    assert!(saved.contains("version: 6"), "{saved}");
+    // The factory kit has the calculated crash, which needs version 10.
+    assert!(saved.contains("version: 10"), "{saved}");
     let fresh = Rig::load(&path);
     assert_eq!(fresh.app.project, r.app.project);
     assert_mixers_equal(&fresh.engine.mixer_state(), &r.engine.mixer_state());

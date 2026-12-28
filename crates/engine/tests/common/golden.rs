@@ -15,7 +15,7 @@ use project::patch::{
 use project::patch_param::PatchParamId;
 
 use super::lanes::{held_at, lane as points, looped};
-use super::rig::drum_project;
+use super::rig::{drum_project, kit_drums};
 use super::{BAR, BEAT, clip, note, pattern};
 
 fn lfo_patch(lfo: LfoSpec, routing: FixedRouting) -> PatchSpec {
@@ -441,4 +441,28 @@ pub fn lead_string() -> Project {
         note(5 * BEAT / 2, 5 * BEAT / 4, 52, 110),
     ];
     p
+}
+
+/// The kit's crash hit soft, between two strengths and hard, each over the ring
+/// of the ones before, then choked by the closed hi-hat.
+pub fn crash_hits() -> Project {
+    const HAT: u8 = 64;
+    const CRASH: u8 = 67;
+    let mut p = drum_project(kit_drums());
+    let pads = &mut p.drum_kits[0].pads;
+    let group = pads.iter().find(|pad| pad.note == HAT).map(|pad| pad.choke);
+    for pad in pads.iter_mut().filter(|pad| pad.note == CRASH) {
+        pad.choke = group.expect("the closed hi-hat");
+    }
+    // the second hit starts inside a block
+    let hits = [
+        (0, CRASH, 20),
+        (BEAT + 1, CRASH, 64),
+        (2 * BEAT, CRASH, 120),
+        (3 * BEAT, HAT, 90),
+    ];
+    let notes = hits.map(|(start, pitch, vel)| note(start, BEAT / 4, pitch, vel));
+    p.patterns = vec![pattern(1, BAR, 0.0, notes.to_vec())];
+    p.tracks[0].clips = vec![clip(1, 0, BAR, 0)];
+    looped(p, (0, BAR))
 }

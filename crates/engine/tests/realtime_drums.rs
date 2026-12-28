@@ -6,7 +6,8 @@
 mod common;
 
 use common::rig::{
-    Pad, instrument_cmd, kit_cmd, pad_param_cmd, pad_patch_cmd, pad_preset, preset_synth,
+    Pad, crash_patch, instrument_cmd, kit_cmd, pad_param_cmd, pad_patch_cmd, pad_preset,
+    preset_synth,
 };
 use engine::{Command, Engine, EngineConfig, EngineHandle, TransportCmd};
 use project::ids::synth;
@@ -183,6 +184,64 @@ fn pads_with_unison_and_mod_slots_never_allocate() {
         assert!(peak > 0.01, "{peak}");
     }
     assert_eq!(violations() - before, 0, "allocated or freed in process");
+}
+
+/// Kit with a crash on the closed hi-hat's pad, so that the open one chokes
+/// it, at `sample_rate`.
+fn crash_round(sample_rate: u32) -> f32 {
+    let (engine, handle) = Engine::new(EngineConfig { sample_rate });
+    let mut rig = Rig {
+        engine,
+        handle,
+        buf: vec![0.0; 2 * 1021],
+        freed: 0,
+    };
+    let before = violations();
+    let project = common::rig::drum_project(common::rig::kit_drums());
+    let snapshot = project.strip_snapshot(project::ids::StripId::Track(project.tracks[0].id));
+    let snapshot = snapshot.expect("the track");
+    let kit = engine::build::instrument_swap(&snapshot, sample_rate).expect("a kit");
+    rig.step(vec![Command::SetInstrument(kit)], 64);
+    let (crash, kick) = (crash_patch(), pad_preset(Pad(0)));
+    rig.step(vec![pad_patch_cmd(Pad(2), crash)], 64);
+    let mut peak = 0.0f32;
+    for round in 0..24 {
+        let size = SIZES[round % 4];
+        // more hits than can ring, then a choke
+        for _ in 0..12 {
+            peak = peak.max(rig.step(vec![note(64)], size));
+        }
+        rig.step(vec![note(65)], size);
+        rig.step(vec![note(64), Command::Panic, note(64)], size);
+        rig.step(vec![pad_patch_cmd(Pad(2), kick)], size);
+        rig.step(vec![pad_patch_cmd(Pad(2), crash)], size);
+        rig.step(vec![Command::Transport(TransportCmd::Play)], size);
+        rig.step(vec![Command::Transport(TransportCmd::Stop)], size);
+    }
+    // A synth track playing it, and away from it again.
+    let (synth_cmd, patch) = preset_synth(1);
+    rig.step(vec![synth_cmd], 64);
+    for swap in [crash, patch] {
+        let swap = Box::new(engine::PatchSwap {
+            track: 0,
+            patch: swap,
+        });
+        rig.step(vec![Command::SetPatch(swap), note(48)], 17);
+    }
+    rig.step(vec![kit_cmd()], 64);
+    assert_eq!(violations() - before, 0, "allocated or freed in process");
+    assert_eq!(rig.handle.shared.leaked_garbage(), 0);
+    peak
+}
+
+#[test]
+fn a_crash_never_allocates_with_its_bank_full_or_empty() {
+    let _bank = engine::crash::prepare_blocking(common::SR);
+    assert!(crash_round(common::SR) > 0.01);
+    // nobody prepares this rate: every crash hit is silent
+    let empty = engine::crash::bank(44_100);
+    crash_round(44_100);
+    assert_eq!(empty.ready(), 0);
 }
 
 /// The ride hit, faded by its choke group and by a panic, hit while fading,

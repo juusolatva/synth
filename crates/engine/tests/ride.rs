@@ -3,6 +3,7 @@
 
 mod common;
 
+use common::rig::hold_crash_bank;
 use common::{SR, callbacks, clip, compile, note, pattern};
 use engine::offline::{self, RenderOptions, VecSink, render_project};
 use engine::{Command, Engine, EngineConfig, TransportCmd};
@@ -16,6 +17,7 @@ const BAR: i64 = 3840;
 
 /// A track playing the factory kit, the crash in one choke group with the ride.
 fn kit_project(notes: &[(i64, u8)]) -> Project {
+    hold_crash_bank();
     let mut p = Project::default();
     let mut pads = Vec::new();
     for (id, (pad, preset)) in (1..).zip(presets::basic_kit()) {

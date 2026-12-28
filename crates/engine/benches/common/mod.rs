@@ -5,8 +5,9 @@
 //! criterion bench.
 #![allow(dead_code)]
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
+use engine::crash::CrashBank;
 use engine::{Command, Engine, EngineConfig, EngineHandle, TransportCmd};
 use project::automation::{AutoLane, AutoPoint, TrackParam};
 use project::compile::compile_all;
@@ -568,10 +569,16 @@ pub fn reference_plus_channels_project(load: Load, reverb: PadReverb) -> Project
 
 /// A bare engine with `project` installed and playing from tick 0.
 ///
+/// The crash buffers are calculated here if the project has a crash, so that
+/// none of it is timed.
+///
 /// # Panics
 /// If the setup batch does not fit the command queue.
 #[must_use]
 pub fn rig(project: &Project, sample_rate: u32) -> (Engine, EngineHandle) {
+    if engine::crash::needed(project) {
+        hold_crash_bank(sample_rate);
+    }
     let (engine, mut handle) = Engine::bare(EngineConfig { sample_rate });
     let mut batch = vec![Command::BatchBegin];
     batch.extend(engine::build::mixer_commands_from(
@@ -588,4 +595,14 @@ pub fn rig(project: &Project, sample_rate: u32) -> (Engine, EngineHandle) {
     batch.push(Command::BatchEnd);
     assert!(handle.send_batch(batch).is_ok(), "the queue has room");
     (engine, handle)
+}
+
+/// Fills the crash bank of `sample_rate` and keeps it for the whole run, so
+/// that it is calculated once.
+fn hold_crash_bank(sample_rate: u32) {
+    static HELD: Mutex<Vec<Arc<CrashBank>>> = Mutex::new(Vec::new());
+    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    if held.iter().all(|bank| bank.rate() != sample_rate) {
+        held.push(engine::crash::prepare_blocking(sample_rate));
+    }
 }
