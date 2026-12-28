@@ -153,6 +153,44 @@ fn a_field_left_out_takes_its_default_and_one_past_its_range_is_clamped() {
     assert_eq!((string.mute, string.decay_s), (0.5, 20.0));
 }
 
+/// Several rows share a default and a range, so only a different value through
+/// each id shows that none writes another's field.
+#[test]
+fn each_string_id_names_its_own_field() {
+    let values = [
+        (p::STRING_DECAY_S, 2.0),
+        (p::STRING_BRIGHTNESS, 0.11),
+        (p::STRING_PICK_POS, 0.22),
+        (p::STRING_PICKUP_POS, 0.33),
+        (p::STRING_HARDNESS, 0.44),
+        (p::STRING_MUTE, 0.55),
+        (p::STRING_BEAT_CENTS, 6.0),
+        (p::STRING_UNEVENNESS, 0.77),
+        (p::STRING_RING, 0.88),
+        (p::STRING_FEEDBACK, 0.99),
+    ];
+    let mut patch = string_patch();
+    for (id, value) in values {
+        assert!(patch.set_param(PatchParamId(id), value));
+    }
+    let expected = StringSpec {
+        decay_s: 2.0,
+        brightness: 0.11,
+        pick_pos: 0.22,
+        pickup_pos: 0.33,
+        hardness: 0.44,
+        mute: 0.55,
+        beat_cents: 6.0,
+        unevenness: 0.77,
+        ring: 0.88,
+        feedback: 0.99,
+    };
+    assert_eq!(patch.string, expected);
+    for (id, value) in values {
+        assert_eq!(patch.get_param(PatchParamId(id)), Some(value));
+    }
+}
+
 fn ids_that_act(model: SoundModel, of: impl Fn(PatchParamId) -> bool) -> (usize, usize) {
     let picked: Vec<_> = PATCH_PARAMS.iter().filter(|d| of(d.id)).collect();
     let acting = picked.iter().filter(|d| acts_on(model, d.id)).count();
