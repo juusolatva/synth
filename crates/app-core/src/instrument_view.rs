@@ -38,11 +38,13 @@ const FILTER_MAX_HZ: f32 = 20_000.0;
 /// First time of the envelope axis (see `dsp::adsr::shape`).
 const ENV_MIN_T_S: f32 = 0.001;
 
-/// The name of a section as its header shows it.
-fn section_label(section: ParamSection) -> &'static str {
+/// The name of a section as its header shows it. A string has no oscillator:
+/// only the noise rows are left under that header.
+fn section_label(section: ParamSection, model: SoundModel) -> &'static str {
     match section {
         ParamSection::Global => "GLOBAL",
         ParamSection::String => "STRING",
+        ParamSection::Osc if model == SoundModel::String => "NOISE",
         ParamSection::Osc => "OSC",
         ParamSection::Filter => "FILTER",
         ParamSection::Env => "ENV",
@@ -184,7 +186,7 @@ fn param_rows(
             section = Some(row.section);
             rows.push(ParamRowView {
                 section: row.section,
-                label: section_label(row.section).to_owned(),
+                label: section_label(row.section, patch.model).to_owned(),
                 value_text: String::new(),
                 fill: 0.0,
                 is_default: true,

@@ -73,7 +73,13 @@ fn a_string_lists_its_section_and_no_oscillator() {
     let view = screen(&app);
     let headers: Vec<_> = view.rows.iter().filter(|r| r.header).collect();
     let headers: Vec<_> = headers.iter().map(|r| r.label.as_str()).collect();
-    assert_eq!(headers[..2], ["GLOBAL", "STRING"]);
+    // NOISE, not OSC: only the noise rows are under it.
+    assert_eq!(
+        headers,
+        [
+            "GLOBAL", "STRING", "NOISE", "FILTER", "ENV", "LFO", "LFO 2", "MOD"
+        ]
+    );
     let rows = rows(&app);
     for row in STRING_ROWS {
         assert!(has(&rows, row), "{row} in {rows:?}");
