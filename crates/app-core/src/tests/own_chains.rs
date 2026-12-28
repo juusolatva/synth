@@ -231,6 +231,9 @@ fn a_used_name_gets_a_number_and_replacing_asks() {
     save_chain_as(&mut app, "Init");
     press(&mut app, "W");
     assert_eq!(prompt(&app).as_deref(), Some("Save effects as: Init 2"));
+    press(&mut app, "enter");
+    press(&mut app, "W");
+    assert_eq!(prompt(&app).as_deref(), Some("Save effects as: Init 3"));
     press(&mut app, "esc");
     set_sound(&mut app, |_| {}, &[delay()]);
     save_chain_as(&mut app, "init");

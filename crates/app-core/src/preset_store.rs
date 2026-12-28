@@ -44,16 +44,23 @@ fn numbered(name: &str, is_free: impl Fn(&str) -> bool) -> String {
         .unwrap_or_default()
 }
 
-/// Whether the program has the name itself. Effect chains have a list of their
-/// own, which has only the user's.
-fn is_taken(kind: OwnKind, name: &str) -> bool {
-    kind == OwnKind::Sound && taken_names().iter().any(|taken| same_name(taken, name))
+/// The names the program has itself. Effect chains have a list of their own,
+/// which has only the user's.
+fn program_names(kind: OwnKind) -> Vec<String> {
+    match kind {
+        OwnKind::Sound => taken_names(),
+        OwnKind::Chain => Vec::new(),
+    }
+}
+
+fn has_name(names: &[String], name: &str) -> bool {
+    names.iter().any(|taken| same_name(taken, name))
 }
 
 /// `text` as a name for one of the user's files, or why it cannot be one.
 fn own_name(kind: OwnKind, text: &str) -> Result<String, String> {
     let name = checked_name(text)?;
-    if is_taken(kind, &name) {
+    if has_name(&program_names(kind), &name) {
         Err(format!("{name} is one of the program's own names"))
     } else {
         Ok(name)
@@ -81,6 +88,18 @@ impl App {
             },
             |library| library.list(),
         )
+    }
+
+    /// The names in the user's files of this kind.
+    fn own_names(&self, kind: OwnKind) -> Vec<String> {
+        fn names<T: Kept>(files: Listing<T>) -> Vec<String> {
+            let entries = files.entries.into_iter();
+            entries.map(|e| e.item.name().to_owned()).collect()
+        }
+        match kind {
+            OwnKind::Sound => names::<Preset>(self.own_files()),
+            OwnKind::Chain => names::<Chain>(self.own_files()),
+        }
     }
 
     /// The user's file with this name.
@@ -138,15 +157,18 @@ impl App {
     /// and a pad's, which says what the pad is, get a number, and so do the
     /// effects if a chain has the name: they need not be that chain.
     fn suggested_name(&self, kind: OwnKind, name: &str) -> String {
-        let is_own = |name: &str| self.own_named(kind, name).is_some();
+        // Listed once: this reads every file of the folder.
+        let own = self.own_names(kind);
+        let program = program_names(kind);
         let fits = match kind {
-            OwnKind::Sound => self.edited_kit().is_none() || is_own(name),
-            OwnKind::Chain => !is_own(name),
+            OwnKind::Sound => self.edited_kit().is_none() || has_name(&own, name),
+            OwnKind::Chain => !has_name(&own, name),
         };
-        if fits && !is_taken(kind, name) {
+        if fits && !has_name(&program, name) {
             return name.to_owned();
         }
-        numbered(name, |name| !is_own(name) && !is_taken(kind, name))
+        let taken = [own, program].concat();
+        numbered(name, |name| !has_name(&taken, name))
     }
 
     /// The prompt's text to save under. An error is why it cannot be.
