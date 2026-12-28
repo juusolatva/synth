@@ -199,10 +199,9 @@ impl std::error::Error for ChangedMark {}
 
 impl From<io::Error> for LibraryError {
     fn from(e: io::Error) -> Self {
-        if e.get_ref().is_some_and(|inner| inner.is::<ChangedMark>()) {
-            Self::Changed
-        } else {
-            Self::Io(e)
+        match e.downcast::<ChangedMark>() {
+            Ok(ChangedMark) => Self::Changed,
+            Err(e) => Self::Io(e),
         }
     }
 }
