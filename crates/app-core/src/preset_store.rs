@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 
 use project::edit::Edit;
-use project::library::{Entry, Library, LibraryError, Listing, checked_name, same_name};
+use project::library::{
+    Entry, Library, LibraryError, Listing, MAX_NAME_CHARS, checked_name, same_name,
+};
 use project::patch::{PatchSpec, Preset};
 
 use crate::app::App;
@@ -28,10 +30,17 @@ pub struct PresetConfig {
     pub dir: Option<PathBuf>,
 }
 
-/// The first `NAME 2`, `NAME 3`... that `is_free`.
+/// The first `NAME 2`, `NAME 3`... that `is_free`. A long name is cut, so that
+/// the number fits.
 fn numbered(name: &str, is_free: impl Fn(&str) -> bool) -> String {
-    (2_u32..)
-        .map(|n| format!("{name} {n}"))
+    let with_number = |n: u32| {
+        let number = format!(" {n}");
+        let room = MAX_NAME_CHARS - number.len();
+        let cut: String = name.trim().chars().take(room).collect();
+        format!("{}{number}", cut.trim_end())
+    };
+    (2..)
+        .map(with_number)
         .find(|numbered| is_free(numbered))
         .unwrap_or_default()
 }
@@ -247,6 +256,29 @@ impl App {
         match done {
             Ok(message) => self.set_status(message),
             Err(e) => self.set_error(format!("{not}: {e}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_numbered_name_can_be_saved_whatever_its_length() {
+        let long = "\u{e4}".repeat(29);
+        let words = format!("{long} abc");
+        for (name, taken, wanted) in [
+            ("Kick", 1, "Kick 2".to_owned()),
+            (" Kick ", 9, "Kick 10".to_owned()),
+            (&words, 1, format!("{long} 2")),
+            (&words, 9, format!("{long} 10")),
+            (&"x".repeat(50), 1, format!("{} 2", "x".repeat(30))),
+        ] {
+            let last = |n: &str| n.rsplit(' ').next().and_then(|n| n.parse().ok());
+            let found = numbered(name, |n| last(n).is_some_and(|n: u32| n > taken));
+            assert_eq!(found, wanted);
+            assert_eq!(checked_name(&found).as_ref(), Ok(&found));
         }
     }
 }
