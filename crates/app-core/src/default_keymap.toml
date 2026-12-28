@@ -261,6 +261,8 @@
 # a K J { } f are as on the Sound page.
 [normal.channel]
 "i" = "channel.add_effect"
+"W" = "chain.save"
+"P" = "chain.open"
 "S" = "channel.add_send"
 "e" = "mixer.edit"
 "x" = "mixer.remove"
@@ -348,10 +350,11 @@
 "A" = "automation.knob"
 
 # The Channel page's editor only: hear the effect while tuning it, and save the
-# sound with it.
+# sound or the effects with it.
 [normal.channel_editor]
 "a" = "instrument.audition"
 "w" = "sound.save"
+"W" = "chain.save"
 
 [normal.picker]
 "j" = "picker.down"

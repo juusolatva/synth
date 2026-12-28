@@ -309,13 +309,13 @@ impl App {
                 }
                 lines.extend(offers.note.clone());
                 QuestionView {
-                    title: "Unsaved changes found",
+                    title: "Unsaved changes found".to_owned(),
                     lines,
                     keys: "Enter recover   D delete   Esc later",
                 }
             }
             Offer::Unreadable { why, .. } => QuestionView {
-                title: "Recovery file",
+                title: "Recovery file".to_owned(),
                 lines: vec![why.clone()],
                 keys: "Esc continue",
             },

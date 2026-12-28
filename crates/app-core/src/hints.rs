@@ -203,6 +203,9 @@ const KIT_MATRIX: &[Hint] = &[
     (&[Action::ModClear], "clear"),
     SAVE_SOUND,
 ];
+/// Last in the Channel page's tables, as [`SAVE_SOUND`].
+const SAVED_EFFECTS: Hint = (&[Action::ChainOpen], "saved effects");
+const SAVE_EFFECTS: Hint = (&[Action::ChainSave], "save effects");
 /// The Channel page of a drum pad and of a synth sound.
 const KIT_CHANNEL: &[Hint] = &[
     (&[Action::InstrumentPage], "sound"),
@@ -211,6 +214,8 @@ const KIT_CHANNEL: &[Hint] = &[
     (&[Action::ChannelAddEffect], "add effect"),
     (&[Action::InstrumentAudition], "audition"),
     (&[Action::MixerMute], "mute"),
+    SAVED_EFFECTS,
+    SAVE_EFFECTS,
     SAVE_SOUND,
 ];
 const CHANNEL: &[Hint] = &[
@@ -219,6 +224,8 @@ const CHANNEL: &[Hint] = &[
     (&[Action::ParamEnterValue], "edit"),
     (&[Action::MixerBypass], "bypass"),
     (&[Action::InstrumentAudition], "play note"),
+    SAVED_EFFECTS,
+    SAVE_EFFECTS,
     SAVE_SOUND,
 ];
 const CHANNEL_EDITOR: &[Hint] = &[
@@ -231,6 +238,7 @@ const CHANNEL_EDITOR: &[Hint] = &[
     (&[Action::InstrumentAudition], "audition"),
     (&[Action::MixerEditorClose], "close"),
     SAVE_SOUND,
+    SAVE_EFFECTS,
 ];
 const MIXER_EDITOR: &[Hint] = &[
     (&[Action::MixerEditorDown, Action::MixerEditorUp], "row"),

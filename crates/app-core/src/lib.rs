@@ -78,6 +78,7 @@ mod mixer_ui;
 mod mixer_view;
 mod names;
 mod outbox;
+mod own_file;
 mod param_list;
 mod param_off;
 mod piano;

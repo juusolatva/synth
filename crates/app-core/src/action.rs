@@ -52,9 +52,9 @@ pub enum Action {
     PickerCancel,
     PickerFirst,
     PickerLast,
-    /// Picker: gives the user's own sound another name.
+    /// Picker: gives the user's own sound or chain another name.
     PickerRename,
-    /// Picker: deletes the user's own sound, after a question.
+    /// Picker: deletes the user's own sound or chain, after a question.
     PickerDelete,
     QuestionYes,
     QuestionNo,
@@ -107,6 +107,10 @@ pub enum Action {
     ChannelAddSend,
     /// Instrument screen: saves the sound with its effects as a preset file.
     SoundSave,
+    /// Channel page: saves its effects alone as a file.
+    ChainSave,
+    /// Channel page: the picker of the user's effect chains.
+    ChainOpen,
     /// Does nothing; binds a key to nothing so it does not fall through (Visual).
     Noop,
     /// Leaves Visual mode; nothing else in Normal mode.
@@ -296,7 +300,7 @@ pub(crate) enum ActionKind {
 
 /// `(action, TOML name, description for the help overlay)`, in declaration
 /// order. The Mixer actions are in `action_mixer::MIXER_TABLE`, which follows.
-const TABLE: [(Action, &str, &str); 160] = [
+const TABLE: [(Action, &str, &str); 162] = [
     (Action::Quit, "quit", "Quit (not with unsaved changes)"),
     (
         Action::QuitForce,
@@ -492,6 +496,8 @@ const TABLE: [(Action, &str, &str); 160] = [
         "Add a send (pads)",
     ),
     (Action::SoundSave, "sound.save", "Save the sound as..."),
+    (Action::ChainSave, "chain.save", "Save the effects as..."),
+    (Action::ChainOpen, "chain.open", "Load saved effects"),
     (Action::Noop, "noop", "Do nothing"),
     (Action::NormalMode, "normal.mode", "Back to normal mode"),
     (
@@ -792,6 +798,8 @@ impl Action {
             // The Channel and Mod pages' own keys; Sound has no use for them.
             Self::ChannelAddEffect
             | Self::SoundSave
+            | Self::ChainSave
+            | Self::ChainOpen
             | Self::ChannelAddSend
             | Self::ModColumnPrev
             | Self::ModColumnNext

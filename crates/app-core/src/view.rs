@@ -168,7 +168,7 @@ impl TransportView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerView {
     /// What the picker chooses: `Patch`, `Sound`, `Insert`, `Send`, `Key` or
-    /// `Param`.
+    /// `Param`, among others.
     pub title: &'static str,
     pub items: Vec<String>,
     /// A dimmer text at the right of each item; mostly empty.
@@ -192,7 +192,7 @@ impl PickerView {
 /// An overlay that asks something.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuestionView {
-    pub title: &'static str,
+    pub title: String,
     /// A line may be longer than the overlay is wide.
     pub lines: Vec<String>,
     /// The keys that answer.
