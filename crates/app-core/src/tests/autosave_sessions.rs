@@ -107,7 +107,7 @@ impl Session {
             }
             Step::Crash => self.restart()?,
         }
-        prop_assert_eq!(self.desk.app.view().recover, None);
+        prop_assert_eq!(self.desk.app.view().question, None);
         self.check_files()
     }
 
@@ -165,7 +165,7 @@ impl Session {
         self.desk.app.init_autosave(config(Some(state)));
         self.desk.now = 0;
         self.desk.app.check_recovery();
-        let asked = self.desk.app.view().recover.is_some();
+        let asked = self.desk.app.view().question.is_some();
         prop_assert_eq!(asked, offered.is_some());
         if asked {
             press(&mut self.desk.app, "enter");

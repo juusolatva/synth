@@ -205,7 +205,7 @@ fn every_page_fits_its_hints_on_100_columns() {
     app.tick(60_000);
     check(
         &mut app,
-        "j/k:row  h/l:change  b:bypass  a:audition  e:close",
+        "j/k:row  h/l:change  b:bypass  a:audition  e:close  w:save sound",
     );
 }
 

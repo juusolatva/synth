@@ -4,11 +4,13 @@
 //! engine maps them in `compile_patch`. Every struct is `#[serde(default)]`
 //! and none denies unknown fields, so hand-written and newer files load.
 
+mod chain;
 mod depth;
 mod preset;
 
 use serde::{Deserialize, Serialize};
 
+pub use chain::{CHAIN_FORMAT, CHAIN_VERSION, Chain, ChainError};
 pub use depth::{LfoSync, ModDest, ModSlot, ModSlots, ModSource, UnisonSpec};
 pub use preset::{
     PATCH_FORMAT, PATCH_VERSION, Preset, PresetError, PresetFile, preset_from_ron, preset_to_ron,

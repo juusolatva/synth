@@ -344,16 +344,57 @@ impl TempTarget {
         self.finish(check)
     }
 
+    /// [`TempTarget::commit`] for a target that must not exist: whatever has
+    /// its name by now stays, and the error is `AlreadyExists`.
+    pub(crate) fn commit_new(mut self) -> std::io::Result<()> {
+        self.file.sync_all()?;
+        move_new(&self.tmp, &self.target)?;
+        self.committed = true;
+        Ok(())
+    }
+
     fn finish(mut self, check: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
         self.file.sync_all()?;
         check()?;
         std::fs::rename(&self.tmp, &self.target)?;
         self.committed = true;
-        if let Ok(d) = std::fs::File::open(dir_of(&self.target)) {
-            let _ = d.sync_all();
-        }
+        sync_dir_of(&self.target);
         Ok(())
     }
+}
+
+/// Fsyncs the directory `path` is in (best effort).
+fn sync_dir_of(path: &Path) {
+    if let Ok(d) = std::fs::File::open(dir_of(path)) {
+        let _ = d.sync_all();
+    }
+}
+
+/// Gives the directory entry `from` the name `to` in the same directory, but
+/// never replaces: a name that is taken, also by a dangling symlink, is an
+/// `AlreadyExists` error. Of a symlink the link is moved, not its target.
+pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    match std::fs::hard_link(from, to) {
+        Ok(()) => std::fs::remove_file(from).inspect_err(|_| {
+            // One file must not be left with two names.
+            let _ = std::fs::remove_file(to);
+        })?,
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(e),
+        // No hard links here.
+        Err(_) => rename_unless_taken(from, to)?,
+    }
+    sync_dir_of(to);
+    Ok(())
+}
+
+/// [`move_new`] with a rename, which replaces: so the name is first taken with
+/// an empty file, which fails if anything has it, and that file is replaced.
+pub(crate) fn rename_unless_taken(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::File::create_new(to)?;
+    std::fs::rename(from, to).inspect_err(|_| {
+        let _ = std::fs::remove_file(to);
+    })
 }
 
 impl Drop for TempTarget {
@@ -444,21 +485,33 @@ fn invalid_input(msg: &str) -> ProjectError {
 /// files up to [`MAX_PROJECT_FILE_BYTES`] are read, so a device or a huge
 /// file cannot exhaust memory.
 pub fn load_project(path: &Path) -> Result<Project, ProjectError> {
-    if !std::fs::metadata(path).map_err(ProjectError::Io)?.is_file() {
-        return Err(invalid_input("not a regular file"));
+    read_project(open_regular(path).map_err(ProjectError::Io)?)
+}
+
+/// Opens a regular file (symlinks followed) for reading. Anything else is
+/// refused before it is opened, since opening a pipe can wait forever.
+pub(crate) fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
     }
-    read_project(std::fs::File::open(path).map_err(ProjectError::Io)?)
+    std::fs::File::open(path)
+}
+
+/// The rest of `file`, or `None` if that is more than `limit` bytes.
+pub(crate) fn read_capped(file: impl Read, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= limit).then_some(bytes))
 }
 
 /// [`load_project`] for an open file, read from where it stands.
 pub(crate) fn read_project(file: impl Read) -> Result<Project, ProjectError> {
-    let mut bytes = Vec::new();
-    file.take(MAX_PROJECT_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(ProjectError::Io)?;
-    if bytes.len() as u64 > MAX_PROJECT_FILE_BYTES {
-        return Err(invalid_input("file is larger than 64 MiB"));
-    }
+    let bytes = read_capped(file, MAX_PROJECT_FILE_BYTES)
+        .map_err(ProjectError::Io)?
+        .ok_or_else(|| invalid_input("file is larger than 64 MiB"))?;
     let text = String::from_utf8(bytes)
         .map_err(|e| ProjectError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
     project_from_ron(&text)

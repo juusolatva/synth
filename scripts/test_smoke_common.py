@@ -81,16 +81,21 @@ class RawMatchTest(unittest.TestCase):
 
 
 class StateEnvTest(unittest.TestCase):
-    def test_every_call_gets_its_own_empty_state_directory(self):
+    HOMES = ("XDG_STATE_HOME", "XDG_CONFIG_HOME")
+
+    def test_every_call_gets_its_own_empty_directories(self):
         first = smoke_common.state_env({"A": "1"})
         second = smoke_common.state_env()
         self.assertEqual(first["A"], "1")
-        self.assertNotEqual(first["XDG_STATE_HOME"], second["XDG_STATE_HOME"])
-        self.assertEqual(os.listdir(first["XDG_STATE_HOME"]), [])
+        homes = [env[name] for env in (first, second) for name in self.HOMES]
+        self.assertEqual(len(set(homes)), 4)
+        self.assertEqual([os.listdir(home) for home in homes], [[]] * 4)
 
-    def test_a_given_state_directory_is_kept(self):
-        env = smoke_common.state_env({"XDG_STATE_HOME": "/x"})
-        self.assertEqual(env, {"XDG_STATE_HOME": "/x"})
+    def test_a_given_directory_is_kept_and_the_other_is_still_new(self):
+        for given, other in (self.HOMES, self.HOMES[::-1]):
+            env = smoke_common.state_env({given: "/x"})
+            self.assertEqual(env[given], "/x")
+            self.assertEqual(os.listdir(env[other]), [])
 
 
 if __name__ == "__main__":

@@ -49,6 +49,8 @@ mod tests_pointer_mixer;
 #[cfg(test)]
 mod tests_pointer_roll;
 #[cfg(test)]
+mod tests_presets;
+#[cfg(test)]
 mod tests_recover;
 
 use app_core::{ArrGeom, CellRect, InstGeom, MixerViewport, Mode, Screen, ViewSnapshot, Viewport};
@@ -161,8 +163,8 @@ pub fn draw(frame: &mut Frame, view: &ViewSnapshot) {
     if let Some(help) = &view.help {
         overlay::help(frame, area, help);
     }
-    if let Some(question) = &view.recover {
-        overlay::recovery(frame, area, question);
+    if let Some(question) = &view.question {
+        overlay::question(frame, area, question);
     }
 }
 
@@ -174,9 +176,14 @@ fn draw_status(frame: &mut Frame, area: Rect, view: &ViewSnapshot) {
         .filter(|_| view.mode == Mode::Text);
     let width = usize::from(area.width);
     if let Some(text) = &view.command_line {
+        let (label, hint) = view
+            .prompt
+            .as_ref()
+            .map_or((":", String::new()), |p| (p.label, format!("  {}", p.hint)));
         // The prompt and the cursor stay; the tail of the text is what shows.
-        let text = tail_columns(text, width.saturating_sub(2));
-        frame.render_widget(Line::from(format!(":{text}\u{2588}")), area);
+        let room = width.saturating_sub(label.width() + 1 + hint.width());
+        let text = tail_columns(text, room);
+        frame.render_widget(Line::from(format!("{label}{text}\u{2588}{hint}")), area);
     } else if let Some(text) = entry {
         let text = tail_columns(text, width.saturating_sub(ENTRY_HINT.width() + 1));
         frame.render_widget(Line::from(format!("{text}_{ENTRY_HINT}")), area);

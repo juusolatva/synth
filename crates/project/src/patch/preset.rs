@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::PatchSpec;
 use crate::effect_param::param_descs;
-use crate::ids::{MAX_CHANNEL_INSERTS, PatchId};
+use crate::ids::{MAX_CHANNEL_INSERTS, PatchId, synth};
 use crate::model::InsertModel;
 use crate::validate::clamp_insert;
 
@@ -123,6 +123,22 @@ impl Preset {
         text
     }
 
+    /// The preset as reading its file gives it, with the patch clamped as an
+    /// edit clamps it: id 0, every known value in its range, and none of the
+    /// oscillators past the last one that sounds, whose values no edit clamps.
+    pub fn normalized(self) -> Result<Self, PresetError> {
+        let mut patch = PatchSpec {
+            id: PatchId(0),
+            ..self.patch
+        };
+        patch.oscs.truncate(usize::from(synth::OSCS));
+        patch.clamp_params();
+        Ok(Self {
+            patch,
+            effects: checked_effects(self.effects)?,
+        })
+    }
+
     /// Reads a preset file (a leading UTF-8 byte order mark is ignored). Only
     /// the header is parsed first: the format must be [`PATCH_FORMAT`]; a
     /// missing or 0 version counts as 1; a newer one is
@@ -152,7 +168,7 @@ impl Preset {
 }
 
 /// Refuses effects a channel does not take, and clamps the others.
-fn checked_effects(effects: Vec<InsertModel>) -> Result<Vec<InsertModel>, PresetError> {
+pub(super) fn checked_effects(effects: Vec<InsertModel>) -> Result<Vec<InsertModel>, PresetError> {
     let refusal = if effects.len() > MAX_CHANNEL_INSERTS {
         format!("at most {MAX_CHANNEL_INSERTS} are supported")
     } else if effects.iter().any(|e| e.sidechain.is_some()) {

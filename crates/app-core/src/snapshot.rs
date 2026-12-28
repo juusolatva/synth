@@ -45,10 +45,12 @@ impl App {
             picker: self.ui.picker.as_ref().map(|p| PickerView {
                 title: p.purpose.title(),
                 items: p.items.iter().map(|i| i.label.clone()).collect(),
+                details: p.items.iter().map(|i| i.detail.clone()).collect(),
                 selected: p.selected,
             }),
             help: self.help_view(),
-            recover: self.recovery_view(),
+            question: self.recovery_view().or_else(|| self.question_view()),
+            prompt: self.prompt_view(),
         }
     }
 

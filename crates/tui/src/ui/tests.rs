@@ -180,6 +180,7 @@ fn long_picker_keeps_the_selected_row_visible() {
         view.picker = Some(app_core::PickerView {
             title: "Key",
             items: items.clone(),
+            details: vec![String::new(); items.len()],
             selected,
         });
         let out = render_view(&view, 100, 30);

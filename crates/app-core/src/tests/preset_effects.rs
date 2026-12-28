@@ -319,9 +319,9 @@ fn a_loaded_preset_is_found_again_by_its_effects_too() {
     let mut app = App::mirrored(default_song());
     choose(&mut app, "Drum Kit");
     load(&mut app, guitar());
-    let offered = [plain(), guitar()];
+    let offered = [plain(), guitar()].map(|p| PickChoice::Patch(Box::new(p)));
     let current = app.edited_patch_spec().expect("the pad").clone();
-    assert_eq!(app.preset_of(&offered, &current), Some(1));
+    assert_eq!(app.row_of(&offered, &current), Some(1));
 }
 
 fn reloaded(project: &Project) -> Project {

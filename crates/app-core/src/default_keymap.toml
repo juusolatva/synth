@@ -3,8 +3,8 @@
 # enter, esc, tab, backtab, backspace, delete, left, right, up, down, home, end,
 # pageup, pagedown, f1..f12) and the modifiers ctrl-, alt- (and shift- for
 # named keys; shifted characters are written as the character).
-# Lookup: an open overlay (picker, help, recover) uses only its own scope;
-# otherwise the current screen's scope, then global.
+# Lookup: an open overlay (picker, help, recover, question) uses only its own
+# scope; otherwise the current screen's scope, then global.
 
 [normal.global]
 "q" = "quit"
@@ -236,6 +236,7 @@
 "f" = "instrument.page"
 "m" = "instrument.mod_page"
 "p" = "picker.open"
+"w" = "sound.save"
 "{" = "pattern.prev"
 "}" = "pattern.next"
 "K" = "cursor.octave_up"
@@ -346,18 +347,37 @@
 "esc" = "mixer.editor_close"
 "A" = "automation.knob"
 
-# The Channel page's editor only: hear the effect while tuning it.
+# The Channel page's editor only: hear the effect while tuning it, and save the
+# sound with it.
 [normal.channel_editor]
 "a" = "instrument.audition"
+"w" = "sound.save"
 
 [normal.picker]
 "j" = "picker.down"
 "down" = "picker.down"
 "k" = "picker.up"
 "up" = "picker.up"
+"g" = "picker.first"
+"home" = "picker.first"
+"G" = "picker.last"
+"end" = "picker.last"
 "enter" = "picker.confirm"
 "esc" = "picker.cancel"
 "q" = "picker.cancel"
+"ctrl-c" = "quit.force"
+
+# The user's own rows only.
+"r" = "picker.rename"
+"D" = "picker.delete"
+
+# The question before one of the user's files is replaced or deleted. Yes is
+# not enter, so that a key held down on the way here cannot answer.
+[normal.question]
+"y" = "question.yes"
+"n" = "question.no"
+"esc" = "question.no"
+"q" = "question.no"
 "ctrl-c" = "quit.force"
 
 # The question about unsaved changes. While the terminal is too small to show

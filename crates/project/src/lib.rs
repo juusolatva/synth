@@ -17,6 +17,7 @@ pub mod effect_param;
 pub mod file;
 pub mod history;
 pub mod ids;
+pub mod library;
 pub mod model;
 pub mod note_len;
 pub mod patch;

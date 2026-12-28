@@ -4,7 +4,6 @@
 
 use crate::action::Action;
 use crate::app::App;
-use crate::geom_picker::PickerGeom;
 use crate::pointer::{Button, Pointer, PointerKind, Wheel};
 
 impl App {
@@ -28,7 +27,7 @@ impl App {
         let Some(picker) = &mut self.ui.picker else {
             return;
         };
-        let geom = PickerGeom::new(area, picker.items.len(), picker.selected);
+        let geom = picker.geom(area);
         if let Some(item) = geom.item_at(pointer.col, pointer.row) {
             picker.selected = item;
             self.dispatch(Action::PickerConfirm);

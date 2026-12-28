@@ -78,6 +78,8 @@ pub enum Scope {
     Help,
     /// The question about unsaved changes found at start.
     Recover,
+    /// The question before a file is replaced or deleted.
+    Question,
     /// A heading of the help overlay only: the piano keys are a fixed layout,
     /// so a keymap file has no table for it.
     Piano,
@@ -88,7 +90,7 @@ pub enum Scope {
 }
 
 impl Scope {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::Global,
         Self::Arrangement,
         Self::Automation,
@@ -103,6 +105,7 @@ impl Scope {
         Self::Picker,
         Self::Help,
         Self::Recover,
+        Self::Question,
     ];
 
     /// The name used in keymap files and as a help heading.
@@ -123,6 +126,7 @@ impl Scope {
             Self::Picker => "picker",
             Self::Help => "help",
             Self::Recover => "recover",
+            Self::Question => "question",
             Self::Piano => "piano",
             Self::Commands => "commands",
             Self::Mouse => "mouse",

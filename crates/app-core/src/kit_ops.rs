@@ -1,54 +1,21 @@
-//! Drum kits in the UI (PLAN.md 6.4): what the `p` picker offers and does,
-//! switching a track between synth and drum kit, and the current pad.
+//! Drum kits in the UI (PLAN.md 6.4): switching a track between synth and drum
+//! kit, and the current pad.
 
 use std::collections::BTreeSet;
 
 use project::edit::Edit;
 use project::ids::{ClipId, KitId, PatchId, PatternId, TrackId};
 use project::model::{Clip, InstrumentRef, KitSpec, PadSource, PadSpec, Pattern, Track};
-use project::patch::{PatchSpec, Preset, presets, same_chain};
+use project::patch::{PatchSpec, presets};
 use project::patch_param::PatchParamDesc;
 use project::timing::Tick;
 
 use crate::app::App;
 use crate::instrument_view::sound_rows;
 use crate::names::first_unused_name;
-use crate::song::{DEFAULT_PATTERN_BARS, INIT_PATCH_NAME};
-use crate::ui_model::{PickChoice, Picker, PickerItem, PickerPurpose};
+use crate::preset_pick::init_patch;
+use crate::song::DEFAULT_PATTERN_BARS;
 use crate::view::PadHeader;
-
-/// The picker entry that makes a synth track a drum track.
-const DRUM_KIT_ITEM: &str = "Drum Kit";
-/// The picker entry that makes a drum track a synth track.
-const SYNTH_ITEM: &str = "Synth track";
-/// How the picker's status on a drum track starts.
-const SOUND_STATUS: &str = "Sound for ";
-
-/// The `Init` patch, not yet in the project.
-fn init_patch() -> PatchSpec {
-    PatchSpec {
-        name: INIT_PATCH_NAME.to_owned(),
-        ..PatchSpec::default()
-    }
-}
-
-/// Whether two patches sound the same: everything but the id and the name.
-fn same_sound(a: &PatchSpec, b: &PatchSpec) -> bool {
-    let bare = |p: &PatchSpec| PatchSpec {
-        id: PatchId(0),
-        name: String::new(),
-        ..p.clone()
-    };
-    bare(a) == bare(b)
-}
-
-fn choice_label(choice: &PickChoice) -> String {
-    match choice {
-        PickChoice::Patch(preset) => preset.patch.name.clone(),
-        PickChoice::DrumKit => DRUM_KIT_ITEM.to_owned(),
-        PickChoice::Synth => SYNTH_ITEM.to_owned(),
-    }
-}
 
 /// `track` with another instrument.
 fn with_instrument(track: &Track, instrument: InstrumentRef) -> Edit {
@@ -148,93 +115,6 @@ impl App {
             .flat_map(move |patch| sound_rows(patch, pad))
     }
 
-    // ---- the picker -------------------------------------------------------
-
-    pub(crate) fn picker_open(&mut self) {
-        let Some(current) = self.edited_patch_spec().cloned() else {
-            self.set_error("The track has no patch");
-            return;
-        };
-        let on_kit = self.edited_kit().is_some();
-        let mut offered = vec![Preset {
-            patch: init_patch(),
-            effects: Vec::new(),
-        }];
-        offered.extend(presets::with_effects());
-        let selected = self.preset_of(&offered, &current);
-        let mut choices: Vec<PickChoice> = offered
-            .into_iter()
-            .map(|p| PickChoice::Patch(Box::new(p)))
-            .collect();
-        choices.push(if on_kit {
-            PickChoice::Synth
-        } else {
-            PickChoice::DrumKit
-        });
-        let items = choices
-            .iter()
-            .map(|c| PickerItem {
-                label: choice_label(c),
-                detail: String::new(),
-            })
-            .collect();
-        self.ui.picker = Some(Picker {
-            purpose: PickerPurpose::Patch(choices),
-            items,
-            selected: selected.unwrap_or(0),
-        });
-        if on_kit {
-            // The picker's title is too narrow for the pad's name.
-            self.set_status(format!("{SOUND_STATUS}{}", current.name));
-        }
-    }
-
-    /// Which of `offered` the sound `current` is: a synth's by its name, a
-    /// pad's by how it sounds. Of several, the one with the channel's effects.
-    pub(crate) fn preset_of(&self, offered: &[Preset], current: &PatchSpec) -> Option<usize> {
-        let on_kit = self.edited_kit().is_some();
-        let chain = self.channel_chain(current.id);
-        let matches = |p: &Preset| {
-            if on_kit {
-                same_sound(&p.patch, current)
-            } else {
-                p.patch.name == current.name
-            }
-        };
-        offered
-            .iter()
-            .position(|p| matches(p) && same_chain(&p.effects, chain))
-            .or_else(|| offered.iter().position(matches))
-    }
-
-    /// Removes the picker's status once the picker is closed. Another message
-    /// that has replaced it stays.
-    pub(crate) fn clear_sound_status(&mut self) {
-        let status = self.ui.status.as_ref();
-        if status.is_some_and(|(message, _)| message.starts_with(SOUND_STATUS)) {
-            self.ui.status = None;
-        }
-    }
-
-    /// Carries out item `selected` of the picker's `choices`.
-    pub(crate) fn patch_picked(&mut self, mut choices: Vec<PickChoice>, selected: usize) {
-        if selected >= choices.len() {
-            return;
-        }
-        let chains: Vec<_> = choices
-            .iter()
-            .filter_map(|choice| match choice {
-                PickChoice::Patch(p) if !p.effects.is_empty() => Some(p.effects.clone()),
-                _ => None,
-            })
-            .collect();
-        match choices.swap_remove(selected) {
-            PickChoice::Patch(preset) => self.load_preset(*preset, &chains),
-            PickChoice::DrumKit => self.switch_to_kit(),
-            PickChoice::Synth => self.switch_to_synth(),
-        }
-    }
-
     // ---- switching the instrument -----------------------------------------
 
     /// A take's notes are written before its track changes instrument.
@@ -247,7 +127,7 @@ impl App {
     /// Gives the edited track the factory kit over new copies of its presets.
     /// A track with no clips also gets a pattern and a clip to type the beat
     /// into, all in one undo step.
-    fn switch_to_kit(&mut self) {
+    pub(crate) fn switch_to_kit(&mut self) {
         self.finish_take_of_edited_track();
         let Some(track) = self.edited_track().cloned() else {
             return;
@@ -340,7 +220,7 @@ impl App {
     }
 
     /// Gives the edited track a new `Init` patch.
-    fn switch_to_synth(&mut self) {
+    pub(crate) fn switch_to_synth(&mut self) {
         self.finish_take_of_edited_track();
         let Some(track) = self.edited_track().cloned() else {
             return;

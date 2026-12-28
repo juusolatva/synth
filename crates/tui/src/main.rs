@@ -4,6 +4,7 @@ mod args;
 mod audio;
 mod autosave;
 mod devices;
+mod dirs;
 mod input;
 mod midi;
 #[cfg(debug_assertions)]
@@ -17,7 +18,7 @@ use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use app_core::{App, AudioBackend, Fallback, Screen};
+use app_core::{App, AudioBackend, Fallback, PresetConfig, Screen};
 use ratatui::crossterm::event::{self, Event};
 use ratatui::layout::Rect;
 
@@ -52,6 +53,9 @@ fn main() -> std::io::Result<()> {
     };
     let mut app = build_app(&args, io.audio.as_mut());
     app.init_autosave(autosave::config());
+    app.init_presets(PresetConfig {
+        dir: dirs::config(),
+    });
     app.init_midi(!args.no_midi);
     let mouse = !args.no_mouse;
     app.init_mouse(mouse);

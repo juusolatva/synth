@@ -9,6 +9,7 @@ What still has to be tried by a person. The automated tests cover the rest.
 | [V](#v-the-ride-cymbal) | The ride cymbal | speakers or headphones | M17 |
 | [D](#d-distortion-and-cabinet) | Distortion and cabinet | speakers or headphones, a slow laptop for the CPU figure | M17b |
 | [G](#g-guitars-chorus-phaser-and-tremolo) | Guitars, chorus, phaser and tremolo | stereo speakers or headphones | M17b |
+| [S](#s-your-own-sounds) | Your own sounds | speakers or headphones, mouse | M17d |
 | [P](#p-playing-live) | Playing live | kitty, speakers | M14 |
 | [R](#r-recording) | Recording | kitty, headphones | M14 |
 | [X](#x-export) | Export | kitty, speakers | M14 |
@@ -95,6 +96,19 @@ A new song with a few bars of chords or a riff in the loop, playing while you ch
 6. [ ] **G6 In time.** Sync each of the three to a note length, start playback in different places, and change the tempo → the movement always falls on the beat, and the Rate row says it is synced.
 7. [ ] **G7 Keeping it.** Save, restart with the file, and `:export!` → the sounds, the effects and the WAV file are as before you saved.
 8. [ ] **G8 Sizes.** Look at the sound list, the effect list and the three effect editors at 100x30 and at your usual size → everything is readable and nothing is cut off.
+
+## S Your own sounds
+
+`w` on the Instrument screen saves a sound, and the sound list (`p`) offers it in every song. The files are in `~/.config/synth/presets/`.
+
+1. [ ] **S1 Another song.** Make a sound you like, with a pedal, an amp and a changed filter, and save it under a name of your own. Quit, start a new song and load it there → it is in the list, marked `yours`, and sounds the same with its effects.
+2. [ ] **S2 Saving over.** Change the sound and save it under the same name → you are asked first. Say no → you can give another name. Say yes → the list has the new one, and the song you saved earlier still sounds as it did.
+3. [ ] **S3 A drum.** Save a snare you have changed, and load it onto a pad of another song → it sounds the same, the pad keeps its own name, and its level and pan stay as they were in that song.
+4. [ ] **S4 Tidying up.** Rename one of your sounds and delete another → the list shows it at once, and deleting asks first. Try both on one of the program's own sounds → a message says why not.
+5. [ ] **S5 Effects.** On a sound with effects of your own, load one of your sounds that was saved without any → the effects are gone and the status line says so. Undo → they are back.
+6. [ ] **S6 A broken file.** Put a file with a few words of text and a name ending in `.ron` in the folder → it is listed as unreadable, `Enter` on it says why, and everything else works.
+7. [ ] **S7 In use.** Save several sounds while you work, and find them again in the list with keys and mouse → **write down** if the name to begin with, the order of the list or the messages get in your way.
+8. [ ] **S8 Sizes.** Look at the list, the name row and the question at 100x30 and at your usual size → everything is readable and nothing is cut off.
 
 ## P Playing live
 

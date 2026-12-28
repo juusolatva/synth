@@ -15,7 +15,7 @@ use crate::action::{Action, ActionKind};
 use crate::audio_supervisor::{Rebuilt, Recovery, RecoveryPolicy, Watchdog};
 use crate::autosave::Autosave;
 use crate::export::ExportJob;
-use crate::key::{Key, KeyChord};
+use crate::key::KeyChord;
 use crate::keymap::{Keymap, Mode, Scope};
 use crate::lane_hold::LaneHold;
 use crate::meter_state::{LiveSlots, MeterState};
@@ -141,6 +141,8 @@ pub struct App {
     pub(crate) revision: u64,
     /// `None`: autosave is off.
     pub(crate) autosave: Option<Box<Autosave>>,
+    /// The folder of the user's presets; `None`: there are none.
+    pub(crate) presets_dir: Option<PathBuf>,
     pub(crate) should_quit: bool,
     /// The latest monotonic time seen, in ms (from `tick` or `set_now_ms`;
     /// the model has no clock). Used for input times and expiry.
@@ -203,6 +205,7 @@ impl App {
             dirty: false,
             revision: 0,
             autosave: None,
+            presets_dir: None,
             should_quit: false,
             now_ms: 0,
             last_tick_ms: 0,
@@ -342,7 +345,8 @@ impl App {
     /// keymap. Unbound keys do nothing.
     pub fn dispatch_key(&mut self, chord: KeyChord) {
         self.ui.view_pinned = false;
-        if self.ui.recover.is_some() && self.ui.viewport.too_small {
+        let asked = self.ui.recover.is_some() || self.ui.question.is_some();
+        if asked && self.ui.viewport.too_small {
             self.unseen_question_key(chord);
             return;
         }
@@ -375,36 +379,13 @@ impl App {
         }
     }
 
-    /// The recovery question takes all keys, but while the terminal is too
-    /// small to show it only the keys that quit act, and every file stays.
+    /// An open question takes all keys, but while the terminal is too small to
+    /// show it only the keys that quit act, and every file stays.
     fn unseen_question_key(&mut self, chord: KeyChord) {
         let action = self.keymap.lookup(Mode::Normal, &[Scope::Global], chord);
         if matches!(action, Some(Action::Quit | Action::QuitForce)) {
             self.dispatch(Action::QuitForce);
         }
-    }
-
-    fn command_key(&mut self, chord: KeyChord) {
-        let mods = chord.mods();
-        let plain = !mods.ctrl && !mods.alt;
-        match chord.key() {
-            Key::Enter => self.run_command_line(),
-            Key::Esc => self.close_command_line(),
-            Key::Char('c') if mods.ctrl => self.close_command_line(),
-            Key::Backspace => {
-                if self.ui.command_line.pop().is_none() {
-                    self.close_command_line();
-                }
-            }
-            Key::Space if plain => self.ui.command_line.push(' '),
-            Key::Char(c) if plain => self.ui.command_line.push(c),
-            _ => {}
-        }
-    }
-
-    pub(crate) fn close_command_line(&mut self) {
-        self.ui.mode = Mode::Normal;
-        self.ui.command_line.clear();
     }
 
     /// The single entry point for user intents.
@@ -452,6 +433,12 @@ impl App {
             Action::PickerDown => self.picker_move(1),
             Action::PickerConfirm => self.picker_confirm(),
             Action::PickerCancel => self.picker_cancel(),
+            Action::PickerFirst => self.picker_move(isize::MIN),
+            Action::PickerLast => self.picker_move(isize::MAX),
+            Action::PickerRename => self.own_rename(),
+            Action::PickerDelete => self.own_delete(),
+            Action::QuestionYes => self.question_yes(),
+            Action::QuestionNo => self.question_no(),
             Action::RecoverAccept => self.recover_accept(),
             Action::RecoverDelete => self.recover_delete(),
             Action::RecoverLater => self.recover_later(),

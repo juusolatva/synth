@@ -32,10 +32,11 @@ import smoke_matrix  # noqa: E402
 import smoke_mouse  # noqa: E402
 import smoke_midi  # noqa: E402
 import smoke_piano  # noqa: E402
+import smoke_presets  # noqa: E402
 import smoke_record  # noqa: E402
 import smoke_recover  # noqa: E402
 from smoke_common import (  # noqa: E402
-    ENTER_ALT, LEAVE_ALT, READY, Capture, check, expect_on_screen,
+    ENTER_ALT, LEAVE_ALT, READY, Capture, check, expect_gone, expect_on_screen,
     finish, quit_cleanly, raw, sgr, shown, spawn, start_ui, wait_or_kill,
 )
 
@@ -319,13 +320,6 @@ def run_ride(label):
     os.write(fd, b"\x03")
     quit_cleanly(app, cap)
     print(f"[{label}] the ride pad shows its three rows and says that slots do nothing, terminal restored")
-
-
-def expect_gone(app, cap, text):
-    """Reads until `text` is off the rendered screen; fails (and kills the app) otherwise."""
-    pid, fd, label = app
-    cap.pump(fd, lambda c: text not in c.screen.text(), 5)
-    check(text not in cap.screen.text(), label, f"{text!r} still on screen; got {cap.describe()}", pid)
 
 
 def help_rows_shown(cap):
@@ -670,6 +664,7 @@ smoke_record.run_record("record")
 smoke_record.run_export("export")
 smoke_automation.run_automation("automation")
 run_matrix("matrix")
+smoke_presets.run_presets("presets")
 smoke_recover.run_lost_write("lost-write")
 smoke_recover.run_loop_error("loop-error")
 smoke_recover.run_kill("kill-saved", True)

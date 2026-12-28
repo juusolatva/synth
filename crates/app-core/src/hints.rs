@@ -12,6 +12,7 @@ use crate::key::KeyChord;
 use crate::keymap::{Mode, Scope};
 use crate::mixer_ui::Area;
 use crate::piano::PlayMode;
+use crate::recover::Offers;
 use crate::view::InstPage;
 use crate::view::Screen;
 
@@ -27,6 +28,15 @@ const PICKER: &[Hint] = &[
     (&[Action::PickerDown, Action::PickerUp], "pick"),
     (&[Action::PickerConfirm], "choose"),
     (&[Action::PickerCancel], "cancel"),
+];
+/// Beside [`PICKER`], on a row of the user's own.
+const OWN: &[Hint] = &[
+    (&[Action::PickerRename], "rename"),
+    (&[Action::PickerDelete], "delete"),
+];
+const QUESTION: &[Hint] = &[
+    (&[Action::QuestionYes], "yes"),
+    (&[Action::QuestionNo], "no"),
 ];
 const RECOVER: &[Hint] = &[
     (&[Action::RecoverAccept], "recover"),
@@ -151,6 +161,8 @@ const LANE: &[Hint] = &[
     (&[Action::LaneVelDown, Action::LaneVelUp], "velocity"),
     (&[Action::LaneExit], "back"),
 ];
+/// Last in its tables: at 100 columns it shows only where there is room.
+const SAVE_SOUND: Hint = (&[Action::SoundSave], "save sound");
 const INSTRUMENT: &[Hint] = &[
     (&[Action::InstrumentPage], "channel"),
     (&[Action::InstrumentModPage], "mod"),
@@ -158,6 +170,7 @@ const INSTRUMENT: &[Hint] = &[
     (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
     (&[Action::ParamEnterValue], "type value"),
     (&[Action::InstrumentAudition], "play note"),
+    SAVE_SOUND,
 ];
 /// The Instrument screen of a drum track.
 const KIT_INSTRUMENT: &[Hint] = &[
@@ -168,6 +181,7 @@ const KIT_INSTRUMENT: &[Hint] = &[
     (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
     (&[Action::InstrumentAudition], "audition"),
     (&[Action::PickerOpen], "sound"),
+    SAVE_SOUND,
 ];
 /// The Mod page of a synth sound and of a drum pad.
 const MATRIX: &[Hint] = &[
@@ -177,6 +191,7 @@ const MATRIX: &[Hint] = &[
     (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
     (&[Action::ParamEnterValue], "pick/type"),
     (&[Action::ModClear], "clear"),
+    SAVE_SOUND,
 ];
 const KIT_MATRIX: &[Hint] = &[
     (&[Action::InstrumentModPage], "sound"),
@@ -186,6 +201,7 @@ const KIT_MATRIX: &[Hint] = &[
     (&[Action::ParamCoarseDown, Action::ParamCoarseUp], "change"),
     (&[Action::InstrumentAudition], "audition"),
     (&[Action::ModClear], "clear"),
+    SAVE_SOUND,
 ];
 /// The Channel page of a drum pad and of a synth sound.
 const KIT_CHANNEL: &[Hint] = &[
@@ -195,6 +211,7 @@ const KIT_CHANNEL: &[Hint] = &[
     (&[Action::ChannelAddEffect], "add effect"),
     (&[Action::InstrumentAudition], "audition"),
     (&[Action::MixerMute], "mute"),
+    SAVE_SOUND,
 ];
 const CHANNEL: &[Hint] = &[
     (&[Action::InstrumentPage], "sound"),
@@ -202,6 +219,7 @@ const CHANNEL: &[Hint] = &[
     (&[Action::ParamEnterValue], "edit"),
     (&[Action::MixerBypass], "bypass"),
     (&[Action::InstrumentAudition], "play note"),
+    SAVE_SOUND,
 ];
 const CHANNEL_EDITOR: &[Hint] = &[
     (&[Action::MixerEditorDown, Action::MixerEditorUp], "row"),
@@ -212,6 +230,7 @@ const CHANNEL_EDITOR: &[Hint] = &[
     (&[Action::MixerBypass], "bypass"),
     (&[Action::InstrumentAudition], "audition"),
     (&[Action::MixerEditorClose], "close"),
+    SAVE_SOUND,
 ];
 const MIXER_EDITOR: &[Hint] = &[
     (&[Action::MixerEditorDown, Action::MixerEditorUp], "row"),
@@ -316,20 +335,23 @@ impl App {
     }
 
     fn context_hints(&self) -> Vec<Hint> {
-        if let Some(offers) = &self.ui.recover {
-            let hints = if offers.readable() {
-                RECOVER
-            } else {
-                UNREADABLE
-            };
-            return hints.to_vec();
-        }
-        if self.ui.picker.is_some() {
-            return PICKER.to_vec();
-        }
-        if self.ui.help.is_some() {
-            return HELP.to_vec();
-        }
+        self.overlay_hints().unwrap_or_else(|| self.screen_hints())
+    }
+
+    /// Those of the overlay that has the keys.
+    fn overlay_hints(&self) -> Option<Vec<Hint>> {
+        let hints = match self.ui.overlay_scope()? {
+            Scope::Recover if self.ui.recover.as_ref().is_some_and(Offers::readable) => RECOVER,
+            Scope::Recover => UNREADABLE,
+            Scope::Question => QUESTION,
+            Scope::Picker if self.own_picked().is_some() => return Some([PICKER, OWN].concat()),
+            Scope::Picker => PICKER,
+            _ => HELP,
+        };
+        Some(hints.to_vec())
+    }
+
+    fn screen_hints(&self) -> Vec<Hint> {
         match (self.ui.screen, self.ui.mode) {
             // Typed entry and the command line take every key themselves.
             (_, Mode::Text | Mode::Command) => Vec::new(),

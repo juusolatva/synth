@@ -15,7 +15,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). So is M17b (pedals and amp: distortion modes, amps and a cabinet, chorus, phaser and tremolo, and four guitar presets that carry their effects). [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
+M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). So is M17b (pedals and amp: distortion modes, amps and a cabinet, chorus, phaser and tremolo, and four guitar presets that carry their effects). M17d (your own sounds, saved outside the song) is being built. [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -86,12 +86,12 @@ The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar patter
 |---|---|
 | Live | `Ctrl-k` piano mode on / off; on the Pattern screen `i` Insert mode and `Q` quantize (see Playing live below); `r` record / end the take, `Ctrl-t` metronome off / rec / on (see Recording below) |
 | Pattern | `h j k l` cursor, `H L` one bar, `K J` octave, `Enter` toggle a note, `x` delete, `[ ]` velocity, `< >` shorter / longer, `, .` snap, `z Z` zoom, `Shift`+arrows move the note, `v` select (then `y` yank, `x` delete), `Ctrl-p` paste, `t` velocity lane |
-| Instrument | `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `a` audition, `p` patch picker, `{ }` pattern, `K J` audition octave, `m` Sound / Mod page, `f` Sound / Channel page |
+| Instrument | `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `a` audition, `p` patch picker, `{ }` pattern, `K J` audition octave, `m` Sound / Mod page, `f` Sound / Channel page, `w` save the sound (see Your own sounds below) |
 | Mod page | the 8 mod slots: `j k` slot, `[ ]` column, `h l` `H L` change the cell, `0` default, `Enter` pick a name or type an amount, `x` clear the slot, `A` automate an amount, `m` back to Sound (see Mod slots below) |
 | Channel page | the effects of the pad or synth sound, and a pad's level, pan, mute and sends: `j k` row, `h l` `H L` level, pan or send level, `0` 0 dB or centre, `Enter` type a value, open an effect, add one or toggle mute, `i` add effect, `e` edit effect, `x` remove, `b` bypass, `<` `>` move, `m` mute, `S` add send, `p` pre/post, `R` new return with a reverb, `a` audition, `K J` pad, `f` back. In the effect editor `j k` row, `h l` `H L` step, `0` default, `Enter` type a value, `b` bypass, `a` audition, `e` or `Esc` close |
 | `Space` | play / stop (stop returns to the play start); `P` plays from the cursor; `Home` to the start (bar 1) |
 | `Ctrl-l` | loop on / off |
-| `p` | patch picker (Init, the factory presets and `Drum Kit`; on a drum track the pad's sound and `Synth track`); a preset with effects puts them on the sound's effect list, and one without takes away only effects still set as a preset brought them; `{` `}` switch pattern |
+| `p` | patch picker (Init, your own sounds, the factory presets and `Drum Kit`; on a drum track the pad's sound and `Synth track`); a preset with effects puts them on the sound's effect list, and one without takes away only effects still set as a preset brought them; `g` `G` first / last row, and on your own sounds `r` rename and `D` delete; `{` `}` switch pattern |
 | Drum track | on the Pattern screen `h l` step, `H L` bar, `j k` pad, `K J` top / bottom pad, `Enter` toggle a hit, `x` delete, `[ ]` velocity, `Shift`+arrows move, `v` select, `Ctrl-p` paste; on the Instrument screen `K J` next / previous pad and `a` plays it |
 | `u` / `Ctrl-r` | undo / redo |
 | `1`-`4`, `Tab` | switch screen (Arrangement, Pattern, Instrument and Mixer) |
@@ -166,6 +166,15 @@ A song with one of these is saved as file version 8, which older builds refuse t
 ### Guitars
 
 `p` offers `Clean Guitar`, `Crunch Guitar`, `Heavy Guitar` and `Lead Guitar`. Each is a synth sound with its effects, which land on the sound's Channel page (`f`), where they can be changed like any others. Loading one replaces the effects the sound had there, in one undo step, and the status line says what happened. Loading a preset without effects takes a preset's effects away again, unless you have changed them. Play the Heavy Guitar softly for dark, muted notes; on the Lead Guitar, notes that overlap slide into each other.
+
+### Your own sounds
+
+`w` on the Instrument screen saves the sound you are editing under a name of your own: the track's synth, or on a drum track the current pad, with the effects on its Channel page. `p` then offers it in every song, marked `yours`. In that list `r` renames it and `D` deletes it. Saving over a sound and deleting one ask first.
+
+- A song keeps its own copy, so changing, renaming or deleting a saved sound never changes a song.
+- Loading one replaces the effects of the instrument, also when it was saved without any. One undo brings them back.
+- The level, pan, mute and sends of a pad, and automation lanes, are not part of a sound.
+- Each sound is a text file in `$XDG_CONFIG_HOME/synth/presets/`, or `~/.config/synth/presets/`. You can copy files there from another machine; the list is read again each time it opens. A file that cannot be read is listed too, and `Enter` on it says why.
 
 ### Automation
 

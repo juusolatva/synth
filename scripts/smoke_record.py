@@ -4,7 +4,7 @@ import os
 import struct
 import tempfile
 
-from smoke_common import check, expect_on_screen, quit_cleanly, shown, start_ui
+from smoke_common import check, expect_gone, expect_on_screen, quit_cleanly, shown, start_ui
 from smoke_midi import NOTE_OFF, NOTE_ON
 from smoke_piano import NULL_AUDIO
 
@@ -17,12 +17,6 @@ def expect_notes(app, cap, there, what):
     pid, fd, label = app
     cap.pump(fd, lambda c: (NOTE_BLOCK in c.screen.text()) == there, 5)
     check((NOTE_BLOCK in cap.screen.text()) == there, label, f"{what}; got {cap.describe()}", pid)
-
-
-def expect_gone(app, cap, text):
-    pid, fd, label = app
-    cap.pump(fd, lambda c: text not in c.screen.text(), 5)
-    check(text not in cap.screen.text(), label, f"{text!r} still on screen; got {cap.describe()}", pid)
 
 
 def record_a_note(app, cap, keys):

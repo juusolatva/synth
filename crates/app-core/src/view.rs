@@ -2,7 +2,8 @@
 //! is in model units (ticks, semitones, dB); renderers never read the project.
 
 use crate::auto_marks::AutoMark;
-use crate::recover::RecoveryView;
+use crate::geom::CellRect;
+use crate::geom_picker::{PickerGeom, PickerShape};
 use engine::StreamErrorCode;
 use project::ids::synth::ModField;
 use project::timing::{PPQ, Tick};
@@ -170,7 +171,42 @@ pub struct PickerView {
     /// `Param`.
     pub title: &'static str,
     pub items: Vec<String>,
+    /// A dimmer text at the right of each item; mostly empty.
+    pub details: Vec<String>,
     pub selected: usize,
+}
+
+impl PickerView {
+    /// Where it lies on a terminal of `area`.
+    #[must_use]
+    pub fn geom(&self, area: CellRect) -> PickerGeom {
+        let shape = PickerShape {
+            items: self.items.len(),
+            selected: self.selected,
+            details: self.details.iter().any(|d| !d.is_empty()),
+        };
+        PickerGeom::new(area, shape)
+    }
+}
+
+/// An overlay that asks something.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionView {
+    pub title: &'static str,
+    /// A line may be longer than the overlay is wide.
+    pub lines: Vec<String>,
+    /// The keys that answer.
+    pub keys: &'static str,
+}
+
+/// What stands around the text of the command line when it is a name to type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptView {
+    /// Before the text, in place of the `:`.
+    pub label: &'static str,
+    /// After the text: the keys, or why the text was refused.
+    pub hint: String,
+    pub refused: bool,
 }
 
 /// One row of the Instrument screen's list: a section header or a parameter.
@@ -451,8 +487,11 @@ pub struct ViewSnapshot {
     pub mixer: Option<MixerView>,
     pub picker: Option<PickerView>,
     pub help: Option<HelpView>,
-    /// The question about unsaved changes.
-    pub recover: Option<RecoveryView>,
+    /// The question about unsaved changes, or before a file is replaced or
+    /// deleted.
+    pub question: Option<QuestionView>,
+    /// `Some` while the command line asks for a name.
+    pub prompt: Option<PromptView>,
 }
 
 #[cfg(test)]

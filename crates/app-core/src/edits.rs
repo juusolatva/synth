@@ -488,6 +488,9 @@ impl App {
     }
 
     pub(crate) fn picker_confirm(&mut self) {
+        if self.unreadable_picked() {
+            return;
+        }
         let Some(picker) = self.ui.picker.take() else {
             return;
         };
