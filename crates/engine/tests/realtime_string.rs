@@ -49,7 +49,7 @@ fn string() -> SynthPatch {
 /// string.
 fn oscillators(round: usize) -> SynthPatch {
     let mut patch = compile_patch(&presets::factory()[0]);
-    patch.oscs[0].unison_voices = if round % 2 == 0 { 5 } else { 1 };
+    patch.oscs[0].unison_voices = if round.is_multiple_of(2) { 5 } else { 1 };
     patch
 }
 
