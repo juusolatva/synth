@@ -187,8 +187,8 @@ fn the_mod_page_has_the_keys_it_shares_with_sound_in_its_own_words() {
         .map(|e| (e.chords.as_str(), e.description))
         .collect();
     for row in [
-        ("Ride", "only velocity, pan and trim"),
-        ("Ride tone", "use an EQ on the Channel page"),
+        ("Ride, Crash", "only velocity, pan and trim"),
+        ("Cymbal tone", "use an EQ on the Channel page"),
     ] {
         assert!(rows.contains(&row), "{row:?} in {rows:?}");
     }

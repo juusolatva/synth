@@ -286,6 +286,18 @@ pub enum SoundModel {
     /// A calculated plucked string in place of the three oscillators, set by
     /// [`PatchSpec::string`]. The rest of the patch works on it as before.
     String,
+    /// The built-in crash cymbal, calculated ahead of playing. The same
+    /// settings act on it as on the ride.
+    Crash,
+}
+
+impl SoundModel {
+    /// Whether this is a built-in cymbal, which has no voices, envelopes or
+    /// filter for the rest of the patch to work on.
+    #[must_use]
+    pub fn is_cymbal(self) -> bool {
+        matches!(self, Self::Ride | Self::Crash)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -372,6 +384,13 @@ impl PatchSpec {
     #[must_use]
     pub fn uses_string(&self) -> bool {
         self.model == SoundModel::String || !is_default(&self.string)
+    }
+
+    /// Whether the patch is a crash, which an older build cannot parse:
+    /// project file version 10 and preset version 4.
+    #[must_use]
+    pub fn uses_crash(&self) -> bool {
+        self.model == SoundModel::Crash
     }
 }
 

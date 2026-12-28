@@ -326,9 +326,9 @@ impl App {
         // A lane that is turned off moves nothing.
         let lane = |id| self.sound_mark(PatchParamId(id)) == Some(AutoMark::On);
         let automated = lane(ids::mod_slot(selected.slot, ModField::Amount));
-        // A ride has no voices for a slot or a fixed routing to move.
-        let ride = patch.model == SoundModel::Ride;
-        let reason = if ride {
+        // A cymbal has no voices for a slot or a fixed routing to move.
+        let cymbal = patch.model.is_cymbal();
+        let reason = if cymbal {
             Some("Mod slots do nothing on this sound".to_owned())
         } else {
             no_effect(patch, &lane, slot)
@@ -340,7 +340,7 @@ impl App {
             selected,
             sentence: sentence(selected.slot + 1, slot, automated),
             reason,
-            always_on: (!ride).then(|| always_on(patch)),
+            always_on: (!cymbal).then(|| always_on(patch)),
         }
     }
 }

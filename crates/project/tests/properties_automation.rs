@@ -187,7 +187,8 @@ fn osc_edit(p: &Project, op: &Op) -> Edit {
         patch.model = match patch.model {
             SoundModel::Synth => SoundModel::Ride,
             SoundModel::Ride => SoundModel::String,
-            SoundModel::String => SoundModel::Synth,
+            SoundModel::String => SoundModel::Crash,
+            SoundModel::Crash => SoundModel::Synth,
         };
     } else if patch.oscs.len() > 1 {
         patch.oscs.truncate(1);

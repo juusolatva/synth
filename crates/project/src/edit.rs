@@ -860,7 +860,7 @@ impl Project {
         let old = std::mem::replace(&mut self.patches[pi], patch);
         let mut dirty = patch_dirty(id);
         // A lane of an oscillator that comes or goes starts or stops driving, and
-        // so does one that acts on a synth sound but not on a ride.
+        // so does one that acts on a synth sound but not on a cymbal.
         let new = &self.patches[pi];
         if old.oscs.len() != new.oscs.len() || old.model != new.model {
             dirty.tracks.extend(self.tracks_with_lanes());
