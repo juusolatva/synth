@@ -193,6 +193,11 @@ fn reference_plus_unison_project_sounds_and_differs_from_the_reference() {
 }
 
 #[test]
+fn reference_plus_string_project_sounds_and_differs_from_the_reference() {
+    assert_changes_the_output(2, |load| load::reference_plus_string_project(load, 1.0));
+}
+
+#[test]
 fn reference_plus_amp_project_sounds_and_differs_from_the_reference() {
     assert_changes_the_output(load::AMP_TRACKS, load::reference_plus_amp_project);
 }
@@ -609,4 +614,25 @@ fn tracks16_voices16_unison_reported() {
     let run = measure_project(&load::reference_plus_unison_project(load, 3), BLOCK);
     report("16 tracks x 16 voices, 3 x 7 stereo", &run);
     assert!(run.finite);
+}
+
+/// Strings for the reference's voices, without and with the ringing strings,
+/// then 16 of them on every track. Its limit is set in M17c's last stage.
+#[test]
+#[ignore = "reported, not gated: run with --release"]
+fn reference_plus_string_reported() {
+    let full = Load {
+        voices: 16,
+        inserts: 0,
+        ..REFERENCE
+    };
+    for (name, load, ring) in [
+        ("reference+string/64", REFERENCE, 0.0),
+        ("reference+string+ring/64", REFERENCE, 1.0),
+        ("16 tracks x 16 strings, no inserts", full, 0.0),
+    ] {
+        let run = measure_project(&load::reference_plus_string_project(load, ring), BLOCK);
+        report(name, &run);
+        assert!(run.finite);
+    }
 }
