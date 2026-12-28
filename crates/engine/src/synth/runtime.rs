@@ -5,7 +5,7 @@
 use dsp::smoothed::Smoothed;
 use dsp::unison::Stack;
 use dsp::{BLOCK, StereoBuf};
-use project::patch::NoiseKind;
+use project::patch::{NoiseKind, SoundModel};
 
 use super::VOICE_GAIN;
 use super::matrix::Matrix;
@@ -163,6 +163,8 @@ impl PatchRuntime {
         self.bp.routing = self.patch.routing;
         self.bp.matrix = Matrix::new(&self.patch.mods, self.patch.osc_count);
         self.bp.pink = self.patch.noise_kind == NoiseKind::Pink;
+        self.bp.strung = self.patch.model == SoundModel::String;
+        self.bp.string = self.patch.string.voice;
     }
 
     /// Steps the gain smoothers once and sets this block's ramps.
@@ -273,6 +275,6 @@ fn block_params_changed(new: &SynthPatch, old: &SynthPatch) -> bool {
         || new.lfo2 != old.lfo2
         || new.routing != old.routing
         || (&new.mods, new.osc_count) != (&old.mods, old.osc_count)
-        || new.noise_kind != old.noise_kind
+        || (new.noise_kind, new.model, new.string) != (old.noise_kind, old.model, old.string)
         || block_numbers(new) != block_numbers(old)
 }

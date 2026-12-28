@@ -107,6 +107,8 @@ const NEUTRAL: [f32; RAMPS] = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0];
 pub(super) struct ModBus {
     /// Semitones per oscillator.
     pub(super) pitch: [f32; OSCS],
+    /// Semitones of the whole note, without any one oscillator's own.
+    pub(super) all_pitch: f32,
     pub(super) cutoff_oct: f32,
     pub(super) resonance: f32,
     pub(super) pulse_width: f32,
@@ -121,6 +123,7 @@ impl Default for ModBus {
     fn default() -> Self {
         Self {
             pitch: [0.0; OSCS],
+            all_pitch: 0.0,
             cutoff_oct: 0.0,
             resonance: 0.0,
             pulse_width: 0.0,
@@ -150,6 +153,7 @@ impl ModBus {
         let all = sum(ModDest::Pitch);
         self.pitch = [ModDest::Osc1Pitch, ModDest::Osc2Pitch, ModDest::Osc3Pitch]
             .map(|to| (all + sum(to)) * PITCH_SEMIS);
+        self.all_pitch = all * PITCH_SEMIS;
         self.cutoff_oct = sum(ModDest::Cutoff) * CUTOFF_OCT;
         self.resonance = sum(ModDest::Resonance);
         self.pulse_width = sum(ModDest::PulseWidth) * PULSE_WIDTH;

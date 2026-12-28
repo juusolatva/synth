@@ -2,6 +2,7 @@
 //! `compile_patch`, which produces this (PLAN.md 3.7).
 
 mod depth;
+mod string;
 
 use std::ops::RangeInclusive;
 
@@ -18,6 +19,7 @@ use project::patch_param::log_or_off;
 use super::noise_fm::{MAX_FM_DEPTH, MAX_FM_HZ, MIN_FM_HZ};
 use depth::DEFAULT_UNI_DETUNE_CENTS;
 pub use depth::MAX_UNISON;
+pub use string::StringPatch;
 
 /// Voices per instrument (PLAN.md 2.2). Allocated once.
 pub const MAX_VOICES: usize = 16;
@@ -213,6 +215,8 @@ pub struct SynthPatch {
     pub mod_env: AdsrParams,
     /// Every slot by position, in use or not.
     pub mods: ModSlots,
+    /// Only a string plays it.
+    pub string: StringPatch,
 }
 
 impl Default for SynthPatch {
@@ -281,6 +285,7 @@ impl Default for SynthPatch {
                 release_s: 0.25,
             },
             mods: ModSlots::default(),
+            string: StringPatch::default(),
         }
     }
 }
@@ -358,6 +363,7 @@ impl SynthPatch {
         self.noise_level = clamp_or(self.noise_level, 0.0, 1.0, 0.0);
         self.sanitize_percussion();
         self.sanitize_depth();
+        self.sanitize_string();
         self.amp_env = self.amp_env.sanitized();
         self.filter_env = self.filter_env.sanitized();
         let f = &mut self.filter;
@@ -506,7 +512,10 @@ impl SynthPatch {
 
     /// Applies a parameter of one of the groups that have their own setter.
     fn set_grouped(&mut self, param: u16, raw: Raw) -> bool {
-        self.set_osc(param, raw) || self.set_percussion(param, raw) || self.set_depth(param, raw)
+        self.set_osc(param, raw)
+            || self.set_percussion(param, raw)
+            || self.set_depth(param, raw)
+            || self.set_string(param, raw)
     }
 
     /// Applies one per-oscillator parameter. False for any other index.

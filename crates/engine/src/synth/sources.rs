@@ -251,6 +251,19 @@ impl Sources {
         (white, fm_on.then(|| self.fm_state.bend(bp.noise_fm, white)))
     }
 
+    /// The noise alone for one frame, under its level envelope: what a voice
+    /// without oscillators takes from here.
+    #[inline]
+    pub(super) fn next_noise_alone(&mut self, bp: &BlockParams, on: bool, level: f32) -> f32 {
+        let envs = self.next_level_envs(bp.env_on);
+        if !on {
+            return 0.0;
+        }
+        let white = self.noise.next_sample();
+        let noise = self.coloured(bp.pink, white) * level;
+        shaped(noise, bp.env_on[OSCS], envs[OSCS])
+    }
+
     /// Whether a source that sounds has more than one copy and they are panned
     /// apart.
     pub(super) fn is_wide(&self, active: &[bool; SOURCES]) -> bool {

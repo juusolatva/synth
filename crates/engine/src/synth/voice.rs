@@ -6,6 +6,7 @@ use std::ops::Range;
 use dsp::adsr::{Adsr, AdsrParams};
 use dsp::osc::Waveform;
 use dsp::smoothed::Smoothed;
+use dsp::string::StringSettings;
 use dsp::svf::{FilterMode, Svf};
 use dsp::unison::Stack;
 use dsp::{BLOCK, StereoBuf};
@@ -16,8 +17,10 @@ use super::noise_fm::NoiseFm;
 use super::patch::{FixedRouting, LfoSettings, OSCS};
 use super::sources::{LevelSettings, SOURCES, Sources};
 use crate::instrument::BeatClock;
+use string::Strung;
 
 mod stacked;
+mod string;
 
 /// Oscillator frequencies, the glide, the LFO, the filter coefficients and the
 /// tremolo ramp update every this many frames.
@@ -103,6 +106,9 @@ pub(crate) struct BlockParams {
     /// The unison of each oscillator, and whether any of them is stacked.
     pub(crate) unison: [Stack; OSCS],
     pub(crate) stacked: bool,
+    /// Notes started now play a string, with `string`'s settings.
+    pub(crate) strung: bool,
+    pub(crate) string: StringSettings,
 }
 
 #[derive(Debug)]
@@ -115,6 +121,10 @@ pub(crate) struct Voice {
     right: Svf,
     /// Unison has spread the voice; it stays so until a note from silence.
     stereo: bool,
+    /// Not the plain oscillators: a string, spread, or fading an old source
+    /// out. It is one flag so that the plain path keeps its one test.
+    aside: bool,
+    strung: Box<Strung>,
     modulation: Modulation,
     /// The voice started from idle and has not had its first control tick.
     fresh: bool,
@@ -145,6 +155,8 @@ impl Voice {
             filter: Svf::new(sample_rate),
             right: Svf::new(sample_rate),
             stereo: false,
+            aside: false,
+            strung: Box::new(Strung::new(index, sample_rate)),
             modulation: Modulation::new(index, [envs[1], envs[2]], sample_rate),
             fresh: false,
             vel_norm: 0.0,
@@ -266,11 +278,16 @@ impl Voice {
         glide: bool,
         bp: &BlockParams,
     ) {
-        if self.env.is_idle() {
+        let sounding = !self.env.is_idle();
+        if sounding {
+            self.restrike(note, bp);
+        }
+        if !sounding {
             // Everything that carries state from the last note starts clean.
             self.sources.reset();
             self.filter.reset();
             self.stereo = false;
+            self.aside = self.strung.start_from_silence(bp.strung);
             self.modulation.reset();
             self.fresh = true;
             self.vel_gain.snap(vel_gain);
@@ -297,6 +314,7 @@ impl Voice {
     /// Mono: moves to another note while the key gate stays on. With `retrigger`
     /// the envelope attacks again (from its current level).
     pub(crate) fn change_note(&mut self, note: u8, glide: bool, retrigger: bool, bp: &BlockParams) {
+        self.strung.change_note(note, self.note, retrigger);
         self.note = note;
         self.gate = true;
         self.set_pitch(note, glide);
@@ -318,10 +336,12 @@ impl Voice {
         self.gate = false;
         self.env.note_off();
         self.modulation.release();
+        self.strung.release();
     }
 
     /// Quick release for panic and all-notes-off.
     pub(crate) fn kill(&mut self) {
+        self.strung.mute_feed();
         self.fade_out(PANIC_RELEASE_S);
     }
 
@@ -394,8 +414,8 @@ impl Voice {
         self.modulation.set_waves(bp);
         self.sources.set_waves(bp);
         self.set_pulse_widths(bp, range.start);
-        if bp.stacked || self.stereo {
-            self.render_stacked(bp, out, range);
+        if bp.stacked || self.aside {
+            self.render_aside(bp, out, range);
         } else if self.modulation.is_routed(bp) {
             self.render_frames::<true>(bp, out, range);
         } else {

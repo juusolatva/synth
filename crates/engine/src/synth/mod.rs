@@ -14,9 +14,8 @@ mod runtime;
 mod sources;
 mod voice;
 
-#[cfg(test)]
-use dsp::BLOCK;
-use dsp::StereoBuf;
+use dsp::string::StringRing;
+use dsp::{BLOCK, StereoBuf};
 use project::ids::{NO_INSERT, ParamId, ParamKind};
 use project::patch::SoundModel;
 
@@ -26,7 +25,8 @@ pub use drum::{DrumKit, PadConfig};
 use layer::Layered;
 use note_stack::NoteStack;
 pub use patch::{
-    FilterSettings, FixedRouting, LfoSettings, MAX_VOICES, OSCS, OscSettings, SynthPatch,
+    FilterSettings, FixedRouting, LfoSettings, MAX_VOICES, OSCS, OscSettings, StringPatch,
+    SynthPatch,
 };
 pub use project::model::MAX_PADS;
 use ride::RideSound;
@@ -46,6 +46,8 @@ pub struct SynthInstrument {
     held: NoteStack,
     /// Always there, so that a live change to a ride allocates nothing.
     ride: RideSound,
+    /// The open strings ringing along with a string's voices.
+    ring: StringRing,
 }
 
 /// The unit tests look at the patch and the block parameters directly.
@@ -78,6 +80,7 @@ impl SynthInstrument {
             next_age: 0,
             held: NoteStack::default(),
             ride: RideSound::new(sample_rate),
+            ring: StringRing::new(sample_rate),
         }
     }
 
@@ -208,7 +211,15 @@ impl SynthInstrument {
         if new.voices != self.runtime.patch.voices {
             self.release_all();
         }
+        // Voices rendered while the ringing was off left feeds behind.
+        if self.runtime.patch.string.ring == 0.0 && new.string.ring > 0.0 {
+            self.voices.iter_mut().for_each(Voice::drop_feed);
+        }
         self.runtime.apply(new, &mut self.voices);
+    }
+
+    fn has_ring(&self) -> bool {
+        self.runtime.patch.string.ring > 0.0 || !self.ring.is_idle()
     }
 }
 
@@ -219,6 +230,25 @@ impl SynthInstrument {
     #[inline(never)]
     fn render_ride(&mut self, out: &mut StereoBuf, from: usize, to: usize) {
         self.ride.render(&self.runtime.bp, out, from..to);
+    }
+
+    /// Feeds the ringing strings with the sum of the string voices and adds
+    /// what rings to both sides, at the patch's output gain without its pan.
+    #[cold]
+    #[inline(never)]
+    fn render_ring(&mut self, out: &mut StereoBuf, from: usize, to: usize) {
+        let mut feed = [0.0; BLOCK];
+        for v in self.voices.iter_mut() {
+            v.take_feed(&mut feed, from..to);
+        }
+        let level = self.runtime.patch.string.ring;
+        let bp = &self.runtime.bp;
+        for (i, &x) in feed.iter().enumerate().take(to).skip(from) {
+            let ring = self.ring.next_sample(x, level);
+            let ring = ring * bp.out_l.at(i).max(bp.out_r.at(i));
+            out.l[i] += ring;
+            out.r[i] += ring;
+        }
     }
 }
 
@@ -235,6 +265,9 @@ impl BlockRender for SynthInstrument {
             }
             if self.ride.is_ringing() {
                 self.render_ride(out, from, to);
+            }
+            if self.has_ring() {
+                self.render_ring(out, from, to);
             }
         }
     }
@@ -278,7 +311,8 @@ impl Instrument for SynthInstrument {
         }
         self.apply_patch(self.layer.played());
         // With nothing sounding there is nothing to glide from.
-        if self.voices.iter().all(Voice::is_idle) && !self.ride.is_ringing() {
+        let quiet = !self.ride.is_ringing() && self.ring.is_idle();
+        if quiet && self.voices.iter().all(Voice::is_idle) {
             self.runtime.snap_gains();
         }
     }
@@ -301,6 +335,7 @@ impl Instrument for SynthInstrument {
             v.kill();
         }
         self.ride.stop();
+        self.ring.stop();
     }
 }
 

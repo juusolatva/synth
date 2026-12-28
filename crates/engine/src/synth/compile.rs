@@ -3,10 +3,13 @@
 use dsp::adsr::AdsrParams;
 use dsp::lfo::LfoWave;
 use dsp::osc::Waveform;
+use dsp::string::StringSettings;
 use dsp::svf::FilterMode;
 use project::patch as spec;
 
-use super::patch::{FilterSettings, FixedRouting, LfoSettings, OSCS, OscSettings, SynthPatch};
+use super::patch::{
+    FilterSettings, FixedRouting, LfoSettings, OSCS, OscSettings, StringPatch, SynthPatch,
+};
 
 fn wave(w: spec::Wave) -> Waveform {
     match w {
@@ -69,6 +72,23 @@ fn adsr(a: &spec::AdsrSpec) -> AdsrParams {
     }
 }
 
+fn string(s: &spec::StringSpec) -> StringPatch {
+    StringPatch {
+        voice: StringSettings {
+            decay_s: s.decay_s,
+            brightness: s.brightness,
+            pick_pos: s.pick_pos,
+            pickup_pos: s.pickup_pos,
+            hardness: s.hardness,
+            mute: s.mute,
+            beat_cents: s.beat_cents,
+            unevenness: s.unevenness,
+            feedback: s.feedback,
+        },
+        ring: s.ring,
+    }
+}
+
 /// Turns a patch from the project model into the synth's runtime patch. Only
 /// the first [`OSCS`] oscillators are used and missing ones are silent (level
 /// 0). Every value is clamped and NaN takes its default, so the result is
@@ -125,6 +145,7 @@ pub fn compile_patch(spec: &spec::PatchSpec) -> SynthPatch {
         lfo2: lfo(&spec.lfo2),
         mod_env: adsr(&spec.mod_env),
         mods: spec.mods,
+        string: string(&spec.string),
     }
     .sanitized()
 }
@@ -442,6 +463,8 @@ mod tests {
             },
             mod_env: params(0.41, 0.52, 0.63, 0.74),
             mods: full_mods(),
+            // The string has a test of its own, in `patch::string`.
+            string: StringPatch::default(),
         }
     }
 
