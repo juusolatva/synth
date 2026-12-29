@@ -129,8 +129,8 @@ const HASHES: [(&str, u64); 84] = [
     ("crunch string @ 48000", 0xa740_6409_156a_ee2d),
     ("lead string @ 44100", 0x7b37_7a25_1526_dab5),
     ("lead string @ 48000", 0x1fc0_fc3d_5b8a_b711),
-    ("snare @ 44100", 0xed57_88f0_0efe_e071),
-    ("snare @ 48000", 0x5c01_7fff_183b_918d),
+    ("snare @ 44100", 0x3d95_cecc_6e29_ff2d),
+    ("snare @ 48000", 0xf56f_6966_d4ad_b0b9),
     ("crash @ 44100", 0xbd4a_1b3b_ba77_e6d4),
     ("crash @ 48000", 0x7818_62c2_e3aa_07ef),
 ];

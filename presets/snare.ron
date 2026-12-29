@@ -54,7 +54,7 @@
         ),
         pan: 0.0,
         vel_sens: 0.85,
-        trim_db: -2.69,
+        trim_db: -1.19,
         pitch_env: (
             amount_semis: 7.492,
             decay_s: 0.024,
