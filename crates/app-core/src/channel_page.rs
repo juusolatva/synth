@@ -337,7 +337,7 @@ impl App {
                 let pan = stepped_value(&PAN_ROW, self.channel_pan(strip), size, dir);
                 self.mixer_set_pan(strip, pan, true);
             }
-            ChannelRow::Choke => self.channel_step_choke(patch, dir),
+            ChannelRow::Choke => self.channel_step_choke(dir),
             ChannelRow::Send(_) => {
                 let step = if coarse { SEND_STEP_DB } else { SEND_FINE_DB };
                 self.mixer_nudge_send(dir, step);
@@ -360,7 +360,7 @@ impl App {
     }
 
     /// One group up or down, stopping at none and the highest.
-    fn channel_step_choke(&mut self, patch: PatchId, dir: f32) {
+    fn channel_step_choke(&mut self, dir: f32) {
         let Some((pad, now)) = self.channel_choke() else {
             return;
         };
@@ -369,7 +369,7 @@ impl App {
         } else {
             now.saturating_sub(1)
         };
-        self.set_choke(pad, to, Some(choke_key(patch, pad.note)));
+        self.set_choke(pad, to, Some(choke_key(pad)));
     }
 
     /// Gives `pad` the choke group `choke`, when it is another one.

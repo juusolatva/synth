@@ -5,7 +5,7 @@ use engine::offline::{RenderOptions, VecSink, render_project};
 use engine::{Command, Engine, EngineConfig};
 use project::edit::Edit;
 use project::ids::{KitId, Slot, TrackId};
-use project::model::{InstrumentRef, Project, Track};
+use project::model::{InstrumentRef, KitSpec, Project, Track};
 
 use super::mirror::{check, mirror};
 use super::pointer_channel::{bare_snare, click, keys, part};
@@ -205,6 +205,35 @@ fn every_track_on_the_kit_gets_the_group_and_nothing_else() {
     assert_eq!(held(&mut app), [Some(0); 2]);
     press(&mut app, "ctrl-r");
     assert_eq!(held(&mut app), [Some(4); 2]);
+}
+
+/// A key names the kit's pad, not its sound: a kit with the same sounds on the
+/// same notes is another one.
+#[test]
+fn quick_steps_on_two_kits_that_share_a_sound_are_two_undo_steps() {
+    let mut app = on_choke();
+    let first = app.edited_kit().expect("a kit").clone();
+    let other = KitId(901);
+    let twin = Edit::AddKit {
+        kit: KitSpec {
+            id: other,
+            ..first.clone()
+        },
+    };
+    let edits = Edit::Group(vec![twin, second_track(other)]);
+    assert!(app.edit("Setup", edits, None), "{:?}", app.ui.status);
+    app.history.clear();
+    let groups = |app: &App| {
+        [first.id, other].map(|id| app.project.kit(id).expect("the kit").pads[SNARE].choke)
+    };
+
+    keys(&mut app, "l");
+    app.ui.track = Some(TrackId(900));
+    keys(&mut app, "l l");
+    assert_eq!(groups(&app), [1, 2]);
+    assert_eq!(app.history.undo_len(), 2);
+    press(&mut app, "u");
+    assert_eq!(groups(&app), [1, 0]);
 }
 
 /// Changes and instrument swaps that wait for a full queue arrive in order.

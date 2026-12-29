@@ -15,7 +15,9 @@
 //! Note and clip ids are session counters and fit in [`NOTE_ID_BITS`] bits.
 
 use project::history::UNTIMED_KEYS;
-use project::ids::{ClipId, NoteId, PatchId, ReturnId, StripId};
+use project::ids::{ClipId, NoteId, ReturnId, StripId};
+
+use crate::channel_page::PadRef;
 
 /// Bits of a note id that a key keeps; the bits above hold the family.
 pub(crate) const NOTE_ID_BITS: u32 = 56;
@@ -149,10 +151,12 @@ pub(crate) fn send_level_key(strip: StripId, to: ReturnId) -> u64 {
     mixer_key(MIXER_SEND_LEVEL, strip, extra)
 }
 
-/// Held choke group keys: one undo step per pad, named by its channel's patch
-/// and its note.
-pub(crate) fn choke_key(patch: PatchId, note: u8) -> u64 {
-    mixer_key(MIXER_CHOKE, StripId::Channel(patch), u64::from(note))
+/// Held choke group keys: one undo step per pad. The group belongs to the kit,
+/// not to the patch, which another kit's pad may share: the kit takes the
+/// place of the strip's id.
+pub(crate) fn choke_key(pad: PadRef) -> u64 {
+    let kit = u64::from(pad.kit.0) << MIXER_EXTRA_BITS;
+    mixer_key(MIXER_CHOKE, StripId::Master, u64::from(pad.note)) | kit
 }
 
 /// Bits of a parameter index in an insert parameter key.
@@ -168,6 +172,7 @@ pub(crate) fn insert_param_key(strip: StripId, index: u8, param: u16) -> u64 {
 mod tests {
     use std::collections::HashSet;
 
+    use project::ids::PatchId;
     use project::patch_param::PATCH_PARAMS;
 
     use super::*;
@@ -221,7 +226,7 @@ mod tests {
 
     #[test]
     fn mixer_coalesce_keys_disjoint() {
-        use project::ids::{ReturnId, TrackId};
+        use project::ids::{PatchId, ReturnId, TrackId};
         let strips = [
             StripId::Master,
             StripId::Track(TrackId(0)),

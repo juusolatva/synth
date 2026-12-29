@@ -40,6 +40,8 @@ pub struct ChannelView {
 const LINE_CHARS: usize = LIST_WIDTH as usize - 2;
 /// What the note of a shared choke group starts with.
 const CUTS: &str = "cuts and is cut by ";
+/// Cells left for the names after it. A list too narrow does not compile.
+const NAMES_CHARS: usize = LINE_CHARS - CUTS.len();
 
 /// The pads of a choke group in at most `cells` cells: all of them, else as
 /// many whole names as fit and a count of the rest, else the first one cut.
@@ -169,7 +171,7 @@ impl App {
         if others.is_empty() {
             return format!("no other pad is in group {group}");
         }
-        format!("{CUTS}{}", group_names(&others, LINE_CHARS - CUTS.len()))
+        format!("{CUTS}{}", group_names(&others, NAMES_CHARS))
     }
 
     fn push_effect_rows(&self, strip: StripId, rows: &mut Vec<ChannelRowView>) {
