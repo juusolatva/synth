@@ -18,8 +18,9 @@ use crate::view::QuestionView;
 /// is ignored: a held key repeats, and must not delete files nobody has seen.
 const DELETE_PAUSE_MS: u64 = 700;
 
-/// The most files looked at for one question, and the bytes after which no
-/// further one is: all of them stay open and parsed while it is asked.
+/// The most files offered in one question, which stay open and parsed while it
+/// is asked, and the bytes of files looked at, offered or not, after which no
+/// further one is.
 const MAX_OFFERS: usize = 16;
 const MAX_OFFER_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -110,10 +111,8 @@ impl Loaded<'_> {
                 return (offers, false);
             };
             let size = std::fs::symlink_metadata(&path).map_or(0, |meta| meta.len());
-            if let Some(offer) = self.inspect(path, &look) {
-                offers.push_back(offer);
-                bytes += size;
-            }
+            bytes += size;
+            offers.extend(self.inspect(path, &look));
         }
         (offers, files.next().is_some())
     }
@@ -233,6 +232,9 @@ impl App {
             song: self.song_path.as_deref(),
         };
         let (queue, more) = loaded.offers(files.unwrap_or_default(), look);
+        if more && queue.is_empty() {
+            self.set_status("There are more recovery files than were looked at");
+        }
         self.ui.recover = (!queue.is_empty()).then_some(Offers {
             queue,
             note: None,
