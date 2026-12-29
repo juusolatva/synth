@@ -508,6 +508,8 @@ impl Project {
         self.next_session_id = self.next_session_id.max(used.saturating_add(1));
     }
 
+    /// Moves `next_id` off `used`, the id of something that is already in the
+    /// project.
     pub(crate) fn bump_id(&mut self, used: u32) {
         if used < self.next_id {
             return;

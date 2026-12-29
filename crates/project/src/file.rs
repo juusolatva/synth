@@ -8,6 +8,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize};
 
 use crate::automation::TrackParam;
@@ -412,21 +413,45 @@ fn sync_dir_of(path: &Path) {
 /// `AlreadyExists` error. Of a symlink the link is moved, not its target.
 pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::io::ErrorKind;
-    match std::fs::hard_link(from, to) {
-        Ok(()) => std::fs::remove_file(from).inspect_err(|_| {
-            // One file must not be left with two names.
-            let _ = std::fs::remove_file(to);
-        })?,
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(e),
-        // No hard links here.
-        Err(_) => rename_unless_taken(from, to)?,
+    // Not every file system can do the first two, which are atomic.
+    let mut done = Ok(());
+    for step in [rename_no_replace, link_unless_taken, rename_unless_taken] {
+        done = step(from, to);
+        match &done {
+            Err(e) if e.kind() != ErrorKind::AlreadyExists => {}
+            _ => break,
+        }
     }
+    done?;
     sync_dir_of(to);
     Ok(())
 }
 
+/// [`move_new`] in one step of the kernel.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+pub(crate) fn rename_no_replace(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// [`move_new`] with a hard link, which fails if the name is taken.
+pub(crate) fn link_unless_taken(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::hard_link(from, to)?;
+    std::fs::remove_file(from).inspect_err(|_| {
+        // One file must not be left with two names.
+        let _ = std::fs::remove_file(to);
+    })
+}
+
 /// [`move_new`] with a rename, which replaces: so the name is first taken with
 /// an empty file, which fails if anything has it, and that file is replaced.
+/// The last resort: a file that another program puts in place of the empty one
+/// between the two calls is lost.
 pub(crate) fn rename_unless_taken(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::File::create_new(to)?;
     std::fs::rename(from, to).inspect_err(|_| {
@@ -569,7 +594,9 @@ pub(crate) fn open_without_waiting(
     path: &Path,
     options: &mut std::fs::OpenOptions,
 ) -> std::io::Result<std::fs::File> {
-    let file = options.custom_flags(libc::O_NONBLOCK).open(path)?;
+    let file = options
+        .custom_flags(OFlags::NONBLOCK.bits().cast_signed())
+        .open(path)?;
     if file.metadata()?.is_file() {
         Ok(file)
     } else {

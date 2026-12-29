@@ -490,3 +490,29 @@ fn an_id_near_the_end_leaves_room_for_new_ones() {
     assert!(id < u32::MAX - 1, "{id}");
     assert!(p.patterns.iter().all(|x| x.id.0 != id));
 }
+
+/// The ids leave two widest gaps when the return is gone, and the later one
+/// starts at its id.
+#[test]
+fn a_return_with_a_high_id_that_comes_back_keeps_its_id_to_itself() {
+    let mut p = base();
+    let high = ReturnId(u32::MAX / 2 + 1);
+    let mut ret = p.mixer.returns[0].clone();
+    ret.id = high;
+    p.patterns.push(Pattern {
+        id: PatternId(u32::MAX / 2),
+        notes: Vec::new(),
+        ..p.patterns[0].clone()
+    });
+    p.patterns.push(Pattern {
+        id: PatternId(u32::MAX - 1),
+        notes: Vec::new(),
+        ..p.patterns[0].clone()
+    });
+    p.recompute_next_id();
+    assert_eq!(p.next_id, high.0, "the case this is about");
+    ret.slot = p.free_return_slot().unwrap();
+    let index = p.mixer.returns.len();
+    p.apply(Edit::AddReturn { index, ret }).unwrap();
+    assert_ne!(p.alloc_id(), high.0);
+}
