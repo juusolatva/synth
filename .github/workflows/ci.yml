@@ -4,14 +4,19 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Weekly, as OSV-Scanner: a new stable Rust, runner image or system package can
+  # break main without a push.
+  schedule:
+    - cron: '10 16 * * 6'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push to the same PR cancels the run it supersedes; runs on main always finish.
+# A newer push to the same PR cancels the run it supersedes; a run on main that has started always finishes.
+# One group per event type, so a scheduled run never replaces a waiting push.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
