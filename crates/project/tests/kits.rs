@@ -277,3 +277,53 @@ fn loading_normalizes_kits_and_reports_broken_ones() {
         assert!(problems.contains(message), "{problems}");
     }
 }
+
+fn choke(note: u8, choke: u8) -> Edit {
+    Edit::SetPadChoke {
+        kit: KIT,
+        note,
+        choke,
+    }
+}
+
+#[test]
+fn a_choke_group_is_set_clamped_and_restored_by_the_inverse() {
+    let mut p = with_kit();
+    let before = p.clone();
+    let (inverse, dirty) = p.apply(choke(38, 3)).unwrap();
+    assert_eq!(
+        (p.drum_kits[0].pads[0].choke, p.drum_kits[0].pads[1].choke),
+        (0, 3)
+    );
+    assert_eq!(inverse, choke(38, 0));
+    let op = MixerOp::PadChoke {
+        kit: KIT,
+        note: 38,
+        choke: 3,
+    };
+    assert_eq!(dirty.mixer_ops, [op]);
+    assert!(!dirty.affects_score() && dirty.patches.is_empty());
+    assert_eq!(project_from_ron(&project_to_ron(&p)).unwrap(), p);
+
+    let (back, _) = p.apply(choke(38, 200)).unwrap();
+    assert_eq!(p.drum_kits[0].pads[1].choke, 8, "clamped");
+    p.apply(back).unwrap();
+    assert_eq!(p.drum_kits[0].pads[1].choke, 3);
+    p.apply(inverse).unwrap();
+    assert_eq!(p, before);
+}
+
+#[test]
+fn a_choke_group_needs_a_known_kit_and_pad() {
+    let mut p = with_kit();
+    let no_kit = Edit::SetPadChoke {
+        kit: KitId(99),
+        note: 36,
+        choke: 1,
+    };
+    assert!(matches!(refused(&mut p, no_kit), EditError::Missing(_)));
+    assert!(matches!(
+        refused(&mut p, choke(37, 1)),
+        EditError::Missing(_)
+    ));
+}

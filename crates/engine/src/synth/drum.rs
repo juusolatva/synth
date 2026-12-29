@@ -322,6 +322,16 @@ impl Instrument for DrumKit {
         self.pads.get(usize::from(pad)).map(|p| p.layer.base())
     }
 
+    fn set_pad_choke(&mut self, pad: u8, group: u8) {
+        if let Some(pad) = self.pads.get_mut(usize::from(pad)) {
+            pad.choke = group;
+        }
+    }
+
+    fn pad_choke(&self, pad: u8) -> Option<u8> {
+        self.pads.get(usize::from(pad)).map(|p| p.choke)
+    }
+
     fn set_lanes(&mut self, lanes: &[(u16, f32)]) {
         for (i, pad) in self.pads.iter_mut().enumerate() {
             let own = lanes

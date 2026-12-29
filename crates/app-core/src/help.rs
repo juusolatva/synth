@@ -2,6 +2,7 @@
 //! is scrolled. The page "here" follows what has the keys now; the others list
 //! a part of the keymap, the commands or the mouse, the same in every state.
 
+use crate::ChannelRow;
 use crate::action::Action;
 use crate::app::App;
 use crate::commands::COMMANDS;
@@ -28,6 +29,8 @@ enum Body {
     Tables(&'static [(Mode, Scope)]),
     /// The Sound page's table, and what its rows do not say.
     Instrument,
+    /// The Channel page's table, and what its choke row does not say.
+    Channel,
     /// The Mod page: its own table and the keys it shares with Sound.
     Matrix,
     /// The insert editor's tables, and what an effect's rows do not say.
@@ -60,7 +63,7 @@ const PAGES: [(&str, Body); 14] = [
     ),
     ("instrument", Body::Instrument),
     ("matrix", Body::Matrix),
-    ("channel", Body::Tables(&[(Mode::Normal, Scope::Channel)])),
+    ("channel", Body::Channel),
     ("mixer", Body::Tables(&[(Mode::Normal, Scope::Mixer)])),
     ("insert editor", Body::InsertEditor),
     ("piano and insert", Body::PianoInsert),
@@ -275,6 +278,7 @@ impl App {
             Body::Tables(tables) => self.table_groups(tables),
             Body::Instrument => self.instrument_page(),
             Body::Matrix => self.matrix_page(),
+            Body::Channel => self.channel_page(),
             Body::InsertEditor => self.insert_editor_page(),
             Body::PianoInsert => vec![piano::help_group(), insert::help_group()],
             Body::Commands => vec![command_group()],
@@ -305,6 +309,12 @@ impl App {
     fn instrument_page(&self) -> Vec<HelpGroup> {
         let mut groups = self.table_groups(&[(Mode::Normal, Scope::Instrument)]);
         add_notes(&mut groups, &INSTRUMENT_NOTES);
+        groups
+    }
+
+    fn channel_page(&self) -> Vec<HelpGroup> {
+        let mut groups = self.table_groups(&[(Mode::Normal, Scope::Channel)]);
+        add_notes(&mut groups, &CHANNEL_NOTES);
         groups
     }
 
@@ -392,12 +402,25 @@ impl App {
     fn page_description(&self, scope: Scope, action: Action) -> Option<&'static str> {
         let channel =
             matches!(scope, Scope::Channel | Scope::Instrument) && self.channel_patch().is_some();
-        if channel && let Some(text) = channel_description(action) {
+        if channel && let Some(text) = self.channel_row_description(action) {
             return Some(text);
         }
         let matrix = matches!(scope, Scope::Matrix | Scope::Instrument)
             && self.shows_page(crate::view::InstPage::Mod);
         matrix.then(|| matrix_description(action)).flatten()
+    }
+
+    /// What a key does on the selected row of the Channel page. "here" has no
+    /// notes, so on the Choke group row the value keys name it, briefly enough
+    /// for its columns at 100x30.
+    fn channel_row_description(&self, action: Action) -> Option<&'static str> {
+        let on_choke = self
+            .channel_patch()
+            .is_some_and(|patch| self.channel_row(patch) == ChannelRow::Choke);
+        on_choke
+            .then(|| choke_description(action))
+            .flatten()
+            .or_else(|| channel_description(action))
     }
 
     /// The scopes that take the keys before Global, the first one first: an
@@ -545,6 +568,11 @@ const INSTRUMENT_NOTES: [(&str, &str); 6] = [
     ("Unison", "more voices, more work: costs CPU"),
     ("Uni spread", "and big chords cost the most"),
 ];
+const CHANNEL_NOTES: [(&str, &str); 3] = [
+    ("Choke group", "a hit cuts the group's others"),
+    ("Choke group", "h l step it, 0 is none"),
+    ("Choke group", "Enter types a number, 0 to 8"),
+];
 const MATRIX_NOTES: [(&str, &str); 4] = [
     ("a slot", "From moves To by the Amount"),
     ("Scaled by", "a second source scales the move"),
@@ -630,6 +658,17 @@ fn channel_description(action: Action) -> Option<&'static str> {
         Action::MixerMute => "Mute the pad",
         Action::MixerAlt => "Send pre / post",
         Action::MixerAddReturn => "New reverb return",
+        _ => return None,
+    })
+}
+
+/// What a value key does on the Choke group row.
+fn choke_description(action: Action) -> Option<&'static str> {
+    Some(match action {
+        Action::ParamCoarseUp | Action::ParamFineUp => "Choke group up",
+        Action::ParamCoarseDown | Action::ParamFineDown => "Choke group down",
+        Action::ParamDefault => "No choke group",
+        Action::ParamEnterValue => "Type a choke group",
         _ => return None,
     })
 }

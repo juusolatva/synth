@@ -157,6 +157,27 @@ fn a_replaced_kit_comes_back_through_the_garbage_queue() {
     assert_eq!(rig.freed, 6, "three swaps and three old instruments");
 }
 
+/// Choke groups changed while pads and cymbals ring, and for no pad.
+#[test]
+fn choke_changes_never_allocate() {
+    let mut rig = Rig::new();
+    let before = violations();
+    rig.step(vec![kit_cmd(), pad_patch_cmd(Pad(4), crash_patch())], 64);
+    for round in 0..24u8 {
+        let group = |pad| Command::SetPadChoke {
+            track: 0,
+            pad,
+            group: round % 3,
+        };
+        let mut cmds = vec![note(67), note(65)];
+        cmds.extend([4, 3, 2, 9].map(group));
+        cmds.push(note(64));
+        rig.step(cmds, SIZES[usize::from(round) % 4]);
+    }
+    assert_eq!(violations() - before, 0, "allocated or freed in process");
+    assert_eq!(rig.handle.shared.leaked_garbage(), 0);
+}
+
 /// Pads with unison of every count, mod slots, LFO 2 and pink noise, turned
 /// while they sound.
 #[test]

@@ -44,7 +44,7 @@ struct Op {
 }
 
 /// 22 older kinds, 18 mixer kinds, 2 drum kit kinds, then `Group`.
-const KINDS: u8 = 43;
+const KINDS: u8 = 44;
 const FIRST_MIXER_KIND: u8 = 22;
 const FIRST_KIT_KIND: u8 = 40;
 const GROUP_KIND: u8 = KINDS - 1;
@@ -395,9 +395,13 @@ fn instrument_from(p: &Project, x: u32) -> InstrumentRef {
     }
 }
 
-/// Builds the drum kit edits: `AddKit` and `RemoveKit`. Some have no pads, two
-/// pads on a note, a missing patch or a used id.
+/// Builds the drum kit edits: `AddKit`, `RemoveKit` and `SetPadChoke`. Some
+/// have no pads, two pads on a note, a missing patch, a used id or a note no
+/// pad has.
 fn make_kit_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
+    if kind == FIRST_KIT_KIND + 2 {
+        return common::choke_edit(p, (op.b, op.c, op.e), (op.d % 12) as u8);
+    }
     if kind != FIRST_KIT_KIND {
         return Edit::RemoveKit {
             id: pick(&p.drum_kits, op.b).map_or(KitId(9999), |k| k.id),
@@ -450,6 +454,9 @@ fn make_patch_edit(p: &mut Project, kind: u8, op: &Op) -> Edit {
             let mut patch = pick(&p.patches, op.a).cloned().unwrap_or_default();
             patch.name = format!("Tweaked {}", op.c % 10);
             patch.glide_ms = op.fv.abs();
+            if op.e.is_multiple_of(13) {
+                patch.id = PatchId(9999);
+            }
             Edit::SetPatch { patch }
         }
         17 => Edit::SetTempo {
@@ -735,28 +742,10 @@ fn check_invariants(p: &Project) {
                 .all(|w| w[0].start + w[0].length <= w[1].start)
         );
     }
-    check_kit_invariants(p);
+    common::check_kit_invariants(p);
     // Everything the edits accept must also load.
     let loaded = project_from_ron(&project_to_ron(p));
     assert!(loaded.is_ok(), "saved project fails to load: {loaded:?}");
-}
-
-/// Kits sorted by id and pads by note (one per note), ids below `next_id`, and
-/// every reference to a patch or kit resolves.
-fn check_kit_invariants(p: &Project) {
-    assert!(p.drum_kits.windows(2).all(|w| w[0].id < w[1].id));
-    for kit in &p.drum_kits {
-        assert!(kit.id.0 < p.next_id, "kit id {} not passed", kit.id.0);
-        assert!((1..=16).contains(&kit.pads.len()));
-        assert!(kit.pads.windows(2).all(|w| w[0].note < w[1].note));
-        assert!(kit.pads.iter().all(|pad| p.patch(pad.patch()).is_some()));
-    }
-    for t in &p.tracks {
-        match t.instrument {
-            InstrumentRef::Synth(id) => assert!(p.patch(id).is_some()),
-            InstrumentRef::DrumKit(id) => assert!(p.kit(id).is_some()),
-        }
-    }
 }
 
 /// The scaffold plus a one-pad kit and a track that plays it, so that random
@@ -1245,7 +1234,10 @@ impl MixerShadow {
             MixerOp::SoloSafe { target, value } => {
                 self.strip_mut(*target).strip.solo_safe = Some(*value);
             }
-            MixerOp::Output { .. } | MixerOp::InsertSidechain { .. } => {}
+            // The shadow has no kit pads: the engine mirror tests compare those.
+            MixerOp::Output { .. }
+            | MixerOp::InsertSidechain { .. }
+            | MixerOp::PadChoke { .. } => {}
             MixerOp::SendSet { .. } => self.apply_send(op),
             MixerOp::InstrumentChanged {
                 track,
@@ -1291,6 +1283,7 @@ fn is_routing_op(op: &MixerOp) -> bool {
             | MixerOp::InstrumentChanged { .. }
             | MixerOp::PanLaw(_)
             | MixerOp::Limiter(_)
+            | MixerOp::PadChoke { .. }
     )
 }
 

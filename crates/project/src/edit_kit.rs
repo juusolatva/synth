@@ -1,12 +1,12 @@
 //! Drum kit edits and everything that resolves a track's instrument (PLAN.md
-//! 4.4): `AddKit`, `RemoveKit` and `SetTrackProps`.
+//! 4.4): `AddKit`, `RemoveKit`, `SetPadChoke` and `SetTrackProps`.
 
 use std::collections::BTreeSet;
 
 use crate::dirty::{Dirty, MixerOp};
 use crate::edit::{Applied, Edit, EditError, problems_to_result, track_dirty};
 use crate::ids::{KitId, PatchId, TrackId};
-use crate::model::{InstrumentRef, KitSpec, Project};
+use crate::model::{InstrumentRef, KitSpec, MAX_CHOKE, Project};
 use crate::validate::{check_kit, clamp_kit};
 
 /// The fields of `Edit::SetTrackProps`.
@@ -55,6 +55,24 @@ impl Project {
             return Err(EditError::InUse(format!("patch {} has a channel", id.0)));
         }
         Ok(())
+    }
+
+    /// Sets the choke group of one pad; the inverse sets the old one.
+    pub(crate) fn set_pad_choke(&mut self, kit: KitId, note: u8, choke: u8) -> Applied {
+        let ki = self.kit_index(kit)?;
+        let pad = self.drum_kits[ki]
+            .pads
+            .iter_mut()
+            .find(|p| p.note == note)
+            .ok_or_else(|| EditError::Missing(format!("pad {note} of kit {}", kit.0)))?;
+        let choke = choke.min(MAX_CHOKE);
+        let old = std::mem::replace(&mut pad.choke, choke);
+        let inverse = Edit::SetPadChoke {
+            kit,
+            note,
+            choke: old,
+        };
+        Ok((inverse, Dirty::op(MixerOp::PadChoke { kit, note, choke })))
     }
 
     pub(crate) fn add_kit(&mut self, mut kit: KitSpec) -> Applied {

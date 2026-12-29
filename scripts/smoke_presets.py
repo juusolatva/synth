@@ -1,6 +1,7 @@
 """The user's own sounds and effect chains in smoke-tui.py: one of each saved,
 found again by the next start in a new song, loaded and deleted, the sound also
-renamed, beside a file that cannot be read and stays as it was."""
+renamed, beside a file that cannot be read and stays as it was. Then a drum
+pad's choke group, set on the same Channel page and found in the saved song."""
 import os
 import shutil
 import tempfile
@@ -103,6 +104,29 @@ def rename_and_delete(app, cap, home):
     expect_gone(app, cap, PICKER)
 
 
+def choke(label, home):
+    """A group typed on the Channel page of a drum pad, saved with the song."""
+    song = os.path.join(home, "choke.song.ron")
+    pid, fd, cap = start_ui(label, (), {"env": {"XDG_CONFIG_HOME": home}})
+    app = (pid, fd, label)
+    os.write(fd, b"3p")
+    expect_on_screen(app, cap, PICKER)
+    os.write(fd, b"G\r")  # Drum Kit is the last entry
+    expect_on_screen(app, cap, "kit Basic Kit")
+    os.write(fd, b"f")
+    expect_on_screen(app, cap, "Choke group")
+    os.write(fd, b"jjj\r")
+    expect_on_screen(app, cap, "0 is none")
+    os.write(fd, b"8\r")
+    expect_on_screen(app, cap, "no other pad is in group 8")
+    os.write(fd, b":w " + song.encode() + b"\r")
+    expect_on_screen(app, cap, "Saved")
+    with open(song, encoding="utf-8") as file:
+        check("choke: 8" in file.read(), label, "the group is not in the song", pid)
+    os.write(fd, b"\x03")
+    quit_cleanly(app, cap)
+
+
 def run_presets(label):
     home = tempfile.mkdtemp(prefix="synth-smoke-presets-")
     spawn_args = {"env": {"XDG_CONFIG_HOME": home}}
@@ -125,6 +149,7 @@ def run_presets(label):
         quit_cleanly(app, cap)
         with open(broken, "rb") as file:
             check(file.read() == BROKEN, label, "the unreadable file was changed")
+        choke(label, home)
     finally:
         shutil.rmtree(home, ignore_errors=True)
-    print(f"[{label}] a sound and an effect chain saved, loaded in another song and deleted, the sound renamed, an unreadable file left alone, terminal restored")
+    print(f"[{label}] a sound and an effect chain saved, loaded in another song and deleted, the sound renamed, an unreadable file left alone, a drum pad's choke group saved with its song, terminal restored")

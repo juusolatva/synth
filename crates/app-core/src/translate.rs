@@ -12,8 +12,10 @@ use engine::mixer::StripRef;
 use engine::synth::compile_patch;
 use engine::{Command, PadPatchSwap, PatchSwap};
 use project::dirty::{Dirty, InstrumentSnapshot, MixerOp, StripFlag, StripParam, StripSnapshot};
-use project::ids::{MAX_INSERTS, ParamId, ParamKind, PatchId, Slot, StripId, insert, strip, synth};
-use project::model::{EffectKind, LimiterModel, Project, SendModel};
+use project::ids::{
+    KitId, MAX_INSERTS, ParamId, ParamKind, PatchId, Slot, StripId, insert, strip, synth,
+};
+use project::model::{EffectKind, InstrumentRef, LimiterModel, Project, SendModel};
 use project::patch::PatchSpec;
 use project::patch_param::{PatchParamId, desc};
 
@@ -345,6 +347,29 @@ impl Translator<'_> {
         }
     }
 
+    /// One `SetPadChoke` per track that plays `kit` in the end state, for the
+    /// pad's position there. A later op that gives a track the kit builds it
+    /// from its own snapshot.
+    fn pad_choke(&mut self, kit: KitId, note: u8, group: u8) {
+        let pads = self.project.kit(kit).map(|k| k.pads.as_slice());
+        let at = pads.and_then(|pads| pads.iter().position(|p| p.note == note));
+        let Some(pad) = at.and_then(|at| u8::try_from(at).ok()) else {
+            return;
+        };
+        let playing = InstrumentRef::DrumKit(kit);
+        for t in self
+            .project
+            .tracks
+            .iter()
+            .filter(|t| t.instrument == playing)
+        {
+            let track = t.slot.0;
+            self.out
+                .cmds
+                .push(Command::SetPadChoke { track, pad, group });
+        }
+    }
+
     /// A track's new instrument: another object when a kit is involved, else
     /// the patch of the synth it keeps.
     fn instrument(&mut self, slot: Slot, instrument: &InstrumentSnapshot, rebuild: bool) {
@@ -425,6 +450,7 @@ impl Translator<'_> {
             MixerOp::PanLaw(law) => self.push(Command::SetPanLaw(*law)),
             MixerOp::Limiter(l) => self.out.cmds.extend(limiter_commands(l)),
             MixerOp::PatchParam { patch, id, value } => self.patch_param(*patch, *id, *value),
+            MixerOp::PadChoke { kit, note, choke } => self.pad_choke(*kit, *note, *choke),
             _ => self.structure_op(op),
         }
     }

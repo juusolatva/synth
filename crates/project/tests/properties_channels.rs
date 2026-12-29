@@ -168,11 +168,13 @@ fn track_edit(p: &mut Project, s: Seed) -> Edit {
 }
 
 fn make_edit(p: &mut Project, s: Seed) -> Edit {
-    match s.kind % 16 {
+    match s.kind % 17 {
         0..=9 => channel_edit(p, s),
         10 | 11 => switch_edit(p, s),
         12 => delete_return(p, s),
         13 => track_edit(p, s),
+        // The channel strips must not see a choke group.
+        14 => common::choke_edit(p, (0, u32::from(s.a), 1), s.b % 10),
         _ => {
             let first = channel_edit(p, Seed { kind: s.a, ..s });
             let change = switch_edit(p, s);

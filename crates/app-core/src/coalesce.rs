@@ -17,6 +17,8 @@
 use project::history::UNTIMED_KEYS;
 use project::ids::{ClipId, NoteId, ReturnId, StripId};
 
+use crate::channel_page::PadRef;
+
 /// Bits of a note id that a key keeps; the bits above hold the family.
 pub(crate) const NOTE_ID_BITS: u32 = 56;
 
@@ -107,6 +109,7 @@ const MIXER_PAN: u64 = 1;
 const MIXER_TRIM: u64 = 2;
 const MIXER_SEND_LEVEL: u64 = 3;
 const MIXER_INSERT_PARAM: u64 = 4;
+const MIXER_CHOKE: u64 = 5;
 
 /// Bits of the `extra` field of a mixer key (an insert index and parameter,
 /// or a send's return).
@@ -146,6 +149,14 @@ pub(crate) fn trim_key(strip: StripId) -> u64 {
 pub(crate) fn send_level_key(strip: StripId, to: ReturnId) -> u64 {
     let extra = u64::from(to.0) & ((1 << MIXER_EXTRA_BITS) - 1);
     mixer_key(MIXER_SEND_LEVEL, strip, extra)
+}
+
+/// Held choke group keys: one undo step per pad. The group belongs to the kit,
+/// not to the patch, which another kit's pad may share: the kit takes the
+/// place of the strip's id.
+pub(crate) fn choke_key(pad: PadRef) -> u64 {
+    let kit = u64::from(pad.kit.0) << MIXER_EXTRA_BITS;
+    mixer_key(MIXER_CHOKE, StripId::Master, u64::from(pad.note)) | kit
 }
 
 /// Bits of a parameter index in an insert parameter key.

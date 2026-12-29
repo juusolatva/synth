@@ -251,8 +251,8 @@ impl App {
     }
 
     /// A click on a row itself: a `+ add` row opens its picker (with no
-    /// return yet, makes one), and a second click on an effect or on mute
-    /// opens the editor or toggles.
+    /// return yet, makes one), and a second click on an effect, on mute or on
+    /// the choke group opens the editor, toggles or types.
     fn channel_row_click(&mut self, row: ChannelRow, was_selected: bool) {
         let action = match row {
             ChannelRow::AddInsert => Action::ChannelAddEffect,
@@ -260,6 +260,7 @@ impl App {
             ChannelRow::AddSend => Action::ChannelAddSend,
             ChannelRow::Insert(_) if was_selected => Action::MixerEdit,
             ChannelRow::Mute if was_selected => Action::MixerMute,
+            ChannelRow::Choke if was_selected => Action::ParamEnterValue,
             _ => return,
         };
         self.dispatch(action);

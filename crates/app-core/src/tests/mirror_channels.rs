@@ -90,6 +90,11 @@ enum Op {
     PanLaw(bool),
     /// A lane of a track, which the channel edits must leave alone.
     Lane(LaneAction),
+    /// The choke group of a pad of the kit.
+    Choke {
+        pad: u8,
+        group: u8,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -145,6 +150,7 @@ fn song_op() -> impl Strategy<Value = Op> {
         1 => (t, value()).prop_map(|(t, v)| Op::TrackFader { t, v }),
         1 => any::<bool>().prop_map(Op::PanLaw),
         5 => lane_action().prop_map(Op::Lane),
+        3 => (0u8..6, 0u8..=8).prop_map(|(pad, group)| Op::Choke { pad, group }),
     ]
 }
 
@@ -383,6 +389,15 @@ fn edit_of(p: &Project, kit: KitId, op: &Op) -> Option<Edit> {
     match *op {
         Op::AddReturn => add_return(p),
         Op::Lane(lane) => lane_edit(p, lane),
+        Op::Choke { pad, group } => {
+            let pads = &p.kit(kit)?.pads;
+            let note = pads[within(pad, pads.len())?].note;
+            Some(Edit::SetPadChoke {
+                kit,
+                note,
+                choke: group,
+            })
+        }
         Op::DeleteReturn(n) => delete_return(p, n),
         Op::ToKit(t) => switch(p, t, InstrumentRef::DrumKit(kit)),
         Op::ToSynth { t, p: n } => switch(p, t, InstrumentRef::Synth(pool(p, n)?)),

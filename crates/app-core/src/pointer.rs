@@ -123,7 +123,7 @@ pub(crate) const GESTURE_HELP: [(Scope, &[(&str, &str)]); 9] = [
         &[
             ("click a row", "select it"),
             ("click + add", "add an effect or a send (i S)"),
-            ("click it again", "selected effect: edit; mute row: mute"),
+            ("click it again", "effect: edit, mute: toggle, choke: type"),
             ("click x", "remove the effect or send"),
             ("click on/bypassed", "bypass the effect (b)"),
             ("click pre/post", "change the send's tap (p)"),

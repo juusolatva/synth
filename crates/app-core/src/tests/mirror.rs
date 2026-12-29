@@ -10,7 +10,7 @@ use engine::{Engine, EngineConfig};
 use project::compile::{Score, compile_all};
 use project::edit::Edit;
 use project::ids::PatternId;
-use project::model::Clip;
+use project::model::{Clip, InstrumentRef};
 use proptest::prelude::*;
 
 use super::lane_actions::{LaneAction, check_driven, lane_action, seed_lanes};
@@ -192,6 +192,22 @@ pub(super) fn compare(app: &App, engine: &Engine) {
             Some(pad) => engine.live_pad_patch(slot, pad),
         };
         assert_eq!(held, Some(patch), "track slot {slot}, pad {pad:?}");
+    }
+    check_chokes(app, engine);
+}
+
+/// Every drum pad of the engine is in the choke group the project says.
+pub(super) fn check_chokes(app: &App, engine: &Engine) {
+    for track in &app.project.tracks {
+        let InstrumentRef::DrumKit(id) = track.instrument else {
+            continue;
+        };
+        let kit = app.project.kit(id).expect("the kit");
+        for (pad, spec) in (0u8..).zip(&kit.pads) {
+            let slot = usize::from(track.slot.0);
+            let held = engine.pad_choke(slot, pad);
+            assert_eq!(held, Some(spec.choke), "track slot {slot}, pad {pad}");
+        }
     }
 }
 

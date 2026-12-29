@@ -5,12 +5,14 @@
 //! `StripId::Channel`.
 
 use project::dirty::StripFlag;
-use project::ids::{PatchId, StripId};
-use project::model::InsertModel;
+use project::edit::Edit;
+use project::ids::{KitId, PatchId, StripId};
+use project::model::{InsertModel, MAX_CHOKE};
 
 use crate::action::Action;
 use crate::app::App;
 use crate::chain::{ChainCursor, InsertEditor};
+use crate::coalesce::choke_key;
 use crate::keymap::Scope;
 use crate::mixer_edit::{FADER_FINE_DB, FADER_STEP_DB};
 use crate::mixer_sends::{SEND_FINE_DB, SEND_STEP_DB};
@@ -40,6 +42,29 @@ pub(crate) const PAN_ROW: ParamRow = ParamRow {
     choices: &[],
 };
 
+/// The prompt of a typed choke group, where 0 needs saying.
+pub(crate) const CHOKE_PROMPT: &str = "Choke group (0-8, 0 is none)> ";
+
+/// A pad's choke group, as typed.
+pub(crate) const CHOKE_ROW: ParamRow = ParamRow {
+    name: "Choke group",
+    unit: UnitKind::None,
+    min: 0.0,
+    max: MAX_CHOKE as f32,
+    default: 0.0,
+    scale: ScaleKind::Stepped,
+    coarse: 1.0,
+    fine: 1.0,
+    choices: &[],
+};
+
+/// The pad a choke group belongs to: its kit and note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PadRef {
+    pub kit: KitId,
+    pub note: u8,
+}
+
 /// One selectable row of the Channel page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ChannelRow {
@@ -47,6 +72,7 @@ pub enum ChannelRow {
     Level,
     Pan,
     Mute,
+    Choke,
     Insert(u8),
     AddInsert,
     Send(u8),
@@ -71,7 +97,12 @@ fn rows_of(pad: bool, inserts: usize, sends: usize) -> Vec<ChannelRow> {
     if !pad {
         return effects.collect();
     }
-    let level = [ChannelRow::Level, ChannelRow::Pan, ChannelRow::Mute];
+    let level = [
+        ChannelRow::Level,
+        ChannelRow::Pan,
+        ChannelRow::Mute,
+        ChannelRow::Choke,
+    ];
     let sends = (0..sends).map(|i| ChannelRow::Send(index(i)));
     level
         .into_iter()
@@ -292,7 +323,8 @@ impl App {
         }
     }
 
-    /// `h` / `l` / `H` / `L`: the level, pan or send level one step on.
+    /// `h` / `l` / `H` / `L`: the level, pan, choke group or send level one
+    /// step on.
     fn channel_step(&mut self, patch: PatchId, size: StepSize, dir: f32) {
         let strip = StripId::Channel(patch);
         let coarse = size == StepSize::Coarse;
@@ -305,6 +337,7 @@ impl App {
                 let pan = stepped_value(&PAN_ROW, self.channel_pan(strip), size, dir);
                 self.mixer_set_pan(strip, pan, true);
             }
+            ChannelRow::Choke => self.channel_step_choke(dir),
             ChannelRow::Send(_) => {
                 let step = if coarse { SEND_STEP_DB } else { SEND_FINE_DB };
                 self.mixer_nudge_send(dir, step);
@@ -313,17 +346,70 @@ impl App {
         }
     }
 
+    /// The edited pad and its choke group.
+    pub(crate) fn channel_choke(&self) -> Option<(PadRef, u8)> {
+        let kit = self.edited_kit()?.id;
+        let pad = self.current_pad()?;
+        Some((
+            PadRef {
+                kit,
+                note: pad.note,
+            },
+            pad.choke,
+        ))
+    }
+
+    /// One group up or down, stopping at none and the highest.
+    fn channel_step_choke(&mut self, dir: f32) {
+        let Some((pad, now)) = self.channel_choke() else {
+            return;
+        };
+        let to = if dir > 0.0 {
+            now.saturating_add(1).min(MAX_CHOKE)
+        } else {
+            now.saturating_sub(1)
+        };
+        self.set_choke(pad, to, Some(choke_key(pad)));
+    }
+
+    /// Gives `pad` the choke group `choke`, when it is another one.
+    fn set_choke(&mut self, pad: PadRef, choke: u8, coalesce: Option<u64>) {
+        let PadRef { kit, note } = pad;
+        let now = self
+            .project
+            .kit(kit)
+            .and_then(|k| k.pads.iter().find(|p| p.note == note));
+        if now.is_some_and(|p| p.choke != choke) {
+            let edit = Edit::SetPadChoke { kit, note, choke };
+            self.edit("Choke group", edit, coalesce);
+        }
+    }
+
+    /// Sets the typed choke group, or leaves it and says why not.
+    pub(crate) fn choke_entry_commit(&mut self, pad: PadRef, text: &str) {
+        match parse_entry(&CHOKE_ROW, text) {
+            // Clamped and rounded, so the cast keeps the value.
+            Ok(group) => self.set_choke(pad, CHOKE_ROW.clamp(group) as u8, None),
+            Err(message) => self.set_status(format!("Choke group: {message}")),
+        }
+    }
+
     /// The pan of a channel, centred while it has no entry.
     pub(crate) fn channel_pan(&self, strip: StripId) -> f32 {
         self.strip_model(strip).map_or(0.0, |s| s.pan)
     }
 
-    /// `0`: 0 dB or the centre.
+    /// `0`: 0 dB, the centre or no choke group.
     fn channel_default(&mut self, patch: PatchId) {
         let strip = StripId::Channel(patch);
         match self.channel_row(patch) {
             ChannelRow::Level => self.mixer_set_fader_db(strip, 0.0, false),
             ChannelRow::Pan => self.mixer_set_pan(strip, 0.0, false),
+            ChannelRow::Choke => {
+                if let Some((pad, _)) = self.channel_choke() {
+                    self.set_choke(pad, 0, None);
+                }
+            }
             ChannelRow::Send(_) => self.mixer_send_zero(),
             _ => {}
         }
@@ -336,6 +422,11 @@ impl App {
             ChannelRow::Level => self.entry_start(EntryTarget::Fader(strip)),
             ChannelRow::Pan => self.entry_start(EntryTarget::Pan(strip)),
             ChannelRow::Mute => self.channel_toggle_mute(strip),
+            ChannelRow::Choke => {
+                if let Some((pad, _)) = self.channel_choke() {
+                    self.entry_start(EntryTarget::Choke(pad));
+                }
+            }
             ChannelRow::Insert(_) => self.mixer_open_editor(),
             ChannelRow::AddInsert => self.mixer_open_insert_picker(),
             ChannelRow::Send(_) => self.mixer_type_send(),

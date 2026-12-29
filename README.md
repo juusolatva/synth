@@ -8,7 +8,7 @@ A small music-making app written in Rust:
 - **Sequencer**: a horizontal arrangement timeline of clips on tracks, with a piano-roll / step pattern editor, looping, undo and WAV export.
 - **Live playing and recording**: the computer keyboard as a piano, MIDI keyboards, step-by-step note entry, and recording into clips with a count-in and a metronome.
 - **Automation**: lanes of points that move a sound parameter, the fader, pan, a send or an effect over the song, edited under the arrangement with keys or the mouse.
-- **Instrument effects**: every drum pad and synth sound can have up to 4 effects of its own, and a pad also its own level, pan, mute and sends to the returns.
+- **Instrument effects**: every drum pad and synth sound can have up to 4 effects of its own, and a pad also its own level, pan, mute, choke group and sends to the returns.
 - **Distortion and cabinet**: overdrive, distortion, fuzz and octave fuzz modes on the Drive effect, and a guitar amp and speaker cabinet made of filters.
 - **Mixer**: one channel strip per track (gain, pan, mute/solo, insert effects, sends), return buses, and a master chain ending in a limiter, with metering.
 
@@ -92,7 +92,7 @@ The TUI opens on the Pattern screen (a piano roll; a new song has a 4-bar patter
 | Pattern | `h j k l` cursor, `H L` one bar, `K J` octave, `Enter` toggle a note, `x` delete, `[ ]` velocity, `< >` shorter / longer, `, .` snap, `z Z` zoom, `Shift`+arrows move the note, `v` select (then `y` yank, `x` delete), `Ctrl-p` paste, `t` velocity lane |
 | Instrument | `j k` row, `h l` coarse, `H L` fine, `0` default, `Enter` type a value, `a` audition, `p` patch picker, `{ }` pattern, `K J` audition octave, `m` Sound / Mod page, `f` Sound / Channel page, `w` save the sound (see Your own sounds below) |
 | Mod page | the 8 mod slots: `j k` slot, `[ ]` column, `h l` `H L` change the cell, `0` default, `Enter` pick a name or type an amount, `x` clear the slot, `A` automate an amount, `m` back to Sound (see Mod slots below) |
-| Channel page | the effects of the pad or synth sound, and a pad's level, pan, mute and sends: `j k` row, `h l` `H L` level, pan or send level, `0` 0 dB or centre, `Enter` type a value, open an effect, add one or toggle mute, `i` add effect, `e` edit effect, `x` remove, `b` bypass, `<` `>` move, `m` mute, `S` add send, `p` pre/post, `R` new return with a reverb, `W` save the effects, `P` load saved ones, `a` audition, `K J` pad, `f` back. In the effect editor `j k` row, `h l` `H L` step, `0` default, `Enter` type a value, `b` bypass, `a` audition, `e` or `Esc` close |
+| Channel page | the effects of the pad or synth sound, and a pad's level, pan, mute, choke group and sends: `j k` row, `h l` `H L` level, pan or send level or one choke group on, `0` 0 dB, centre or no group, `Enter` type a value, open an effect, add one or toggle mute, `i` add effect, `e` edit effect, `x` remove, `b` bypass, `<` `>` move, `m` mute, `S` add send, `p` pre/post, `R` new return with a reverb, `W` save the effects, `P` load saved ones, `a` audition, `K J` pad, `f` back. In the effect editor `j k` row, `h l` `H L` step, `0` default, `Enter` type a value, `b` bypass, `a` audition, `e` or `Esc` close |
 | `Space` | play / stop (stop returns to the play start); `P` plays from the cursor; `Home` to the start (bar 1) |
 | `Ctrl-l` | loop on / off |
 | `p` | patch picker (Init, your own sounds, the factory presets and `Drum Kit`; on a drum track the pad's sound and `Synth track`); a preset with effects puts them on the sound's effect list, and one without takes away only effects still set as a preset brought them; `g` `G` first / last row, and on your own sounds `r` rename and `D` delete; `{` `}` switch pattern |
@@ -120,7 +120,7 @@ Every mouse action has a keyboard equivalent and the same undo step: a drag is o
 | Automation panel | click the graph: put the cursor there (on a point if one is in that row, in that column or one beside it); double click: add a point with the value of that height; drag a point: move it in time and value (one undo step, `Esc` takes it back; without a change of row the value stays exactly); right click on a point: delete it (the last one takes the lane); click a lane's name: select the lane; the wheel scrolls and zooms as over the clips |
 | Instrument | click a row: select it; press or drag on a value bar: set the value (the bar is 8 cells, so use `h l` or `Enter` for exact values); wheel: scroll the list; click `Sound`, `Mod` or `Channel` in the list's border: that page; on a drum track click `<` `>` in the header: previous / next pad |
 | Mod page | click a cell: select it; click a selected name again: pick from the list; press or drag on an amount's bar: set it |
-| Channel page | click a row: select it; click a `+ add` row: pick one; click the selected effect: open its editor, the selected mute row: mute; click `x`: remove, `on` / `bypassed`: bypass, `pre` / `post`: change the tap; press or drag on a bar: set the value; in the editor click a row to select it, `state` to bypass, `[x]` to close |
+| Channel page | click a row: select it; click a `+ add` row: pick one; click the selected effect: open its editor, the selected mute row: mute, the selected choke group row: type a number; click `x`: remove, `on` / `bypassed`: bypass, `pre` / `post`: change the tap; press or drag on a bar: set the value; in the editor click a row to select it, `state` to bypass, `[x]` to close |
 | Lists (sounds, effects, sends, key sources) | click an item: choose it; click outside: close the list; wheel: move the selection |
 | Mixer | click a strip name: select it; drag a fader or the pan slider: set it (pressing the current position changes nothing); wheel: scroll the strips |
 
@@ -188,7 +188,7 @@ On the Channel page `W` saves the effects alone, and `P` puts saved ones on the 
 
 - A song keeps its own copy, so changing, renaming or deleting a saved sound never changes a song.
 - Loading one replaces the effects of the instrument, also when it was saved without any. One undo brings them back.
-- The level, pan, mute and sends of a pad, and automation lanes, are not part of a sound.
+- The level, pan, mute, choke group and sends of a pad, and automation lanes, are not part of a sound.
 - Each sound is a text file in `$XDG_CONFIG_HOME/synth/presets/`, or `~/.config/synth/presets/`, and each effect chain one in `chains/` beside it. You can copy files there from another machine; the list is read again each time it opens. A file that cannot be read is listed too, and `Enter` on it says why.
 
 ### Automation
@@ -258,7 +258,7 @@ In a new song (`cargo run --release -p tui`):
 5. Closed hi-hat on every eighth: `k`, `H`, then `Enter` `l` `l` eight times.
 6. `Space` plays it.
 
-`3` opens the pad's sound (`K` `J` choose the pad, `a` plays it), and `4` the mixer, where the whole kit is one strip; a single pad's effects, level, pan and sends are on the Instrument screen's Channel page (`f`).
+`3` opens the pad's sound (`K` `J` choose the pad, `a` plays it), and `4` the mixer, where the whole kit is one strip; a single pad's effects, level, pan, choke group and sends are on the Instrument screen's Channel page (`f`).
 
 ### The ride cymbal
 
@@ -270,9 +270,15 @@ A song with a ride sound is saved as file version 6 or later, which older builds
 
 ### The crash cymbal
 
-The Basic Kit's `Crash` (note 49, `g` in piano mode) is a calculated cymbal, with no samples, and `p` offers it for any pad or synth track. Hits ring over each other, up to eight at once; a hit on a cymbal that still rings comes in a little lower and pushes down what is there. A harder hit is brighter as well as louder. As on the ride, only velocity, pan and trim act on it, every key plays the same cymbal, and notes that start at the same moment count as one hit. Another pad of its choke group cuts it off, as a hand on the cymbal would; the factory kit puts the crash in no group, and there is no key for groups yet, so one is set in the song file (`choke` of the pads). Stop fades it out.
+The Basic Kit's `Crash` (note 49, `g` in piano mode) is a calculated cymbal, with no samples, and `p` offers it for any pad or synth track. Hits ring over each other, up to eight at once; a hit on a cymbal that still rings comes in a little lower and pushes down what is there. A harder hit is brighter as well as louder. As on the ride, only velocity, pan and trim act on it, every key plays the same cymbal, and notes that start at the same moment count as one hit. Another pad of its choke group cuts it off, as a hand on the cymbal would (see Choke groups below); the factory kit puts the crash in no group. Stop fades it out.
 
 The program calculates the sound ahead of playing, in the background, when a song with a crash is loaded or gets one: about a second of work on a fast desktop, longer on a slow machine. A crash hit in that time may sound a little different from the finished cymbal, or be silent. An export never does: it calculates what is missing first and says `Preparing the crash`.
+
+### Choke groups
+
+A hit on a pad cuts off what rings on the other pads of its choke group. Set a pad's group on its Channel page (`f` on the Instrument screen), on the `Choke group` row: `h l` step it, `0` is none, `Enter` types a number from 0 to 8. The line under it names the pads it shares the group with. A change counts from the next hit and can be undone; it is saved with the song.
+
+In the factory kit the two hi-hats are in group 1 and every other pad in none. To grab a cymbal as a hand would, put it in a group with a pad you can spare and hit that pad very softly: any hit cuts the group off, at velocity 1 too. That hit is itself still heard, faintly or not so faintly, as its `Velocity sens` decides (on the Sound page): at 1 it is all but silent at velocity 1, while the factory hi-hats, at 0.6, stay clearly audible.
 
 The factory snare is new too. Songs made earlier hold their own copies of the old crash and snare and sound as before; to get the new ones there, choose `Crash` or `Snare` for the pad with `p`. A song with the new crash, so also every song given a Basic Kit from now on, is saved as file version 10, which older builds refuse to open.
 

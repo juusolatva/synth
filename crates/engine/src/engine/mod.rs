@@ -470,6 +470,18 @@ impl Engine {
             .live_pad_patch(pad)
     }
 
+    /// The choke group of one pad of the drum kit on `slot`. For tests and
+    /// diagnostics.
+    #[must_use]
+    pub fn pad_choke(&self, slot: usize, pad: u8) -> Option<u8> {
+        self.instruments
+            .get(slot)?
+            .as_ref()?
+            .instrument
+            .0
+            .pad_choke(pad)
+    }
+
     /// The pitches held live on `slot` (bit `pitch`). Not real time safe: for
     /// tests and diagnostics.
     #[must_use]
