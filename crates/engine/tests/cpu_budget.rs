@@ -21,7 +21,8 @@
 //! effects'. The ride gate (`reference_plus_ride_within_budget`) and the crash
 //! gate (`reference_plus_crash_within_budget`, M17e) compare the reference plus
 //! kit without that cymbal with the same hitting it on every 1/8: the total
-//! under `SYNTH_FX_CPU_BUDGET` and the added load under 0.01, scaled alike.
+//! under `SYNTH_FX_CPU_BUDGET` and the added load under 0.02 for the ride and
+//! 0.01 for the crash, scaled alike.
 //! The crash's buffers are calculated before anything is timed
 //! (`load::rig`); the time that takes is reported, not gated. The channel gate (`reference_plus_channels_within_budget`, M13b)
 //! adds a Compressor and an Eq on the channel of every pad and one reverb
@@ -34,13 +35,13 @@
 //! reference with four moving automation lanes on every track: the total
 //! under `SYNTH_FX_CPU_BUDGET` and the added load under 0.02, scaled alike.
 //! The matrix gate (`reference_plus_matrix_within_budget`) does the same with
-//! all eight mod slots in use on every track: the added load under 0.015.
+//! all eight mod slots in use on every track: the added load under 0.025.
 //! The unison gate (`reference_plus_unison_within_budget`) stacks both saws of
-//! every track seven high in stereo: the added load under 0.08. The amp gate
+//! every track seven high in stereo: the added load under 0.135. The amp gate
 //! (`reference_plus_amp_within_budget`, M17b) puts a Distortion pedal and a
-//! Cabinet with the Modern amp on 4 tracks: the added load under 0.12. The
+//! Cabinet with the Modern amp on 4 tracks: the added load under 0.18. The
 //! pedalboard gate (`reference_plus_board_within_budget`) adds a Chorus and a
-//! Phaser and puts all four in instrument channels: under 0.15.
+//! Phaser and puts all four in instrument channels: under 0.21.
 //!
 //! The timing tests share one process and one thread pool, so they would
 //! inflate each other's wall-clock figures. Every measurement therefore holds
