@@ -564,3 +564,42 @@ fn only_the_newest_files_are_looked_at_and_the_rest_wait() {
     assert!(asked(&desk).lines[0].contains("17 minutes ago"));
     assert!(!says_more(&desk));
 }
+
+/// Reading them takes the time, whether they are offered or not.
+#[test]
+fn files_that_are_not_offered_count_too() {
+    let mut desk = Desk::named("bulky");
+    for n in 0..4 {
+        let path = leftover(&desk, &version(90.0), n * MINUTE);
+        let file = File::options().write(true).open(path).unwrap();
+        file.set_len(30 * 1024 * 1024).unwrap();
+    }
+    start(&mut desk);
+    let looks = std::cell::Cell::new(0);
+    desk.app.check_recovery_with(|_| {
+        looks.set(looks.get() + 1);
+        Ok(LockState::InUse)
+    });
+    assert_eq!(looks.get(), 3, "the third passes 64 MiB");
+    assert_eq!(question(&desk), None);
+    assert!(status(&desk.app).contains("more recovery files"));
+}
+
+/// The newest 256 hold what the song does and go; the older one has the work.
+#[test]
+fn a_file_beyond_the_listed_ones_is_mentioned() {
+    let mut desk = Desk::named("beyond");
+    let work = leftover(&desk, &version(90.0), 60 * MINUTE);
+    let saved = desk.app.project.clone();
+    let copy = std::fs::read(leftover(&desk, &saved, MINUTE)).unwrap();
+    for _ in 1..256 {
+        std::fs::write(place(&desk).new_file(), &copy).unwrap();
+    }
+    restart(&mut desk);
+    assert_eq!(question(&desk), None);
+    let line = status(&desk.app);
+    assert!(line.contains("more recovery files"), "{line}");
+    assert!(work.exists());
+    restart(&mut desk);
+    assert!(asked(&desk).lines[0].contains("1 hour ago"));
+}

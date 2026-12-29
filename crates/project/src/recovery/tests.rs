@@ -102,6 +102,36 @@ fn names_are_new_every_time_and_only_they_are_listed() {
 }
 
 #[test]
+fn only_the_newest_files_are_listed() {
+    let dir = Dir::new("listed");
+    let place = Place::untitled(&dir.0);
+    let made: Vec<_> = (0..MAX_LISTED as u64 + 20)
+        .map(|n| {
+            let path = place.new_file();
+            let file = File::create(&path).unwrap();
+            // Neither the first nor the last made is the newest.
+            let age = std::time::Duration::from_secs(60 * (n * 7 % 276));
+            file.set_modified(SystemTime::now() - age).unwrap();
+            (age, path)
+        })
+        .collect();
+    let mut newest = made;
+    newest.sort();
+    newest.truncate(MAX_LISTED);
+    let expected: Vec<_> = newest.into_iter().map(|(_, path)| path).collect();
+    let listing = place.list().unwrap();
+    assert_eq!(listing.files, expected);
+    assert!(listing.more);
+    std::fs::remove_file(&expected[0]).unwrap();
+    for _ in 0..19 {
+        let oldest = place.files().unwrap().pop().unwrap();
+        std::fs::remove_file(oldest).unwrap();
+    }
+    let listing = place.list().unwrap();
+    assert_eq!((listing.files.len(), listing.more), (MAX_LISTED, false));
+}
+
+#[test]
 fn a_named_song_keeps_them_beside_the_file_it_points_to() {
     let dir = Dir::new("link");
     std::fs::create_dir(dir.file("real")).unwrap();

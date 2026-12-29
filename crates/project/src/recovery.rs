@@ -7,8 +7,10 @@
 //! used twice. So a session removes only a file it has locked, and another
 //! looks at one only through [`lock_current`].
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::ffi::{OsStr, OsString};
-use std::fs::{File, Permissions, TryLockError};
+use std::fs::{DirEntry, File, Metadata, Permissions, TryLockError};
 use std::io::{self, Seek, Write};
 use std::ops::Deref;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -30,6 +32,8 @@ const MARK: &str = ".autosave-";
 /// The longest song file name kept whole: with the mark and an id it must stay
 /// within the 255 bytes a file name may have.
 const NAME_BYTES: usize = 200;
+/// The most files [`Place::files`] lists.
+const MAX_LISTED: usize = 256;
 /// How often [`lock_current`] looks again when the file is replaced under it.
 const TRIES: usize = 5;
 
@@ -45,6 +49,15 @@ pub struct Place {
     /// The song file, whose permissions a recovery file gets. `None` for a
     /// never saved song, whose files stay private.
     song: Option<PathBuf>,
+}
+
+/// What [`Place::list`] found.
+#[derive(Debug, Default)]
+pub struct Listing {
+    /// The newest first.
+    pub files: Vec<PathBuf>,
+    /// Whether older ones were left out.
+    pub more: bool,
 }
 
 impl Place {
@@ -97,29 +110,48 @@ impl Place {
             .is_some_and(is_id)
     }
 
-    /// The recovery files there are, the newest first. A directory that does
-    /// not exist has none.
+    /// The recovery files there are, the newest first and at most
+    /// [`MAX_LISTED`]. A directory that does not exist has none.
     pub fn files(&self) -> io::Result<Vec<PathBuf>> {
+        Ok(self.list()?.files)
+    }
+
+    /// [`Place::files`], and whether there are more.
+    pub fn list(&self) -> io::Result<Listing> {
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Listing::default()),
             Err(e) => return Err(e),
         };
-        let mut files = Vec::new();
+        // The oldest is on top, to go when there are too many.
+        let mut files = BinaryHeap::new();
+        let mut more = false;
         for entry in entries {
             // One that cannot be read must not hide the others.
-            let Ok(entry) = entry else { continue };
-            if !self.matches(&entry.file_name()) {
+            let Some(file) = entry.ok().and_then(|entry| self.listed(&entry)) else {
                 continue;
-            }
-            // It can go between the listing and here.
-            let Ok(meta) = entry.metadata() else { continue };
-            if meta.is_file() {
-                files.push((meta.modified().unwrap_or(UNIX_EPOCH), entry.path()));
+            };
+            files.push(Reverse(file));
+            if files.len() > MAX_LISTED {
+                files.pop();
+                more = true;
             }
         }
-        files.sort_by(|a, b| b.cmp(a));
-        Ok(files.into_iter().map(|(_, path)| path).collect())
+        let newest_first = files.into_sorted_vec().into_iter();
+        Ok(Listing {
+            files: newest_first.map(|Reverse((_, path))| path).collect(),
+            more,
+        })
+    }
+
+    /// When `entry` was written and its path, if it is one of these files. It
+    /// can go between the listing and here.
+    fn listed(&self, entry: &DirEntry) -> Option<(SystemTime, PathBuf)> {
+        if !self.matches(&entry.file_name()) {
+            return None;
+        }
+        let meta = entry.metadata().ok().filter(Metadata::is_file)?;
+        Some((meta.modified().unwrap_or(UNIX_EPOCH), entry.path()))
     }
 
     /// Writes `project` to `path`, a name from [`Place::new_file`] or the one

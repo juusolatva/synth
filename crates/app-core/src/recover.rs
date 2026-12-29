@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use project::Project;
-use project::recovery::{Held, LockState, Place, lock_current};
+use project::recovery::{Held, Listing, LockState, Place, lock_current};
 
 use crate::app::App;
 use crate::view::QuestionView;
@@ -18,8 +18,9 @@ use crate::view::QuestionView;
 /// is ignored: a held key repeats, and must not delete files nobody has seen.
 const DELETE_PAUSE_MS: u64 = 700;
 
-/// The most files looked at for one question, and the bytes after which no
-/// further one is: all of them stay open and parsed while it is asked.
+/// The most files offered in one question, which stay open and parsed while it
+/// is asked, and the bytes of files looked at, offered or not, after which no
+/// further one is.
 const MAX_OFFERS: usize = 16;
 const MAX_OFFER_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -95,27 +96,25 @@ struct Loaded<'a> {
 }
 
 impl Loaded<'_> {
-    /// What to ask about `files`, the newest first, and whether some were left
+    /// What to ask about the files of `listing`, and whether some were left
     /// out ([`MAX_OFFERS`], [`MAX_OFFER_BYTES`]).
     fn offers(
         &self,
-        files: Vec<PathBuf>,
+        listing: Listing,
         look: impl Fn(&Path) -> io::Result<LockState>,
     ) -> (VecDeque<Offer>, bool) {
-        let mut files = files.into_iter();
+        let mut files = listing.files.into_iter();
         let mut offers = VecDeque::new();
         let mut bytes = 0;
         while offers.len() < MAX_OFFERS && bytes < MAX_OFFER_BYTES {
             let Some(path) = files.next() else {
-                return (offers, false);
+                return (offers, listing.more);
             };
             let size = std::fs::symlink_metadata(&path).map_or(0, |meta| meta.len());
-            if let Some(offer) = self.inspect(path, &look) {
-                offers.push_back(offer);
-                bytes += size;
-            }
+            bytes += size;
+            offers.extend(self.inspect(path, &look));
         }
-        (offers, files.next().is_some())
+        (offers, listing.more || files.next().is_some())
     }
 
     /// What to ask about the file at `path`; `None` if nothing.
@@ -227,12 +226,15 @@ impl App {
 
     pub(crate) fn check_recovery_with(&mut self, look: impl Fn(&Path) -> io::Result<LockState>) {
         // A directory that cannot be listed offers nothing.
-        let files = self.recovery_place().and_then(|place| place.files().ok());
+        let listing = self.recovery_place().and_then(|place| place.list().ok());
         let loaded = Loaded {
             project: &self.project,
             song: self.song_path.as_deref(),
         };
-        let (queue, more) = loaded.offers(files.unwrap_or_default(), look);
+        let (queue, more) = loaded.offers(listing.unwrap_or_default(), look);
+        if more && queue.is_empty() {
+            self.set_status("There are more recovery files than were looked at");
+        }
         self.ui.recover = (!queue.is_empty()).then_some(Offers {
             queue,
             note: None,
