@@ -319,7 +319,8 @@ pub fn reference_plus_insert_project(load: Load, kind: EffectKind) -> Project {
 const KIT_ID: u32 = 100;
 const FIRST_PAD_PATCH: u32 = 101;
 
-/// The note of the factory kit's ride pad.
+/// The notes of the factory kit's cymbal pads.
+const CRASH_NOTE: u8 = 49;
 const RIDE_NOTE: u8 = 51;
 
 /// A pattern that hits every one of `pads` on every 1/16.
@@ -356,24 +357,37 @@ pub fn reference_plus_kit_project(load: Load) -> Project {
 /// [`reference_plus_kit_project`] with the ride silent, or hit on every 1/8.
 #[must_use]
 pub fn reference_plus_ride_project(load: Load, ride_hits: bool) -> Project {
+    kit_with_one_on_eighths(load, (RIDE_NOTE, 100), ride_hits)
+}
+
+/// [`reference_plus_kit_project`] with the crash silent, or hit on every 1/8.
+#[must_use]
+pub fn reference_plus_crash_project(load: Load, crash_hits: bool) -> Project {
+    // velocity 64 is about -6 dB: every voice blends two buffers
+    kit_with_one_on_eighths(load, (CRASH_NOTE, 64), crash_hits)
+}
+
+/// The reference project plus the kit, every pad on every 1/16 but the one of
+/// `note`, which is silent or, with `hits`, hit on every 1/8 at `velocity`.
+fn kit_with_one_on_eighths(load: Load, (note, velocity): (u8, u8), hits: bool) -> Project {
     kit_on_reference(load, |pads| {
-        let ride = pads
+        let one = pads
             .iter()
-            .position(|p| p.note == RIDE_NOTE)
-            .expect("a ride");
+            .position(|p| p.note == note)
+            .expect("the kit has the pad");
         let mut others = pads.to_vec();
-        others.remove(ride);
+        others.remove(one);
         let mut pattern = sixteenths(&others);
-        if ride_hits {
+        if hits {
             let step = bar_ticks(4, 4) / 8;
-            let hits = (0..PATTERN_BARS * 8).map(|i| Note {
+            let eighths = (0..PATTERN_BARS * 8).map(|i| Note {
                 start: i * step,
                 length: step,
-                pitch: RIDE_NOTE,
-                velocity: 100,
+                pitch: note,
+                velocity,
                 ..Note::default()
             });
-            pattern.notes.extend(hits);
+            pattern.notes.extend(eighths);
             pattern.notes.sort_by_key(|n| n.start);
         }
         pattern

@@ -16,7 +16,7 @@ The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a
 
 ## Status
 
-M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). So is M17b (pedals and amp: distortion modes, amps and a cabinet, chorus, phaser and tremolo, and four guitar presets that carry their effects). So is M17d (your own sounds and effect chains, saved outside the song). So is M17c (a plucked string, with three presets). [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
+M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). So is M17b (pedals and amp: distortion modes, amps and a cabinet, chorus, phaser and tremolo, and four guitar presets that carry their effects). So is M17d (your own sounds and effect chains, saved outside the song). So is M17c (a plucked string, with three presets). So is M17e (a calculated crash cymbal and a new snare in the kit). [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -40,6 +40,7 @@ M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b
 - M17: unison, tempo-synced LFOs, pink noise, a second LFO, a mod envelope, 8 mod slots on the Instrument screen's Mod page, six presets that use them (two leads, two basses, two pads), and a ride cymbal.
 - M17c: a plucked string as a second sound source, and the Clean, Crunch and Lead String presets.
 - M17d: your own sounds and effect chains, saved as files that every song can use.
+- M17e: a crash cymbal of its own in place of the crash made of oscillators, and a new snare.
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
@@ -244,7 +245,7 @@ These last for the session. Recording needs audio. If recorded notes sit late or
 
 ### Exporting
 
-`:export` renders the whole song to a 24-bit, 48 kHz stereo WAV next to the song file (`song.song.ron` gives `song.wav`) while you keep working. The options come first and the rest of the line is the path: `:export [loop] [16|24|32] [44100|48000] [PATH]`, where `loop` renders only the loop region and `32` is float. A song that was never saved needs a path, and the path must end in `.wav`. An existing file is only replaced with `:export!`, and only once the new one is complete. The status line shows the progress and then the length and peak level; `:export-cancel` stops it, and `q` and `:q` refuse while it runs (`:q!` and `Ctrl-c` cancel it). Muted and soloed tracks are exported as they sound, and the metronome is never in the file. The end of the song rings out until it is quiet, for at most 10 seconds (then it is faded out and the report says so).
+`:export` renders the whole song to a 24-bit, 48 kHz stereo WAV next to the song file (`song.song.ron` gives `song.wav`) while you keep working. The options come first and the rest of the line is the path: `:export [loop] [16|24|32] [44100|48000] [PATH]`, where `loop` renders only the loop region and `32` is float. A song that was never saved needs a path, and the path must end in `.wav`. An existing file is only replaced with `:export!`, and only once the new one is complete. The status line shows the progress and then the length and peak level; `:export-cancel` stops it, and `q` and `:q` refuse while it runs (`:q!` and `Ctrl-c` cancel it). For a song with a crash the status line says `Preparing the crash` before the percentage. Muted and soloed tracks are exported as they sound, and the metronome is never in the file. The end of the song rings out until it is quiet, for at most 10 seconds (then it is faded out and the report says so).
 
 ### Make a drum loop
 
@@ -265,7 +266,15 @@ The Basic Kit has it as its sixth pad (note 51, `h` in piano mode), and `p` offe
 
 Only velocity, pan and trim act on it (and their lanes): pitch, pad tune, note length, envelopes, filter, LFOs, mod slots and unison do nothing. Shape its tone with an EQ on the Channel page (`f`).
 
-A song with a ride sound, so also every song given a Basic Kit from now on, is saved as file version 6, which older builds refuse to open. A song made earlier keeps its kit of five pads; to add a ride there, put the `Ride` sound on a synth track.
+A song with a ride sound is saved as file version 6 or later, which older builds refuse to open. A song made earlier keeps its kit of five pads; to add a ride there, put the `Ride` sound on a synth track.
+
+### The crash cymbal
+
+The Basic Kit's `Crash` (note 49, `g` in piano mode) is a calculated cymbal, with no samples, and `p` offers it for any pad or synth track. Hits ring over each other, up to eight at once; a hit on a cymbal that still rings comes in a little lower and pushes down what is there. A harder hit is brighter as well as louder. As on the ride, only velocity, pan and trim act on it, every key plays the same cymbal, and notes that start at the same moment count as one hit. Another pad of its choke group cuts it off, as a hand on the cymbal would; the factory kit puts the crash in no group, and there is no key for groups yet, so one is set in the song file (`choke` of the pads). Stop fades it out.
+
+The program calculates the sound ahead of playing, in the background, when a song with a crash is loaded or gets one: about a second of work on a fast desktop, longer on a slow machine. A crash hit in that time may sound a little different from the finished cymbal, or be silent. An export never does: it calculates what is missing first and says `Preparing the crash`.
+
+The factory snare is new too. Songs made earlier hold their own copies of the old crash and snare and sound as before; to get the new ones there, choose `Crash` or `Snare` for the pad with `p`. A song with the new crash, so also every song given a Basic Kit from now on, is saved as file version 10, which older builds refuse to open.
 
 ### Give the snare its own reverb
 

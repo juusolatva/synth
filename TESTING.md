@@ -7,6 +7,7 @@ What still has to be tried by a person. The automated tests cover the rest.
 | [A](#a-automation) | Automation lanes | kitty, mouse, speakers | M16 |
 | [U](#u-unison-tempo-sync-pink-noise-and-mod-slots) | Unison, tempo sync, pink noise, mod slots | stereo speakers or headphones, mouse | M17 |
 | [V](#v-the-ride-cymbal) | The ride cymbal | speakers or headphones | M17 |
+| [C](#c-the-crash-cymbal-and-the-new-snare) | The crash cymbal and the new snare | speakers or headphones, a slow laptop for the CPU figure and the preparation time | M17e |
 | [D](#d-distortion-and-cabinet) | Distortion and cabinet | speakers or headphones, a slow laptop for the CPU figure | M17b |
 | [G](#g-guitars-chorus-phaser-and-tremolo) | Guitars, chorus, phaser and tremolo | stereo speakers or headphones | M17b |
 | [S](#s-your-own-sounds) | Your own sounds and effect chains | speakers or headphones, mouse | M17d |
@@ -67,6 +68,21 @@ The Drum Kit now has a Ride as its top row. Use a new song, because older songs 
 4. [ ] **V4 Its tone.** Make the ride darker, then brighter, with an effect on its own channel, and move it to one side → it does what you expect. **Write down** if you miss a setting on the sound itself.
 5. [ ] **V5 The screens.** Look at the Ride pad's sound, its Mod page and the help page `instrument` → you can tell what acts on the sound and what does not.
 6. [ ] **V6 Export and load.** Export a song that ends on a ride hit and play the file → the ride rings out as in the song. **Write down** the CPU figure with the beat playing, on the slow laptop in particular.
+
+## C The crash cymbal and the new snare
+
+The Drum Kit has a new Crash and a new Snare. Use a new song unless a step says otherwise, because older songs keep their old kit.
+
+1. [ ] **C1 In a beat.** Make a rock beat with kick, snare and hi-hats and put crashes on some downbeats, one of them on the last step of the loop → it sounds like one cymbal that rings on over the loop point, and nothing clicks or breaks off. **Write down** if it is too loud or too soft beside the other drums.
+2. [ ] **C2 A roll.** Hit the crash many times in quick succession, from a pattern and in piano mode → it builds up without jumping in level, cutting out or clicking. Very fast hits sound less natural than a real cymbal, which was accepted.
+3. [ ] **C3 Soft to hard.** Program a row of crash hits from a very low to the highest velocity, far enough apart to hear each → they get louder and brighter from the softest to the hardest, without a sudden step.
+4. [ ] **C4 Choke.** The app has no key for choke groups: save a song with a drum track, and in the file give the Crash pad and one other pad you do not otherwise use in it, the open hi-hat for example, a `choke` group of their own such as 2 (in place of the one it had). Open it and hit that pad while the crash rings → the crash stops short, about as a hand on the cymbal would. Stop the song while it rings → it fades without a click.
+5. [ ] **C5 Right after loading.** Save a song that starts with a crash, restart with it and play at once, on the slow laptop in particular → playback never stutters. The first hits may sound different or be missing for a moment; from then on all are there. **Write down** how long that lasts and whether it bothers you.
+6. [ ] **C6 Export.** With a 48 kHz audio device, export a song that ends on a crash with `:export 44100 FILE.wav` → the status line says `Preparing the crash` while the buffers for that rate are calculated and then counts up, and the file has every hit, ringing out as in the song. Then, on the slow laptop, run `:export! 44100 FILE.wav` and type `:export-cancel` while it prepares → it stops, and the old file is unchanged. A fast desktop prepares too quickly for this; cancelling during the percentage also leaves the old file.
+7. [ ] **C7 The new snare.** Play it alone and in the beat, soft and hard → it sounds like the one you chose. Its level was raised since you last heard it: **write down** whether it now sits right beside the kick and the cymbals.
+8. [ ] **C8 An old song.** Open a song with drums that was saved before this change → its crash and snare sound as before, and it saves in the same file version. Then give one of its pads the new `Crash` from the sound list, and undo → the old sound is back.
+9. [ ] **C9 The screens.** Look at the Crash pad's sound, its Mod page and the help page `instrument` at your usual size → it is clear that only velocity, pan and trim act on it.
+10. [ ] **C10 Figures on the slow laptop.** With crashes on every eighth, **write down** the CPU figure and whether the sound breaks up. Then run `cargo test -p engine --release --test cpu_budget -- --ignored --nocapture crash_prepare` and, separately, the same with `reference_plus_crash` → **write down** the preparation times and the added load.
 
 ## D Distortion and cabinet
 
