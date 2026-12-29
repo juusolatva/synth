@@ -119,7 +119,16 @@ fn only_the_newest_files_are_listed() {
     newest.sort();
     newest.truncate(MAX_LISTED);
     let expected: Vec<_> = newest.into_iter().map(|(_, path)| path).collect();
-    assert_eq!(place.files().unwrap(), expected);
+    let listing = place.list().unwrap();
+    assert_eq!(listing.files, expected);
+    assert!(listing.more);
+    std::fs::remove_file(&expected[0]).unwrap();
+    for _ in 0..19 {
+        let oldest = place.files().unwrap().pop().unwrap();
+        std::fs::remove_file(oldest).unwrap();
+    }
+    let listing = place.list().unwrap();
+    assert_eq!((listing.files.len(), listing.more), (MAX_LISTED, false));
 }
 
 #[test]

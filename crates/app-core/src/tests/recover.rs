@@ -584,3 +584,22 @@ fn files_that_are_not_offered_count_too() {
     assert_eq!(question(&desk), None);
     assert!(status(&desk.app).contains("more recovery files"));
 }
+
+/// The newest 256 hold what the song does and go; the older one has the work.
+#[test]
+fn a_file_beyond_the_listed_ones_is_mentioned() {
+    let mut desk = Desk::named("beyond");
+    let work = leftover(&desk, &version(90.0), 60 * MINUTE);
+    let saved = desk.app.project.clone();
+    let copy = std::fs::read(leftover(&desk, &saved, MINUTE)).unwrap();
+    for _ in 1..256 {
+        std::fs::write(place(&desk).new_file(), &copy).unwrap();
+    }
+    restart(&mut desk);
+    assert_eq!(question(&desk), None);
+    let line = status(&desk.app);
+    assert!(line.contains("more recovery files"), "{line}");
+    assert!(work.exists());
+    restart(&mut desk);
+    assert!(asked(&desk).lines[0].contains("1 hour ago"));
+}

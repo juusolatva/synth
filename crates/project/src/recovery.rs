@@ -51,6 +51,15 @@ pub struct Place {
     song: Option<PathBuf>,
 }
 
+/// What [`Place::list`] found.
+#[derive(Debug, Default)]
+pub struct Listing {
+    /// The newest first.
+    pub files: Vec<PathBuf>,
+    /// Whether older ones were left out.
+    pub more: bool,
+}
+
 impl Place {
     /// Next to the song at `path`, symlinks followed.
     pub fn beside(path: &Path) -> io::Result<Self> {
@@ -104,13 +113,19 @@ impl Place {
     /// The recovery files there are, the newest first and at most
     /// [`MAX_LISTED`]. A directory that does not exist has none.
     pub fn files(&self) -> io::Result<Vec<PathBuf>> {
+        Ok(self.list()?.files)
+    }
+
+    /// [`Place::files`], and whether there are more.
+    pub fn list(&self) -> io::Result<Listing> {
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Listing::default()),
             Err(e) => return Err(e),
         };
         // The oldest is on top, to go when there are too many.
         let mut files = BinaryHeap::new();
+        let mut more = false;
         for entry in entries {
             // One that cannot be read must not hide the others.
             let Some(file) = entry.ok().and_then(|entry| self.listed(&entry)) else {
@@ -119,10 +134,14 @@ impl Place {
             files.push(Reverse(file));
             if files.len() > MAX_LISTED {
                 files.pop();
+                more = true;
             }
         }
         let newest_first = files.into_sorted_vec().into_iter();
-        Ok(newest_first.map(|Reverse((_, path))| path).collect())
+        Ok(Listing {
+            files: newest_first.map(|Reverse((_, path))| path).collect(),
+            more,
+        })
     }
 
     /// When `entry` was written and its path, if it is one of these files. It
