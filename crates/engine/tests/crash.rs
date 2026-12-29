@@ -217,7 +217,8 @@ fn assert_plays_alike_twice(p: &Project) {
     assert!(off < 1e-5, "off by {off}");
 }
 
-/// Waits for the worker that `prepare` starts to fill the bank.
+/// Waits for the worker that `prepare` starts to fill the bank. The limit only
+/// ends a hang: with coverage counted on a busy runner, this takes minutes.
 fn wait_until_filled(bank: &Weak<CrashBank>) {
     let start = Instant::now();
     loop {
@@ -226,7 +227,7 @@ fn wait_until_filled(bank: &Weak<CrashBank>) {
             return;
         }
         let waited = start.elapsed();
-        assert!(waited < Duration::from_secs(60), "{ready} buffers");
+        assert!(waited < Duration::from_secs(600), "{ready} buffers");
         thread::sleep(Duration::from_millis(20));
     }
 }
