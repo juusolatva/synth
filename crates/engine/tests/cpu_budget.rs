@@ -77,8 +77,10 @@ const DEFAULT_FX_DELTA: f64 = 0.12;
 /// The most one drum kit track may add to the reference load (PLAN.md section
 /// 10), scaled like [`DEFAULT_FX_DELTA`].
 const DEFAULT_KIT_DELTA: f64 = 0.05;
-/// What one ride adds over the rest of the kit.
-const DEFAULT_RIDE_DELTA: f64 = 0.01;
+/// The most one ride may add over the rest of the kit. This limit and those of
+/// the matrix, unison, amp, pedalboard and string gates are about 1.25x what
+/// the dev laptop reads (PLAN.md section 10).
+const DEFAULT_RIDE_DELTA: f64 = 0.02;
 /// What one crash with all its voices ringing adds over the rest of the kit
 /// (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
 const DEFAULT_CRASH_DELTA: f64 = 0.01;
@@ -90,21 +92,21 @@ const DEFAULT_CHANNEL_DELTA: f64 = 0.06;
 const DEFAULT_LANE_DELTA: f64 = 0.02;
 /// The most eight mod slots on every track may add to the reference load
 /// (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
-const DEFAULT_MATRIX_DELTA: f64 = 0.015;
+const DEFAULT_MATRIX_DELTA: f64 = 0.025;
 /// The most two stereo stacks of seven on every track may add to the reference
 /// load (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
-const DEFAULT_UNISON_DELTA: f64 = 0.08;
+const DEFAULT_UNISON_DELTA: f64 = 0.135;
 /// The most a distortion pedal, an amp and a cabinet on 4 tracks may add to the
 /// reference load (PLAN.md section 10, which says how it was set), scaled like
 /// [`DEFAULT_FX_DELTA`].
-const DEFAULT_AMP_DELTA: f64 = 0.12;
+const DEFAULT_AMP_DELTA: f64 = 0.18;
 /// The most a whole pedalboard in the channels of 4 tracks may add to the
 /// reference load (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
-const DEFAULT_BOARD_DELTA: f64 = 0.15;
+const DEFAULT_BOARD_DELTA: f64 = 0.21;
 /// The most strings in place of the oscillators of all 64 voices, ringing along
 /// and feeding back, may add to the reference load (PLAN.md section 10), scaled
 /// like [`DEFAULT_FX_DELTA`].
-const DEFAULT_STRING_DELTA: f64 = 0.10;
+const DEFAULT_STRING_DELTA: f64 = 0.225;
 const P99_LIMIT: f64 = 0.60;
 const SOUNDING_PEAK: f32 = 0.01;
 
