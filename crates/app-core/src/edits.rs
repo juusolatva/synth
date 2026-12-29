@@ -7,7 +7,7 @@ use engine::Command;
 use project::dirty::Dirty;
 use project::edit::Edit;
 use project::ids::{PatternId, Slot, TrackId};
-use project::model::{InsertModel, InstrumentRef, LoopRegion, Pattern, TempoPoint, Track};
+use project::model::{InsertModel, InstrumentRef, LoopRegion, PadSpec, Pattern, TempoPoint, Track};
 use project::patch::PatchSpec;
 use project::timing::{Tick, bar_len_ticks, bar_ticks};
 use project::validate::{clamp_bpm, find_pattern};
@@ -230,7 +230,15 @@ impl App {
     /// `label`, led by the pad's or sound's name for a channel edit, so that
     /// undoing it from another pad still says what it changes.
     fn edit_label(&self, label: &str, edit: &Edit) -> String {
-        match edit.channel().and_then(|p| self.project.patch(p)) {
+        let patch = match edit {
+            Edit::SetPadChoke { kit, note, .. } => {
+                let pads = self.project.kit(*kit).map(|k| k.pads.iter());
+                pads.and_then(|mut p| p.find(|p| p.note == *note))
+                    .map(PadSpec::patch)
+            }
+            _ => edit.channel(),
+        };
+        match patch.and_then(|p| self.project.patch(p)) {
             Some(patch) => format!("{}: {label}", patch.name),
             None => label.to_owned(),
         }

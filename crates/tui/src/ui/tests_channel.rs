@@ -69,6 +69,8 @@ fn a_full_pad_page_shows_every_row_with_aligned_bars() {
                 "Level after effects      0.0 dB",
                 "Pan after effects             C",
                 "Mute                         on",
+                "Choke group                none",
+                "cuts off no other pad",
                 "EFFECTS  2 of 4",
                 "1 Compressor                 on          x",
                 "2 EQ                   bypassed          x",
@@ -85,13 +87,36 @@ fn a_full_pad_page_shows_every_row_with_aligned_bars() {
     }
 }
 
+/// Puts the edited pad in group 1, the hi-hats' own.
+fn join_the_hats(app: &mut App) {
+    keys(app, "k k k k k k k k j j j l");
+}
+
+#[test]
+fn a_shared_choke_group_is_named_within_the_list() {
+    for size in SIZES {
+        let mut app = snare();
+        join_the_hats(&mut app);
+        let out = sized(&mut app, size);
+        assert_shows(
+            &out,
+            &[
+                "Choke group                   1",
+                "cuts and is cut by Closed Hi-hat and 1 more",
+            ],
+        );
+        keys(&mut app, "l");
+        assert_shows(&sized(&mut app, size), &["no other pad is in group 2"]);
+    }
+}
+
 #[test]
 fn the_focus_is_reversed_on_every_row() {
     let mut app = full_snare();
     app.set_viewport(viewport(Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT)));
     keys(&mut app, "k k k k k k k k");
     let mut seen = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..9 {
         let buf = render_buffer(&app.view(), MIN_WIDTH, MIN_HEIGHT);
         assert_named_colours(&buf);
         let focused: Vec<String> = (0..MIN_HEIGHT - 1)
@@ -103,14 +128,14 @@ fn the_focus_is_reversed_on_every_row() {
         keys(&mut app, "j");
     }
     seen.dedup();
-    assert_eq!(seen.len(), 8, "{seen:?}");
+    assert_eq!(seen.len(), 9, "{seen:?}");
 }
 
 #[test]
 fn the_editor_covers_the_plots_and_keeps_the_list() {
     for size in SIZES {
         let mut app = full_snare();
-        keys(&mut app, "k k k k k k k k j j j e");
+        keys(&mut app, "k k k k k k k k j j j j e");
         let out = sized(&mut app, size);
         assert_shows(
             &out,

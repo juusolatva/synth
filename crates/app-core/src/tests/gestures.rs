@@ -51,6 +51,7 @@ enum Gesture {
     InstBypass,
     InstSendTap,
     InstMute,
+    InstChoke,
     InstChannelBar,
     InstEditorSelect,
     InstEditorClose,
@@ -72,7 +73,7 @@ enum Gesture {
 }
 
 impl Gesture {
-    const ALL: [Self; 44] = [
+    const ALL: [Self; 45] = [
         Self::MixerSelectStrip,
         Self::MixerFader,
         Self::MixerPan,
@@ -100,6 +101,7 @@ impl Gesture {
         Self::InstBypass,
         Self::InstSendTap,
         Self::InstMute,
+        Self::InstChoke,
         Self::InstChannelBar,
         Self::InstEditorSelect,
         Self::InstEditorClose,
@@ -150,24 +152,25 @@ impl Gesture {
             Self::InstBypass => 24,
             Self::InstSendTap => 25,
             Self::InstMute => 26,
-            Self::InstChannelBar => 27,
-            Self::InstEditorSelect => 28,
-            Self::InstEditorClose => 29,
-            Self::InstEditorBar => 30,
-            Self::HelpScroll => 31,
-            Self::PickerChoose => 32,
-            Self::PickerClose => 33,
-            Self::PickerScroll => 34,
-            Self::AutoCursor => 35,
-            Self::AutoSelectLane => 36,
-            Self::AutoAddPoint => 37,
-            Self::AutoDragPoint => 38,
-            Self::AutoDeletePoint => 39,
-            Self::ModSelectCell => 40,
-            Self::ModOpenPicker => 41,
-            Self::ModAmountBar => 42,
+            Self::InstChoke => 27,
+            Self::InstChannelBar => 28,
+            Self::InstEditorSelect => 29,
+            Self::InstEditorClose => 30,
+            Self::InstEditorBar => 31,
+            Self::HelpScroll => 32,
+            Self::PickerChoose => 33,
+            Self::PickerClose => 34,
+            Self::PickerScroll => 35,
+            Self::AutoCursor => 36,
+            Self::AutoSelectLane => 37,
+            Self::AutoAddPoint => 38,
+            Self::AutoDragPoint => 39,
+            Self::AutoDeletePoint => 40,
+            Self::ModSelectCell => 41,
+            Self::ModOpenPicker => 42,
+            Self::ModAmountBar => 43,
             #[cfg(test)]
-            Self::Probe => 43,
+            Self::Probe => 44,
         }
     }
 
@@ -190,6 +193,7 @@ impl Gesture {
                 | Self::InstChannelRow
                 | Self::InstAddRow
                 | Self::InstOpenEditor
+                | Self::InstChoke
                 | Self::InstEditorSelect
                 | Self::InstEditorClose
                 | Self::AutoCursor
@@ -249,6 +253,7 @@ const GESTURES: &[(Gesture, &str)] = &[
     (Gesture::InstBypass, "b"),
     (Gesture::InstSendTap, "p"),
     (Gesture::InstMute, "m"),
+    (Gesture::InstChoke, "enter"),
     (Gesture::InstChannelBar, "h l H L"),
     (Gesture::InstEditorSelect, "j / k"),
     (Gesture::InstEditorClose, "e / esc"),
@@ -305,6 +310,7 @@ const HELP_ROWS: &[(Gesture, Scope, &str)] = &[
     (Gesture::InstBypass, Scope::Channel, "click on/bypassed"),
     (Gesture::InstSendTap, Scope::Channel, "click pre/post"),
     (Gesture::InstMute, Scope::Channel, "click it again"),
+    (Gesture::InstChoke, Scope::Channel, "click it again"),
     (Gesture::InstChannelBar, Scope::Channel, "drag a bar"),
     (Gesture::InstEditorSelect, Scope::Channel, "editor: click"),
     (Gesture::InstEditorClose, Scope::Channel, "editor: click"),
@@ -511,6 +517,11 @@ fn channel_setup(gesture: Gesture) -> (App, Target) {
             app.ui.instrument.channel.row = ChannelRow::Mute;
             (app, part(ChannelRow::Mute, RowPart::Body))
         }
+        Gesture::InstChoke => {
+            let mut app = snare();
+            app.ui.instrument.channel.row = ChannelRow::Choke;
+            (app, part(ChannelRow::Choke, RowPart::Body))
+        }
         Gesture::InstChannelBar => (snare(), part(ChannelRow::Level, RowPart::Bar(1))),
         Gesture::InstEditorSelect => (editing(), Target::EditorRow { index: 1 }),
         Gesture::InstEditorClose => (editing(), Target::EditorClose),
@@ -687,7 +698,7 @@ fn gestures_table_exhaustive() {
     }
     assert_eq!(GESTURES.len(), Gesture::ALL.len());
     let selecting: Vec<_> = Gesture::ALL.iter().filter(|g| g.selects_only()).collect();
-    assert_eq!(selecting.len(), 21);
+    assert_eq!(selecting.len(), 22);
 }
 
 #[test]

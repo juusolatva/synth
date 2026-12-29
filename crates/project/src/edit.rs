@@ -133,6 +133,14 @@ pub enum Edit {
         id: PatchParamId,
         value: f32,
     },
+    /// Sets the choke group of the kit's pad on `note`, clamped to
+    /// [`MAX_CHOKE`](crate::model::MAX_CHOKE). Marks a [`MixerOp::PadChoke`],
+    /// which recompiles nothing.
+    SetPadChoke {
+        kit: KitId,
+        note: u8,
+        choke: u8,
+    },
     /// Adds a drum kit, clamped and with its pads sorted like a load. It has
     /// 1 to 16 pads on different notes, each naming an existing patch.
     AddKit {
@@ -385,6 +393,7 @@ impl Project {
             Edit::RemovePatch { id } => self.remove_patch(id),
             Edit::SetPatch { patch } => self.set_patch(patch),
             Edit::SetPatchParam { patch, id, value } => self.set_patch_param(patch, id, value),
+            Edit::SetPadChoke { kit, note, choke } => self.set_pad_choke(kit, note, choke),
             Edit::AddKit { kit } => self.add_kit(kit),
             Edit::RemoveKit { id } => self.remove_kit(id),
             Edit::SetTempo { tempo } => self.set_tempo(tempo),

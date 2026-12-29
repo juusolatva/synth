@@ -81,8 +81,8 @@ pub struct MixerSnapshot {
 /// What a mixer edit did, in order. Self-contained: every op carries the
 /// values or the model snapshot it needs, so translation never reads the
 /// end-state project for anything an op can invalidate (except
-/// [`MixerOp::PatchParam`], which finds its tracks there) (a `Group`, or an undo
-/// of one, applies several ops and the end state is not the state at the time
+/// [`MixerOp::PatchParam`] and [`MixerOp::PadChoke`], which find their tracks
+/// there) (a `Group`, or an undo of one, applies several ops and the end state is not the state at the time
 /// of one op).
 #[derive(Debug, Clone, PartialEq)]
 pub enum MixerOp {
@@ -190,6 +190,14 @@ pub enum MixerOp {
         patch: PatchId,
         id: PatchParamId,
         value: f32,
+    },
+    /// A pad's choke group (from `SetPadChoke`). Like
+    /// [`MixerOp::PatchParam`] it carries no tracks: translation finds the
+    /// tracks of `kit` and the pad's position in the end-state project.
+    PadChoke {
+        kit: KitId,
+        note: u8,
+        choke: u8,
     },
     /// From `SetStrip`.
     ResyncStrip(Box<StripSnapshot>),

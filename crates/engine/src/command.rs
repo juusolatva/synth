@@ -85,7 +85,8 @@ pub enum Event {
 }
 
 /// UI-to-engine messages (PLAN.md 2.5): live notes, panic, parameters (synth,
-/// strip, insert and master), patch, pad patch and instrument swaps, strips, inserts,
+/// strip, insert and master), patch, pad patch and instrument swaps, pad
+/// choke groups, strips, inserts,
 /// solo and mute, scores, transport, routing tables and batch brackets.
 /// Anything larger
 /// than a few words is boxed so this stays <= 32 bytes.
@@ -123,6 +124,14 @@ pub enum Command {
     /// Ignored when the track has no instrument with that pad; the box is
     /// retired either way.
     SetPadPatch(Box<PadPatchSwap>),
+    /// Sets the choke group of one drum pad (0 is none), in order with the
+    /// notes around it. It acts from the next hit: nothing that rings is cut.
+    /// Ignored when the track has no drum kit with that pad.
+    SetPadChoke {
+        track: u8,
+        pad: u8,
+        group: u8,
+    },
     /// Installs a compiled score. The previous one is retired through the
     /// garbage queue. A score with no tempo or another sample rate than the
     /// engine's is retired and counted in `EngineShared::rejected_scores`.

@@ -11,6 +11,7 @@ use project::ids::{ReturnId, StripId};
 use project::patch_param::{ParamScale, ParamUnit, PatchParamDesc, log_or_off};
 
 use crate::app::App;
+use crate::channel_page::PadRef;
 use crate::key::{Key, KeyChord};
 use crate::keymap::Mode;
 use crate::mixer_inserts::{InsertAt, ParamTarget};
@@ -452,6 +453,8 @@ pub(crate) enum EntryTarget {
     Fader(StripId),
     /// The pan of a channel.
     Pan(StripId),
+    /// The choke group of a drum pad.
+    Choke(PadRef),
     SendLevel {
         strip: StripId,
         to: ReturnId,
@@ -509,6 +512,7 @@ impl App {
             EntryTarget::PatchParam => self.selected_param().map(|sel| sel.row),
             EntryTarget::Fader(_) => Some(crate::mixer_edit::FADER_ROW),
             EntryTarget::Pan(_) => Some(crate::channel_page::PAN_ROW),
+            EntryTarget::Choke(_) => Some(crate::channel_page::CHOKE_ROW),
             EntryTarget::InsertParam {
                 strip,
                 index,
@@ -554,6 +558,7 @@ impl App {
             EntryTarget::PatchParam => self.patch_entry_commit(&entry.text),
             EntryTarget::Fader(strip) => self.fader_entry_commit(strip, &entry.text),
             EntryTarget::Pan(strip) => self.pan_entry_commit(strip, &entry.text),
+            EntryTarget::Choke(pad) => self.choke_entry_commit(pad, &entry.text),
             EntryTarget::InsertParam {
                 strip,
                 index,

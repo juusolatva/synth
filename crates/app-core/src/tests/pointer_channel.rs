@@ -45,7 +45,7 @@ pub(super) fn snare() -> App {
 /// The same with the compressor's editor open.
 pub(super) fn editing() -> App {
     let mut app = snare();
-    keys(&mut app, "j j j e");
+    keys(&mut app, "j j j j e");
     app
 }
 
@@ -110,8 +110,9 @@ fn a_click_on_a_row_selects_it() {
     for (row, chords) in [
         (ChannelRow::Pan, "j"),
         (ChannelRow::Mute, "j j"),
-        (ChannelRow::Insert(0), "j j j"),
-        (ChannelRow::Send(0), "j j j j j"),
+        (ChannelRow::Choke, "j j j"),
+        (ChannelRow::Insert(0), "j j j j"),
+        (ChannelRow::Send(0), "j j j j j j"),
     ] {
         assert_click_is(snare, part(row, RowPart::Body), chords);
     }
@@ -121,10 +122,10 @@ fn a_click_on_a_row_selects_it() {
 fn the_marks_of_a_row_do_what_their_keys_do() {
     let insert = |p| part(ChannelRow::Insert(0), p);
     let send = |p| part(ChannelRow::Send(0), p);
-    assert_click_is(snare, insert(RowPart::Bypass), "j j j b");
-    assert_click_is(snare, insert(RowPart::Remove), "j j j x");
-    assert_click_is(snare, send(RowPart::Tap), "j j j j j p");
-    assert_click_is(snare, send(RowPart::Remove), "j j j j j x");
+    assert_click_is(snare, insert(RowPart::Bypass), "j j j j b");
+    assert_click_is(snare, insert(RowPart::Remove), "j j j j x");
+    assert_click_is(snare, send(RowPart::Tap), "j j j j j j p");
+    assert_click_is(snare, send(RowPart::Remove), "j j j j j j x");
 }
 
 #[test]
@@ -165,7 +166,7 @@ fn an_add_row_opens_its_picker_or_makes_the_first_return() {
     assert_click_is(
         bare_snare,
         part(ChannelRow::AddSend, RowPart::Body),
-        "j j j j R",
+        "j j j j j R",
     );
 }
 

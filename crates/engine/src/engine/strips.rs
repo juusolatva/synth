@@ -67,6 +67,13 @@ impl Engine {
             .retire(Garbage::PadPatch(Retire::new(swap)), &self.shared);
     }
 
+    /// Pending hits of the track keep the group they were sent under.
+    pub(super) fn set_pad_choke(&mut self, track: u8, pad: u8, group: u8) {
+        if let Some(slot) = self.flushed_instrument(track) {
+            slot.instrument.0.set_pad_choke(pad, group);
+        }
+    }
+
     /// Installs the instrument; the new one starts clean, so pending events
     /// of the track are dropped (and `ALL` events marked as seen by it). The
     /// track's channel strips belonged to the old one and are retired.

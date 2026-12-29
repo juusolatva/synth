@@ -35,6 +35,13 @@ pub trait Instrument: Send + std::fmt::Debug {
     fn live_pad_patch(&self, _pad: u8) -> Option<SynthPatch> {
         None
     }
+    /// Sets the choke group of one drum pad (0 is none) for the hits to come.
+    /// Default: ignored, for instruments without pads.
+    fn set_pad_choke(&mut self, _pad: u8, _group: u8) {}
+    /// The choke group of one drum pad. For tests and diagnostics.
+    fn pad_choke(&self, _pad: u8) -> Option<u8> {
+        None
+    }
     /// Sets which drum pads (bit `pad`) render into their own buffers,
     /// read back with [`pad_output`](Self::pad_output), instead of adding
     /// into `out`. The engine calls it before every [`render`](Self::render).

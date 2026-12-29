@@ -11,7 +11,7 @@ use project::patch_param::{PATCH_PARAMS, rows_for};
 use proptest::prelude::*;
 
 use super::lane_actions::{LaneAction, check_mirrored, lane_action, lane_edit};
-use super::mirror::{mirror, settle};
+use super::mirror::{check_chokes, mirror, settle};
 use super::press;
 use super::translate_kit::{add_basic_kit, set_instrument};
 use crate::{App, default_song};
@@ -43,6 +43,18 @@ enum Op {
     },
     /// A third track on the kit, or away with it.
     ThirdTrack,
+    /// The choke group of a pad.
+    Choke {
+        pad: usize,
+        group: u8,
+    },
+    /// A group and the kit on a track in one undo step, in either order.
+    SwapAndChoke {
+        track: usize,
+        pad: usize,
+        group: u8,
+        swap_first: bool,
+    },
     /// Moves the current pad.
     Cursor(u8),
     Lane(LaneAction),
@@ -62,6 +74,10 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (0usize..2, 0..=presets::FACTORY.len())
             .prop_map(|(track, preset)| Op::SwapAndPreset { track, preset }),
         1 => Just(Op::ThirdTrack),
+        4 => (0usize..6, 0u8..=8).prop_map(|(pad, group)| Op::Choke { pad, group }),
+        2 => (0usize..2, 0usize..6, 0u8..=8, any::<bool>()).prop_map(
+            |(track, pad, group, swap_first)| Op::SwapAndChoke { track, pad, group, swap_first }
+        ),
         10 => lane_action().prop_map(Op::Lane),
         4 => Just(Op::Play),
         5 => Just(Op::LetGo),
@@ -124,6 +140,29 @@ fn third_track(app: &App, kit: KitId) -> Edit {
     Edit::AddTrack { index: 2, track }
 }
 
+fn choke_edit(app: &App, kit: KitId, pad: usize, group: u8) -> Option<Edit> {
+    let note = app.project.kit(kit)?.pads[pad].note;
+    Some(Edit::SetPadChoke {
+        kit,
+        note,
+        choke: group,
+    })
+}
+
+fn swap_and_choke(
+    app: &App,
+    kit: KitId,
+    (track, swap_first): (usize, bool),
+    (pad, group): (usize, u8),
+) -> Option<Edit> {
+    let swap = set_instrument(app, track, InstrumentRef::DrumKit(kit));
+    let mut edits = vec![choke_edit(app, kit, pad, group)?, swap];
+    if swap_first {
+        edits.reverse();
+    }
+    Some(Edit::Group(edits))
+}
+
 /// The edit of `op`, if it is one. Undo may have removed the kit or a track, so
 /// an edit can be refused.
 fn edit_of(app: &App, kit: KitId, op: &Op) -> Option<Edit> {
@@ -154,6 +193,13 @@ fn edit_of(app: &App, kit: KitId, op: &Op) -> Option<Edit> {
             ])
         }
         Op::ThirdTrack => third_track(app, kit),
+        Op::Choke { pad, group } => choke_edit(app, kit, pad, group)?,
+        Op::SwapAndChoke {
+            track,
+            pad,
+            group,
+            swap_first,
+        } if track < tracks => swap_and_choke(app, kit, (track, swap_first), (pad, group))?,
         Op::Lane(lane) => lane_edit(&app.project, lane)?,
         _ => return None,
     })
@@ -219,6 +265,8 @@ fn check_live(app: &mut App) {
             p.slot
         );
     }
+    let held = app.recorder.as_ref().and_then(|r| r.mirror.as_ref());
+    check_chokes(app, &held.expect("a mirrored app").engine);
     check_mirrored(app);
 }
 

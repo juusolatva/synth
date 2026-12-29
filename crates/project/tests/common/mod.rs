@@ -8,7 +8,9 @@ use std::collections::BTreeSet;
 
 use project::compile::Score;
 use project::dirty::MixerOp;
-pub use project::ids::{ClipId, NoteId, PatchId, PatternId, ReturnId, Slot, StripId, TrackId};
+pub use project::ids::{
+    ClipId, KitId, NoteId, PatchId, PatternId, ReturnId, Slot, StripId, TrackId,
+};
 use project::model::{
     Clip, EffectKind, InsertModel, InstrumentRef, Note, Pattern, Project, ReturnModel, SendModel,
     SidechainModel, Track,
@@ -250,4 +252,43 @@ pub fn patch_scaffold() -> Project {
     }
     p.next_id = 100;
     p
+}
+
+/// `SetPadChoke` of `group` on a pad picked by `kit` and `pad`; one `miss` in
+/// seven names a note that no pad has.
+pub fn choke_edit(p: &Project, (kit, pad, miss): (u32, u32, u32), group: u8) -> Edit {
+    let at = |i: u32, len: usize| i as usize % len.max(1);
+    let kit = p.drum_kits.get(at(kit, p.drum_kits.len()));
+    let pad = kit.and_then(|k| k.pads.get(at(pad, k.pads.len())));
+    Edit::SetPadChoke {
+        kit: kit.map_or(KitId(9999), |k| k.id),
+        note: match pad {
+            Some(pad) if !miss.is_multiple_of(7) => pad.note,
+            _ => 200,
+        },
+        choke: group,
+    }
+}
+
+/// Kits sorted by id and pads by note (one per note), ids below `next_id`, and
+/// every reference to a patch or kit resolves.
+pub fn check_kit_invariants(p: &Project) {
+    assert!(p.drum_kits.windows(2).all(|w| w[0].id < w[1].id));
+    for kit in &p.drum_kits {
+        assert!(kit.id.0 < p.next_id, "kit id {} not passed", kit.id.0);
+        assert!((1..=16).contains(&kit.pads.len()));
+        assert!(kit.pads.windows(2).all(|w| w[0].note < w[1].note));
+        assert!(kit.pads.iter().all(|pad| p.patch(pad.patch()).is_some()));
+        assert!(
+            kit.pads
+                .iter()
+                .all(|pad| pad.choke <= project::model::MAX_CHOKE)
+        );
+    }
+    for t in &p.tracks {
+        match t.instrument {
+            InstrumentRef::Synth(id) => assert!(p.patch(id).is_some()),
+            InstrumentRef::DrumKit(id) => assert!(p.kit(id).is_some()),
+        }
+    }
 }

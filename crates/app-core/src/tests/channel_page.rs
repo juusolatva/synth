@@ -169,7 +169,7 @@ fn effects_are_added_bypassed_moved_and_removed_up_to_four() {
 fn effect_keys_leave_other_rows_alone() {
     let mut app = snare();
     add_effect(&mut app, 2);
-    keys(&mut app, "k k k");
+    keys(&mut app, "k k k k");
     assert_eq!(row(&app), ChannelRow::Level);
     let before = channel(&app);
     keys(&mut app, "x b < > e p s");
@@ -317,9 +317,9 @@ fn undo_labels_name_the_pad() {
     assert_eq!(status(&app), "Undo: Snare: Add Compressor");
     keys(&mut app, "ctrl-r");
     assert_eq!(status(&app), "Redo: Snare: Add Compressor");
-    keys(&mut app, "K k k k h u");
+    keys(&mut app, "K k k k k h u");
     assert_eq!(status(&app), "Undo: Snare: Level");
-    keys(&mut app, "j j j e enter - 2 4 enter e u");
+    keys(&mut app, "j j j j e enter - 2 4 enter e u");
     assert_eq!(status(&app), "Undo: Snare: Threshold -24.0 dB");
 }
 

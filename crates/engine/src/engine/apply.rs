@@ -66,6 +66,7 @@ impl Engine {
             Command::Panic => self.all_off(),
             Command::SetPatch(swap) => self.set_patch(swap),
             Command::SetPadPatch(swap) => self.set_pad_patch(swap),
+            Command::SetPadChoke { track, pad, group } => self.set_pad_choke(track, pad, group),
             Command::SetScore(score) => self.set_score(score),
             Command::Transport(cmd) => self.transport(cmd),
             Command::SetMetronome {

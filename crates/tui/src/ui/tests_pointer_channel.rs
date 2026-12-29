@@ -168,7 +168,7 @@ fn a_send_to_a_wide_named_return_hits_where_it_is_drawn() {
 fn the_editor_hits_where_it_is_drawn() {
     for size in [T100, T120] {
         let mut app = snare(size);
-        keys(&mut app, "j j j e");
+        keys(&mut app, "j j j j e");
         let screen = Screen::new(app, size);
         screen.assert_word("[x]", "[x]", Target::EditorClose);
         screen.assert_word("state", "state", Target::EditorState);

@@ -4,8 +4,9 @@
 use project::ids::{MAX_CHANNEL_INSERTS, PatchId, StripId};
 
 use crate::app::{App, FADER_MIN_DB};
-use crate::channel_page::{ChannelRow, NO_RETURN, PAN_PROMPT, PAN_ROW};
-use crate::geom_inst::{SEND_NAME_CHARS, scroll_offset};
+use crate::auto_names::cut;
+use crate::channel_page::{CHOKE_PROMPT, ChannelRow, NO_RETURN, PAN_PROMPT, PAN_ROW};
+use crate::geom_inst::{LIST_WIDTH, SEND_NAME_CHARS, scroll_offset};
 use crate::mixer_layout::scale_fill;
 use crate::mixer_view::{kind_name, pan_text};
 use crate::names::one_cell_name;
@@ -33,6 +34,36 @@ pub struct ChannelView {
     pub selected: usize,
     /// Index into `rows` of the first row shown.
     pub first: usize,
+}
+
+/// Cells of a line of the list, inside its borders.
+const LINE_CHARS: usize = LIST_WIDTH as usize - 2;
+/// What the note of a shared choke group starts with.
+const CUTS: &str = "cuts and is cut by ";
+
+/// The pads of a choke group in at most `cells` cells: all of them, else as
+/// many whole names as fit and a count of the rest, else the first one cut.
+fn group_names(names: &[String], cells: usize) -> String {
+    let joined = |shown: usize| {
+        let list = names[..shown].join(", ");
+        match names.len() - shown {
+            0 => list,
+            more => format!("{list} and {more} more"),
+        }
+    };
+    let fits = |text: &String| text.chars().count() <= cells;
+    if let Some(text) = (1..=names.len()).rev().map(joined).find(fits) {
+        return text;
+    }
+    let tail = match names.len() {
+        0 | 1 => String::new(),
+        n => format!(" and {} more", n - 1),
+    };
+    let first = names.first().map_or("", String::as_str);
+    format!(
+        "{}{tail}",
+        cut(first, cells.saturating_sub(tail.chars().count()))
+    )
 }
 
 /// A header or note line.
@@ -106,6 +137,39 @@ impl App {
         let muted = self.strip_model(strip).is_some_and(|s| s.mute);
         let state = if muted { "on" } else { "off" };
         rows.push(item(ChannelRow::Mute, "Mute", state));
+        self.push_choke_rows(rows);
+    }
+
+    /// The choke group and a note on what it does. The note is always there,
+    /// so that the list below does not move.
+    fn push_choke_rows(&self, rows: &mut Vec<ChannelRowView>) {
+        let Some((pad, group)) = self.channel_choke() else {
+            return;
+        };
+        let value = match group {
+            0 => "none".to_owned(),
+            n => n.to_string(),
+        };
+        rows.push(item(ChannelRow::Choke, "Choke group", value));
+        rows.push(text_line(false, self.choke_note(pad.note, group)));
+    }
+
+    /// Which pads the pad on `note`, in `group`, cuts off and is cut off by.
+    fn choke_note(&self, note: u8, group: u8) -> String {
+        if group == 0 {
+            return "cuts off no other pad".to_owned();
+        }
+        let pads = self.edited_kit().map_or(&[][..], |k| k.pads.as_slice());
+        let others: Vec<String> = pads
+            .iter()
+            .filter(|p| p.choke == group && p.note != note)
+            .filter_map(|p| self.project.patch(p.patch()))
+            .map(|patch| one_cell_name(&patch.name))
+            .collect();
+        if others.is_empty() {
+            return format!("no other pad is in group {group}");
+        }
+        format!("{CUTS}{}", group_names(&others, LINE_CHARS - CUTS.len()))
     }
 
     fn push_effect_rows(&self, strip: StripId, rows: &mut Vec<ChannelRowView>) {
@@ -155,6 +219,7 @@ impl App {
         let lead = match entry.target {
             EntryTarget::Fader(_) => prompt("Level", &crate::mixer_edit::FADER_ROW),
             EntryTarget::Pan(_) => PAN_PROMPT.to_owned(),
+            EntryTarget::Choke(_) => CHOKE_PROMPT.to_owned(),
             EntryTarget::SendLevel { .. } => prompt("Send", &crate::mixer_sends::SEND_ROW),
             EntryTarget::PatchParam | EntryTarget::InsertParam { .. } | EntryTarget::AutoValue => {
                 return None;
@@ -181,5 +246,24 @@ impl App {
             n => Some(format!("{n} effects")),
         };
         muted.into_iter().chain(effects).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_group_that_does_not_fit_is_counted_or_cut() {
+        let hats = names(&["Closed Hi-hat", "Open Hi-hat"]);
+        assert_eq!(group_names(&hats, 26), "Closed Hi-hat, Open Hi-hat");
+        assert_eq!(group_names(&hats, 25), "Closed Hi-hat and 1 more");
+        assert_eq!(group_names(&hats, 20), "Closed H\u{2026} and 1 more");
+        let long = names(&["A very long sound name"]);
+        assert_eq!(group_names(&long, 8), "A very \u{2026}");
     }
 }
