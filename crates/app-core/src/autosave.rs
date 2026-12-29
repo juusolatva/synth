@@ -232,6 +232,21 @@ impl Autosave {
         }
     }
 
+    /// Cancels a running write, waits for it and takes over the file if it was
+    /// written all the same.
+    fn stop_job(&mut self) {
+        let Some(job) = self.job.take() else {
+            return;
+        };
+        job.cancel.store(true, Ordering::Relaxed);
+        if let Ok(Ok(new)) = job.done.recv() {
+            if let Some(old) = self.file.take() {
+                remove_superseded(old, &new);
+            }
+            self.file = Some(new);
+        }
+    }
+
     fn is_due(&self, now_ms: u64) -> bool {
         match self.retry_at {
             Some(at) => now_ms >= at,
@@ -413,15 +428,7 @@ impl App {
             return;
         };
         // Waited for: its rename could land after the removal.
-        if let Some(job) = auto.job.take() {
-            job.cancel.store(true, Ordering::Relaxed);
-            if let Ok(Ok(new)) = job.done.recv() {
-                if let Some(old) = auto.file.take() {
-                    remove_superseded(old, &new);
-                }
-                auto.file = Some(new);
-            }
-        }
+        auto.stop_job();
         auto.changed_at = None;
         auto.retry_at = None;
         auto.written = self.revision;
@@ -460,7 +467,9 @@ impl App {
     /// A recovery file still held stays on disk.
     pub(crate) fn reset_autosave(&mut self) {
         if let Some(auto) = &mut self.autosave {
-            auto.job = None;
+            // Waited for: once the lock is released, the file may be another
+            // session's, which a late rename would replace.
+            auto.stop_job();
             auto.file = None;
             auto.changed_at = None;
             auto.retry_at = None;

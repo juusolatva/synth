@@ -1,5 +1,6 @@
 //! Saving, loading and replacing the song: `:w`, `:e`, `:new`, `:wq`, `Ctrl-s`.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use engine::{Command, TransportCmd};
@@ -8,6 +9,9 @@ use project::Project;
 use crate::app::App;
 use crate::song::default_song;
 use crate::ui_model::UiModel;
+
+/// `:w PATH` on another file than the song's own.
+const FILE_EXISTS: &str = "File exists (use :w! PATH to overwrite)";
 
 impl App {
     /// Replaces the whole session with `project`: ends auditions, drops the
@@ -66,11 +70,15 @@ impl App {
                 return false;
             }
         };
-        if let Some(why) = self.save_refused(&resolved, path.is_some() && !force) {
+        let careful = path.is_some() && !force;
+        // Looked at before the check, so a file that appears at any time after
+        // is either refused there or kept by the save.
+        let only_new = careful && !resolved.exists();
+        if let Some(why) = self.save_refused(&resolved, careful) {
             self.set_error(why);
             return false;
         }
-        self.save_to(&resolved, target)
+        self.save_to(&resolved, target, only_new)
     }
 
     /// Why `target` may not be saved to. With `careful`, an existing file that
@@ -80,7 +88,7 @@ impl App {
         if self.is_own_recovery(target) || project::recovery::is_in_use(target) {
             Some("That is a recovery file in use (choose another path)")
         } else if careful && self.would_overwrite_other(target) {
-            Some("File exists (use :w! PATH to overwrite)")
+            Some(FILE_EXISTS)
         } else if self.export_will_replace(target) {
             Some("That file is being exported (:export-cancel, or another path)")
         } else {
@@ -99,8 +107,14 @@ impl App {
 
     /// Synchronous: song files are small. Writes `resolved`; the song keeps
     /// the name the user gave (`named`), so a symlink stays the song's path.
-    fn save_to(&mut self, resolved: &Path, named: PathBuf) -> bool {
-        match project::save_project_resolved(resolved, &self.project) {
+    /// With `only_new`, a file that is there by now is kept.
+    fn save_to(&mut self, resolved: &Path, named: PathBuf, only_new: bool) -> bool {
+        let saved = if only_new {
+            project::save_project_new(resolved, &self.project)
+        } else {
+            project::save_project_resolved(resolved, &self.project)
+        };
+        match saved {
             Ok(()) => {
                 self.set_status(format!("Saved {}", named.display()));
                 self.song_path = Some(named);
@@ -108,6 +122,10 @@ impl App {
                 // Only now: the song file is complete.
                 self.discard_recovery();
                 true
+            }
+            Err(e) if only_new && e.kind() == ErrorKind::AlreadyExists => {
+                self.set_error(FILE_EXISTS);
+                false
             }
             Err(e) => {
                 self.set_error(format!("Save failed: {e}"));

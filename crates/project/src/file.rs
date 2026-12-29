@@ -3,10 +3,12 @@
 
 use std::fmt;
 use std::io::{Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize};
 
 use crate::automation::TrackParam;
@@ -312,9 +314,12 @@ pub struct TempTarget {
 }
 
 impl TempTarget {
-    /// Creates the empty temporary file for `target`.
+    /// Creates the empty temporary file for `target`. When it will replace a
+    /// file it is private until [`TempTarget::commit`] gives it that file's
+    /// permissions, so nobody can read more of it than of the target.
     pub fn create(target: &Path) -> std::io::Result<Self> {
-        Self::create_with_mode(target, 0o666)
+        let replaces = std::fs::symlink_metadata(target).is_ok();
+        Self::create_with_mode(target, if replaces { 0o600 } else { 0o666 })
     }
 
     /// [`TempTarget::create`] for a file that only its owner may read from the
@@ -369,8 +374,18 @@ impl TempTarget {
 
     /// [`TempTarget::commit`] for a target that must not exist: whatever has
     /// its name by now stays, and the error is `AlreadyExists`.
-    pub(crate) fn commit_new(mut self) -> std::io::Result<()> {
+    pub(crate) fn commit_new(self) -> std::io::Result<()> {
+        self.commit_new_if(|| Ok(()))
+    }
+
+    /// [`TempTarget::commit_if`] for a target that must not exist: whatever
+    /// has its name by now stays, and the error is `AlreadyExists`.
+    pub fn commit_new_if(
+        mut self,
+        check: impl FnOnce() -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
         self.file.sync_all()?;
+        check()?;
         move_new(&self.tmp, &self.target)?;
         self.committed = true;
         Ok(())
@@ -398,21 +413,45 @@ fn sync_dir_of(path: &Path) {
 /// `AlreadyExists` error. Of a symlink the link is moved, not its target.
 pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::io::ErrorKind;
-    match std::fs::hard_link(from, to) {
-        Ok(()) => std::fs::remove_file(from).inspect_err(|_| {
-            // One file must not be left with two names.
-            let _ = std::fs::remove_file(to);
-        })?,
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(e),
-        // No hard links here.
-        Err(_) => rename_unless_taken(from, to)?,
+    // Not every file system can do the first two, which are atomic.
+    let mut done = Ok(());
+    for step in [rename_no_replace, link_unless_taken, rename_unless_taken] {
+        done = step(from, to);
+        match &done {
+            Err(e) if e.kind() != ErrorKind::AlreadyExists => {}
+            _ => break,
+        }
     }
+    done?;
     sync_dir_of(to);
     Ok(())
 }
 
+/// [`move_new`] in one step of the kernel.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+pub(crate) fn rename_no_replace(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// [`move_new`] with a hard link, which fails if the name is taken.
+pub(crate) fn link_unless_taken(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::hard_link(from, to)?;
+    std::fs::remove_file(from).inspect_err(|_| {
+        // One file must not be left with two names.
+        let _ = std::fs::remove_file(to);
+    })
+}
+
 /// [`move_new`] with a rename, which replaces: so the name is first taken with
 /// an empty file, which fails if anything has it, and that file is replaced.
+/// The last resort: a file that another program puts in place of the empty one
+/// between the two calls is lost.
 pub(crate) fn rename_unless_taken(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::File::create_new(to)?;
     std::fs::rename(from, to).inspect_err(|_| {
@@ -442,8 +481,9 @@ fn replace_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     tmp.commit()
 }
 
-/// The file a save writes: `path` with symlinks resolved, or `path` itself when
-/// nothing exists there yet. A dangling symlink is refused, because renaming
+/// The file a save writes: `path` with symlinks resolved, also those of its
+/// directory when nothing exists there yet, so that a link changed later does
+/// not redirect the save. A dangling symlink is refused, because renaming
 /// over it would destroy the link.
 pub fn resolve_save_target(path: &Path) -> std::io::Result<PathBuf> {
     let err = match std::fs::canonicalize(path) {
@@ -459,9 +499,22 @@ pub fn resolve_save_target(path: &Path) -> std::io::Result<PathBuf> {
             "path is a dangling symlink",
         )),
         // Another save created it since the first look.
-        Ok(_) => Ok(path.to_path_buf()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(path.to_path_buf()),
+        Ok(_) => Ok(in_real_dir(path)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(in_real_dir(path)),
         Err(e) => Err(e),
+    }
+}
+
+/// `path` with the symlinks of its directory resolved. One that has no such
+/// directory, or does not end in a file name (`new/`), stays as it is, for the
+/// save to fail on.
+fn in_real_dir(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .filter(|name| path.as_os_str().as_bytes().ends_with(name.as_bytes()));
+    match (std::fs::canonicalize(dir_of(path)), name) {
+        (Ok(dir), Some(name)) => dir.join(name),
+        _ => path.to_path_buf(),
     }
 }
 
@@ -483,6 +536,16 @@ pub fn save_project(path: &Path, project: &Project) -> std::io::Result<()> {
 /// checked, even if a symlink is swapped in between.
 pub fn save_project_resolved(target: &Path, project: &Project) -> std::io::Result<()> {
     replace_file(target, loadable_text(project)?.as_bytes())
+}
+
+/// [`save_project_resolved`] for a `target` that must not exist: a file that
+/// appeared there since the caller looked stays, and the error is
+/// `AlreadyExists`.
+pub fn save_project_new(target: &Path, project: &Project) -> std::io::Result<()> {
+    let text = loadable_text(project)?;
+    let tmp = TempTarget::create(target)?;
+    tmp.file().write_all(text.as_bytes())?;
+    tmp.commit_new()
 }
 
 /// The file text of `project`, refused if [`load_project`] could not reopen it.
@@ -515,12 +578,30 @@ pub fn load_project(path: &Path) -> Result<Project, ProjectError> {
 /// refused before it is opened, since opening a pipe can wait forever.
 pub(crate) fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
     if !std::fs::metadata(path)?.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "not a regular file",
-        ));
+        return Err(not_regular());
     }
-    std::fs::File::open(path)
+    open_without_waiting(path, std::fs::File::options().read(true))
+}
+
+pub(crate) fn not_regular() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file")
+}
+
+/// Opens `path`, which was a regular file when the caller looked. If a pipe
+/// took its place since, this neither waits for its other end nor returns it.
+/// `O_NONBLOCK` changes nothing for a regular file.
+pub(crate) fn open_without_waiting(
+    path: &Path,
+    options: &mut std::fs::OpenOptions,
+) -> std::io::Result<std::fs::File> {
+    let file = options
+        .custom_flags(OFlags::NONBLOCK.bits().cast_signed())
+        .open(path)?;
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        Err(not_regular())
+    }
 }
 
 /// The rest of `file`, or `None` if that is more than `limit` bytes.

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use project::{
     Project, ProjectError, load_project, project_from_ron, project_to_ron, resolve_save_target,
-    save_project,
+    save_project, save_project_new, save_project_resolved,
 };
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -169,5 +169,56 @@ fn saving_through_a_dangling_symlink_is_an_error_and_keeps_the_link() {
     assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
     assert_eq!(std::fs::read_link(&link).unwrap(), missing);
     assert!(!missing.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_save_of_a_new_file_keeps_one_that_appeared_meanwhile() {
+    let dir = temp_dir("new");
+    let target = resolve_save_target(&dir.join("a.song.ron")).unwrap();
+    std::fs::write(&target, "someone's").unwrap();
+    let err = save_project_new(&target, &titled("Mine")).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "someone's");
+    std::fs::remove_file(&target).unwrap();
+    save_project_new(&target, &titled("Mine")).unwrap();
+    assert_eq!(load_project(&target).unwrap().meta.title, "Mine");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no tmp left");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_link_that_changes_after_the_check_does_not_redirect_the_save() {
+    use std::os::unix::fs::symlink;
+    let dir = temp_dir("dirlink");
+    let (first, second, link) = (dir.join("first"), dir.join("second"), dir.join("link"));
+    std::fs::create_dir(&first).unwrap();
+    std::fs::create_dir(&second).unwrap();
+    std::fs::write(second.join("a.song.ron"), "someone's").unwrap();
+    symlink(&first, &link).unwrap();
+    let target = resolve_save_target(&link.join("a.song.ron")).unwrap();
+    std::fs::remove_file(&link).unwrap();
+    symlink(&second, &link).unwrap();
+
+    save_project_resolved(&target, &titled("Mine")).unwrap();
+
+    assert_eq!(
+        load_project(&first.join("a.song.ron")).unwrap().meta.title,
+        "Mine"
+    );
+    assert_eq!(
+        std::fs::read_to_string(second.join("a.song.ron")).unwrap(),
+        "someone's"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_new_name_that_is_no_file_name_is_refused() {
+    let dir = temp_dir("slash");
+    let path = PathBuf::from(format!("{}/new/", dir.display()));
+    assert!(save_project(&path, &titled("Mine")).is_err());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     std::fs::remove_dir_all(&dir).unwrap();
 }

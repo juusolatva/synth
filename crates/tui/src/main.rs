@@ -9,6 +9,7 @@ mod input;
 mod midi;
 #[cfg(debug_assertions)]
 mod null_audio;
+mod plain;
 mod releases;
 mod signals;
 mod terminal;
@@ -21,6 +22,8 @@ use std::time::{Duration, Instant};
 use app_core::{App, AudioBackend, Fallback, PresetConfig, Screen};
 use ratatui::crossterm::event::{self, Event};
 use ratatui::layout::Rect;
+
+use plain::plain;
 
 /// Target frame interval (~60 fps, PLAN.md 6.2).
 const FRAME: Duration = Duration::from_millis(16);
@@ -37,7 +40,7 @@ fn main() -> std::io::Result<()> {
             return Ok(());
         }
         Err(msg) => {
-            eprintln!("synth: {msg}\n\n{}", args::USAGE);
+            eprintln!("synth: {}\n\n{}", plain(&msg), args::USAGE);
             std::process::exit(2);
         }
     };
@@ -69,7 +72,7 @@ fn main() -> std::io::Result<()> {
     drop(term);
     if let Some(why) = lost {
         // Not `eprintln!`, which panics when the terminal is gone.
-        let _ = writeln!(std::io::stderr(), "synth: {why}");
+        let _ = writeln!(std::io::stderr(), "synth: {}", plain(&why));
     }
     app.join_export();
     result
@@ -109,9 +112,10 @@ fn build_app(args: &args::RunArgs, backend: &mut dyn AudioBackend) -> App {
 /// Exits 1 saying why the song cannot be loaded, and where unsaved changes of
 /// it are.
 fn fail_to_load(path: &Path, why: &str) -> ! {
-    eprintln!("synth: {}: {why}", path.display());
+    eprintln!("synth: {}", plain(&format!("{}: {why}", path.display())));
     if let Some(file) = app_core::newest_recovery(path) {
-        eprintln!("synth: its newest recovery file is {}", file.display());
+        let file = plain(&file.display().to_string());
+        eprintln!("synth: its newest recovery file is {file}");
     }
     std::process::exit(1);
 }

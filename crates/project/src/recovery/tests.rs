@@ -402,6 +402,19 @@ fn only_a_regular_file_is_opened() {
     );
 }
 
+/// As when one takes the place of a file right after the look at it.
+#[test]
+fn opening_a_pipe_neither_waits_nor_succeeds() {
+    let dir = Dir::new("pipe");
+    let pipe = dir.file("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    for write in [false, true] {
+        let opened = open_without_waiting(&pipe, File::options().read(true).write(write));
+        assert_eq!(opened.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    }
+}
+
 /// Looks at `path` until `done`, and counts the looks. Anything but in use
 /// ends both sides.
 fn scan_until(path: &Path, done: &AtomicBool) -> u32 {

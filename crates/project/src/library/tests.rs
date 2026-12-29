@@ -6,7 +6,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
-use crate::file::rename_unless_taken;
+use crate::file::{link_unless_taken, rename_no_replace, rename_unless_taken};
 use crate::model::{EffectKind, InsertModel};
 use crate::patch::PatchSpec;
 
@@ -438,9 +438,17 @@ fn a_file_that_changes_during_the_write_is_kept() {
     );
 }
 
+/// [`move_new`] and each of the ways it has.
+const MOVERS: [fn(&Path, &Path) -> std::io::Result<()>; 4] = [
+    move_new,
+    rename_no_replace,
+    link_unless_taken,
+    rename_unless_taken,
+];
+
 #[test]
 fn moving_never_replaces_with_or_without_hard_links() {
-    for mover in [move_new, rename_unless_taken] {
+    for mover in MOVERS {
         let folder = Folder::new();
         folder.put("from", "a");
         folder.put("to", "b");
@@ -476,7 +484,7 @@ fn a_new_file_never_replaces_one_that_appeared_meanwhile() {
 fn of_savers_at_the_same_time_one_gets_the_name() {
     let folder = Folder::new();
     folder.put("x.txt", "");
-    for mover in [move_new, rename_unless_taken] {
+    for mover in MOVERS {
         for round in 0..20 {
             let to = folder.path(&format!("{round}.ron"));
             let start = std::sync::Barrier::new(4);

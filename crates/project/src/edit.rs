@@ -26,8 +26,8 @@ use crate::ids::{
     ClipId, KitId, MAX_TRACKS, NoteId, PatchId, PatternId, ReturnId, Slot, StripId, TrackId,
 };
 use crate::model::{
-    Clip, InsertModel, InstrumentRef, KitSpec, LimiterModel, LoopRegion, Meta, MixerModel, Note,
-    Output, PanLaw, Pattern, Project, ReturnModel, SendModel, SidechainModel, StripModel,
+    Clip, HIGH_ID, InsertModel, InstrumentRef, KitSpec, LimiterModel, LoopRegion, Meta, MixerModel,
+    Note, Output, PanLaw, Pattern, Project, ReturnModel, SendModel, SidechainModel, StripModel,
     TempoPoint, Track,
 };
 use crate::patch::PatchSpec;
@@ -508,8 +508,17 @@ impl Project {
         self.next_session_id = self.next_session_id.max(used.saturating_add(1));
     }
 
+    /// Moves `next_id` off `used`, the id of something that is already in the
+    /// project.
     pub(crate) fn bump_id(&mut self, used: u32) {
-        self.next_id = self.next_id.max(used.saturating_add(1));
+        if used < self.next_id {
+            return;
+        }
+        if used < HIGH_ID {
+            self.next_id = used + 1;
+        } else {
+            self.recompute_next_id();
+        }
     }
 
     // ---- notes ----

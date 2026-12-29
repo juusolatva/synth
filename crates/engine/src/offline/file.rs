@@ -39,6 +39,9 @@ const MAX_WAV_DATA_BYTES: u64 = u32::MAX as u64 - 1024;
 pub struct ExportWatch<'a> {
     /// See [`render_project`].
     pub progress: Option<&'a AtomicU32>,
+    /// Whether a file at the target is replaced. Otherwise it stays, even one
+    /// that appears during the export, and the error is `AlreadyExists`.
+    pub replace: bool,
     /// Asked before every write, before the file is finalized and, once it is
     /// on disk, before it replaces the target. An error stops the export and
     /// is returned, so this is how to cancel one.
@@ -49,6 +52,7 @@ impl fmt::Debug for ExportWatch<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ExportWatch")
             .field("progress", &self.progress)
+            .field("replace", &self.replace)
             .finish_non_exhaustive()
     }
 }
@@ -101,7 +105,11 @@ pub fn write_wav(
         };
         render_project(project, options, &mut sink, watch.progress)?
     };
-    file.commit_if(check)?;
+    if watch.replace {
+        file.commit_if(check)?;
+    } else {
+        file.commit_new_if(check)?;
+    }
     Ok(stats)
 }
 
@@ -116,6 +124,7 @@ pub fn render_project_to_wav(
     let target = project::resolve_save_target(path)?;
     let watch = ExportWatch {
         progress,
+        replace: true,
         check: &mut || Ok(()),
     };
     write_wav(project, options, &target, watch)

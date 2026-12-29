@@ -116,6 +116,7 @@ impl Work {
         let _crash = self.prepare_crash()?;
         let watch = ExportWatch {
             progress: Some(&self.progress),
+            replace: self.force,
             check: &mut || {
                 asked();
                 if self.cancel.load(Ordering::Relaxed) {

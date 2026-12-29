@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 ron = "0.12.3"
+rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"] }
 serde = { version = "1.0.230", features = ["derive"] }
 
 [dev-dependencies]

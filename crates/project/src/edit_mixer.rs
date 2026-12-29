@@ -615,8 +615,9 @@ impl Project {
         clamp_return_strip(&mut ret.strip);
         self.check_new_return_strip(&ret)?;
         let id = ret.id;
-        self.bump_id(id.0);
         self.mixer.returns.insert(index, ret);
+        // Only now: it may look at every id in use, this one too.
+        self.bump_id(id.0);
         let snapshot = self.strip_snapshot(StripId::Return(id));
         let op = MixerOp::ReturnAdded(Box::new(snapshot.expect("the return was just added")));
         Ok((Edit::RemoveReturn { id }, Dirty::op(op)))

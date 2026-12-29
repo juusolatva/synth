@@ -536,3 +536,31 @@ fn the_newest_file_of_a_song_that_cannot_be_loaded_is_named() {
     std::fs::write(&desk.song, "broken").unwrap();
     assert_eq!(newest_recovery(&desk.song), Some(new));
 }
+
+#[test]
+fn only_the_newest_files_are_looked_at_and_the_rest_wait() {
+    let mut desk = Desk::named("many");
+    let files: Vec<_> = (0..18u16)
+        .map(|n| {
+            leftover(
+                &desk,
+                &version(100.0 + f32::from(n)),
+                u32::from(n + 1) * MINUTE,
+            )
+        })
+        .collect();
+    restart(&mut desk);
+    let says_more = |desk: &Desk| {
+        let lines = asked(desk).lines;
+        lines.iter().any(|line| line.contains("older files"))
+    };
+    assert!(says_more(&desk));
+    assert!(files[16..].iter().all(|path| free(path)), "not held");
+    for _ in 0..16 {
+        delete(&mut desk);
+    }
+    assert_eq!(question(&desk), None);
+    restart(&mut desk);
+    assert!(asked(&desk).lines[0].contains("17 minutes ago"));
+    assert!(!says_more(&desk));
+}

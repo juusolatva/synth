@@ -93,6 +93,7 @@ fn export_failing(target: &Path, fail_at: usize) -> (Result<RenderStats, RenderE
     let mut asked = 0;
     let watch = ExportWatch {
         progress: None,
+        replace: true,
         check: &mut || {
             asked += 1;
             if asked == fail_at {
@@ -146,10 +147,11 @@ fn the_last_check_comes_when_the_file_is_ready_to_be_renamed() {
     let dir = Dir::new("last-check");
     let out = dir.file("old.wav");
     std::fs::write(&out, b"the old file").unwrap();
-    std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o640)).unwrap();
     let mut modes = Vec::new();
     let watch = ExportWatch {
         progress: None,
+        replace: true,
         check: &mut || {
             modes.push(temp_mode(&dir.0));
             Ok(())
@@ -157,9 +159,38 @@ fn the_last_check_comes_when_the_file_is_ready_to_be_renamed() {
     };
     write_wav(&blip(), &opts(), &out, watch).expect("export");
     // The old file's permissions are copied just before the fsync, so the
-    // check after it sees them and the one before finalizing does not.
-    assert_eq!(modes.last(), Some(&0o600));
-    assert_ne!(modes[modes.len() - 2], 0o600);
+    // check after it sees them. Until then only the owner can read the audio.
+    let (last, before) = modes.split_last().expect("checks");
+    assert_eq!(*last, 0o640);
+    assert!(before.iter().all(|mode| *mode == 0o600), "{before:?}");
+}
+
+/// Even one that appears after the last look at the target.
+#[test]
+fn without_replace_a_file_that_appears_during_the_export_is_kept() {
+    let dir = Dir::new("appears");
+    let (_, steps) = export_failing(&dir.file("steps.wav"), 0);
+    std::fs::remove_file(dir.file("steps.wav")).unwrap();
+    let out = dir.file("new.wav");
+    let mut asked = 0;
+    let watch = ExportWatch {
+        progress: None,
+        replace: false,
+        check: &mut || {
+            asked += 1;
+            if asked == steps {
+                std::fs::write(&out, b"someone's")?;
+            }
+            Ok(())
+        },
+    };
+    let result = write_wav(&blip(), &opts(), &out, watch);
+    assert!(
+        matches!(&result, Err(RenderError::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists),
+        "{result:?}"
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), b"someone's");
+    assert_eq!(dir.names(), ["new.wav"]);
 }
 
 #[test]
