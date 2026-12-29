@@ -11,6 +11,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+libc = "0.2"
 ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive"] }
 

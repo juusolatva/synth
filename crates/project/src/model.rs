@@ -603,7 +603,9 @@ impl Project {
         }
     }
 
-    /// Recomputes `next_id` as one past the largest saved id in use. A lane
+    /// Recomputes `next_id` as one past the largest saved id in use, or, if
+    /// that one is [`HIGH_ID`] or more, as the start of the widest gap between
+    /// them: a file with an id near the end must not use up the rest. A lane
     /// may name a return that is gone: a new return must not take its id.
     pub fn recompute_next_id(&mut self) {
         let ids = self
@@ -620,6 +622,24 @@ impl Project {
                     .flat_map(Track::lane_returns)
                     .map(|r| r.0),
             );
-        self.next_id = ids.max().map_or(1, |m| m.saturating_add(1)).max(1);
+        let ids: Vec<u32> = ids.collect();
+        self.next_id = match ids.iter().max() {
+            None => 1,
+            Some(&max) if max < HIGH_ID => max + 1,
+            Some(_) => widest_gap(ids),
+        };
     }
+}
+
+/// From here on, one past the largest id is no longer where new ids start.
+pub(crate) const HIGH_ID: u32 = u32::MAX / 2;
+
+/// The first id of the widest gap between `ids`, 0 and the reserved
+/// `u32::MAX`.
+fn widest_gap(mut ids: Vec<u32>) -> u32 {
+    ids.extend([0, u32::MAX]);
+    ids.sort_unstable();
+    ids.windows(2)
+        .max_by_key(|pair| pair[1] - pair[0])
+        .map_or(1, |pair| pair[0].saturating_add(1))
 }

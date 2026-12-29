@@ -459,3 +459,34 @@ fn loaded_out_of_range_loop_and_tempo_are_fixed_points_of_the_edits() {
     p.apply(inverse).unwrap();
     assert_eq!(project::project_to_ron(&p), saved);
 }
+
+/// A file may name any id below the reserved one.
+#[test]
+fn an_id_near_the_end_leaves_room_for_new_ones() {
+    let mut p = base();
+    p.mixer.returns[0].id = ReturnId(u32::MAX - 1);
+    let mut p = project::project_from_ron(&project::project_to_ron(&p)).unwrap();
+    for _ in 0..3 {
+        let id = PatternId(p.alloc_id());
+        p.apply(Edit::AddPattern {
+            pattern: Pattern {
+                id,
+                notes: Vec::new(),
+                ..p.patterns[0].clone()
+            },
+        })
+        .unwrap();
+    }
+    // Removing the high one and taking that back does not use them up either.
+    let undo = p
+        .apply(Edit::RemoveReturn {
+            id: ReturnId(u32::MAX - 1),
+        })
+        .unwrap()
+        .0;
+    p.recompute_next_id();
+    p.apply(undo).unwrap();
+    let id = p.alloc_id();
+    assert!(id < u32::MAX - 1, "{id}");
+    assert!(p.patterns.iter().all(|x| x.id.0 != id));
+}

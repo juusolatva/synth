@@ -18,6 +18,11 @@ use crate::view::QuestionView;
 /// is ignored: a held key repeats, and must not delete files nobody has seen.
 const DELETE_PAUSE_MS: u64 = 700;
 
+/// The most files looked at for one question, and the bytes after which no
+/// further one is: all of them stay open and parsed while it is asked.
+const MAX_OFFERS: usize = 16;
+const MAX_OFFER_BYTES: u64 = 64 * 1024 * 1024;
+
 /// The open question.
 #[derive(Debug)]
 pub(crate) struct Offers {
@@ -27,6 +32,8 @@ pub(crate) struct Offers {
     note: Option<String>,
     /// When the front one was first shown or `D` was last pressed.
     quiet_since_ms: u64,
+    /// Whether older files were left for another time.
+    more: bool,
 }
 
 impl Offers {
@@ -88,6 +95,29 @@ struct Loaded<'a> {
 }
 
 impl Loaded<'_> {
+    /// What to ask about `files`, the newest first, and whether some were left
+    /// out ([`MAX_OFFERS`], [`MAX_OFFER_BYTES`]).
+    fn offers(
+        &self,
+        files: Vec<PathBuf>,
+        look: impl Fn(&Path) -> io::Result<LockState>,
+    ) -> (VecDeque<Offer>, bool) {
+        let mut files = files.into_iter();
+        let mut offers = VecDeque::new();
+        let mut bytes = 0;
+        while offers.len() < MAX_OFFERS && bytes < MAX_OFFER_BYTES {
+            let Some(path) = files.next() else {
+                return (offers, false);
+            };
+            let size = std::fs::symlink_metadata(&path).map_or(0, |meta| meta.len());
+            if let Some(offer) = self.inspect(path, &look) {
+                offers.push_back(offer);
+                bytes += size;
+            }
+        }
+        (offers, files.next().is_some())
+    }
+
     /// What to ask about the file at `path`; `None` if nothing.
     fn inspect(
         &self,
@@ -202,15 +232,12 @@ impl App {
             project: &self.project,
             song: self.song_path.as_deref(),
         };
-        let queue: VecDeque<Offer> = files
-            .into_iter()
-            .flatten()
-            .filter_map(|path| loaded.inspect(path, &look))
-            .collect();
+        let (queue, more) = loaded.offers(files.unwrap_or_default(), look);
         self.ui.recover = (!queue.is_empty()).then_some(Offers {
             queue,
             note: None,
             quiet_since_ms: self.now_ms,
+            more,
         });
     }
 
@@ -301,7 +328,7 @@ impl App {
 
     pub(crate) fn recovery_view(&self) -> Option<QuestionView> {
         let offers = self.ui.recover.as_ref()?;
-        Some(match offers.queue.front()? {
+        let mut view = match offers.queue.front()? {
             Offer::Song(found) => {
                 let mut lines = vec![found.heading.clone(), contents(&found.project)];
                 if matches!(found.file, LockState::Unknown(_)) {
@@ -319,7 +346,12 @@ impl App {
                 lines: vec![why.clone()],
                 keys: "Esc continue",
             },
-        })
+        };
+        if offers.more {
+            view.lines
+                .push("there are older files, for another time".to_owned());
+        }
+        Some(view)
     }
 }
 

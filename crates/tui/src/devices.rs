@@ -2,6 +2,8 @@
 
 use audio_io::DeviceEntry;
 
+use crate::plain::plain;
+
 fn rate_text(entry: &DeviceEntry) -> String {
     entry
         .sample_rate
@@ -50,7 +52,7 @@ pub fn list_lines(hosts: &[String], entries: &[DeviceEntry]) -> Vec<String> {
 pub fn print_devices() {
     let entries = audio_io::enumerate(None).unwrap_or_default();
     for line in list_lines(&audio_io::available_hosts(), &entries) {
-        println!("{line}");
+        println!("{}", plain(&line));
     }
 }
 

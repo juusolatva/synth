@@ -710,3 +710,20 @@ fn a_recovery_file_that_cannot_be_removed_is_reported() {
     assert!(desk.app.status_is_error() && !desk.app.is_dirty());
     assert!(file.exists());
 }
+
+/// Its lock is gone then, so the file may already be another session's.
+#[test]
+fn replacing_the_song_stops_a_running_write() {
+    let mut desk = Desk::untitled("replaced");
+    desk.edit(90);
+    desk.autosave();
+    desk.edit(91);
+    desk.app.hold_next_autosave(until_cancelled(Step::Start));
+    desk.after(DELAY);
+    assert!(desk.app.autosave_running());
+    desk.app.load_project(default_song(), None);
+    assert!(!desk.app.autosave_running());
+    assert_eq!(desk.recovered().timing.tempo[0].bpm, 90.0);
+    let file = desk.files().remove(0);
+    assert!(matches!(lock_current(&file).unwrap(), LockState::Free(_)));
+}

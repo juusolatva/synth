@@ -18,7 +18,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::file::{
-    ProjectError, TempTarget, dir_of, loadable_text, read_project, resolve_save_target,
+    ProjectError, TempTarget, dir_of, loadable_text, not_regular, open_without_waiting,
+    read_project, resolve_save_target,
 };
 use crate::model::Project;
 
@@ -302,18 +303,12 @@ fn lock_current_with(
     for _ in 0..TRIES {
         // Opening a pipe would wait for a writer.
         if !std::fs::symlink_metadata(path)?.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "not a regular file",
-            ));
+            return Err(not_regular());
         }
         // For writing where the mode allows it: over NFS an exclusive lock
         // needs that.
-        let file = File::options()
-            .read(true)
-            .write(true)
-            .open(path)
-            .or_else(|_| File::open(path))?;
+        let file = open_without_waiting(path, File::options().read(true).write(true))
+            .or_else(|_| open_without_waiting(path, File::options().read(true)))?;
         let locked = match try_lock(&file) {
             Ok(()) => true,
             Err(TryLockError::WouldBlock) => return Ok(LockState::InUse),
