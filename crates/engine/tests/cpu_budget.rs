@@ -107,7 +107,7 @@ const DEFAULT_BOARD_DELTA: f64 = 0.21;
 /// The most strings in place of the oscillators of all 64 voices, ringing along
 /// and feeding back, may add to the reference load (PLAN.md section 10), scaled
 /// like [`DEFAULT_FX_DELTA`].
-const DEFAULT_STRING_DELTA: f64 = 0.225;
+const DEFAULT_STRING_DELTA: f64 = 0.14;
 const P99_LIMIT: f64 = 0.60;
 const SOUNDING_PEAK: f32 = 0.01;
 

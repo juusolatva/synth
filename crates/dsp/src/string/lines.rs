@@ -4,16 +4,18 @@ use super::coeffs::{FLOOR_HZ, MIN_LINE};
 use crate::coeff::limit;
 
 /// The third-order Lagrange weights for a delay `d` of 1..2 samples after the
-/// first tap.
+/// first tap. Laid out as four products of the same shape, so that they are
+/// calculated together.
 #[inline]
 pub(super) fn lagrange(d: f32) -> [f32; 4] {
     let (a, b, c, e) = (d, d - 1.0, d - 2.0, d - 3.0);
-    [
-        -b * c * e * (1.0 / 6.0),
-        a * c * e * 0.5,
-        -a * b * e * 0.5,
-        a * b * c * (1.0 / 6.0),
-    ]
+    let factors = [
+        [-b, a, -a, a],
+        [c, c, b, b],
+        [e, e, e, c],
+        [1.0 / 6.0, 0.5, 0.5, 1.0 / 6.0],
+    ];
+    std::array::from_fn(|j| factors[0][j] * factors[1][j] * factors[2][j] * factors[3][j])
 }
 
 /// A clear only forgets how many samples are valid, so it costs the same at any
@@ -54,29 +56,45 @@ impl Lines {
         self.buf[self.write.wrapping_sub(back) & mask][k]
     }
 
-    /// Line `k` delayed by `delay` samples (at least 2), third-order Lagrange.
+    /// `N` samples of line `k`, the first `back` pushes ago and each one older
+    /// than the one before. They lie side by side unless the buffer wraps or
+    /// was cleared within them.
     #[inline]
-    pub(super) fn read(&self, k: usize, delay: f32) -> f32 {
-        // limited, as a ramp that was not ticked again runs on
-        let delay = limit(delay, MIN_LINE, (self.buf.len() - 4) as f32);
-        let first = delay as usize - 1;
-        let weights = lagrange(delay - first as f32);
-        let mut sum = 0.0;
-        for (j, weight) in weights.into_iter().enumerate() {
-            sum += weight * self.tap(k, first + j);
+    fn taps<const N: usize>(&self, k: usize, back: usize) -> [f32; N] {
+        let oldest = back + N - 1;
+        let start = self.write.wrapping_sub(oldest) & (self.buf.len() - 1);
+        match self.buf[start..].first_chunk::<N>() {
+            Some(run) if oldest <= self.age => std::array::from_fn(|j| run[N - 1 - j][k]),
+            _ => std::array::from_fn(|j| self.tap(k, back + j)),
         }
-        sum
+    }
+
+    /// Each line delayed by its own `delays` samples (at least 2), third-order
+    /// Lagrange.
+    #[inline]
+    pub(super) fn read(&self, delays: [f32; 2]) -> [f32; 2] {
+        let longest = (self.buf.len() - 4) as f32;
+        std::array::from_fn(|k| {
+            // limited, as a ramp that was not ticked again runs on
+            let delay = limit(delays[k], MIN_LINE, longest);
+            // by way of i32, which is a cheaper conversion than to usize
+            let first = delay as i32 - 1;
+            let weights = lagrange(delay - first as f32);
+            let taps = self.taps::<4>(k, first as usize);
+            let parts: [f32; 4] = std::array::from_fn(|j| weights[j] * taps[j]);
+            parts.iter().fold(0.0, |sum, part| sum + part)
+        })
     }
 
     /// Both lines delayed by `delay` samples (at least 1), linear.
     #[inline]
     pub(super) fn read_linear(&self, delay: f32) -> [f32; 2] {
         let delay = limit(delay, 1.0, (self.buf.len() - 4) as f32);
-        let whole = delay as usize;
+        let whole = delay as i32;
         let frac = delay - whole as f32;
         std::array::from_fn(|k| {
-            let near = self.tap(k, whole);
-            near + (self.tap(k, whole + 1) - near) * frac
+            let [near, far] = self.taps::<2>(k, whole as usize);
+            near + (far - near) * frac
         })
     }
 
