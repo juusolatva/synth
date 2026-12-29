@@ -3,6 +3,8 @@ use super::*;
 /// Rates of their own, so that no other test shares these banks.
 const ALONE: u32 = 11_025;
 const GONE: u32 = 11_026;
+const HELD: u32 = 11_027;
+const BUSY: u32 = 11_028;
 
 #[test]
 fn a_rate_has_one_bank_while_it_is_held() {
@@ -16,6 +18,24 @@ fn a_rate_has_one_bank_while_it_is_held() {
         weak.upgrade().is_none(),
         "the registry holds no bank itself"
     );
+}
+
+#[test]
+fn a_lookup_holds_no_bank_of_another_rate() {
+    let [held, busy] = [HELD, BUSY].map(bank);
+    let done = AtomicBool::new(false);
+    let most = thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                assert!(Arc::ptr_eq(&busy, &bank(BUSY)));
+            }
+        });
+        let counts = (0..2_000_000).map(|_| Arc::strong_count(&held));
+        let most = counts.max();
+        done.store(true, Ordering::Relaxed);
+        most
+    });
+    assert_eq!(most, Some(1));
 }
 
 #[test]

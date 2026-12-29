@@ -114,7 +114,9 @@ impl CrashBank {
 
 /// The banks in use, one per rate, and the one kept for live playing.
 struct Registry {
-    banks: Vec<Weak<CrashBank>>,
+    /// Beside each bank its rate, so that a lookup holds no other bank, not
+    /// even for a moment.
+    banks: Vec<(u32, Weak<CrashBank>)>,
     live: Option<Arc<CrashBank>>,
 }
 
@@ -132,13 +134,13 @@ fn registry() -> MutexGuard<'static, Registry> {
 #[must_use]
 pub fn bank(rate: u32) -> Arc<CrashBank> {
     let mut registry = registry();
-    registry.banks.retain(|b| b.strong_count() > 0);
-    let mut held = registry.banks.iter().filter_map(Weak::upgrade);
-    if let Some(bank) = held.find(|b| b.rate == rate) {
+    registry.banks.retain(|(_, b)| b.strong_count() > 0);
+    let mut of_rate = registry.banks.iter().filter(|(r, _)| *r == rate);
+    if let Some(bank) = of_rate.find_map(|(_, b)| b.upgrade()) {
         return bank;
     }
     let bank = Arc::new(CrashBank::new(rate));
-    registry.banks.push(Arc::downgrade(&bank));
+    registry.banks.push((rate, Arc::downgrade(&bank)));
     bank
 }
 
