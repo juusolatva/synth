@@ -19,12 +19,12 @@ fn on_ride() -> App {
     app
 }
 
-fn screen(app: &App) -> InstrumentView {
+pub(super) fn screen(app: &App) -> InstrumentView {
     app.view().instrument.expect("the Instrument screen")
 }
 
 /// The labels of the list, headers left out.
-fn rows(app: &App) -> Vec<String> {
+pub(super) fn rows(app: &App) -> Vec<String> {
     let view = screen(app);
     let rows = view.rows.into_iter().filter(|r| !r.header);
     rows.map(|r| r.label).collect()
@@ -32,7 +32,7 @@ fn rows(app: &App) -> Vec<String> {
 
 const OFFERED: [&str; 3] = ["Velocity sens", "Pan", "Trim"];
 
-fn assert_offers_the_ride_rows(app: &App) {
+pub(super) fn assert_offers_the_ride_rows(app: &App) {
     let mut got = rows(app);
     got.sort_unstable();
     let mut want = OFFERED.map(String::from).to_vec();
@@ -40,7 +40,7 @@ fn assert_offers_the_ride_rows(app: &App) {
     assert_eq!(got, want);
 }
 
-fn drawn(view: &InstrumentView) -> [bool; 5] {
+pub(super) fn drawn(view: &InstrumentView) -> [bool; 5] {
     [
         &view.env_amp,
         &view.env_filter,
@@ -83,7 +83,10 @@ fn a_ride_pad_lists_the_same() {
 
 #[test]
 fn the_lane_picker_offers_only_what_acts_on_a_ride() {
-    let mut app = on_ride();
+    assert_picker_offers_the_ride_lanes(on_ride());
+}
+
+pub(super) fn assert_picker_offers_the_ride_lanes(mut app: App) {
     for key in ["1", "A", "a"] {
         press(&mut app, key);
     }
@@ -104,12 +107,18 @@ fn the_lane_picker_offers_only_what_acts_on_a_ride() {
 /// A lane from before the ride stays, dimmed, and drives again after an undo.
 #[test]
 fn a_lane_that_a_ride_ignores_is_dimmed_and_says_why() {
+    assert_dims_a_cutoff_lane(|app| choose(app, "Ride"));
+}
+
+/// Makes a cutoff lane on a synth sound, then turns the sound into a cymbal
+/// with `to_cymbal` and undoes that.
+pub(super) fn assert_dims_a_cutoff_lane(to_cymbal: fn(&mut App)) {
     let mut app = app_of((100, 30));
     let param = PatchParamId(synth::FILTER_CUTOFF_HZ);
     let cutoff = LaneTarget::Track(TrackParam::Sound { pad: None, param });
     add_lanes(&mut app, &[(cutoff, lane(&[(0, 500.0)]))]);
     press(&mut app, "3");
-    choose(&mut app, "Ride");
+    to_cymbal(&mut app);
     press(&mut app, "1");
     press(&mut app, "A");
     let shown = |app: &App| {
@@ -123,7 +132,10 @@ fn a_lane_that_a_ride_ignores_is_dimmed_and_says_why() {
 
 #[test]
 fn the_mod_page_says_that_slots_do_nothing_on_a_ride() {
-    let mut app = on_ride();
+    assert_mod_page_says_slots_do_nothing(on_ride());
+}
+
+pub(super) fn assert_mod_page_says_slots_do_nothing(mut app: App) {
     press(&mut app, "m");
     let page = screen(&app).matrix.expect("the Mod page");
     assert_eq!(

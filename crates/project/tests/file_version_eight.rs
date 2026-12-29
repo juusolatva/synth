@@ -100,11 +100,11 @@ fn other_effects_keep_their_version() {
 
 #[test]
 fn a_newer_version_is_too_new() {
-    assert_eq!(PROJECT_VERSION, 9);
+    assert_eq!(PROJECT_VERSION, 10);
     let text = project_to_ron(&with_insert("master", EffectKind::Chorus));
-    let newer = text.replace("version: 8,", "version: 10,");
+    let newer = text.replace("version: 8,", "version: 11,");
     assert!(matches!(
         project_from_ron(&newer),
-        Err(ProjectError::TooNew(10))
+        Err(ProjectError::TooNew(11))
     ));
 }

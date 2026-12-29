@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::{self, JoinHandle};
 
+use engine::crash::CrashBank;
 use engine::offline::{
     BitDepth, ExportWatch, RenderError, RenderOptions, RenderRange, RenderStats, check_wav_export,
     write_wav,
@@ -99,13 +100,24 @@ struct Work {
     force: bool,
     cancel: Arc<AtomicBool>,
     progress: Arc<AtomicU32>,
+    /// Set while the crash buffers are calculated.
+    preparing: Arc<AtomicBool>,
 }
 
 impl Work {
     fn run(self) -> Result<RenderStats, RenderError> {
+        self.run_watched(&mut || {})
+    }
+
+    /// [`Work::run`], calling `asked` whenever the writer asks whether to go
+    /// on.
+    fn run_watched(self, asked: &mut dyn FnMut()) -> Result<RenderStats, RenderError> {
+        // Held until the file is written, so the render finds them ready.
+        let _crash = self.prepare_crash()?;
         let watch = ExportWatch {
             progress: Some(&self.progress),
             check: &mut || {
+                asked();
                 if self.cancel.load(Ordering::Relaxed) {
                     Err(io::ErrorKind::Interrupted.into())
                 } else if !self.force && self.target.symlink_metadata().is_ok() {
@@ -121,6 +133,23 @@ impl Work {
         };
         write_wav(&self.project, &self.options, &self.target, watch)
     }
+
+    /// Calculates the crash buffers a song with a crash needs, one at a time
+    /// so that a cancel is heard in between.
+    fn prepare_crash(&self) -> io::Result<Option<Arc<CrashBank>>> {
+        if !engine::crash::needed(&self.project) {
+            return Ok(None);
+        }
+        let bank = engine::crash::bank(self.options.sample_rate);
+        for slot in 0..engine::crash::SLOTS {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            bank.fill(slot);
+        }
+        self.preparing.store(false, Ordering::Relaxed);
+        Ok(Some(bank))
+    }
 }
 
 /// The export that is running. Dropping it asks the thread to stop.
@@ -129,6 +158,7 @@ pub(crate) struct ExportJob {
     thread: Option<JoinHandle<Result<RenderStats, RenderError>>>,
     cancel: Arc<AtomicBool>,
     progress: Arc<AtomicU32>,
+    preparing: Arc<AtomicBool>,
     named: PathBuf,
     /// The file it replaces when it is done.
     target: PathBuf,
@@ -155,9 +185,12 @@ impl ExportJob {
             .unwrap_or_else(|| Err(io::Error::other("the export thread failed").into()))
     }
 
-    /// `Exporting 42%`, then `Finishing` while the tail renders and the file
-    /// is put in place.
+    /// `Preparing the crash` first if the song has one, then `Exporting 42%`,
+    /// then `Finishing` while the tail renders and the file is put in place.
     fn progress_text(&self) -> String {
+        if self.preparing.load(Ordering::Relaxed) {
+            return "Preparing the crash".to_owned();
+        }
         match self.progress.load(Ordering::Relaxed) {
             done @ ..1000 => format!("Exporting {}%", done / 10),
             _ => "Finishing".to_owned(),
@@ -217,6 +250,7 @@ impl App {
         check_wav_export(&self.project, &request.options).map_err(failure)?;
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU32::new(0));
+        let preparing = Arc::new(AtomicBool::new(engine::crash::needed(&self.project)));
         let work = Work {
             project: self.project.clone(),
             options: request.options,
@@ -224,6 +258,7 @@ impl App {
             force: request.force,
             cancel: Arc::clone(&cancel),
             progress: Arc::clone(&progress),
+            preparing: Arc::clone(&preparing),
         };
         let thread = thread::Builder::new()
             .name("export".to_owned())
@@ -233,6 +268,7 @@ impl App {
             thread: Some(thread),
             cancel,
             progress,
+            preparing,
             named: destination.named,
             target: destination.target,
             options: request.options,
@@ -275,7 +311,8 @@ impl App {
         tracks.chain(returns).any(|strip| strip.solo)
     }
 
-    /// `:export-cancel`. The thread stops at its next write and reports.
+    /// `:export-cancel`. The thread stops at its next crash buffer or write,
+    /// and reports.
     pub(crate) fn cancel_export(&mut self) {
         match &self.export {
             Some(job) => job.cancel(),
@@ -400,6 +437,7 @@ mod tests {
             thread: None,
             cancel: Arc::default(),
             progress: Arc::new(AtomicU32::new(done)),
+            preparing: Arc::default(),
             named: PathBuf::from("song.wav"),
             target: PathBuf::from("song.wav"),
             options: default_options(),
@@ -413,6 +451,61 @@ mod tests {
         assert_eq!(job(429).progress_text(), "Exporting 42%");
         assert_eq!(job(999).progress_text(), "Exporting 99%");
         assert_eq!(job(1000).progress_text(), "Finishing");
+        let preparing = job(0);
+        preparing.preparing.store(true, Ordering::Relaxed);
+        assert_eq!(preparing.progress_text(), "Preparing the crash");
+    }
+
+    fn crash_work(cancelled: bool) -> Work {
+        let mut project = crate::default_song();
+        for patch in &mut project.patches {
+            patch.model = project::patch::SoundModel::Crash;
+        }
+        Work {
+            project,
+            options: default_options(),
+            target: PathBuf::from("song.wav"),
+            force: false,
+            cancel: Arc::new(AtomicBool::new(cancelled)),
+            progress: Arc::default(),
+            preparing: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    #[test]
+    fn the_crash_is_prepared_before_the_render_unless_cancelled() {
+        let cancelled = crash_work(true);
+        let stopped = cancelled.prepare_crash().unwrap_err();
+        assert_eq!(stopped.kind(), io::ErrorKind::Interrupted);
+        assert!(cancelled.preparing.load(Ordering::Relaxed));
+        let work = crash_work(false);
+        let bank = work.prepare_crash().unwrap().expect("a crash");
+        assert_eq!(bank.ready(), engine::crash::SLOTS);
+        assert!(!work.preparing.load(Ordering::Relaxed));
+        let plain = Work {
+            project: Project::default(),
+            ..crash_work(false)
+        };
+        assert!(plain.prepare_crash().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_run_holds_the_crash_until_the_file_is_in_place() {
+        // A rate that no other test uses, so only this run holds its bank.
+        const RATE: u32 = 8_001;
+        let dir = std::env::temp_dir().join(format!("export-crash-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let mut work = crash_work(false);
+        work.options.sample_rate = RATE;
+        work.target = dir.join("song.wav");
+        let preparing = Arc::clone(&work.preparing);
+        // The last question comes after the render has let go of the bank.
+        let mut ready = 0;
+        let run = work.run_watched(&mut || ready = engine::crash::bank(RATE).ready());
+        std::fs::remove_dir_all(&dir).expect("removed");
+        run.expect("the song exports");
+        assert_eq!(ready, engine::crash::SLOTS);
+        assert!(!preparing.load(Ordering::Relaxed));
     }
 
     #[test]

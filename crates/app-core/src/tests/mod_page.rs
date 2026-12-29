@@ -524,15 +524,16 @@ fn each_drum_pad_has_its_own_slots() {
     keys(&mut app, "enter m ] ] l");
     assert_eq!(cells(&app, 0)[2], "5.0 %");
     let pad = app.ui.roll.cursor_pitch;
-    press(&mut app, "K");
+    // Two pads up: the pad in between, the snare, comes with slots of its own.
+    keys(&mut app, "K K");
     assert_ne!(app.ui.roll.cursor_pitch, pad);
-    assert_eq!(cells(&app, 0)[2], "0.0 %", "the next pad's own");
+    assert_eq!(cells(&app, 0)[2], "0.0 %", "that pad's own");
     assert_eq!(
         page(&app).selected.field,
         ModField::Amount,
         "the cursor stays"
     );
-    press(&mut app, "J");
+    keys(&mut app, "J J");
     assert_eq!(cells(&app, 0)[2], "5.0 %");
     press(&mut app, "u");
     assert_eq!(cells(&app, 0)[2], "0.0 %");

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use engine::offline::{BitDepth, RenderOptions, render_project_to_wav};
 use project::model::{EffectKind, InsertModel, Project, ReturnModel, StripModel};
+use project::patch::SoundModel;
 
 use super::{cleanup, note, one_bar_song, press, running, status, temp_path, type_command};
 use crate::App;
@@ -125,6 +126,20 @@ fn export_writes_the_song_as_a_wav_next_to_it_the_same_each_time() {
     desk.export("export!");
     assert!(first == std::fs::read(&out).unwrap(), "twice the same");
     assert_eq!(desk.names(), ["song.song.ron", "song.wav"]);
+}
+
+#[test]
+fn a_song_with_a_crash_is_exported_as_the_engine_renders_it() {
+    let mut song = tune();
+    for patch in &mut song.patches {
+        patch.model = SoundModel::Crash;
+    }
+    let mut desk = Desk::new("export-crash", song);
+    let report = desk.export("export");
+    assert!(report.contains(", peak -"), "{report}");
+    let project = desk.app.project.clone();
+    let out = std::fs::read(desk.file("song.wav")).unwrap();
+    assert!(out == expected(&desk, &project, &default_options()));
 }
 
 #[test]

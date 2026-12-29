@@ -1,17 +1,21 @@
 //! The drum kit: one patch per pad, each with its own two voices, triggered by
 //! note (PLAN.md 3.3). The voices and the patch code are the synth's.
 
+use std::sync::Arc;
+
 use dsp::StereoBuf;
 use project::ids::synth::{INDEX_MASK, PAD_SHIFT};
 use project::ids::{NO_INSERT, ParamId, ParamKind};
 use project::model::MAX_PADS;
 use project::patch::SoundModel;
 
+use super::crash::CrashSound;
 use super::layer::Layered;
 use super::patch::SynthPatch;
 use super::ride::RideSound;
 use super::runtime::{BlockRender, PatchRuntime, render_block};
 use super::voice::Voice;
+use crate::crash::CrashBank;
 use crate::instrument::{BeatClock, Instrument, NoteEvent, TimedEvent};
 
 /// Voices per pad: a new hit, and the previous one fading out.
@@ -39,18 +43,22 @@ struct Pad {
     voices: [Voice; PAD_VOICES],
     /// Always there, so that a live change to a ride allocates nothing.
     ride: RideSound,
+    /// Always there too, for a live change to a crash.
+    crash: CrashSound,
     tune: u8,
     choke: u8,
 }
 
 impl Pad {
     /// `index` is the pad's position, which seeds its voices' noise.
-    fn new(sample_rate: f32, index: u32, config: &PadConfig) -> Self {
+    fn new(index: u32, config: &PadConfig, sound: &PadSound) -> Self {
+        let sample_rate = sound.sample_rate;
         let runtime = PatchRuntime::new(sample_rate, config.patch);
         let seed = index * PAD_VOICES as u32;
         Self {
             voices: std::array::from_fn(|v| runtime.voice(seed + v as u32)),
             ride: RideSound::new(sample_rate),
+            crash: CrashSound::new(Arc::clone(&sound.crash)),
             layer: Layered::new(runtime.patch),
             runtime,
             tune: config.tune.min(127),
@@ -68,17 +76,26 @@ impl Pad {
     fn choke(&mut self) {
         self.choke_voices();
         self.ride.choke();
+        self.crash.choke();
     }
 
     /// Starts a hit on an idle voice, else the oldest, and cuts off the other.
-    /// A ride takes the hit itself, on top of what rings.
+    /// A ride or a crash takes the hit itself, on top of what rings.
     fn hit(&mut self, vel: u8, age: u64) {
         let gain = self.runtime.vel_gain(vel);
-        if self.runtime.patch.model == SoundModel::Ride {
-            // voices of an earlier sound
-            self.choke_voices();
-            self.ride.hit(gain);
-            return;
+        match self.runtime.patch.model {
+            SoundModel::Ride => {
+                // voices of an earlier sound
+                self.choke_voices();
+                self.ride.hit(gain);
+                return;
+            }
+            SoundModel::Crash => {
+                self.choke_voices();
+                self.crash.hit(gain);
+                return;
+            }
+            SoundModel::Synth | SoundModel::String => {}
         }
         let index = self
             .voices
@@ -136,7 +153,8 @@ impl Pad {
         }
         self.refresh();
         // With nothing sounding there is nothing to glide from.
-        if self.voices.iter().all(Voice::is_idle) && !self.ride.is_ringing() {
+        let cymbals = self.ride.is_ringing() || self.crash.is_ringing();
+        if self.voices.iter().all(Voice::is_idle) && !cymbals {
             self.runtime.snap_gains();
         }
     }
@@ -151,6 +169,12 @@ impl Pad {
             .filter(lifted)
             .for_each(Voice::release);
     }
+}
+
+/// What every pad of a kit is built with.
+struct PadSound {
+    sample_rate: f32,
+    crash: Arc<CrashBank>,
 }
 
 /// `DrumKit::split` has a bit for every pad.
@@ -169,7 +193,7 @@ pub struct DrumKit {
 }
 
 impl DrumKit {
-    /// Allocates the pads, their voices and rides. Call off the audio thread.
+    /// Allocates the pads, their voices and cymbals. Call off the audio thread.
     #[must_use]
     pub fn new(sample_rate: f32, pads: &[PadConfig]) -> Self {
         let pads = &pads[..pads.len().min(MAX_PADS)];
@@ -179,11 +203,15 @@ impl DrumKit {
                 *slot = i as u8;
             }
         }
+        let sound = PadSound {
+            sample_rate,
+            crash: crate::crash::bank(sample_rate.round() as u32),
+        };
         Self {
             pads: pads
                 .iter()
                 .enumerate()
-                .map(|(i, config)| Pad::new(sample_rate, i as u32, config))
+                .map(|(i, config)| Pad::new(i as u32, config, &sound))
                 .collect(),
             pad_of_note,
             next_age: 0,
@@ -252,6 +280,10 @@ impl BlockRender for DrumKit {
                 v.render(&pad.runtime.bp, target, from..to);
             }
             pad.ride.render(&pad.runtime.bp, target, from..to);
+            pad.crash.pass(to - from);
+            if pad.crash.is_ringing() {
+                pad.crash.mix(&pad.runtime.bp, target, from..to);
+            }
         }
     }
 }
@@ -328,10 +360,17 @@ impl Instrument for DrumKit {
         self.outputs.get(pad).filter(|_| self.is_split(pad))
     }
 
+    fn restart_variations(&mut self) {
+        for pad in &mut self.pads {
+            pad.crash.restart_variations();
+        }
+    }
+
     fn all_notes_off(&mut self) {
         for pad in &mut self.pads {
             pad.voices.iter_mut().for_each(Voice::kill);
             pad.ride.stop();
+            pad.crash.stop();
         }
     }
 }

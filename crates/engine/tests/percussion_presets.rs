@@ -1,21 +1,33 @@
 //! The drum presets (PLAN.md 3.7): where their energy sits and how loud they
 //! are once the gain smoothers have settled.
 
+use std::sync::{Arc, LazyLock};
+
+use engine::crash::CrashBank;
 use engine::synth::{SynthPatch, compile_patch};
 use engine::{Command, Engine, EngineConfig, PatchSwap};
-use project::patch::presets;
+use project::patch::{PatchSpec, preset_from_ron, presets};
 
 const SR: u32 = 48_000;
 const SECOND: usize = SR as usize;
 
-/// Left channel of `hits` notes at velocity 127, one per second, rendered
-/// after a second of silence so the patch change has settled.
+/// [`render_patch`] of the factory preset `name`.
 fn render_hits(name: &str, hits: usize) -> Vec<f32> {
     let spec = presets::factory()
         .into_iter()
         .find(|p| p.name == name)
         .expect(name);
-    let patch = compile_patch(&spec);
+    render_patch(&spec, hits)
+}
+
+/// Left channel of `hits` notes at velocity 127, one per second, rendered
+/// after a second of silence so the patch change has settled.
+fn render_patch(spec: &PatchSpec, hits: usize) -> Vec<f32> {
+    // Calculated once, and held so that every engine here finds it.
+    static CRASH: LazyLock<Arc<CrashBank>> = LazyLock::new(|| engine::crash::prepare_blocking(SR));
+    LazyLock::force(&CRASH);
+    let name = &spec.name;
+    let patch = compile_patch(spec);
     let (mut e, mut h) =
         Engine::with_patch(EngineConfig { sample_rate: SR }, SynthPatch::default());
     h.send(Command::SetPatch(Box::new(PatchSwap { track: 0, patch })))
@@ -128,6 +140,11 @@ fn roughness(x: &[f32]) -> f32 {
     sum / x.len() as f32
 }
 
+/// [`roughness`] for the level of `x`: high for noise, low for a tone.
+fn brightness(x: &[f32]) -> f32 {
+    roughness(x) / (x.iter().map(|v| v.abs()).sum::<f32>() / x.len() as f32)
+}
+
 #[test]
 fn the_kick_clicks_and_sweeps_and_the_snare_is_a_tone_then_noise() {
     let kick = render_hits("Kick", 1);
@@ -138,20 +155,36 @@ fn the_kick_clicks_and_sweeps_and_the_snare_is_a_tone_then_noise() {
     assert!((90.0..300.0).contains(&sweep), "kick sweep {sweep} Hz");
 
     let snare = render_hits("Snare", 1);
-    let brightness =
-        |x: &[f32]| roughness(x) / (x.iter().map(|v| v.abs()).sum::<f32>() / x.len() as f32);
     let body = brightness(between(&snare, 10, 60));
     let wires = brightness(between(&snare, 100, 150));
     assert!(wires > 3.0 * body, "snare body {body}, wires {wires}");
 }
 
+/// Holds and drops the noise: the factory snare as it was before its present
+/// sound, kept for this.
 #[test]
 fn the_snare_wires_drop_away_after_their_hold() {
-    let snare = render_hits("Snare", 1);
+    let old = preset_from_ron(include_str!("fixtures/snare_old.ron")).expect("loads");
+    let snare = render_patch(&old, 1);
     let [held, after, gone] =
         [(60, 90), (120, 150), (180, 210)].map(|(from, to)| rms(between(&snare, from, to)));
     assert!(held > 2.0 * after, "held {held}, after it {after}");
     assert!(after > 8.0 * gone, "after it {after}, gone {gone}");
+}
+
+#[test]
+fn the_snare_hits_then_falls_from_a_tone_into_noise() {
+    let snare = render_hits("Snare", 1);
+    let top = peak(&snare);
+    assert!((0.05..0.5).contains(&top), "peak {top}");
+    let levels: Vec<f32> = (0..6)
+        .map(|i| rms(between(&snare, i * 100, (i + 1) * 100)))
+        .collect();
+    assert!(levels.is_sorted_by(|a, b| a > b), "{levels:?}");
+    assert!(levels[5] < 0.1 * levels[0], "{levels:?}");
+    let body = brightness(between(&snare, 10, 60));
+    let noise = brightness(between(&snare, 200, 300));
+    assert!(noise > 2.0 * body, "body {body}, noise {noise}");
 }
 
 #[test]

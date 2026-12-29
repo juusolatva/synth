@@ -4,7 +4,9 @@
 
 mod common;
 
-use common::rig::{drum_project, kit_drums, preset_synth, send_batch};
+use common::rig::{
+    Pad, crash_patch, drum_project, kit_drums, pad_patch_cmd, preset_synth, send_batch,
+};
 use engine::mixer::StripRef;
 use engine::{Command, Engine, EngineConfig, EngineHandle};
 use project::ids::{ParamId, PatchId, ReturnId, SYNTH_SUB, Slot, strip};
@@ -182,6 +184,43 @@ fn round(rig: &mut Rig, size: usize) {
     rig.step(back, size);
     rig.step(vec![Command::RemoveStrip(StripRef::Track(0))], size);
     assert_eq!(rig.subs(), 0);
+}
+
+/// A crash pad in a channel of its own: hits, stealing, a choke and swaps, and
+/// the channel taken away while it rings.
+fn crash_channel_round(rig: &mut Rig, size: usize) {
+    let resync = engine::build::resync_commands(&project().mixer_snapshot(), common::SR);
+    rig.step(resync, size);
+    let crash = pad_patch_cmd(Pad(2), crash_patch());
+    rig.step(vec![crash], size);
+    rig.step(channels(&[2]), size);
+    let note = |pitch| Command::NoteOn {
+        track: 0,
+        pitch,
+        vel: 127,
+    };
+    for _ in 0..12 {
+        rig.step(vec![note(64)], size);
+    }
+    rig.step(vec![note(65), note(64)], size);
+    let channel = StripRef::Sub { track: 0, sub: 2 };
+    rig.step(vec![Command::RemoveStrip(channel)], size);
+    rig.step(vec![Command::Panic, note(64)], size);
+    rig.step(vec![common::rig::kit_cmd()], size);
+}
+
+#[test]
+fn a_crash_in_a_channel_never_allocates() {
+    let mut rig = Rig::new();
+    let before = violations();
+    // first with nothing calculated: no other test here prepares the bank
+    crash_channel_round(&mut rig, 64);
+    let _bank = engine::crash::prepare_blocking(common::SR);
+    for size in SIZES {
+        crash_channel_round(&mut rig, size);
+    }
+    assert_eq!(violations() - before, 0, "allocated or freed in process");
+    assert_eq!(rig.handle.shared.leaked_garbage(), 0);
 }
 
 #[test]

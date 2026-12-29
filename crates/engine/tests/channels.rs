@@ -5,7 +5,8 @@
 mod common;
 
 use common::rig::{
-    bare, drum_project, kit_drums, max_step, render_blocks, routing_with_key_only, send_batch,
+    bare, drum_project, hold_crash_bank, kit_drums, max_step, render_blocks, routing_with_key_only,
+    send_batch,
 };
 use engine::mixer::StripRef;
 use engine::offline::{RenderOptions, VecSink, render_project};
@@ -36,6 +37,7 @@ const SYNTH: PatchId = PatchId(1);
 const BLOCKS: usize = 200;
 
 fn kit() -> Project {
+    hold_crash_bank();
     let mut p = drum_project(kit_drums());
     // Room under the limiter, so that signals add up linearly.
     p.tracks[0].strip.fader_db = -12.0;

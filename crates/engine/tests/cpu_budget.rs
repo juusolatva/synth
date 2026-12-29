@@ -18,7 +18,12 @@
 //! (CI). The drum kit gate (`reference_plus_kit_within_budget`, M13) is the
 //! same comparison for the reference plus one kit track: the total under
 //! `SYNTH_FX_CPU_BUDGET` and the added load under 0.05, scaled like the
-//! effects'. The channel gate (`reference_plus_channels_within_budget`, M13b)
+//! effects'. The ride gate (`reference_plus_ride_within_budget`) and the crash
+//! gate (`reference_plus_crash_within_budget`, M17e) compare the reference plus
+//! kit without that cymbal with the same hitting it on every 1/8: the total
+//! under `SYNTH_FX_CPU_BUDGET` and the added load under 0.01, scaled alike.
+//! The crash's buffers are calculated before anything is timed
+//! (`load::rig`); the time that takes is reported, not gated. The channel gate (`reference_plus_channels_within_budget`, M13b)
 //! adds a Compressor and an Eq on the channel of every pad and one reverb
 //! return: the total under `SYNTH_FX_CPU_BUDGET`, and under 0.06 (scaled
 //! alike) over the reference plus the plain kit. The same with a reverb on
@@ -54,6 +59,9 @@ use load::{Load, PadReverb, REFERENCE};
 const SR: u32 = 48_000;
 const BLOCK: usize = 64;
 const WARMUP_BLOCKS: usize = 500;
+/// The crash gate's longer warm-up (2.7 s). Its eighth hit comes after 1.75 s
+/// and a hit rings for 6 s, so 8 voices ring in every measured window.
+const CRASH_WARMUP_BLOCKS: usize = 2000;
 const WINDOWS: usize = 5;
 const WINDOW_BLOCKS: usize = 1000;
 const DEFAULT_BUDGET: f64 = 0.25;
@@ -71,6 +79,9 @@ const DEFAULT_FX_DELTA: f64 = 0.12;
 const DEFAULT_KIT_DELTA: f64 = 0.05;
 /// What one ride adds over the rest of the kit.
 const DEFAULT_RIDE_DELTA: f64 = 0.01;
+/// What one crash with all its voices ringing adds over the rest of the kit
+/// (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
+const DEFAULT_CRASH_DELTA: f64 = 0.01;
 /// The most the pads' channels may add to the reference plus the kit (PLAN.md
 /// section 10), scaled like [`DEFAULT_FX_DELTA`].
 const DEFAULT_CHANNEL_DELTA: f64 = 0.06;
@@ -220,14 +231,26 @@ fn reference_plus_kit_project_plays_the_kit_track() {
     assert!(m.peak_l.max(m.peak_r) > SOUNDING_PEAK, "{m:?}");
 }
 
-#[test]
-fn reference_plus_ride_projects_differ_only_in_the_ride() {
-    let [silent, ringing] =
-        [false, true].map(|hits| load::reference_plus_ride_project(REFERENCE, hits));
+/// The two projects of a cymbal's gate differ by its hits on every 1/8, and
+/// those are heard.
+fn assert_differ_only_in_the_hits(build: fn(Load, bool) -> project::Project) {
+    let [silent, ringing] = [false, true].map(|hits| build(REFERENCE, hits));
     let notes = |p: &project::Project| p.patterns.last().map_or(0, |p| p.notes.len());
     assert_eq!(notes(&ringing) - notes(&silent), 64 * 8);
     let [silent, ringing] = [silent, ringing].map(|p| render_stereo(&p, 750));
     assert!(max_difference(&silent, &ringing) > 0.01);
+}
+
+#[test]
+fn reference_plus_ride_projects_differ_only_in_the_ride() {
+    assert_differ_only_in_the_hits(load::reference_plus_ride_project);
+}
+
+/// Also checks that a rig leaves the crash's buffers calculated.
+#[test]
+fn reference_plus_crash_projects_differ_only_in_the_crash() {
+    assert_differ_only_in_the_hits(load::reference_plus_crash_project);
+    assert_eq!(engine::crash::bank(SR).ready(), engine::crash::SLOTS);
 }
 
 #[test]
@@ -303,11 +326,11 @@ fn measure(load: Load, call_frames: usize) -> Run {
 
 fn measure_project(project: &project::Project, call_frames: usize) -> Run {
     let _guard = exclusive();
-    measure_unguarded(project, call_frames)
+    measure_unguarded(project, call_frames, WARMUP_BLOCKS)
 }
 
 /// `measure_project` for a caller that already holds the `exclusive` guard.
-fn measure_unguarded(project: &project::Project, call_frames: usize) -> Run {
+fn measure_unguarded(project: &project::Project, call_frames: usize, warmup: usize) -> Run {
     if cfg!(debug_assertions) {
         panic!("timing tests need `cargo test --release`");
     }
@@ -317,7 +340,7 @@ fn measure_unguarded(project: &project::Project, call_frames: usize) -> Run {
     let (_, mut finite) = timed_calls(
         (&mut engine, &mut handle),
         call_frames,
-        WARMUP_BLOCKS / per_call,
+        warmup / per_call,
         &mut wraps,
     );
     let mut windows = Vec::new();
@@ -465,11 +488,21 @@ fn assert_adds_little(
     project: &project::Project,
     default_delta: f64,
 ) {
+    assert_adds_little_after(WARMUP_BLOCKS, name, [base, project], default_delta);
+}
+
+/// [`assert_adds_little`] with a warm-up of `warmup` blocks.
+fn assert_adds_little_after(
+    warmup: usize,
+    name: &str,
+    [base, project]: [&project::Project; 2],
+    default_delta: f64,
+) {
     let (base, run) = {
         let _guard = exclusive();
         (
-            measure_unguarded(base, BLOCK),
-            measure_unguarded(project, BLOCK),
+            measure_unguarded(base, BLOCK, warmup),
+            measure_unguarded(project, BLOCK, warmup),
         )
     };
     report("base/64", &base);
@@ -509,6 +542,40 @@ fn reference_plus_ride_within_budget() {
     let kit = load::reference_plus_ride_project(REFERENCE, false);
     let ride = load::reference_plus_ride_project(REFERENCE, true);
     assert_adds_little("reference+kit+ride/64", &kit, &ride, DEFAULT_RIDE_DELTA);
+}
+
+/// The crash gate: the kit's crash hit on every 1/8 at velocity 64, with all
+/// the voices it has ringing, each reading two buffers.
+#[test]
+#[ignore = "timing test: run with --release"]
+fn reference_plus_crash_within_budget() {
+    let [kit, crash] =
+        [false, true].map(|hits| load::reference_plus_crash_project(REFERENCE, hits));
+    assert_adds_little_after(
+        CRASH_WARMUP_BLOCKS,
+        "reference+kit+crash/64",
+        [&kit, &crash],
+        DEFAULT_CRASH_DELTA,
+    );
+}
+
+/// What calculating a crash's buffers takes. A rate whose bank is held already
+/// is passed over: run this test alone to get 48 kHz, the gates' rate, too.
+#[test]
+#[ignore = "reported, not gated: run with --release"]
+fn crash_prepare_blocking_reported() {
+    let _guard = exclusive();
+    for rate in [44_100, SR, 96_000] {
+        if engine::crash::bank(rate).ready() > 0 {
+            println!("crash prepare_blocking at {rate} Hz: held already, not timed");
+            continue;
+        }
+        let t0 = Instant::now();
+        let bank = engine::crash::prepare_blocking(rate);
+        let elapsed = t0.elapsed().as_secs_f64();
+        println!("crash prepare_blocking at {rate} Hz: {elapsed:.3} s");
+        assert_eq!(bank.ready(), engine::crash::SLOTS);
+    }
 }
 
 /// The M13b gate: every pad of that kit through its own channel.

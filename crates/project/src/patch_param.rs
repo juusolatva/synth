@@ -700,14 +700,14 @@ pub fn rows_for(patch: &PatchSpec) -> impl Iterator<Item = &'static PatchParamDe
         .filter(move |d| d.osc.is_none_or(|i| usize::from(i) < oscs))
 }
 
-/// Whether the parameter `id` acts on a sound of `model`. A ride has nothing
+/// Whether the parameter `id` acts on a sound of `model`. A cymbal has nothing
 /// that most of them could move.
 #[must_use]
 pub fn acts_on(model: SoundModel, id: PatchParamId) -> bool {
     match model {
         SoundModel::Synth => !id.is_string(),
         SoundModel::String => !id.needs_oscillators(),
-        SoundModel::Ride => [p::VEL_SENS, p::PAN, p::TRIM_DB].contains(&id.0),
+        SoundModel::Ride | SoundModel::Crash => [p::VEL_SENS, p::PAN, p::TRIM_DB].contains(&id.0),
     }
 }
 

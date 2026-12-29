@@ -2,6 +2,9 @@
 //! only plays through the mixer of a real in-process engine, then survives a
 //! swap to a synth, undo, save and reload.
 
+use std::sync::{Arc, LazyLock};
+
+use engine::crash::CrashBank;
 use engine::synth::compile_patch;
 use project::model::{EffectKind, InstrumentRef, LoopRegion, Project};
 
@@ -237,6 +240,10 @@ fn the_readme_drum_loop_keys_make_a_loop() {
 
 /// Seconds 0 to 4 of playing one bar with a crash on step 16, looped or not.
 fn play_last_step_crash(looped: bool) -> Vec<f32> {
+    // Live playing does not wait for the buffers, so they are made first.
+    static CRASH: LazyLock<Arc<CrashBank>> =
+        LazyLock::new(|| engine::crash::prepare_blocking(48_000));
+    LazyLock::force(&CRASH);
     let mut r = Rig::new();
     r.command("track", 1);
     choose(&mut r.app, "Drum Kit");

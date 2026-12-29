@@ -303,6 +303,16 @@ impl App {
         }
     }
 
+    /// Gets the crash buffers under way if audio runs and the song has a
+    /// crash. It does not wait for them.
+    pub(crate) fn prepare_crash(&self) {
+        if let AudioState::Running(audio) = &self.audio
+            && engine::crash::needed(&self.project)
+        {
+            engine::crash::prepare(audio.handle.sample_rate());
+        }
+    }
+
     /// Sends the engine everything it mirrors, as one batch: the mixer (every
     /// strip, instrument and the routing) and the whole score.
     pub(crate) fn sync_engine(&mut self) {
@@ -316,6 +326,7 @@ impl App {
         let Some(sample_rate) = self.engine_rate() else {
             return;
         };
+        self.prepare_crash();
         // A resync, not a build: strips of an older project are removed.
         cmds.extend(engine::build::resync_commands(
             &self.project.mixer_snapshot(),

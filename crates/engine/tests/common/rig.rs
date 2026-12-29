@@ -3,10 +3,11 @@
 #![allow(dead_code)]
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use dsp::pan::PanLaw;
 use dsp::{BLOCK, StereoBuf};
+use engine::crash::CrashBank;
 use engine::mixer::{
     EffectBox, InsertSwap, InstrumentBox, InstrumentSwap, Strip, StripInit, StripKind, StripRef,
     StripSwap,
@@ -27,6 +28,13 @@ use project::routing::{KeyRoute, RoutingTable, TRACK_BASE};
 
 pub const SR: u32 = 48_000;
 pub const SRF: f32 = SR as f32;
+
+/// Calculates the crash buffers of [`SR`] and keeps them for the whole test
+/// binary. Call before a crash is to be heard outside an offline render.
+pub fn hold_crash_bank() {
+    static BANK: LazyLock<Arc<CrashBank>> = LazyLock::new(|| engine::crash::prepare_blocking(SR));
+    LazyLock::force(&BANK);
+}
 
 /// Adds a fixed DC level to both channels.
 #[derive(Debug)]
@@ -341,6 +349,20 @@ pub fn preset_synth(index: u32) -> (Command, SynthPatch) {
 /// The compiled patch the test kit's pad plays.
 pub fn pad_preset(Pad(pad): Pad) -> SynthPatch {
     compile_patch(&presets::basic_kit()[usize::from(pad)].1)
+}
+
+/// A patch of the calculated crash, for tests that play one.
+pub fn crash_patch() -> SynthPatch {
+    compile_patch(&crash_spec(PatchId(1)))
+}
+
+/// The factory Crash, the calculated cymbal, as patch `id`.
+pub fn crash_spec(id: PatchId) -> PatchSpec {
+    let crash = presets::factory().into_iter().find(|p| p.name == "Crash");
+    PatchSpec {
+        id,
+        ..crash.expect("a factory preset")
+    }
 }
 
 /// A pad of that kit, by position.

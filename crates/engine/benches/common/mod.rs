@@ -5,8 +5,9 @@
 //! criterion bench.
 #![allow(dead_code)]
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
+use engine::crash::CrashBank;
 use engine::{Command, Engine, EngineConfig, EngineHandle, TransportCmd};
 use project::automation::{AutoLane, AutoPoint, TrackParam};
 use project::compile::compile_all;
@@ -318,7 +319,8 @@ pub fn reference_plus_insert_project(load: Load, kind: EffectKind) -> Project {
 const KIT_ID: u32 = 100;
 const FIRST_PAD_PATCH: u32 = 101;
 
-/// The note of the factory kit's ride pad.
+/// The notes of the factory kit's cymbal pads.
+const CRASH_NOTE: u8 = 49;
 const RIDE_NOTE: u8 = 51;
 
 /// A pattern that hits every one of `pads` on every 1/16.
@@ -355,24 +357,37 @@ pub fn reference_plus_kit_project(load: Load) -> Project {
 /// [`reference_plus_kit_project`] with the ride silent, or hit on every 1/8.
 #[must_use]
 pub fn reference_plus_ride_project(load: Load, ride_hits: bool) -> Project {
+    kit_with_one_on_eighths(load, (RIDE_NOTE, 100), ride_hits)
+}
+
+/// [`reference_plus_kit_project`] with the crash silent, or hit on every 1/8.
+#[must_use]
+pub fn reference_plus_crash_project(load: Load, crash_hits: bool) -> Project {
+    // velocity 64 is about -6 dB: every voice blends two buffers
+    kit_with_one_on_eighths(load, (CRASH_NOTE, 64), crash_hits)
+}
+
+/// The reference project plus the kit, every pad on every 1/16 but the one of
+/// `note`, which is silent or, with `hits`, hit on every 1/8 at `velocity`.
+fn kit_with_one_on_eighths(load: Load, (note, velocity): (u8, u8), hits: bool) -> Project {
     kit_on_reference(load, |pads| {
-        let ride = pads
+        let one = pads
             .iter()
-            .position(|p| p.note == RIDE_NOTE)
-            .expect("a ride");
+            .position(|p| p.note == note)
+            .expect("the kit has the pad");
         let mut others = pads.to_vec();
-        others.remove(ride);
+        others.remove(one);
         let mut pattern = sixteenths(&others);
-        if ride_hits {
+        if hits {
             let step = bar_ticks(4, 4) / 8;
-            let hits = (0..PATTERN_BARS * 8).map(|i| Note {
+            let eighths = (0..PATTERN_BARS * 8).map(|i| Note {
                 start: i * step,
                 length: step,
-                pitch: RIDE_NOTE,
-                velocity: 100,
+                pitch: note,
+                velocity,
                 ..Note::default()
             });
-            pattern.notes.extend(hits);
+            pattern.notes.extend(eighths);
             pattern.notes.sort_by_key(|n| n.start);
         }
         pattern
@@ -568,10 +583,16 @@ pub fn reference_plus_channels_project(load: Load, reverb: PadReverb) -> Project
 
 /// A bare engine with `project` installed and playing from tick 0.
 ///
+/// The crash buffers are calculated here if the project has a crash, so that
+/// none of it is timed.
+///
 /// # Panics
 /// If the setup batch does not fit the command queue.
 #[must_use]
 pub fn rig(project: &Project, sample_rate: u32) -> (Engine, EngineHandle) {
+    if engine::crash::needed(project) {
+        hold_crash_bank(sample_rate);
+    }
     let (engine, mut handle) = Engine::bare(EngineConfig { sample_rate });
     let mut batch = vec![Command::BatchBegin];
     batch.extend(engine::build::mixer_commands_from(
@@ -588,4 +609,14 @@ pub fn rig(project: &Project, sample_rate: u32) -> (Engine, EngineHandle) {
     batch.push(Command::BatchEnd);
     assert!(handle.send_batch(batch).is_ok(), "the queue has room");
     (engine, handle)
+}
+
+/// Fills the crash bank of `sample_rate` and keeps it for the whole run, so
+/// that it is calculated once.
+fn hold_crash_bank(sample_rate: u32) {
+    static HELD: Mutex<Vec<Arc<CrashBank>>> = Mutex::new(Vec::new());
+    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    if held.iter().all(|bank| bank.rate() != sample_rate) {
+        held.push(engine::crash::prepare_blocking(sample_rate));
+    }
 }

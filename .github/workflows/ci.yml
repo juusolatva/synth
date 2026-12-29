@@ -87,7 +87,9 @@ jobs:
   # tests reach (main loop, terminal setup) is covered.
   sonarqube:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Counting coverage slows the crash's calculation about six times, and every
+    # test program that plays the kit does it once.
+    timeout-minutes: 45
     env:
       # Fork and Dependabot PRs get no repository secrets, so without SONAR_TOKEN
       # the scan would fail the job; they skip the SonarQube steps but still run

@@ -22,10 +22,12 @@ mod common;
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
 
 use common::golden;
 use common::rig::{drum_project, kit_drums};
 use engine::build::SampleRate;
+use engine::crash::CrashBank;
 use engine::offline::{RenderOptions, RenderRange, VecSink, render_project};
 use engine::synth::compile_patch;
 use engine::{BLOCK_FRAMES, Command, Engine, EngineConfig};
@@ -36,7 +38,7 @@ use project::model::{
     Clip, EffectKind, InsertModel, LoopRegion, Note, PadSource, Pattern, Project, ReturnModel,
     SendModel, StripModel,
 };
-use project::patch::{PatchSpec, presets};
+use project::patch::{PatchSpec, preset_from_ron, presets};
 use project::project_from_ron;
 use project::timing::{PPQ, frame_of};
 
@@ -46,7 +48,7 @@ const SAMPLE_RATES: [SampleRate; 2] = [SampleRate(44_100), SampleRate(48_000)];
 const PRESETS: [&str; 3] = ["Sub Pluck Bass", "Saw Lead", "Warm Pad"];
 
 /// Hash of every sample's bits, in the order of [`scenes`].
-const HASHES: [(&str, u64); 80] = [
+const HASHES: [(&str, u64); 84] = [
     ("Sub Pluck Bass @ 44100", 0xe3cb_856c_31e6_f449),
     ("Sub Pluck Bass @ 48000", 0x3524_697f_b2ea_0ad5),
     ("Saw Lead @ 44100", 0xc3d1_f5b0_7be0_ce95),
@@ -127,6 +129,10 @@ const HASHES: [(&str, u64); 80] = [
     ("crunch string @ 48000", 0xa740_6409_156a_ee2d),
     ("lead string @ 44100", 0x7b37_7a25_1526_dab5),
     ("lead string @ 48000", 0x1fc0_fc3d_5b8a_b711),
+    ("snare @ 44100", 0x3d95_cecc_6e29_ff2d),
+    ("snare @ 48000", 0xf56f_6966_d4ad_b0b9),
+    ("crash @ 44100", 0xbd4a_1b3b_ba77_e6d4),
+    ("crash @ 48000", 0x7818_62c2_e3aa_07ef),
 ];
 
 /// Saved songs of the file versions after the first, each looping its first
@@ -359,7 +365,11 @@ fn insert(kind: EffectKind, params: &[(&str, f32)]) -> InsertModel {
     }
 }
 
-/// One bar of the factory drum kit: the snare's channel has a compressor and
+/// The factory snare as it was when [`kit_song`] was pinned: the preset has
+/// changed since, the scene has not.
+const OLD_SNARE: &str = include_str!("fixtures/snare_old.ron");
+
+/// One bar of the factory drum kit, with the [`OLD_SNARE`]: the snare's channel has a compressor and
 /// sends to a return with a reverb.
 fn kit_song() -> Project {
     let mut project = drum_project(kit_drums());
@@ -400,6 +410,11 @@ fn kit_song() -> Project {
         end: 4 * PPQ,
     });
     let PadSource::Patch(snare) = project.drum_kits[0].pads[1].source;
+    let patch = project.patches.iter_mut().find(|p| p.id == snare);
+    *patch.expect("the snare pad's patch") = PatchSpec {
+        id: snare,
+        ..preset_from_ron(OLD_SNARE).expect("the old snare loads")
+    };
     let compressor = insert(
         EffectKind::Compressor,
         &[("threshold_db", -30.0), ("ratio", 6.0)],
@@ -425,8 +440,17 @@ fn kit_song() -> Project {
     project
 }
 
+/// Calculates the crash buffers of both rates once and keeps them for the whole
+/// test binary: every kit render has a crash.
+fn hold_crash_banks() {
+    static BANKS: LazyLock<[Arc<CrashBank>; 2]> =
+        LazyLock::new(|| SAMPLE_RATES.map(|sr| engine::crash::prepare_blocking(sr.0)));
+    LazyLock::force(&BANKS);
+}
+
 /// The loop of `project` without a tail, through the export path.
 fn render_loop(project: &Project, rate: SampleRate) -> Audio {
+    hold_crash_banks();
     let options = RenderOptions {
         sample_rate: rate.0,
         range: RenderRange::Loop,
@@ -450,14 +474,16 @@ fn old_song(text: &str) -> Project {
     project_from_ron(text).expect("an old file loads")
 }
 
+fn factory_preset<'a>(factory: &'a [PatchSpec], name: &str) -> &'a PatchSpec {
+    let preset = factory.iter().find(|p| p.name == name);
+    preset.expect("a factory preset")
+}
+
 fn scenes() -> Vec<Scene> {
     let factory = presets::factory();
     let mut scenes = Vec::new();
     for name in PRESETS {
-        let patch = factory
-            .iter()
-            .find(|p| p.name == name)
-            .expect("a factory preset");
+        let patch = factory_preset(&factory, name);
         scenes.extend(SAMPLE_RATES.map(|sr| Scene {
             name: format!("{name} @ {}", sr.0),
             audio: render_preset(patch, sr),
@@ -494,10 +520,7 @@ fn scenes() -> Vec<Scene> {
     scenes.extend(at_both_rates("synced LFOs", |sr| render_loop(&synced, sr)));
     let unison = golden::unison();
     scenes.extend(at_both_rates("unison", |sr| render_preset(&unison, sr)));
-    let ride = factory
-        .iter()
-        .find(|p| p.name == "Ride")
-        .expect("a factory preset");
+    let ride = factory_preset(&factory, "Ride");
     scenes.extend(at_both_rates("ride", |sr| render_preset(ride, sr)));
     let songs = DRIVE_SONGS.into_iter().chain(PEDAL_SONGS).chain(AMP_SONGS);
     for (name, song) in songs
@@ -508,6 +531,10 @@ fn scenes() -> Vec<Scene> {
         let song = song();
         scenes.extend(at_both_rates(name, |sr| render_loop(&song, sr)));
     }
+    let snare = factory_preset(&factory, "Snare");
+    scenes.extend(at_both_rates("snare", |sr| render_preset(snare, sr)));
+    let crash = golden::crash_hits();
+    scenes.extend(at_both_rates("crash", |sr| render_loop(&crash, sr)));
     for scene in &scenes {
         let peak = scene.audio.peak();
         assert!(peak > 0.05, "{} is silent: peak {peak}", scene.name);

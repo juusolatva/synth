@@ -494,6 +494,8 @@ mod tests {
 
     #[test]
     fn factory_presets_compile_to_sane_audible_patches() {
+        // The Crash is silent until its buffers are there.
+        let _crash = crate::crash::prepare_blocking(48_000);
         for spec in presets::factory() {
             let name = spec.name.clone();
             let patch = compile_patch(&spec);

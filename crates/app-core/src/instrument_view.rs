@@ -117,9 +117,9 @@ struct Plots {
 }
 
 /// The plots of `patch` with parameter `current` selected. They draw what a
-/// synth sound is made of, so a ride has none, and a string has no wave.
+/// synth sound is made of, so a cymbal has none, and a string has no wave.
 fn plots(patch: &PatchSpec, current: Option<&PatchParamDesc>, sample_rate: u32) -> Plots {
-    if patch.model == SoundModel::Ride {
+    if patch.model.is_cymbal() {
         return Plots::default();
     }
     let mod_env = shows_mod_env(patch, current.map(|r| r.id)).then_some(&patch.mod_env);

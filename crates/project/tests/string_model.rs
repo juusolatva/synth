@@ -55,7 +55,7 @@ fn a_default_string_is_not_written() {
 
 #[test]
 fn a_string_or_a_kept_string_round_trips_in_a_version_nine_file() {
-    assert_eq!(PROJECT_VERSION, 9);
+    assert_eq!(PROJECT_VERSION, 10);
     for patch in [string_patch(), synth_with_a_string()] {
         let mut project = base();
         project.patches[0] = PatchSpec {
@@ -109,13 +109,13 @@ fn a_string_comes_before_the_versions_of_the_effects() {
 }
 
 #[test]
-fn a_version_past_nine_is_too_new() {
+fn a_version_past_ten_is_too_new() {
     let mut project = base();
     project.patches[0].model = SoundModel::String;
-    let newer = project_to_ron(&project).replace("version: 9,", "version: 10,");
+    let newer = project_to_ron(&project).replace("version: 9,", "version: 11,");
     assert!(matches!(
         project_from_ron(&newer),
-        Err(ProjectError::TooNew(10))
+        Err(ProjectError::TooNew(11))
     ));
 }
 

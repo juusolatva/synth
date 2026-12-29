@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::rig::{drum_project, kit_drums};
+use common::rig::{drum_project, hold_crash_bank, kit_drums};
 use engine::offline::{RenderOptions, VecSink, render_project, slot0_patch};
 use engine::synth::SynthPatch;
 use project::ids::{ClipId, NoteId, PatternId};
@@ -37,6 +37,8 @@ fn drum_song(pitches: &[u8]) -> Project {
 }
 
 fn render(p: &Project) -> Vec<f32> {
+    // The default options render at the rate of this bank.
+    hold_crash_bank();
     let mut sink = VecSink::default();
     render_project(p, &RenderOptions::default(), &mut sink, None).expect("render");
     sink.samples

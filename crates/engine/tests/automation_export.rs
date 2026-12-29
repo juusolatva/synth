@@ -93,10 +93,17 @@ fn an_export_starts_with_the_send_where_the_lane_is() {
 
 #[test]
 fn an_idle_drum_pad_starts_at_its_lanes() {
-    let plain = playing(kit_drums());
+    let mut plain = playing(kit_drums());
+    // The pads of the kick and the closed hi-hat: the snare's mod slots add to
+    // its levels whatever their lanes say.
+    let notes = [0, 2].map(|pad| plain.drum_kits[0].pads[pad].note);
+    let snare = plain.drum_kits[0].pads[1].note;
+    for n in &mut plain.patterns[0].notes {
+        if n.pitch == snare {
+            n.pitch = notes[1];
+        }
+    }
     let mut p = plain.clone();
-    // The two pads the song hits.
-    let notes = [p.drum_kits[0].pads[0].note, p.drum_kits[0].pads[1].note];
     for target in notes.into_iter().flat_map(|note| levels(Some(note))) {
         set_lane(&mut p, &target, constant(0.0));
     }
