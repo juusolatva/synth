@@ -1,6 +1,13 @@
 # synth
 
-A small music-making app written in Rust:
+[![CI](https://img.shields.io/github/actions/workflow/status/juusolatva/synth/ci.yml?branch=main&label=CI)](https://github.com/juusolatva/synth/actions/workflows/ci.yml?query=branch%3Amain)
+[![Security](https://img.shields.io/github/actions/workflow/status/juusolatva/synth/osv-scanner.yml?branch=main&label=security)](https://github.com/juusolatva/synth/actions/workflows/osv-scanner.yml?query=branch%3Amain)
+[![Quality gate](https://sonarcloud.io/api/project_badges/measure?project=juusolatva_synth&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=juusolatva_synth)
+[![CodeScene Average Code Health](https://codescene.io/projects/89200/status-badges/average-code-health)](https://codescene.io/projects/89200)
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=juusolatva_synth&metric=coverage)](https://sonarcloud.io/component_measures?id=juusolatva_synth&metric=coverage)
+[![Rust version](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjuusolatva%2Fsynth%2Fmain%2FCargo.toml&query=%24.workspace.package.rust-version&label=rust&suffix=%2B&color=blue)](Cargo.toml)
+
+A self-contained music-making app written in Rust:
 
 - **Synthesizer**: sine, square, saw and triangle oscillators with unison, white or pink noise, a state-variable filter, envelopes, two LFOs that can follow the tempo and 8 mod slots, used to build instrument patches (bass, lead, pad, drums).
 - **Plucked string**: a calculated guitar string in place of the oscillators, with clean, crunch and lead presets. No samples.
