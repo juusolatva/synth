@@ -7,10 +7,10 @@
 //! chosen at. What a pedal sends on is hotter than that and drives the amp
 //! harder; the pedal's Output turns it down.
 
-use super::Path;
 use super::shaper::Curve;
 use super::voicing::Filter::{HighPass, HighShelf, LowShelf, Peak};
 use super::voicing::{Clip, Filter, First, Stack, Voice, Voicing};
+use super::{MAX_RUN, Path, chain};
 use crate::oversample::Stereo;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +59,21 @@ impl Amp {
         self.path.chain.control(0.0);
         let high = self.path.raise(x);
         self.path.shape(high)
+    }
+
+    /// [`Amp::process`] for a run of samples in place, the same bit for bit and
+    /// faster.
+    pub fn process_run(&mut self, run: &mut [Stereo]) {
+        let mut high = [[0.0; 2]; chain::LONGEST];
+        for run in run.chunks_mut(MAX_RUN) {
+            if !self.path.chain.is_steady(0.0) {
+                run.iter_mut().for_each(|x| *x = self.process(*x));
+                continue;
+            }
+            let high = &mut high[..run.len() * self.path.ratio];
+            self.path.raise_run(run, high);
+            self.path.shape_run(high, run);
+        }
     }
 
     pub fn reset(&mut self) {

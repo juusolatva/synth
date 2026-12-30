@@ -1,5 +1,6 @@
 //! One side of the cabinet's crossfade: an amp, if any, into a speaker.
 
+use super::CONTROL;
 use super::bank::{Bank, Spec};
 use super::voicing::Knobs;
 use crate::pedal::{Amp, AmpKind};
@@ -57,5 +58,22 @@ impl Side {
             None => x,
         };
         self.bank.frame(x, pos)
+    }
+
+    /// As [`Side::frame`] for at most [`CONTROL`] samples in place, while the speaker's
+    /// filters are not moving.
+    pub fn run(&mut self, [left, right]: [&mut [f32]; 2], pos: usize) {
+        if let Some(amp) = &mut self.amp {
+            let mut run = [[0.0; 2]; CONTROL];
+            let run = &mut run[..left.len()];
+            for ((x, l), r) in run.iter_mut().zip(&*left).zip(&*right) {
+                *x = [*l, *r];
+            }
+            amp.process_run(run);
+            for ((x, l), r) in run.iter().zip(&mut *left).zip(&mut *right) {
+                [*l, *r] = *x;
+            }
+        }
+        self.bank.run([left, right], pos);
     }
 }

@@ -245,17 +245,47 @@ impl Cabinet {
         if self.fresh {
             self.settle();
         }
-        for (l, r) in left.iter_mut().zip(right) {
-            [*l, *r] = self.frame([*l, *r].map(|x| limit(sanitize(x), -MAX_INPUT, MAX_INPUT)));
+        let n = left.len().min(right.len());
+        let (mut left, mut right) = (&mut left[..n], &mut right[..n]);
+        while !left.is_empty() {
+            if self.tick == 0 {
+                self.control();
+            }
+            let (l, r);
+            let span = (CONTROL - self.tick).min(left.len());
+            (l, left) = left.split_at_mut(span);
+            (r, right) = right.split_at_mut(span);
+            for x in l.iter_mut().chain(&mut *r) {
+                *x = limit(sanitize(*x), -MAX_INPUT, MAX_INPUT);
+            }
+            self.span(l, r);
+            self.tick = (self.tick + span) % CONTROL;
+        }
+    }
+
+    /// Samples within one control period.
+    fn span(&mut self, left: &mut [f32], right: &mut [f32]) {
+        if self.fade.is_some() || self.sides[self.live].bank.is_moving() {
+            for (l, r) in left.iter_mut().zip(right) {
+                [*l, *r] = self.frame([*l, *r]);
+            }
+            return;
+        }
+        let n = left.len();
+        let mut wet = [[0.0; CONTROL]; 2];
+        let [wet_left, wet_right] = &mut wet;
+        wet_left[..n].copy_from_slice(left);
+        wet_right[..n].copy_from_slice(right);
+        let run = [&mut wet_left[..n], &mut wet_right[..n]];
+        self.sides[self.live].run(run, self.pos);
+        self.pos = (self.pos + n) % bank::RING;
+        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
+            [*l, *r] = self.blend([*l, *r], [wet[0][i], wet[1][i]]);
         }
     }
 
     #[inline]
     fn frame(&mut self, x: [f32; 2]) -> [f32; 2] {
-        if self.tick == 0 {
-            self.control();
-        }
-        self.tick = (self.tick + 1) % CONTROL;
         let mut wet = self.sides[self.live].frame(x, self.pos);
         if let Some(mut fade) = self.fade {
             fade.weight = (fade.weight + self.fade_step).min(1.0);
@@ -268,6 +298,12 @@ impl Cabinet {
             }
         }
         self.pos = (self.pos + 1) % bank::RING;
+        self.blend(x, wet)
+    }
+
+    /// The dry and the wet frame at the output level and the mix.
+    #[inline]
+    fn blend(&mut self, x: [f32; 2], wet: [f32; 2]) -> [f32; 2] {
         let mix = self.glides.mix.next_value();
         let out = self.glides.out.next_value();
         [0, 1].map(|ch| x[ch] * (1.0 - mix) + wet[ch] * out * mix)

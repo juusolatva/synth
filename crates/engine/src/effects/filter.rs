@@ -75,12 +75,15 @@ impl Effect for FilterFx {
 
     fn process(&mut self, buf: &mut StereoBuf, _ctx: &ProcessCtx, n: usize) {
         let n = n.min(buf.l.len());
-        for x in &mut buf.l[..n] {
-            *x = self.l.process(*x);
+        // Both channels in one loop: each waits for its own last sample, and
+        // the processor works on the other one meanwhile. In locals, so that
+        // the states need no trip through memory.
+        let (mut left, mut right) = (self.l.clone(), self.r.clone());
+        for (l, r) in buf.l[..n].iter_mut().zip(&mut buf.r[..n]) {
+            *l = left.process(*l);
+            *r = right.process(*r);
         }
-        for x in &mut buf.r[..n] {
-            *x = self.r.process(*x);
-        }
+        (self.l, self.r) = (left, right);
     }
 }
 
