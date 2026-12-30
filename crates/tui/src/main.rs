@@ -1,123 +1,45 @@
 //! `synth` terminal frontend.
 
-mod args;
-mod audio;
-mod autosave;
-mod devices;
-mod dirs;
 mod input;
-mod midi;
-#[cfg(debug_assertions)]
-mod null_audio;
-mod plain;
 mod releases;
-mod signals;
 mod terminal;
 mod ui;
 
-use std::io::{IsTerminal, Write};
-use std::path::Path;
+use std::io::IsTerminal;
 use std::time::{Duration, Instant};
 
-use app_core::{App, AudioBackend, Fallback, PresetConfig, Screen};
+use app_core::{App, Screen};
+use frontend::{Devices, Program, signals};
 use ratatui::crossterm::event::{self, Event};
 use ratatui::layout::Rect;
 
-use plain::plain;
-
+const PROGRAM: Program = Program("synth");
 /// Target frame interval (~60 fps, PLAN.md 6.2).
 const FRAME: Duration = Duration::from_millis(16);
 
 fn main() -> std::io::Result<()> {
-    let args = match args::parse(std::env::args().skip(1), audio_io::available_hosts) {
-        Ok(args::Command::Run(args)) => args,
-        Ok(args::Command::ListDevices) => {
-            devices::print_devices();
-            return Ok(());
-        }
-        Ok(args::Command::Help) => {
-            print!("{}", args::USAGE);
-            return Ok(());
-        }
-        Err(msg) => {
-            eprintln!("synth: {}\n\n{}", plain(&msg), args::USAGE);
-            std::process::exit(2);
-        }
+    let Some(args) = PROGRAM.parse_args() else {
+        return Ok(());
     };
 
     require_terminal();
     let stop = signals::register_termination()?;
-    // The backend owns the stream. It is created before the terminal and
-    // declared first, so it is dropped last: the terminal is restored before
-    // audio shuts down (PLAN.md 2.3). `--no-audio` keeps it unopened.
-    let mut io = Devices {
-        audio: make_backend(&args),
-        midi: midi::TuiMidi::default(),
-    };
-    let mut app = build_app(&args, io.audio.as_mut());
-    app.init_autosave(autosave::config());
-    app.init_presets(PresetConfig {
-        dir: dirs::config(),
-    });
-    app.init_midi(!args.no_midi);
+    // The devices own the stream. They are created before the terminal and
+    // declared first, so they are dropped last: the terminal is restored before
+    // audio shuts down (PLAN.md 2.3). `--no-audio` keeps the stream unopened.
+    let mut io = Devices::new(&args);
+    let mut app = frontend::build_app(PROGRAM, &args, &mut io);
+    frontend::prepare(&mut app, &args);
     let mouse = !args.no_mouse;
     app.init_mouse(mouse);
     // Last: the messages above would hide one of its own.
     app.check_recovery();
     let mut term = terminal::TerminalGuard::new(mouse)?;
     let result = run(&mut app, &mut io, &mut term, &stop);
-    // The last write is waited for before the terminal is given back.
-    let lost = app.finish_autosave(autosave::LAST_WRITE_TIMEOUT);
-    // A cancelled export is waited for with the terminal already given back.
-    drop(term);
-    if let Some(why) = lost {
-        // Not `eprintln!`, which panics when the terminal is gone.
-        let _ = writeln!(std::io::stderr(), "synth: {}", plain(&why));
-    }
-    app.join_export();
+    // The last write is waited for before the terminal is given back, a
+    // cancelled export after.
+    frontend::finish(PROGRAM, &mut app, || drop(term));
     result
-}
-
-/// The sound and MIDI devices the app is supervised against.
-struct Devices {
-    audio: Box<dyn AudioBackend>,
-    midi: midi::TuiMidi,
-}
-
-/// The app on the song of `args`, with audio opened unless `--no-audio`. A
-/// song that cannot be loaded is reported before the terminal is set up.
-fn build_app(args: &args::RunArgs, backend: &mut dyn AudioBackend) -> App {
-    let song = match &args.song {
-        Some(path) => match app_core::load_song(path) {
-            Ok(song) => song,
-            Err(e) => fail_to_load(path, &e),
-        },
-        None => app_core::default_song(),
-    };
-    let path = args.song.clone();
-    let mut app = if args.no_audio {
-        App::with_project(song, path)
-    } else {
-        match backend.open(Fallback::Requested) {
-            Ok(opened) => App::with_audio(song, path, opened.handle, opened.label),
-            Err(e) => App::with_audio_error(song, path, e),
-        }
-    };
-    if args.output.device.is_some() || args.output.host.is_some() {
-        app.pin_output();
-    }
-    app
-}
-
-/// Exits 1 saying why the song cannot be loaded, and where unsaved changes of
-/// it are.
-fn fail_to_load(path: &Path, why: &str) -> ! {
-    eprintln!("synth: {}", plain(&format!("{}: {why}", path.display())));
-    if let Some(file) = app_core::newest_recovery(path) {
-        let file = plain(&file.display().to_string());
-        eprintln!("synth: its newest recovery file is {file}");
-    }
-    std::process::exit(1);
 }
 
 /// Exits 1 with a message unless stdin and stdout are terminals. Runs before
@@ -127,19 +49,6 @@ fn require_terminal() {
         eprintln!("synth: needs an interactive terminal (stdin and stdout must be a tty)");
         std::process::exit(1);
     }
-}
-
-/// The audio backend: the real device, or in debug builds the scripted null
-/// device when `SYNTH_SMOKE_AUDIO_LOSS_MS` is set (scripts/smoke-tui.py
-/// `--unplug`). Release builds ignore the variable.
-fn make_backend(args: &args::RunArgs) -> Box<dyn AudioBackend> {
-    #[cfg(debug_assertions)]
-    if !args.no_audio
-        && let Some(delay) = null_audio::loss_delay_from_env()
-    {
-        return Box::new(null_audio::NullBackend::new(delay));
-    }
-    Box::new(audio::CpalBackend::new(args.output.clone()))
 }
 
 /// Whether the debug-only smoke panic fires after this frame: any non-empty
@@ -245,8 +154,7 @@ fn run_loop(
         // After a stall, don't try to catch up on missed frames.
         next_frame = next_frame.max(Instant::now());
         app.tick(elapsed_ms());
-        app.supervise_audio(io.audio.as_mut());
-        app.supervise_midi(&mut io.midi);
+        io.supervise(app);
         releases::sync(app, term, &elapsed_ms)?;
     }
     Ok(())

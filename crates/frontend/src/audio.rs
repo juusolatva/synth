@@ -43,7 +43,7 @@ pub fn describe_error(err: &AudioError, options: &OutputOptions) -> String {
     let text = err.to_string();
     match &options.device {
         Some(_) if err.context.contains("device") => {
-            format!("{text} (run `synth --list-devices` for the ids)")
+            format!("{text} (--list-devices prints the ids)")
         }
         _ => text,
     }

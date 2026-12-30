@@ -16,11 +16,9 @@ workspace = true
 
 [dependencies]
 app-core.workspace = true
-audio-io.workspace = true
-engine.workspace = true
+frontend.workspace = true
 ratatui = "0.30"
 unicode-width = "0.2"
-signal-hook = "0.3"
 
 # Tests build sounds that no key makes, with a whole-patch edit.
 [dev-dependencies]

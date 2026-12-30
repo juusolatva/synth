@@ -36,7 +36,9 @@ forbid project "cpal|midir|rtrb|$ui|engine|audio-io|app-core"
 forbid engine  "cpal|midir|$ui|audio-io|app-core|tokio"
 forbid audio-io "$ui|app-core"
 forbid app-core "cpal|midir|$ui|audio-io"   # the binary opens audio and hands app-core an EngineHandle
-forbid_direct tui "cpal|midir"        # the TUI reaches them only through audio-io
+forbid frontend "$ui"                 # shared by the TUI and the GUI
+forbid_direct frontend "cpal|midir"   # a frontend reaches them only through audio-io
+forbid_direct tui "cpal|midir"
 
 if [[ $fail -ne 0 ]]; then exit 1; fi
 echo "crate boundaries OK"

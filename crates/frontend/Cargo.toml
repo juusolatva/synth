@@ -1,0 +1,17 @@
+[package]
+name = "frontend"
+description = "What the TUI and the GUI share outside app-core: arguments, devices, folders, signals and start-up."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+app-core.workspace = true
+audio-io.workspace = true
+engine.workspace = true
+signal-hook = "0.3"

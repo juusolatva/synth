@@ -28,13 +28,13 @@ enum Source {
 
 /// The frontend's [`MidiInputs`]. Nothing is opened until it is enabled.
 #[derive(Debug, Default)]
-pub struct TuiMidi {
+pub struct MidiDevices {
     router: Router,
     source: Source,
     enabled: bool,
 }
 
-impl TuiMidi {
+impl MidiDevices {
     fn open(&self) -> Source {
         let router = Arc::clone(&self.router);
         #[cfg(debug_assertions)]
@@ -47,7 +47,7 @@ impl TuiMidi {
     }
 }
 
-impl MidiInputs for TuiMidi {
+impl MidiInputs for MidiDevices {
     fn set_enabled(&mut self, on: bool) {
         self.enabled = on;
         if on && matches!(self.source, Source::Closed) {
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn nothing_is_opened_before_it_is_enabled() {
-        let mut midi = TuiMidi::default();
+        let mut midi = MidiDevices::default();
         midi.set_enabled(false);
         midi.set_target(Some(0));
         midi.release_all();

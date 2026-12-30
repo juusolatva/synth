@@ -1,4 +1,4 @@
-//! What the terminal frontend tells app-core about autosave, from the
+//! What a frontend tells app-core about autosave, from the
 //! environment.
 
 use std::time::Duration;
