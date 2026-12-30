@@ -29,6 +29,9 @@ LATER = (881, 100)
 # The cap of the first strip's fader on the Mixer, and a place lower down.
 FADER = (43, 326)
 LOWER = (43, 450)
+# A place on the demo song's first clip, beside its name, and the clip's colour.
+CLIP = (300, 118)
+CLIP_COLOUR = (116, 156, 240)
 
 
 def wait_for(what, check, timeout_s=TIMEOUT_S):
@@ -108,6 +111,19 @@ def environment(folder, server):
     env["XDG_STATE_HOME"] = str(Path(folder) / "state")
     env["XDG_CONFIG_HOME"] = str(Path(folder) / "config")
     return env
+
+
+def picture(session):
+    def shows_clip():
+        found = session.display.pixel(*CLIP)
+        return all(abs(a - b) <= 3 for a, b in zip(found, CLIP_COLOUR))
+
+    wait_for("the first clip in the window", shows_clip)
+    session.display.type("2")
+    wait_for("another screen", lambda: not shows_clip())
+    session.display.type("1q")
+    session.wait_exit()
+    return "the window showed a clip, and not on another screen"
 
 
 def keys(session):
@@ -204,7 +220,7 @@ def main():
     check_refusals(binary)
     server, name = start_server()
     try:
-        for case in [keys, mouse, mixer, close_button, terminate]:
+        for case in [picture, keys, mouse, mixer, close_button, terminate]:
             with tempfile.TemporaryDirectory() as folder:
                 session = Session(binary, name, folder)
                 try:

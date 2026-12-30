@@ -180,6 +180,28 @@ fn every_clip_is_drawn_over_the_cells_that_take_its_clicks() {
 }
 
 #[test]
+fn notes_stay_inside_a_clip_that_ends_within_a_cell() {
+    let (app, grid) = demo(100, 30);
+    let mut view = app.view();
+    let track = &mut view.arrangement.as_mut().unwrap().tracks[0];
+    let colour = theme::track(track.colour);
+    track.clips.truncate(1);
+    let clip = &mut track.clips[0];
+    // Starts and ends an eighth into a cell, with a note in every dot.
+    clip.start_eighths += 1;
+    clip.end_eighths = clip.start_eighths + 80;
+    clip.preview = vec![u8::MAX; 11];
+    let picture = Picture::of(&view, grid);
+    let clip = picture.blocks(colour).into_iter();
+    let clip = clip.max_by(|a, b| a.width().total_cmp(&b.width())).unwrap();
+    let notes = picture.blocks(theme::LABEL);
+    assert_eq!(notes.len(), 4, "a bar in each line");
+    for note in notes {
+        assert!(clip.contains_rect(note), "{note:?} in {clip:?}");
+    }
+}
+
+#[test]
 fn nothing_is_written_outside_the_window() {
     for (cols, rows) in SIZES {
         let (mut app, grid) = demo(cols, rows);

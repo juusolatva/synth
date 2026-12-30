@@ -188,7 +188,7 @@ Build it with `cargo build --release -p gui` and start it with `./target/release
 2. [ ] **W2 Editing.** Move and resize clips, change the loop, draw an automation line, mix with faders and pans, and add an effect and change it; use the mouse for some and the keys for the rest → all of it is heard, and undo takes back one drag at a time. Save, open the song in the terminal version → everything is there. **Write down** where the mouse feels coarse.
 3. [ ] **W3 Playing with the keys.** Turn on piano mode → notes start without a disturbing delay and end when you let go, also in chords. Hold a note and switch to another window → it ends.
 4. [ ] **W4 Out of sight.** While the song plays, minimise the window or cover it for a minute → the music goes on without dropouts, and the picture is right when you come back.
-5. [ ] **W5 The window.** Under Wayland and, if you can, X11: move, resize and maximise it, make it very small, and use a scaled display → it has a title bar and buttons, the text is sharp, and nothing is cut off or overlaps. Too small, it says what it needs.
+5. [ ] **W5 The window.** Under Wayland and, if you can, X11: move, resize and maximise it, make it very small, and use a scaled display → it has a bar with buttons (under GNOME on Wayland the bar has no text), the text is sharp, and nothing is cut off or overlaps. Too small, it says what it needs.
 6. [ ] **W6 Closing.** Press the close button with unsaved changes → it stays open and says why. Save and press it again → it closes.
 7. [ ] **W7 CPU.** On the slow laptop, play the song in the window and in the terminal version → no dropouts in either. **Write down** the CPU use of both programs, playing and stopped.
 
