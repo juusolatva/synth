@@ -7,6 +7,7 @@
 use dsp::StereoBuf;
 use dsp::coeff::sanitize;
 use dsp::db::db_to_gain;
+use dsp::pedal::PedalKind;
 use dsp::smoothed::Smoothed;
 use project::model::EffectKind;
 
@@ -134,6 +135,30 @@ impl Drive {
         }
     }
 
+    /// The settings for the next frame, whose input is `x`.
+    #[inline]
+    fn frame(&mut self, x: [f32; 2]) -> Frame {
+        Frame {
+            x,
+            drive_db: self.drive_db.next_value(),
+            out: db_to_gain(self.output_db.next_value()),
+            mix: self.mix.next_value(),
+        }
+    }
+
+    /// The pedal that plays alone with every knob at rest, if one does: then
+    /// all frames up to the next change have the same settings.
+    fn steady_pedal(&self) -> Option<PedalKind> {
+        let knobs = [&self.drive_db, &self.output_db, &self.mix];
+        let still = !self.switch.running() && knobs.iter().all(|s| s.is_settled());
+        match Source::of(self.mode) {
+            Source::Pedal(kind) if still && self.switch.current() == Source::Pedal(kind) => {
+                Some(kind)
+            }
+            _ => None,
+        }
+    }
+
     /// The next output frame, both sources while one fades into the other.
     #[inline]
     fn next_frame(&mut self, f: &Frame) -> [f32; 2] {
@@ -201,12 +226,12 @@ impl Effect for Drive {
         let n = n.min(buf.l.len());
         self.fresh = false;
         for i in 0..n {
-            let frame = Frame {
-                x: [sanitize(buf.l[i]), sanitize(buf.r[i])],
-                drive_db: self.drive_db.next_value(),
-                out: db_to_gain(self.output_db.next_value()),
-                mix: self.mix.next_value(),
-            };
+            if let Some(kind) = self.steady_pedal() {
+                let frame = self.frame([0.0; 2]);
+                self.pedals.process_run(kind, &frame, (buf, i..n));
+                return;
+            }
+            let frame = self.frame([sanitize(buf.l[i]), sanitize(buf.r[i])]);
             [buf.l[i], buf.r[i]] = self.next_frame(&frame);
         }
     }

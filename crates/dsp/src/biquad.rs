@@ -1,5 +1,9 @@
 //! RBJ cookbook biquads with f64 coefficients and state (EQ bands, HP/LP).
 
+mod cascade;
+
+pub use cascade::process_cascade;
+
 use core::f64::consts::TAU;
 
 const MIN_FREQ_HZ: f32 = 10.0;
@@ -261,7 +265,7 @@ pub struct StereoBiquad {
 
 impl StereoBiquad {
     #[must_use]
-    pub fn new(c: BiquadCoeffs) -> Self {
+    pub const fn new(c: BiquadCoeffs) -> Self {
         Self {
             c,
             z1: [0.0; 2],
@@ -288,27 +292,51 @@ impl StereoBiquad {
         run[0]
     }
 
+    /// As [`StereoBiquad::process`] for any input: a channel that is not finite
+    /// resets its state and returns 0, as [`Biquad::process`] does.
+    #[inline]
+    #[must_use]
+    pub fn process_any(&mut self, mut x: [f32; 2]) -> [f32; 2] {
+        if !(x[0].is_finite() && x[1].is_finite()) {
+            self.silence_bad(&mut x);
+        }
+        self.process(x)
+    }
+
+    #[cold]
+    fn silence_bad(&mut self, x: &mut [f32; 2]) {
+        for (ch, x) in x.iter_mut().enumerate().filter(|(_, x)| !x.is_finite()) {
+            *x = 0.0;
+            self.z1[ch] = 0.0;
+            self.z2[ch] = 0.0;
+        }
+    }
+
     /// Filters a run of samples in place, all of them finite. One long run is
     /// faster than many short ones: the state stays in registers.
     #[inline]
     pub fn process_run(&mut self, run: &mut [[f32; 2]]) {
-        let c = self.c;
-        let (mut z1, mut z2) = (self.z1, self.z2);
+        let mut filter = self.clone();
         for v in run {
-            let x = v.map(f64::from);
-            let y = [c.b0 * x[0] + z1[0], c.b0 * x[1] + z1[1]];
-            z1 = [
-                flush(c.b1 * x[0] - c.a1 * y[0] + z2[0]),
-                flush(c.b1 * x[1] - c.a1 * y[1] + z2[1]),
-            ];
-            z2 = [
-                flush(c.b2 * x[0] - c.a2 * y[0]),
-                flush(c.b2 * x[1] - c.a2 * y[1]),
-            ];
-            *v = [y[0] as f32, y[1] as f32];
+            *v = filter.step(v.map(f64::from)).map(|y| y as f32);
         }
-        self.z1 = z1;
-        self.z2 = z2;
+        *self = filter;
+    }
+
+    /// One sample of each channel, both finite, rounded to what an `f32` holds.
+    #[inline]
+    fn step(&mut self, x: [f64; 2]) -> [f64; 2] {
+        let c = &self.c;
+        let y = [c.b0 * x[0] + self.z1[0], c.b0 * x[1] + self.z1[1]];
+        self.z1 = [
+            flush(c.b1 * x[0] - c.a1 * y[0] + self.z2[0]),
+            flush(c.b1 * x[1] - c.a1 * y[1] + self.z2[1]),
+        ];
+        self.z2 = [
+            flush(c.b2 * x[0] - c.a2 * y[0]),
+            flush(c.b2 * x[1] - c.a2 * y[1]),
+        ];
+        y.map(|y| f64::from(y as f32))
     }
 }
 

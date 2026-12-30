@@ -2,7 +2,7 @@
 
 use super::CONTROL;
 use super::voicing::{Knobs, SECTIONS, TYPES, designs};
-use crate::biquad::{BiquadCoeffs, StereoBiquad};
+use crate::biquad::{BiquadCoeffs, StereoBiquad, process_cascade};
 use crate::coeff::flush;
 use crate::db::db_to_gain;
 
@@ -162,6 +162,22 @@ impl Bank {
         }
         let y = self.filters.iter_mut().fold(x, |y, f| f.process(y));
         [0, 1].map(|ch| self.reflected(ch, pos, y[ch]))
+    }
+
+    /// True while the filters are on their way to other knobs.
+    pub fn is_moving(&self) -> bool {
+        self.ramp.left > 0
+    }
+
+    /// As [`Bank::frame`] for a run of samples in place, `pos` being the write
+    /// position for the first. Only while the filters are not moving.
+    pub fn run(&mut self, [left, right]: [&mut [f32]; 2], pos: usize) {
+        process_cascade(&mut self.filters, left, right);
+        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
+            let pos = (pos + i) % RING;
+            *l = self.reflected(0, pos, *l);
+            *r = self.reflected(1, pos, *r);
+        }
     }
 
     /// `y` of one channel with the reflection and the level trim.

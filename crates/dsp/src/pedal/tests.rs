@@ -126,3 +126,74 @@ fn antiderivatives_match_numeric_integrals() {
         }
     }
 }
+
+/// What the run tests play: loud, different on each side, with silence and
+/// samples that are not finite on the way.
+fn run_input() -> Vec<Stereo> {
+    let mut input: Vec<Stereo> = (0..4000)
+        .map(|i| {
+            let t = i as f32;
+            [(t * 0.05).sin(), 0.7 * (t * 0.031).cos()]
+        })
+        .collect();
+    input[1500..1900].fill([0.0; 2]);
+    input[2222] = [f32::NAN, f32::INFINITY];
+    input
+}
+
+fn stereo_bits(run: &[Stereo]) -> Vec<u32> {
+    run.as_flattened().iter().map(|x| x.to_bits()).collect()
+}
+
+/// The Drive over the run tests: at rest, turned, and at rest again.
+fn turned(block: usize) -> f32 {
+    if (40..60).contains(&block) {
+        30.0
+    } else {
+        12.0
+    }
+}
+
+#[test]
+fn a_run_through_a_pedal_is_its_samples_one_by_one() {
+    let input = run_input();
+    for (kind, rate) in PedalKind::ALL
+        .into_iter()
+        .flat_map(|kind| [44_100.0, 96_000.0, 192_000.0].map(|rate| (kind, rate)))
+    {
+        let mut pedals = [(); 2].map(|()| Pedal::new(kind, rate));
+        // not a divisor of the control period, so runs start anywhere in it
+        for (block, x) in input.chunks(27).enumerate() {
+            let drive_db = turned(block);
+            let (mut dry, mut wet) = (x.to_vec(), vec![[0.0; 2]; x.len()]);
+            pedals[0].process_run(&mut dry, &mut wet, drive_db);
+            let single: Vec<PedalOut> = x.iter().map(|&x| pedals[1].process(x, drive_db)).collect();
+            let want_dry: Vec<Stereo> = single.iter().map(|out| out.dry).collect();
+            let want_wet: Vec<Stereo> = single.iter().map(|out| out.wet).collect();
+            assert_eq!(
+                stereo_bits(&dry),
+                stereo_bits(&want_dry),
+                "{kind:?} at {rate}"
+            );
+            assert_eq!(
+                stereo_bits(&wet),
+                stereo_bits(&want_wet),
+                "{kind:?} at {rate}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_run_through_an_amp_is_its_samples_one_by_one() {
+    let input = run_input();
+    for kind in AmpKind::ALL {
+        let mut amps = [(); 2].map(|()| Amp::new(kind, 48_000.0));
+        let mut run = input.clone();
+        for run in run.chunks_mut(45) {
+            amps[0].process_run(run);
+        }
+        let single: Vec<Stereo> = input.iter().map(|&x| amps[1].process(x)).collect();
+        assert_eq!(stereo_bits(&run), stereo_bits(&single), "{kind:?}");
+    }
+}

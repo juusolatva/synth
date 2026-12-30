@@ -39,9 +39,9 @@
 //! The unison gate (`reference_plus_unison_within_budget`) stacks both saws of
 //! every track seven high in stereo: the added load under 0.135. The amp gate
 //! (`reference_plus_amp_within_budget`, M17b) puts a Distortion pedal and a
-//! Cabinet with the Modern amp on 4 tracks: the added load under 0.18. The
+//! Cabinet with the Modern amp on 4 tracks: the added load under 0.15. The
 //! pedalboard gate (`reference_plus_board_within_budget`) adds a Chorus and a
-//! Phaser and puts all four in instrument channels: under 0.21.
+//! Phaser and puts all four in instrument channels: under 0.19.
 //!
 //! The timing tests share one process and one thread pool, so they would
 //! inflate each other's wall-clock figures. Every measurement therefore holds
@@ -100,10 +100,10 @@ const DEFAULT_UNISON_DELTA: f64 = 0.135;
 /// The most a distortion pedal, an amp and a cabinet on 4 tracks may add to the
 /// reference load (PLAN.md section 10, which says how it was set), scaled like
 /// [`DEFAULT_FX_DELTA`].
-const DEFAULT_AMP_DELTA: f64 = 0.18;
+const DEFAULT_AMP_DELTA: f64 = 0.15;
 /// The most a whole pedalboard in the channels of 4 tracks may add to the
 /// reference load (PLAN.md section 10), scaled like [`DEFAULT_FX_DELTA`].
-const DEFAULT_BOARD_DELTA: f64 = 0.21;
+const DEFAULT_BOARD_DELTA: f64 = 0.19;
 /// The most strings in place of the oscillators of all 64 voices, ringing along
 /// and feeding back, may add to the reference load (PLAN.md section 10), scaled
 /// like [`DEFAULT_FX_DELTA`].

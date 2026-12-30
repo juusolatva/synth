@@ -5,7 +5,7 @@
 use super::adaa::Adaa;
 use super::shaper::Curve;
 use super::voicing::{Clip, First, STACK, STACKS, Voice, Voicing};
-use crate::biquad::{BiquadCoeffs, StereoBiquad};
+use crate::biquad::{BiquadCoeffs, StereoBiquad, process_cascade};
 use crate::db::db_to_gain;
 use crate::oversample::{MAX_FACTOR, Stereo};
 
@@ -13,6 +13,9 @@ use crate::oversample::{MAX_FACTOR, Stereo};
 pub(super) const CONTROL: u32 = 32;
 
 const SECTIONS: usize = STACK * STACKS;
+
+/// The most high-rate samples that go through at once: a control period.
+pub(super) const LONGEST: usize = CONTROL as usize * MAX_FACTOR;
 
 /// The numbers of a clipper that move with the knob.
 #[derive(Debug, Clone, Copy)]
@@ -205,6 +208,17 @@ impl Chain {
         }
     }
 
+    /// True when nothing moves as long as the Drive stays at `drive_db`.
+    pub(super) fn is_steady(&self, drive_db: f32) -> bool {
+        let same = drive_db.to_bits() == self.glide.drive_db.to_bits();
+        !self.fresh && self.glide.left == 0 && same
+    }
+
+    /// [`Chain::control`] for `frames` base samples of a steady chain.
+    pub(super) fn skip_control(&mut self, frames: usize) {
+        self.tick = (self.tick + frames as u32) % CONTROL;
+    }
+
     fn aim(&mut self, drive_db: f32) {
         self.glide = Glide {
             drive_db,
@@ -237,7 +251,12 @@ impl Chain {
     #[inline]
     fn filter(&mut self, place: usize, run: &mut [Stereo]) {
         let from = place * STACK;
-        for filter in &mut self.filters[from..from + self.shape.lens[place]] {
+        let filters = &mut self.filters[from..from + self.shape.lens[place]];
+        if run.len() > MAX_FACTOR {
+            filter_long(filters, run);
+            return;
+        }
+        for filter in filters {
             filter.process_run(run);
         }
     }
@@ -264,7 +283,19 @@ impl Chain {
     /// The high-rate samples of one base sample, in place. All must be finite.
     #[inline]
     pub(super) fn process(&mut self, run: &mut [Stereo]) {
-        let mut input = [[0.0; 2]; MAX_FACTOR];
+        self.pass::<MAX_FACTOR>(run);
+    }
+
+    /// Those of several base samples, at most [`LONGEST`], through a steady
+    /// chain.
+    pub(super) fn process_long(&mut self, run: &mut [Stereo]) {
+        self.pass::<LONGEST>(run);
+    }
+
+    /// At most `MOST` samples.
+    #[inline]
+    fn pass<const MOST: usize>(&mut self, run: &mut [Stereo]) {
+        let mut input = [[0.0; 2]; MOST];
         input[..run.len()].copy_from_slice(run);
         self.filter(0, run);
         if self.shape.rectify {
@@ -287,6 +318,22 @@ impl Chain {
         for v in run {
             *v = v.map(|y| y * level);
         }
+    }
+}
+
+/// The filters one after another over at most [`LONGEST`] samples.
+fn filter_long(filters: &mut [StereoBiquad], run: &mut [Stereo]) {
+    if filters.is_empty() {
+        return;
+    }
+    let (mut left, mut right) = ([0.0; LONGEST], [0.0; LONGEST]);
+    for ((v, l), r) in run.iter().zip(&mut left).zip(&mut right) {
+        [*l, *r] = *v;
+    }
+    let n = run.len();
+    process_cascade(filters, &mut left[..n], &mut right[..n]);
+    for ((v, l), r) in run.iter_mut().zip(left).zip(right) {
+        *v = [l, r];
     }
 }
 

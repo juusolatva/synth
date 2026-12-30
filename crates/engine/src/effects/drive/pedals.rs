@@ -2,7 +2,11 @@
 //! that two can run while one fades into the other. Their sound is set in
 //! `dsp::pedal::voicing`.
 
-use dsp::pedal::{Pedal, PedalKind};
+use std::ops::Range;
+
+use dsp::StereoBuf;
+use dsp::coeff::sanitize;
+use dsp::pedal::{MAX_RUN, Pedal, PedalKind};
 
 use super::Frame;
 use super::shaper::{Corner, Tone};
@@ -86,5 +90,30 @@ impl Pedals {
             let wet = channels.tone[ch].process(out.wet[ch]);
             f.blend(out.dry[ch], wet)
         })
+    }
+
+    /// [`Pedals::process`] for the frames `range` of `buf`, all at the settings
+    /// of `f`, whose own sample is not looked at.
+    pub(super) fn process_run(
+        &mut self,
+        kind: PedalKind,
+        f: &Frame,
+        (buf, range): (&mut StereoBuf, Range<usize>),
+    ) {
+        let channels = self.channels(kind);
+        let (left, right) = (&mut buf.l[range.clone()], &mut buf.r[range]);
+        for (left, right) in left.chunks_mut(MAX_RUN).zip(right.chunks_mut(MAX_RUN)) {
+            let (mut dry, mut wet) = ([[0.0; 2]; MAX_RUN], [[0.0; 2]; MAX_RUN]);
+            let (dry, wet) = (&mut dry[..left.len()], &mut wet[..left.len()]);
+            for ((x, l), r) in dry.iter_mut().zip(&*left).zip(&*right) {
+                *x = [sanitize(*l), sanitize(*r)];
+            }
+            channels.pedal.process_run(dry, wet, f.drive_db);
+            for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
+                let [tone_l, tone_r] = &mut channels.tone;
+                *l = f.blend(dry[i][0], tone_l.process(wet[i][0]));
+                *r = f.blend(dry[i][1], tone_r.process(wet[i][1]));
+            }
+        }
     }
 }

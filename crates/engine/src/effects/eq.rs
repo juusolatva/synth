@@ -3,7 +3,7 @@
 use core::f32::consts::FRAC_1_SQRT_2;
 
 use dsp::StereoBuf;
-use dsp::biquad::{Band, Biquad, BiquadCoeffs, BiquadKind};
+use dsp::biquad::{Band, BiquadCoeffs, BiquadKind, StereoBiquad, process_cascade};
 use project::model::EffectKind;
 
 use super::{Effect, ProcessCtx, param_descs};
@@ -50,20 +50,18 @@ const LOW_PASS: PassFilter = PassFilter {
     is_on: |hz| hz < LP_OFF_HZ,
 };
 
-/// A stereo biquad pair that can be skipped.
+/// A stereo biquad that can be skipped.
 #[derive(Debug)]
 struct Stage {
     on: bool,
-    l: Biquad,
-    r: Biquad,
+    filter: StereoBiquad,
 }
 
 impl Stage {
     fn new() -> Self {
         Self {
             on: false,
-            l: Biquad::new(BiquadCoeffs::IDENTITY),
-            r: Biquad::new(BiquadCoeffs::IDENTITY),
+            filter: StereoBiquad::new(BiquadCoeffs::IDENTITY),
         }
     }
 
@@ -74,20 +72,11 @@ impl Stage {
             self.reset();
         }
         self.on = on;
-        self.l.set_coeffs(c);
-        self.r.set_coeffs(c);
+        self.filter.set_coeffs(c);
     }
 
     fn reset(&mut self) {
-        self.l.reset();
-        self.r.reset();
-    }
-
-    /// One stereo sample through the stage. The two channels are independent
-    /// recurrences, so they overlap in the CPU pipeline.
-    #[inline]
-    fn tick(&mut self, l: f32, r: f32) -> (f32, f32) {
-        (self.l.process(l), self.r.process(r))
+        self.filter.reset();
     }
 }
 
@@ -229,17 +218,16 @@ impl Effect for Eq {
 
     fn process(&mut self, buf: &mut StereoBuf, _ctx: &ProcessCtx, n: usize) {
         let n = n.min(buf.l.len());
-        // Sample-major: every sample goes through all active stages before
-        // the next one starts, so the per-stage recurrences of consecutive
-        // samples overlap instead of running one long dependency chain each.
-        // Each channel and stage sees the same inputs in the same order as a
-        // stage-major pass, so the result is bit-identical.
-        for (l, r) in buf.l[..n].iter_mut().zip(&mut buf.r[..n]) {
-            let mut frame = (*l, *r);
-            for s in self.stages.iter_mut().filter(|s| s.on) {
-                frame = s.tick(frame.0, frame.1);
-            }
-            (*l, *r) = frame;
+        // The filters that run, side by side for the cascade.
+        let mut active = [const { StereoBiquad::new(BiquadCoeffs::IDENTITY) }; 6];
+        let mut count = 0;
+        for stage in self.stages.iter().filter(|s| s.on) {
+            active[count] = stage.filter.clone();
+            count += 1;
+        }
+        process_cascade(&mut active[..count], &mut buf.l[..n], &mut buf.r[..n]);
+        for (stage, filter) in self.stages.iter_mut().filter(|s| s.on).zip(active) {
+            stage.filter = filter;
         }
     }
 }
@@ -549,10 +537,10 @@ mod tests {
         assert!(out.iter().all(|x| x.is_finite()));
     }
 
-    /// The sample-major `process` equals running each stage over the whole
+    /// The cascade of `process` equals running each stage over the whole
     /// block in turn (the order the audio went through before the change).
     #[test]
-    fn sample_major_matches_stage_major_bit_for_bit() {
+    fn a_block_matches_stage_by_stage_bit_for_bit() {
         let mut eq = Eq::new(SR);
         for (id, v) in [(0, 120.0), (1, 12_000.0), (3, 3.0), (6, -3.0), (9, 2.0)] {
             eq.set_param(id, v);
@@ -567,11 +555,8 @@ mod tests {
             let mut b = a;
             eq.process(&mut a, &ctx(), 64);
             for s in reference.stages.iter_mut().filter(|s| s.on) {
-                for x in &mut b.l[..64] {
-                    *x = s.l.process(*x);
-                }
-                for x in &mut b.r[..64] {
-                    *x = s.r.process(*x);
+                for (l, r) in b.l.iter_mut().zip(&mut b.r) {
+                    [*l, *r] = s.filter.process_any([*l, *r]);
                 }
             }
             assert_eq!((a.l, a.r), (b.l, b.r));
