@@ -1,0 +1,12 @@
+The Rust crates built into synth and synth-gui, by licence.
+{{#each licenses}}
+
+================================================================================
+{{{name}}}
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} ({{{crate.repository}}}){{/if}}{{#if crate.authors}}, by {{#each crate.authors}}{{{this}}}{{#unless @last}}, {{/unless}}{{/each}}{{/if}}
+{{/each}}
+--------------------------------------------------------------------------------
+
+{{{text}}}
+{{/each}}

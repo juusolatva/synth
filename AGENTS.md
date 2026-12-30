@@ -42,6 +42,7 @@ Guidance for coding agents working in this repository.
 ## Dependencies
 
 - Before adding or using a crate API, check its current docs (Context7 or docs.rs). PLAN.md section 8 marks which crates are still unverified.
+- A dependency with a licence that `about.toml` does not list stops the release build: read the licence before adding it there.
 - Avoid on the audio path: `tokio`, `rand`, `arc-swap`, `triple_buffer`, general audio-graph crates.
 
 ## Style
@@ -72,6 +73,17 @@ WSL2 cannot verify everything. Listening and real audio devices need a real Linu
 - Batch fixes into few pushes.
 - Sounds are judged by the maintainer's ear, from rendered WAV variants. Never call a sound good from measurements.
 - The golden render (`cargo test -p engine --test golden_render -- --include-ignored`) pins older sounds. Its expected values change only for an intended change of sound (`SYNTH_BLESS_GOLDEN=1`, see the test's header). The bit hashes depend on the libm, so on another system they can differ with no change in the code: compare against an unchanged checkout first.
+
+## Releasing
+
+`.github/workflows/release.yml` drafts a release from a signed `vX.Y.Z` tag; nothing is public until the maintainer publishes the draft. Tagging and publishing are the maintainer's: do either only when asked. Nothing goes to crates.io.
+
+1. In a pull request, set `version` under `[workspace.package]` in `Cargo.toml`, the only place that has it (every crate and `--version` take it from there), and run `cargo update --workspace` for `Cargo.lock`. The first release, v0.1.0, needs no change.
+2. Tag the merge commit on main: `git tag -s vX.Y.Z -m "synth vX.Y.Z" origin/main && git push origin vX.Y.Z`.
+3. The workflow builds, tests and checks the packages, then drafts the release with a `.sha256` file per package (never one `SHA256SUMS` for all) and generated notes. v0 versions are pre-releases. A failure drafts nothing: fix it, delete the tag (`git push --delete origin vX.Y.Z`, `git tag -d vX.Y.Z`) and tag again.
+4. Look at the draft, try a package, and publish it.
+
+Pull requests that touch the code build and check the packages too, and keep them as workflow artifacts for 14 days. `scripts/package.sh` makes one locally in `dist/` (it needs `cargo install --locked cargo-about --features cli`); on a system newer than the glibc it allows, set `GLIBC_BASELINE`.
 
 ## CodeScene
 

@@ -1,0 +1,279 @@
+name: Release
+
+# Builds and checks the package of every release target, Linux on x86_64 and
+# aarch64: an archive with both programs, `synth` and `synth-gui`, and a .sha256
+# file of its own. On pull requests the packages are workflow artifacts, kept 14
+# days, so a broken release build shows up before the next tag. Pushing a signed
+# tag `vX.Y.Z` also drafts a GitHub release from them (see "Releasing" in
+# AGENTS.md); nothing is published until someone publishes the draft.
+#
+# build:   on a native runner per target, builds the package with
+#          scripts/package.sh, which also holds the programs to a newest glibc.
+#          ci.yml runs the tests on x86_64, so only aarch64 runs them here.
+# verify:  on a fresh runner with only the libraries the README names, checks and
+#          unpacks the package as a user would, checks that both programs print
+#          the version in Cargo.toml and runs the smoke tests on them.
+# tag:     (tags only) the tag must be signed, `v` + the version in Cargo.toml
+#          and on a commit that is on main.
+# release: (tags only) after all of that: attests the build provenance (`gh
+#          attestation verify FILE --repo juusolatva/synth`) and creates the
+#          draft with generated notes, a pre-release for v0 versions. This job
+#          can write to the repository, so it never runs a built program.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'about.toml'
+      - 'crates/**'
+      - 'presets/**'
+      - 'songs/**'
+      - 'scripts/**'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+# A run of a tag always finishes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read # Check out the code
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm, test: true }
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: System packages
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libasound2-dev libpipewire-0.3-dev libclang-dev
+
+      # Installs the toolchain named in rust-toolchain.toml. No build cache, so a
+      # release holds nothing that another run left behind.
+      - name: Install Rust
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          if [ "$host" != "$TARGET" ]; then
+            echo "::error::the runner is $host, not $TARGET"
+            exit 1
+          fi
+
+      # For the licences of the crates in the package.
+      - name: Install cargo-about
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-about@0.9.3
+          fallback: none
+
+      - name: Test
+        if: matrix.test
+        run: cargo test --workspace --locked
+
+      - name: Build the package
+        run: scripts/package.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: synth-${{ matrix.target }}
+          path: dist/synth-*
+          if-no-files-found: error
+          retention-days: 14
+
+  verify:
+    name: Verify ${{ matrix.target }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read # Check out the smoke tests
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The first line is what the README tells users to install, the second what
+      # smoke-gui.py runs the window in.
+      - name: System packages
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libasound2t64 libpipewire-0.3-0t64
+          xvfb libxtst6 libgl1 libegl1 libgl1-mesa-dri libxcursor1 libxi6 libxkbcommon-x11-0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: synth-${{ matrix.target }}
+          path: download
+
+      - name: Check and unpack the package
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          package=synth-$version-$TARGET
+          cd download
+          sha256sum -c "$package.tar.gz.sha256"
+          tar -xzf "$package.tar.gz"
+          ls -lR "$package"
+          for file in crates.txt rust-standard-library.html fonts/OFL.txt fonts/UFL.txt; do
+            test -s "$package/licenses/$file"
+          done
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "PACKAGE=$PWD/$package" >> "$GITHUB_ENV"
+
+      - name: The programs report the version
+        run: |
+          for program in synth synth-gui; do
+            reported=$("$PACKAGE/$program" --version)
+            if [ -z "$VERSION" ] || [ "$reported" != "$program $VERSION" ]; then
+              echo "::error::$program reports '$reported', not '$program $VERSION'"
+              exit 1
+            fi
+          done
+
+      - name: TUI smoke test
+        run: scripts/smoke-tui.py --release "$PACKAGE/synth"
+
+      - name: GUI smoke test
+        run: scripts/smoke-gui.py "$PACKAGE/synth-gui"
+
+  tag:
+    name: Check the tag
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # Check out the code and its history
+    outputs:
+      object: ${{ steps.signature.outputs.object }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: The tag is the version in Cargo.toml, on main
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::the tag is not v$version, the version in Cargo.toml"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::the tag points at $GITHUB_SHA, which is not on main"
+            exit 1
+          fi
+
+      # Plain assignments, so a failed API call stops the step.
+      - name: The tag is signed
+        id: signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/git"
+          ref=$(gh api "$api/ref/tags/$GITHUB_REF_NAME" --jq '.object.type + " " + .object.sha')
+          read -r type object <<< "$ref"
+          if [ "$type" != tag ]; then
+            echo "::error::$GITHUB_REF_NAME is a lightweight tag; push a signed one (git tag -s)"
+            exit 1
+          fi
+          tag=$(gh api "$api/tags/$object" --jq '.verification.reason + " " + .object.sha')
+          read -r reason target <<< "$tag"
+          if [ "$reason" != valid ]; then
+            echo "::error::GitHub cannot verify the signature of $GITHUB_REF_NAME ($reason)"
+            exit 1
+          fi
+          if [ "$target" != "$GITHUB_SHA" ]; then
+            echo "::error::$GITHUB_REF_NAME now points to $target, but this run is for $GITHUB_SHA"
+            exit 1
+          fi
+          echo "object=$object" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Draft the release
+    needs: [tag, verify]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # Create the draft release and upload its files
+      id-token: write # Sign the provenance attestations (Sigstore certificate)
+      attestations: write # Store the attestations
+      artifact-metadata: write # Requested by actions/attest for storage records
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: synth-*
+          merge-multiple: true
+          path: release
+
+      - name: Every package and its checksum is there
+        run: |
+          cd release
+          ls -l
+          version=${GITHUB_REF_NAME#v}
+          for arch in x86_64 aarch64; do
+            sha256sum -c "synth-$version-$arch-unknown-linux-gnu.tar.gz.sha256"
+          done
+          if [ "$(find . -type f | wc -l)" -ne 4 ]; then
+            echo "::error::expected 2 packages and 2 checksums"
+            exit 1
+          fi
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/synth-*.tar.gz
+
+      # Tag objects do not change, so the same object is still the signed tag
+      # that was checked.
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKED: ${{ needs.tag.outputs.object }}
+        run: |
+          now=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
+          if [ "$now" != "$CHECKED" ]; then
+            echo "::error::$GITHUB_REF_NAME changed after it was checked"
+            exit 1
+          fi
+          case $GITHUB_REF_NAME in
+            v0.* | *-*) prerelease=(--prerelease) ;;
+            *) prerelease=() ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --repo "$GITHUB_REPOSITORY" --draft --verify-tag "${prerelease[@]}" \
+            --title "synth $GITHUB_REF_NAME" --generate-notes

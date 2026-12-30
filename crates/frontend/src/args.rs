@@ -14,6 +14,7 @@ usage: PROGRAM [SONG.song.ron] [options]
   --no-mouse         start without capturing the mouse (:mouse on turns it on)
   --no-midi          start without opening MIDI devices (:midi on opens them)
   --list-devices     list audio hosts and output devices, then exit
+  -V, --version      show the version
   -h, --help         show this help
 
 Notes:
@@ -32,6 +33,13 @@ Notes:
 #[must_use]
 pub fn usage(program: &str) -> String {
     USAGE.replacen("PROGRAM", program, 1)
+}
+
+/// The name and version of the binary `program`; every crate has the
+/// workspace's version.
+#[must_use]
+pub fn version(program: &str) -> String {
+    format!("{program} {}", env!("CARGO_PKG_VERSION"))
 }
 
 /// Smallest and largest `--buffer` value.
@@ -53,6 +61,7 @@ pub struct RunArgs {
 pub enum Command {
     Run(RunArgs),
     ListDevices,
+    Version,
     Help,
 }
 
@@ -106,6 +115,7 @@ pub fn parse(
             "--no-mouse" => run.no_mouse = true,
             "--no-midi" => run.no_midi = true,
             "--list-devices" => return Ok(Command::ListDevices),
+            "-V" | "--version" => return Ok(Command::Version),
             "-h" | "--help" => return Ok(Command::Help),
             other if other.starts_with('-') => return Err(format!("unknown argument: {other}")),
             path if run.song.is_none() => run.song = Some(path.into()),
@@ -134,6 +144,16 @@ mod tests {
     }
 
     #[test]
+    fn the_version_names_the_program() {
+        let line = version("synth-gui");
+        assert_eq!(
+            line.strip_prefix("synth-gui "),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+        assert!(USAGE.contains("--version"));
+    }
+
+    #[test]
     fn defaults() {
         assert_eq!(parse_strs(&[]), Ok(Command::Run(RunArgs::default())));
     }
@@ -156,6 +176,8 @@ mod tests {
         assert!(!r.no_audio);
         assert_eq!(parse_strs(&["--list-devices"]), Ok(Command::ListDevices));
         assert_eq!(parse_strs(&["-h"]), Ok(Command::Help));
+        assert_eq!(parse_strs(&["-V"]), Ok(Command::Version));
+        assert_eq!(parse_strs(&["--version"]), Ok(Command::Version));
     }
 
     #[test]
