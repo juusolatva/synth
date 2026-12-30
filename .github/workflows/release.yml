@@ -270,9 +270,9 @@ jobs:
             echo "::error::$GITHUB_REF_NAME changed after it was checked"
             exit 1
           fi
-          prerelease=()
           case $GITHUB_REF_NAME in
             v0.* | *-*) prerelease=(--prerelease) ;;
+            *) prerelease=() ;;
           esac
           gh release create "$GITHUB_REF_NAME" release/* \
             --repo "$GITHUB_REPOSITORY" --draft --verify-tag "${prerelease[@]}" \
