@@ -200,12 +200,22 @@ impl<'a> Grid<'a> {
         painter.vline(self.x(col), self.all().y_range(), stroke);
     }
 
+    /// The column where the pattern ends, if that is on screen. A column of the
+    /// drum grid belongs to it whole, as it can be pressed.
+    fn end(&self) -> Option<f32> {
+        let end = self.roll.end_col?;
+        Some(if self.roll.drum.is_some() {
+            f32::from(end)
+        } else {
+            self.col(self.roll.length_ticks)
+        })
+    }
+
     /// What lies after the pattern's end is not part of it.
     fn after_end(&self) {
-        if self.roll.end_col.is_none() {
+        let Some(from) = self.end() else {
             return;
-        }
-        let from = self.col(self.roll.length_ticks);
+        };
         let rect = self.span((from, f32::from(self.cells.w)), (0, self.cells.h));
         self.pen.block(rect, theme::BACKGROUND);
         self.time_line(from, theme::DIM);
@@ -222,7 +232,8 @@ impl<'a> Grid<'a> {
             return;
         };
         let more = u16::try_from(rows.count()).unwrap_or(u16::MAX);
-        let cols = (f32::from(selection.col_start), f32::from(selection.col_end));
+        let end = f32::from(selection.col_end).min(self.end().unwrap_or(f32::INFINITY));
+        let cols = (f32::from(selection.col_start), end);
         let rect = self.span(cols, (top, top.saturating_add(more).saturating_add(1)));
         self.pen.block(rect, theme::TAB.gamma_multiply(0.6));
         self.pen.outline(rect, 1.0, theme::CYAN);
@@ -241,8 +252,9 @@ impl<'a> Grid<'a> {
         };
         let mut rect = self.span(cols, (row, row + 1)).shrink2(vec2(0.5, 1.5));
         if rect.width() < MIN_NOTE {
-            // Kept inside the grid at its right edge.
-            let left = rect.left().min(self.all().right() - MIN_NOTE);
+            // Kept inside the columns that take its clicks.
+            let right = self.x(f32::from(note.col + note.width_cols));
+            let left = rect.left().min(right - MIN_NOTE);
             rect = Rect::from_min_size(pos2(left, rect.top()), vec2(MIN_NOTE, rect.height()));
         }
         let colour = if note.selected {

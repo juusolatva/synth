@@ -97,6 +97,7 @@ fn a_note_ends_where_it_ends_and_never_vanishes() {
     note.start_ticks = roll.scroll_tick + roll.ticks_per_col * 5 / 2;
     note.end_ticks = note.start_ticks + roll.ticks_per_col / 4;
     (note.cut_left, note.cut_right) = (false, false);
+    (note.col, note.width_cols) = (2, 1);
     let start = note.start_ticks;
     let blocks = note_blocks(&Picture::of(&view, grid), grid, &view.roll);
     let [block] = blocks[..] else {
@@ -110,6 +111,7 @@ fn a_note_ends_where_it_ends_and_never_vanishes() {
     let end = roll.scroll_tick + i64::from(roll.cols) * roll.ticks_per_col;
     roll.notes[0].start_ticks = end - 1;
     roll.notes[0].end_ticks = end + 400;
+    roll.notes[0].col = roll.cols - 1;
     let blocks = note_blocks(&Picture::of(&view, grid), grid, &view.roll);
     assert_eq!(blocks.len(), 1);
 }
@@ -238,6 +240,69 @@ fn after_the_pattern_there_is_nothing() {
     let rest = Rect::from_min_max(eframe::egui::pos2(end, room.top()), room.max);
     let covers = |b: &Rect| b.expand(0.5).contains_rect(rest) && (b.left() - end).abs() < 0.5;
     assert!(blocks.iter().any(covers), "{blocks:?} {rest:?}");
+}
+
+/// The left edge of what is shaded after the pattern, in columns.
+fn shaded_from(view: &ViewSnapshot, grid: Grid) -> f32 {
+    let room = grid.rect(geom(grid).grid());
+    let blocks = Picture::of(view, grid).blocks(theme::BACKGROUND);
+    let rest =
+        |b: &&Rect| (b.right() - room.right()).abs() < 0.5 && room.expand(0.5).contains_rect(**b);
+    let rest = blocks.iter().find(rest).expect("the shaded rest");
+    (rest.left() - room.left()) / grid.cell.x
+}
+
+#[test]
+fn a_drum_column_that_the_pattern_ends_in_can_still_be_seen() {
+    let grid = grid_of(100, 30);
+    let mut view = drums(grid).view();
+    // Three and a half columns; a press in the fourth is taken.
+    let roll = &mut view.roll;
+    (roll.length_ticks, roll.ticks_per_col, roll.end_col) = (3_360, 960, Some(4));
+    assert!((shaded_from(&view, grid) - 4.0).abs() < 0.05);
+    view.roll.drum = None;
+    assert!((shaded_from(&view, grid) - 3.5).abs() < 0.05);
+}
+
+#[test]
+fn a_selection_stops_at_the_end_of_the_pattern() {
+    let (mut app, grid) = pattern((190, 40));
+    app.dispatch(Action::SelectToggle);
+    let mut view = app.view();
+    let end = view.roll.end_col.expect("the end on screen");
+    view.roll.selection.as_mut().unwrap().col_end = end + 2;
+    let blocks = Picture::of(&view, grid).blocks(theme::TAB.gamma_multiply(0.6));
+    let [block] = blocks[..] else {
+        panic!("{blocks:?}");
+    };
+    let wanted = x_of(grid, &view.roll, view.roll.length_ticks);
+    assert!((block.right() - wanted).abs() < 0.5, "{block:?} {wanted}");
+}
+
+#[test]
+fn a_short_note_is_drawn_in_the_column_that_takes_its_clicks() {
+    let (app, grid) = pattern((100, 30));
+    let mut view = app.view();
+    let roll = &mut view.roll;
+    roll.notes.truncate(1);
+    roll.ticks_per_col = 960;
+    let note = &mut roll.notes[0];
+    // The last sixteenth of the first column.
+    (note.start_ticks, note.end_ticks) = (roll.scroll_tick + 900, roll.scroll_tick + 960);
+    (note.col, note.width_cols) = (0, 1);
+    (note.cut_left, note.cut_right) = (false, false);
+    let blocks = note_blocks(&Picture::of(&view, grid), grid, &view.roll);
+    let [block] = blocks[..] else {
+        panic!("{blocks:?}");
+    };
+    let column = grid.rect(CellRect {
+        w: 1,
+        ..geom(grid).grid()
+    });
+    assert!(
+        column.expand(0.1).contains_rect(block),
+        "{block:?} {column:?}"
+    );
 }
 
 #[test]
