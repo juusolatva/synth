@@ -129,12 +129,20 @@ impl Strung {
         self.muted = true;
     }
 
-    #[inline]
     fn next_sample(&mut self) -> f32 {
+        let mut out = [0.0];
+        self.next_samples(&mut out);
+        out[0]
+    }
+
+    fn next_samples(&mut self, out: &mut [f32]) {
         if self.string.is_asleep() {
-            0.0
-        } else {
-            STRING_GAIN * self.string.next_sample()
+            out.fill(0.0);
+            return;
+        }
+        self.string.next_samples(out);
+        for v in out {
+            *v *= STRING_GAIN;
         }
     }
 }
@@ -228,8 +236,19 @@ impl Voice {
         let noise_on = self.noise_is_on(bp);
         self.strung.feed[range.clone()].fill(0.0);
         self.strung.fed = !self.strung.muted;
-        for i in range {
-            let v = self.string_frame(bp, noise_on, i);
+        let mut string = [0.0; CONTROL_FRAMES];
+        for i in range.clone() {
+            let phase = i % CONTROL_FRAMES;
+            self.control(bp, i);
+            if phase == 0 || i == range.start {
+                // The string up to the next tick. If the envelope ends before
+                // that, it has run too far, but no note goes on from there.
+                let frames = (CONTROL_FRAMES - phase).min(range.end - i);
+                self.strung.next_samples(&mut string[phase..phase + frames]);
+            }
+            let level = self.source_level(bp, OSCS, i);
+            let noise = self.sources.next_noise_alone(bp, noise_on, level);
+            let v = self.string_frame(string[phase] + noise);
             // The ramps of the mod slots rest at 1 while none is in use. The
             // larger side is the volume without the pan.
             let [pan_left, pan_right] = self.modulation.gains();
@@ -243,14 +262,11 @@ impl Voice {
         }
     }
 
-    /// The voice's sample at frame `i`, before the output gains.
+    /// The voice's next sample before the output gains, from its source's.
     #[inline]
-    fn string_frame(&mut self, bp: &BlockParams, noise_on: bool, i: usize) -> f32 {
-        self.control(bp, i);
-        let level = self.source_level(bp, OSCS, i);
-        let noise = self.sources.next_noise_alone(bp, noise_on, level);
+    fn string_frame(&mut self, source: f32) -> f32 {
         self.modulation.next_envs();
-        let s = self.filter.process(self.strung.next_sample() + noise);
+        let s = self.filter.process(source);
         s * self.env.next_value() * self.vel_gain.next_value() * self.modulation.trem()
     }
 

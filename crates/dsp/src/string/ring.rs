@@ -6,7 +6,6 @@ use std::f64::consts::TAU;
 
 use super::coeffs::{Angle, Pole};
 use crate::coeff::{flush, limit, one_pole_alpha, sanitize};
-use crate::delay_line::DelayLine;
 use crate::ramp::LinearRamp;
 
 /// The open strings in Hz.
@@ -27,53 +26,98 @@ const CUT_S: f32 = 0.002;
 const QUIET: f32 = 1e-5;
 const QUIET_S: f32 = 0.05;
 
+/// The number of open strings.
+const STRINGS: usize = OPEN_HZ.len();
+
+/// The samples of one string's loop. Its length never changes, so the buffer is
+/// as long as the whole part of the delay: the sample to read is the one that
+/// the next push replaces.
 #[derive(Debug, Clone)]
-struct Open {
-    line: DelayLine,
-    delay: f32,
-    gain: f32,
-    z: f32,
+struct Line {
+    buf: Box<[f32]>,
+    at: usize,
 }
 
-impl Open {
-    fn new(hz: f64, sample_rate: f32) -> Self {
+/// The six loops, side by side so that their arithmetic is done together.
+#[derive(Debug, Clone)]
+struct Loops {
+    lines: [Line; STRINGS],
+    /// The part of each delay under a sample.
+    frac: [f32; STRINGS],
+    gain: [f32; STRINGS],
+    z: [f32; STRINGS],
+    /// What each line gave last, one sample older than what it gives next.
+    older: [f32; STRINGS],
+    /// Samples pushed since the last clear.
+    age: usize,
+}
+
+impl Loops {
+    fn new(sample_rate: f32) -> Self {
         let rate = f64::from(sample_rate);
         // the loss filter delays too; the line is shorter by as much
         let pole = (-TAU * f64::from(LOSS_HZ) / rate).exp();
-        let delay = rate / hz - Pole(pole).response(Angle(TAU * hz / rate)).1;
-        let len = delay.ceil() as usize + 1;
-        let mut line = DelayLine::new(len);
-        // write the whole buffer now, so the audio thread meets no new page
-        for _ in 0..len + 4 {
-            line.push(0.0);
-        }
-        line.reset();
+        let delays =
+            OPEN_HZ.map(|hz| (rate / hz - Pole(pole).response(Angle(TAU * hz / rate)).1) as f32);
         Self {
-            line,
-            delay: delay as f32,
-            gain: 10f64.powf(-3.0 / (hz * T60_S)) as f32,
-            z: 0.0,
+            // not zero: a zeroed allocation may stay untouched until first use,
+            // and the audio thread is to meet no new page
+            lines: delays.map(|delay| Line {
+                buf: vec![1.0; delay as usize].into_boxed_slice(),
+                at: 0,
+            }),
+            frac: delays.map(f32::fract),
+            gain: OPEN_HZ.map(|hz| 10f64.powf(-3.0 / (hz * T60_S)) as f32),
+            z: [0.0; STRINGS],
+            older: [0.0; STRINGS],
+            age: 0,
         }
     }
 
+    /// One trip of every loop. Gives the sum of what came round.
     #[inline]
-    fn process(&mut self, drive: f32, a: f32) -> f32 {
-        self.z = flush(self.z + a * (self.line.read(self.delay) - self.z));
-        let back = self.gain * self.z;
-        self.line.push(drive + back);
-        back
+    fn process(&mut self, drive: f32, loss: f32) -> f32 {
+        let newer: [f32; STRINGS] = std::array::from_fn(|k| {
+            let line = &self.lines[k];
+            // nothing has come round yet since a clear
+            if self.age < line.buf.len() {
+                0.0
+            } else {
+                line.buf[line.at]
+            }
+        });
+        let mut back = [0.0; STRINGS];
+        let mut next = [0.0; STRINGS];
+        for k in 0..STRINGS {
+            let read = newer[k] + (self.older[k] - newer[k]) * self.frac[k];
+            self.z[k] = flush(self.z[k] + loss * (read - self.z[k]));
+            back[k] = self.gain[k] * self.z[k];
+            next[k] = flush(sanitize(drive + back[k]));
+        }
+        for (line, next) in self.lines.iter_mut().zip(next) {
+            line.buf[line.at] = next;
+            line.at += 1;
+            if line.at == line.buf.len() {
+                line.at = 0;
+            }
+        }
+        self.older = newer;
+        self.age = self.age.saturating_add(1);
+        back.iter().fold(0.0, |sum, back| sum + back)
     }
 
+    /// Forgets everything, in constant time.
     fn clear(&mut self) {
-        self.line.reset();
-        self.z = 0.0;
+        self.z = [0.0; STRINGS];
+        self.older = [0.0; STRINGS];
+        self.age = 0;
     }
 }
 
 /// One bank of ringing strings. [`StringRing::new`] allocates; nothing else does.
 #[derive(Debug, Clone)]
 pub struct StringRing {
-    strings: [Open; 6],
+    loops: Loops,
     loss: f32,
     drive_gain: f32,
     /// The last input, for the difference that keeps DC out of the loops.
@@ -98,7 +142,7 @@ impl StringRing {
     pub fn new(sample_rate: f32) -> Self {
         let sample_rate = limit(sample_rate, 8000.0, 768_000.0);
         Self {
-            strings: OPEN_HZ.map(|hz| Open::new(hz, sample_rate)),
+            loops: Loops::new(sample_rate),
             loss: one_pole_alpha(LOSS_HZ, sample_rate),
             drive_gain: sample_rate / DRIVE_RATE,
             last: 0.0,
@@ -141,10 +185,7 @@ impl StringRing {
 
     #[inline(never)]
     fn ring(&mut self, drive: f32) -> f32 {
-        let mut sum = 0.0;
-        for s in &mut self.strings {
-            sum += s.process(drive, self.loss);
-        }
+        let sum = self.loops.process(drive, self.loss);
         let mut out = sum * GAIN * self.level.next_value() * self.fade.next_value();
         if self.tail_left > 0 {
             out += self.tail_step * self.tail_left as f32;
@@ -199,7 +240,7 @@ impl StringRing {
 
     /// Silences everything at once, in constant time.
     pub fn clear(&mut self) {
-        self.strings.iter_mut().for_each(Open::clear);
+        self.loops.clear();
         self.level.snap(0.0);
         self.fade.snap(1.0);
         self.idle = true;

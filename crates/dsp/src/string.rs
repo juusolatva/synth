@@ -12,7 +12,8 @@
 //!   the same note. For another note on a sounding string it calls
 //!   [`StringVoice::hush`] first. A legato change is [`StringVoice::legato`].
 //! - [`StringVoice::tick`] gives the pitch and the frames up to the next tick,
-//!   and [`StringVoice::next_sample`] runs that many frames. The output depends
+//!   and [`StringVoice::next_samples`] runs that many frames, in one call or
+//!   several. The output depends
 //!   on where the ticks fall, so they must fall on the same frames whatever the
 //!   size of the audio callback, with the other calls in the same order
 //!   between them.
@@ -506,39 +507,57 @@ impl StringVoice {
     }
 
     /// The next sample.
-    #[inline]
     pub fn next_sample(&mut self) -> f32 {
-        let mut out = if self.state.awake { self.run() } else { 0.0 };
-        let tail = &mut self.state.tail;
-        if tail.left > 0 {
-            out += tail.step * tail.left as f32;
-            tail.left -= 1;
-        }
-        self.state.last = out;
-        out
+        let mut out = [0.0];
+        self.next_samples(&mut out);
+        out[0]
     }
 
-    /// One trip of both loops and the pickup.
-    #[inline]
-    fn run(&mut self) -> f32 {
-        let st = &mut self.state;
-        let pick = st.burst.next_sample();
-        let feed = st.refeed.next();
-        let pickup = st.pickup.next();
-        let tap = self.lines.read_linear(pickup * st.line[0].value);
-        let mut frame = [0.0; 2];
-        for (k, y) in frame.iter_mut().enumerate() {
-            let c = &st.loops[k];
-            let read = self.lines.read(k, st.line[k].next());
-            st.z[k] = flush((1.0 - c.b) * read + c.b * st.z[k]);
-            let target = if st.released { c.released } else { c.held };
-            st.gain[k] += (target - st.gain[k]) * self.gain_step;
-            *y = flush(limit(pick + feed * st.gain[k] * st.z[k], -LIMIT, LIMIT));
+    /// The next samples, the same however they are split into calls.
+    pub fn next_samples(&mut self, out: &mut [f32]) {
+        if self.state.awake {
+            self.run(out);
+        } else {
+            out.fill(0.0);
         }
-        self.lines.push(frame);
-        st.peak = st.peak.max(frame[0].abs()).max(frame[1].abs());
-        st.peak_frames += 1;
-        let out = MIX[0] * (frame[0] - tap[0]) + MIX[1] * (frame[1] - tap[1]);
-        st.bloom.process(out)
+        let tail = &mut self.state.tail;
+        for out in out.iter_mut().take(tail.left as usize) {
+            *out += tail.step * tail.left as f32;
+            tail.left -= 1;
+        }
+        if let Some(&last) = out.last() {
+            self.state.last = last;
+        }
+    }
+
+    /// Both loops and the pickup, one trip per sample. What changes on every
+    /// trip is held in locals, as the writes to the lines would otherwise make
+    /// the compiler store and load it each time.
+    fn run(&mut self, out: &mut [f32]) {
+        let st = &mut self.state;
+        let targets = st
+            .loops
+            .map(|c| if st.released { c.released } else { c.held });
+        let (mut z, mut gain, mut line) = (st.z, st.gain, st.line);
+        let (mut pickup, mut peak) = (st.pickup, st.peak);
+        for out in out.iter_mut() {
+            let pick = st.burst.next_sample();
+            let feed = st.refeed.next();
+            let tap = self.lines.read_linear(pickup.next() * line[0].value);
+            let read = self.lines.read([line[0].next(), line[1].next()]);
+            let frame: [f32; 2] = std::array::from_fn(|k| {
+                let b = st.loops[k].b;
+                z[k] = flush((1.0 - b) * read[k] + b * z[k]);
+                gain[k] += (targets[k] - gain[k]) * self.gain_step;
+                flush(limit(pick + feed * gain[k] * z[k], -LIMIT, LIMIT))
+            });
+            self.lines.push(frame);
+            peak = peak.max(frame[0].abs()).max(frame[1].abs());
+            let mixed = MIX[0] * (frame[0] - tap[0]) + MIX[1] * (frame[1] - tap[1]);
+            *out = st.bloom.process(mixed);
+        }
+        (st.z, st.gain, st.line) = (z, gain, line);
+        (st.pickup, st.peak) = (pickup, peak);
+        st.peak_frames += out.len();
     }
 }

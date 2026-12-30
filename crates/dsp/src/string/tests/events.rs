@@ -192,3 +192,43 @@ fn a_pick_during_the_dip_of_the_last_does_not_step_the_feedback() {
         assert_eq!((least, gains[1000]), (REFEED, 1.0));
     }
 }
+
+/// A picked string, ringing on, hushed under a fading tail, picked once more
+/// and released, in calls of `sizes` in turn.
+fn eventful(sizes: &[usize]) -> Vec<u32> {
+    let _ftz = FtzGuard::new();
+    let mut string = string_with(SR, |s| s.feedback = 1.0);
+    let mut out = Vec::new();
+    let mut sizes = sizes.iter().cycle();
+    for tick in 0..4000 {
+        match tick {
+            0 | 2500 => string.pluck(110.0, 45, 0.8),
+            2700 => {
+                string.hush();
+                string.pluck(196.0, 55, 0.6);
+            }
+            3300 => string.release(),
+            _ => {}
+        }
+        string.tick(if tick < 2700 { 110.0 } else { 196.0 }, TICK);
+        let mut frames = [0.0; TICK];
+        let mut left = &mut frames[..];
+        while !left.is_empty() {
+            let size = (*sizes.next().expect("a cycle")).min(left.len());
+            let (now, rest) = left.split_at_mut(size);
+            string.next_samples(now);
+            left = rest;
+        }
+        out.extend(frames.map(f32::to_bits));
+    }
+    out
+}
+
+#[test]
+fn samples_do_not_depend_on_how_they_are_split() {
+    let one_by_one = eventful(&[1]);
+    assert!(one_by_one.iter().any(|&bits| bits != 0));
+    for sizes in [&[TICK][..], &[5, 1, 7], &[3]] {
+        assert!(eventful(sizes) == one_by_one, "calls of {sizes:?}");
+    }
+}
