@@ -2,7 +2,10 @@
 //! places that app-core's geometry gives, which are the ones it hit-tests.
 
 use app_core::{Action, App, ArrGeom, KeyChord, ViewSnapshot};
-use eframe::egui::{Color32, RawInput, Rect, Shape, Ui, epaint::ClippedShape};
+use eframe::egui::{
+    Color32, Event, Key, Modifiers, RawInput, Rect, Shape, Ui, ViewportCommand,
+    epaint::ClippedShape,
+};
 
 use super::*;
 
@@ -169,13 +172,38 @@ fn nothing_is_written_outside_the_window() {
             if let Some(action) = action {
                 app.dispatch(action);
             }
-            for (text, _, clip) in Picture::of(&app.view(), grid).texts() {
-                assert!(
-                    window.contains_rect(clip) || !clip.is_positive(),
-                    "{text:?} {clip:?}"
-                );
+            let mut texts = Picture::of(&app.view(), grid).texts();
+            // What has no room is cut off whole; blanks may lie anywhere.
+            texts.retain(|(text, _, clip)| clip.is_positive() && !text.trim().is_empty());
+            for (text, rect, clip) in texts {
+                assert!(window.contains_rect(clip), "{text:?} {clip:?}");
+                assert!(window.contains(rect.min), "{text:?} {rect:?}");
+                assert!(clip.intersects(rect), "{text:?} {rect:?} {clip:?}");
             }
         }
+    }
+}
+
+#[test]
+fn ctrl_q_does_not_close_the_window() {
+    let ctx = Context::default();
+    set_up(&ctx);
+    let ctrl_q = Event::Key {
+        key: Key::Q,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        // On Linux Ctrl is also what egui calls the command key.
+        modifiers: Modifiers::CTRL | Modifiers::COMMAND,
+    };
+    let input = RawInput {
+        events: vec![ctrl_q],
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |_| {});
+    output.textures_delta.clear();
+    for viewport in output.viewport_output.values() {
+        assert!(!viewport.commands.contains(&ViewportCommand::Close));
     }
 }
 

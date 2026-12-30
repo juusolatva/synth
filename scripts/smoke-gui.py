@@ -56,8 +56,12 @@ class Session:
             stderr=subprocess.PIPE,
             text=True,
         )
-        self.window = wait_for("the window", self.find_window)
-        self.display.focus(self.window)
+        try:
+            self.window = wait_for("the window", self.find_window)
+            self.display.focus(self.window)
+        except BaseException:
+            self.end()
+            raise
 
     def find_window(self):
         if self.process.poll() is not None:

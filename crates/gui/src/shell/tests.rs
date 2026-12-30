@@ -78,6 +78,25 @@ fn a_tab_click_changes_the_screen_but_not_under_an_overlay() {
     });
 }
 
+/// eframe keeps the input of a hidden window's frame and gives it again, with
+/// what is new, to the next one.
+#[test]
+fn a_key_pressed_as_the_window_hides_counts_once() {
+    with_shell(|shell, grid| {
+        let ctx = Context::default();
+        let muted = |shell: &Shell| shell.app.view().arrangement.unwrap().tracks[0].muted;
+        let mut kept = egui::RawInput {
+            events: typed('M'),
+            ..Default::default()
+        };
+        for now_ms in (100..).step_by(100).take(4) {
+            eframe::App::raw_input_hook(shell, &ctx, &mut kept);
+            shell.step(grid, now_ms);
+            assert!(muted(shell), "at {now_ms}");
+        }
+    });
+}
+
 #[test]
 fn clicks_on_a_screen_that_is_not_drawn_do_nothing() {
     with_shell(|shell, grid| {

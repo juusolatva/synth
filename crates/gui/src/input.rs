@@ -85,10 +85,17 @@ impl Translator {
             }
             Event::Text(text) => self.text(text),
             Event::WindowFocused(false) => {
-                // Their releases go to another window.
+                // The releases of the keys and the button go to another window.
                 self.held.clear();
                 self.waiting = None;
-                vec![Input::FocusLost]
+                let up = self.drag.take().map(|(button, col, row)| Pointer {
+                    kind: PointerKind::Up(button),
+                    col,
+                    row,
+                    mods: Modifiers::default(),
+                });
+                let up = up.map(Input::Pointer).into_iter();
+                up.chain([Input::FocusLost]).collect()
             }
             _ => self.pointer(event, grid),
         }
@@ -270,12 +277,19 @@ fn modifiers_of(mods: egui::Modifiers) -> Modifiers {
     }
 }
 
-/// The key of a stroke that needs no `Text` event: a named key, or a letter or
-/// digit with Ctrl or Alt, which may come without one.
+/// The key of a stroke that needs no `Text` event: a named key, or a character
+/// with Ctrl or Alt, which may come without one.
 fn plain_key(stroke: Stroke) -> Option<Key> {
     named_key(stroke.key).or_else(|| {
         let commanded = stroke.mods.ctrl || stroke.mods.alt;
-        let c = only_char(stroke.key.name()).filter(|_| commanded)?;
+        let c = match stroke.key {
+            // egui's symbol for it is the mathematical sign.
+            egui::Key::Minus => '-',
+            key => only_char(key.symbol_or_name())?,
+        };
+        if !commanded {
+            return None;
+        }
         Some(Key::Char(if stroke.mods.shift {
             c
         } else {
