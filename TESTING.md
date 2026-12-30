@@ -16,6 +16,7 @@ What still has to be tried by a person. The automated tests cover the rest.
 | [R](#r-recording) | Recording | kitty, headphones | M14 |
 | [X](#x-export) | Export | kitty, speakers | M14 |
 | [T](#t-other-terminals) | Other terminals | GNOME Terminal, tmux, mouse, speakers | M13b (T2), M14 |
+| [W](#w-the-window-version) | The window version | speakers or headphones, mouse, a slow laptop for the CPU figure | M18 |
 | [K](#k-midi-keyboard) | MIDI keyboard | a MIDI keyboard, not WSL2 | M14 |
 
 Already passed: help and autosave (M15) on 2026-12-24, effects on pads and synth sounds (M13b, part E) on 2026-12-25.
@@ -178,6 +179,18 @@ With any saved song that has drums, for example the one from R.
 1. [ ] **T1 GNOME Terminal, notes.** Turn on piano mode → a message says that held notes need a kitty-capable terminal. A tapped note ends by itself after about 0.7 seconds, and a held one goes on until shortly after you let go. `:gate 1500` makes tapped notes longer.
 2. [ ] **T2 GNOME Terminal, mouse.** On the Channel page of a drum pad, do with the mouse what you did in kitty: switch pages and pads, add an effect and a send (the lists now take clicks and the wheel too), bypass and remove them, open and close the effect editor, and drag a bar of each kind → all works as in kitty, one undo takes back a whole drag, and no text gets selected.
 3. [ ] **T3 tmux inside kitty.** Tap and hold notes in piano mode → as in T1. If notes last exactly as long as you hold them and no message appears, that is fine too: **write it down**.
+
+## W The window version
+
+Build it with `cargo build --release -p gui` and start it with `./target/release/synth-gui SONG`, on a copy of a song with a few tracks. It has the Arrangement and the Mixer; the keys are those of the terminal version.
+
+1. [ ] **W1 The same song.** Play the song in the window and then in the terminal version → it sounds the same, and the playhead and meters follow the music smoothly.
+2. [ ] **W2 Editing.** Move and resize clips, change the loop, draw an automation line, mix with faders and pans, and add an effect and change it; use the mouse for some and the keys for the rest → all of it is heard, and undo takes back one drag at a time. Save, open the song in the terminal version → everything is there. **Write down** where the mouse feels coarse.
+3. [ ] **W3 Playing with the keys.** Turn on piano mode → notes start without a disturbing delay and end when you let go, also in chords. Hold a note and switch to another window → it ends.
+4. [ ] **W4 Out of sight.** While the song plays, minimise the window or cover it for a minute → the music goes on without dropouts, and the picture is right when you come back.
+5. [ ] **W5 The window.** Under Wayland and, if you can, X11: move, resize and maximise it, make it very small, and use a scaled display → it has a title bar and buttons, the text is sharp, and nothing is cut off or overlaps. Too small, it says what it needs.
+6. [ ] **W6 Closing.** Press the close button with unsaved changes → it stays open and says why. Save and press it again → it closes.
+7. [ ] **W7 CPU.** On the slow laptop, play the song in the window and in the terminal version → no dropouts in either. **Write down** the CPU use of both programs, playing and stopped.
 
 ## K MIDI keyboard
 

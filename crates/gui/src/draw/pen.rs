@@ -47,6 +47,14 @@ impl<'a> Pen<'a> {
         self.painter.rect_filled(rect, ROUND, colour);
     }
 
+    /// A value as a bar over `cells`, `fill` of it lit.
+    pub(super) fn bar(&self, cells: CellRect, fill: f32) {
+        let rect = self.grid.rect(cells).shrink2(vec2(0.0, 5.0));
+        self.block(rect, theme::GRID_LINE);
+        let lit = vec2(rect.width() * fill.clamp(0.0, 1.0), rect.height());
+        self.block(Rect::from_min_size(rect.min, lit), theme::CYAN);
+    }
+
     /// The outline of `rect`, inside it.
     pub(super) fn outline(&self, rect: Rect, width: f32, colour: Color32) {
         let stroke = Stroke::new(width, colour);

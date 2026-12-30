@@ -1,5 +1,6 @@
 //! The colours.
 
+use app_core::AutoMark;
 use eframe::egui::Color32;
 
 pub(super) const BACKGROUND: Color32 = Color32::from_rgb(24, 26, 31);
@@ -35,4 +36,12 @@ const TRACKS: [Color32; 8] = [
 /// The colour of a track's palette index.
 pub(super) fn track(colour: u8) -> Color32 {
     TRACKS[usize::from(colour) % TRACKS.len()]
+}
+
+/// The `A` of an automated parameter: dim while its lane is off.
+pub(super) fn mark(mark: AutoMark) -> Color32 {
+    match mark {
+        AutoMark::On => YELLOW,
+        AutoMark::Off => DIM,
+    }
 }

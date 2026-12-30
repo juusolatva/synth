@@ -19,11 +19,11 @@ A self-contained music-making app written in Rust:
 - **Distortion and cabinet**: overdrive, distortion, fuzz and octave fuzz modes on the Drive effect, and a guitar amp and speaker cabinet made of filters.
 - **Mixer**: one channel strip per track (gain, pan, mute/solo, insert effects, sends), return buses, and a master chain ending in a limiter, with metering.
 
-The first frontend is a terminal UI (ratatui + crossterm). The audio engine is a UI-agnostic library, so an egui GUI can be added later without changing it.
+The main frontend is a terminal UI (ratatui + crossterm). `synth-gui` shows the Arrangement and the Mixer in a window (egui), on the same engine, songs and keys; its Pattern and Instrument screens are not drawn yet.
 
 ## Status
 
-M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). So is M17b (pedals and amp: distortion modes, amps and a cabinet, chorus, phaser and tremolo, and four guitar presets that carry their effects). So is M17d (your own sounds and effect chains, saved outside the song). So is M17c (a plucked string, with three presets). So is M17e (a calculated crash cymbal and a new snare in the kit). [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
+M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b (instrument effects) passes its automated proofs and its manual checklist, except for the mouse in a second terminal, still open. M12b (mouse support on every screen, `:mouse`, `--no-mouse`, and `Ctrl-y` `Ctrl-e` `Alt-h` `Alt-l` scrolling) passed its manual checklist. M14 (live playing, step entry, recording and WAV export from the app) is built and passes its automated proofs; its manual checklists are open. So is M16 (automation lanes). So is M17 (synth depth: unison, mod slots, a second LFO, a mod envelope, tempo sync, pink noise and a ride cymbal). So is M17b (pedals and amp: distortion modes, amps and a cabinet, chorus, phaser and tremolo, and four guitar presets that carry their effects). So is M17d (your own sounds and effect chains, saved outside the song). So is M17c (a plucked string, with three presets). So is M17e (a calculated crash cymbal and a new snare in the kit). So is M18 (a first GUI). [TESTING.md](TESTING.md) has the open manual checks step by step. By milestone:
 
 - M0: the workspace, CI, the `panic = "abort"` profile and the panic hook and terminal guard skeleton.
 - M1: the safe sine beep: `audio-io` opens the default device, a `Command` queue over `rtrb` changes note and gain, 64-frame carry, `FtzGuard`, a master limiter with a NaN guard, and the allocation guard.
@@ -48,6 +48,7 @@ M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b
 - M17c: a plucked string as a second sound source, and the Clean, Crunch and Lead String presets.
 - M17d: your own sounds and effect chains, saved as files that every song can use.
 - M17e: a crash cymbal of its own in place of the crash made of oscillators, and a new snare.
+- M18: `synth-gui`, a first window version with the Arrangement and the Mixer.
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
@@ -68,7 +69,7 @@ crates/
   app-core/  frontend-independent application logic
   tui/       terminal frontend (binary)
   frontend/  what the two frontends share (arguments, devices, folders)
-  gui/       egui frontend (binary synth-gui, in progress)
+  gui/       egui frontend (binary synth-gui)
 presets/     factory patches (*.ron)
 songs/       the demo song (*.song.ron)
 ```
@@ -135,6 +136,14 @@ Every mouse action has a keyboard equivalent and the same undo step: a drag is o
 In the drum step grid a click adds or removes a hit (a double click counts once), a right click deletes it, and there is no dragging.
 
 The wheel's scrolling also has keys: `Ctrl-y` and `Ctrl-e` scroll up and down, `Alt-h` and `Alt-l` left and right, none of them moving the cursor. Not built: clicks on the transport bar and the screen tabs.
+
+### The window version
+
+```sh
+cargo run --release -p gui -- songs/demo.song.ron   # the `synth-gui` binary; the same options
+```
+
+It needs OpenGL and X11 or Wayland. It draws the Arrangement (with the automation panel) and the Mixer (with the effect editor), and the keys, the `:` commands and the mouse work as in the terminal; a click on a screen's tab opens it. Notes in piano mode last as long as you hold the key. The Pattern and Instrument screens say that they are only in the terminal version: their keys work, but to see them save the song and open it with `synth`. The close button is `q`, so it waits for unsaved changes to be saved.
 
 ### Unison, tempo sync and pink noise
 

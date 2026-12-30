@@ -159,7 +159,13 @@ fn nothing_is_written_outside_the_window() {
     for (cols, rows) in SIZES {
         let (mut app, grid) = demo(cols, rows);
         let window = grid.rect(grid.area()).expand(0.5);
-        for action in [None, Some(Action::ScreenPattern), Some(Action::HelpToggle)] {
+        let mixer = Some(Action::ScreenMixer);
+        for action in [
+            None,
+            mixer,
+            Some(Action::ScreenPattern),
+            Some(Action::HelpToggle),
+        ] {
             if let Some(action) = action {
                 app.dispatch(action);
             }
@@ -242,3 +248,5 @@ fn the_automation_panel_is_drawn_when_open() {
     let title = &auto.expect("the panel").title;
     assert!(Picture::of(&view, grid).shows(title));
 }
+
+mod mixer;
