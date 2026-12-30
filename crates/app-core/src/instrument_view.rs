@@ -6,7 +6,7 @@
 //! times), dB, semitones, cents, octaves. The curves are in model units; the
 //! frontend draws them.
 
-use dsp::adsr::{self, AdsrParams};
+use dsp::adsr::{self, AdsrParams, ShapeSpan};
 use dsp::svf::{self, MagnitudeQuery};
 use project::ids::synth as ids;
 use project::patch::{
@@ -24,10 +24,29 @@ use crate::view::{Curve, InstPage, InstrumentView, ParamRowView};
 /// Sample rate of the filter curve while no engine runs. Display-only
 /// preview; never used for audio.
 const DISPLAY_SAMPLE_RATE: u32 = 48_000;
-/// Points of an envelope and of the filter curve.
-const CURVE_POINTS: usize = 120;
-/// Points of the one-cycle waveform preview.
-const WAVE_POINTS: usize = 64;
+/// How finely the curves are drawn.
+#[derive(Debug, Clone, Copy)]
+struct Detail {
+    /// Points of an envelope and of the filter curve.
+    curve: usize,
+    /// Points of the one-cycle waveform preview.
+    wave: usize,
+    /// Between the steps of an envelope there is a line, not a jump.
+    smooth: bool,
+}
+
+/// For the dots of a terminal.
+const DOTS: Detail = Detail {
+    curve: 120,
+    wave: 64,
+    smooth: false,
+};
+/// For the points of a window.
+const LINES: Detail = Detail {
+    curve: 480,
+    wave: 960,
+    smooth: true,
+};
 /// How long the envelope preview holds the sustain before the note-off.
 const ENV_HOLD_S: f32 = 0.5;
 /// The filter curve spans these levels (dB) from the bottom to the top.
@@ -118,20 +137,25 @@ struct Plots {
 
 /// The plots of `patch` with parameter `current` selected. They draw what a
 /// synth sound is made of, so a cymbal has none, and a string has no wave.
-fn plots(patch: &PatchSpec, current: Option<&PatchParamDesc>, sample_rate: u32) -> Plots {
+fn plots(
+    patch: &PatchSpec,
+    current: Option<&PatchParamDesc>,
+    (sample_rate, detail): (u32, Detail),
+) -> Plots {
     if patch.model.is_cymbal() {
         return Plots::default();
     }
     let mod_env = shows_mod_env(patch, current.map(|r| r.id)).then_some(&patch.mod_env);
-    let (env_amp, env_filter, env_mod) = env_curves(&patch.amp_env, &patch.filter_env, mod_env);
+    let (env_amp, env_filter, env_mod) =
+        detailed_env_curves([&patch.amp_env, &patch.filter_env], mod_env, detail);
     Plots {
         env_amp,
         env_filter,
         env_mod,
-        filter: filter_curve(patch, sample_rate),
+        filter: filter_curve(patch, sample_rate, detail.curve),
         wave: match patch.model {
             SoundModel::String => Curve::default(),
-            _ => wave_curve(patch, current.and_then(|r| r.osc)),
+            _ => wave_curve(patch, current.and_then(|r| r.osc), detail.wave),
         },
     }
 }
@@ -240,9 +264,18 @@ fn adsr_params(spec: &AdsrSpec) -> AdsrParams {
 
 /// The envelope of one note on `axis`, marks at
 /// the start of the hold and of the release.
-fn env_curve(spec: &AdsrSpec, axis: TimeAxis) -> Curve {
-    let mut points = vec![0.0; CURVE_POINTS];
-    let info = adsr::shape_to(adsr_params(spec), ENV_HOLD_S, axis.end_s, &mut points);
+fn env_curve(spec: &AdsrSpec, axis: TimeAxis, detail: Detail) -> Curve {
+    let mut points = vec![0.0; detail.curve];
+    let params = adsr_params(spec);
+    let info = if detail.smooth {
+        let span = ShapeSpan {
+            hold_s: ENV_HOLD_S,
+            axis_end_s: axis.end_s,
+        };
+        adsr::shape_smooth_to(params, span, &mut points)
+    } else {
+        adsr::shape_to(params, ENV_HOLD_S, axis.end_s, &mut points)
+    };
     Curve {
         points,
         marks: vec![axis.x(info.hold_start_s), axis.x(info.release_start_s)],
@@ -263,10 +296,10 @@ fn shows_mod_env(patch: &PatchSpec, selected: Option<PatchParamId>) -> bool {
 /// The amp, filter and mod envelopes on one shared time axis, which ends with
 /// the longest of those drawn, so a column is the same time on every curve.
 /// Without a mod envelope its curve is empty.
-pub(crate) fn env_curves(
-    amp: &AdsrSpec,
-    filter: &AdsrSpec,
+fn detailed_env_curves(
+    [amp, filter]: [&AdsrSpec; 2],
     mod_env: Option<&AdsrSpec>,
+    detail: Detail,
 ) -> (Curve, Curve, Curve) {
     let total = |spec| adsr::shape(adsr_params(spec), ENV_HOLD_S, &mut []).total_s;
     let axis = TimeAxis {
@@ -275,10 +308,20 @@ pub(crate) fn env_curves(
             .max(mod_env.map_or(0.0, total)),
     };
     (
-        env_curve(amp, axis),
-        env_curve(filter, axis),
-        mod_env.map_or_else(Curve::default, |spec| env_curve(spec, axis)),
+        env_curve(amp, axis, detail),
+        env_curve(filter, axis, detail),
+        mod_env.map_or_else(Curve::default, |spec| env_curve(spec, axis, detail)),
     )
+}
+
+/// The envelopes as a terminal shows them.
+#[cfg(test)]
+pub(crate) fn env_curves(
+    amp: &AdsrSpec,
+    filter: &AdsrSpec,
+    mod_env: Option<&AdsrSpec>,
+) -> (Curve, Curve, Curve) {
+    detailed_env_curves([amp, filter], mod_env, DOTS)
 }
 
 fn dsp_mode(mode: FilterMode) -> svf::FilterMode {
@@ -291,7 +334,7 @@ fn dsp_mode(mode: FilterMode) -> svf::FilterMode {
 }
 
 /// The filter magnitude over frequency, the cutoff marked.
-fn filter_curve(patch: &PatchSpec, sample_rate: u32) -> Curve {
+fn filter_curve(patch: &PatchSpec, sample_rate: u32, points: usize) -> Curve {
     let sr = sample_rate as f32;
     let query = MagnitudeQuery {
         mode: dsp_mode(patch.filter.mode),
@@ -300,7 +343,7 @@ fn filter_curve(patch: &PatchSpec, sample_rate: u32) -> Curve {
         freq_hz: 0.0,
         sample_rate: sr,
     };
-    let mut points = vec![0.0; CURVE_POINTS];
+    let mut points = vec![0.0; points];
     svf::response_db(query, &mut points);
     let (low, high) = FILTER_DB_RANGE;
     for p in &mut points {
@@ -334,16 +377,16 @@ fn naive_wave(osc: &OscSpec, phase: f32) -> f32 {
 }
 
 /// One cycle of oscillator `osc` (the first if it is missing).
-fn wave_curve(patch: &PatchSpec, osc: Option<u8>) -> Curve {
+fn wave_curve(patch: &PatchSpec, osc: Option<u8>, points: usize) -> Curve {
     let Some(osc) = osc
         .and_then(|i| patch.oscs.get(usize::from(i)))
         .or_else(|| patch.oscs.first())
     else {
         return Curve::default();
     };
-    let last = (WAVE_POINTS - 1) as f32;
+    let last = (points - 1) as f32;
     Curve {
-        points: (0..WAVE_POINTS)
+        points: (0..points)
             .map(|i| (naive_wave(osc, i as f32 / last) + 1.0) / 2.0)
             .collect(),
         marks: Vec::new(),
@@ -351,6 +394,12 @@ fn wave_curve(patch: &PatchSpec, osc: Option<u8>) -> Curve {
 }
 
 impl App {
+    fn plots(&self, patch: &PatchSpec, current: Option<&PatchParamDesc>) -> Plots {
+        let sample_rate = self.engine_rate().unwrap_or(DISPLAY_SAMPLE_RATE);
+        let detail = if self.ui.in_window { LINES } else { DOTS };
+        plots(patch, current, (sample_rate, detail))
+    }
+
     /// The Instrument screen: the edited track's patch.
     pub(crate) fn instrument_view(&self) -> InstrumentView {
         let ui = &self.ui.instrument;
@@ -390,8 +439,7 @@ impl App {
             .filter(|e| e.target == EntryTarget::PatchParam)
             .zip(current)
             .map(|(e, row)| format!("{}{}", prompt(row), e.text));
-        let sample_rate = self.engine_rate().unwrap_or(DISPLAY_SAMPLE_RATE);
-        let plots = plots(patch, current, sample_rate);
+        let plots = self.plots(patch, current);
         let channel = self.channel_patch().map(|id| self.channel_view(id));
         // The other pages replace the parameter list.
         let (rows, selected, first) = match ui.page {

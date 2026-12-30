@@ -356,6 +356,7 @@ fn the_wheel_over_the_panel_scrolls_and_zooms_like_over_the_clips() {
             col,
             row,
             mods,
+            within: None,
         });
     };
     let alt = Modifiers {

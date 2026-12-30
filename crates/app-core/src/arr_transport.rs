@@ -53,29 +53,50 @@ impl App {
     /// one snap before the end and the end one snap after the start. Does
     /// nothing without a loop or when the edge is there already.
     pub(crate) fn loop_marker_to(&mut self, end: LoopEnd, tick: Tick) {
+        let snap = self.ui.arr.snap_ticks(self.project.timing.time_signature);
+        let floor = snap_floor(tick, snap);
+        self.loop_edge_to(
+            end,
+            match end {
+                LoopEnd::Start => floor,
+                LoopEnd::End => floor + snap,
+            },
+        );
+    }
+
+    /// Moves one edge of the loop to `edge`, kept at least one snap from the
+    /// other one.
+    pub(crate) fn loop_edge_to(&mut self, end: LoopEnd, edge: Tick) {
         let Some(loop_region) = self.project.loop_region else {
             return;
         };
         let snap = self.ui.arr.snap_ticks(self.project.timing.time_signature);
-        let floor = snap_floor(tick, snap);
-        let (label, key, region) = match end {
-            LoopEnd::Start => {
-                let start = floor.clamp(0, (loop_region.end - snap).max(0));
-                let region = LoopRegion {
-                    start,
-                    ..loop_region
-                };
-                ("Loop start", loop_start_key(), region)
-            }
+        let edge = match end {
+            LoopEnd::Start => edge.clamp(0, (loop_region.end - snap).max(0)),
             LoopEnd::End => {
+                let first = loop_region.start + snap;
                 let last = MAX_CURSOR_BARS * self.bar_ticks();
-                let end = (floor + snap)
-                    .clamp(loop_region.start + snap, last.max(loop_region.start + snap));
-                let region = LoopRegion { end, ..loop_region };
-                ("Loop end", loop_end_key(), region)
+                edge.clamp(first, last.max(first))
             }
         };
-        if region != loop_region {
+        self.loop_edge_back(end, edge);
+    }
+
+    /// Puts one edge of the loop on `edge` as it is, when it is not there
+    /// already.
+    pub(crate) fn loop_edge_back(&mut self, end: LoopEnd, edge: Tick) {
+        let Some(old) = self.project.loop_region else {
+            return;
+        };
+        let (label, key, region) = match end {
+            LoopEnd::Start => (
+                "Loop start",
+                loop_start_key(),
+                LoopRegion { start: edge, ..old },
+            ),
+            LoopEnd::End => ("Loop end", loop_end_key(), LoopRegion { end: edge, ..old }),
+        };
+        if region != old {
             self.set_loop_edge(label, region, key);
         }
     }

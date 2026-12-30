@@ -29,6 +29,8 @@ LATER = (881, 100)
 # The cap of the first strip's fader on the Mixer, and a place lower down.
 FADER = (43, 326)
 LOWER = (43, 450)
+# Less than a row lower, which a terminal cannot tell from the cap.
+A_LITTLE_LOWER = (43, 334)
 # The first G5 of the demo song's edited pattern, and a place a beat later and
 # two semitones up.
 NOTE = (215, 333)
@@ -146,7 +148,7 @@ def keys(session):
     return "M muted a track, :w saved it, q quit"
 
 
-def drag_and_undo(session, start, end):
+def drag_is_undone(session, start, end):
     before = session.save()
     session.display.drag(start, end)
     session.wait_changed(True)
@@ -154,6 +156,10 @@ def drag_and_undo(session, start, end):
     session.display.type("u")
     session.wait_changed(True)
     assert session.save() == before, "u did not take the drag back"
+
+
+def drag_and_undo(session, start, end):
+    drag_is_undone(session, start, end)
     session.display.type("q")
     session.wait_exit()
 
@@ -177,8 +183,9 @@ def instrument(session):
 
 def mixer(session):
     session.display.type("4")
+    drag_is_undone(session, FADER, A_LITTLE_LOWER)
     drag_and_undo(session, FADER, LOWER)
-    return "a drag moved a fader and one u took it back"
+    return "drags of less than a row and of many moved a fader and one u took each back"
 
 
 def close_button(session):

@@ -1,15 +1,14 @@
 //! The automation panel under the tracks: a title, the lane names and the
 //! graph in the clips' columns.
 
-use app_core::{AutoGeom, AutomationView, CellRect, ViewSnapshot};
+use app_core::{AutoGeom, AutomationView, CellRect, LINE_STEPS, ViewSnapshot};
 use eframe::egui::{Pos2, Rect, Stroke, Vec2};
 
 use super::arrangement::{Lanes, draw_playhead};
 use super::{pen::Pen, theme};
 
-/// Dots of a cell that the line is given in, across and down.
-const DOT_COLS: f32 = 2.0;
-const DOT_ROWS: f32 = 4.0;
+/// Units of a row that heights are given in.
+const UNITS: f32 = 256.0;
 /// The radius of a point, in points.
 const POINT: f32 = 4.0;
 
@@ -68,12 +67,10 @@ fn draw_cursor(lanes: &Lanes, graph: Rect) {
 fn draw_line(lanes: &Lanes, graph: Rect, auto: &AutomationView) {
     let cell = lanes.pen.grid().cell;
     let points: Vec<Pos2> = (0u16..)
-        .zip(&auto.line)
-        .map(|(dot, down)| {
-            // Through the middle of the dot.
-            let x = lanes.x((f32::from(dot) + 0.5) / DOT_COLS);
-            let y = graph.top() + (f32::from(*down) + 0.5) / DOT_ROWS * cell.y;
-            Pos2::new(x, y)
+        .zip(&auto.fine_line)
+        .map(|(step, down)| {
+            let x = lanes.x(f32::from(step) / f32::from(LINE_STEPS));
+            Pos2::new(x, graph.top() + f32::from(*down) / UNITS * cell.y)
         })
         .collect();
     let colour = if auto.dim { theme::DIM } else { theme::CYAN };
@@ -85,8 +82,10 @@ fn draw_points(lanes: &Lanes, graph: CellRect, auto: &AutomationView) {
     let colour = if auto.dim { theme::DIM } else { theme::YELLOW };
     let inside = |p: &&app_core::AutoPointView| p.col < graph.w && p.row < graph.h;
     for point in auto.points.iter().filter(inside) {
-        let cell = CellRect::new(graph.x + point.col, graph.y + point.row, 1, 1);
-        let centre = lanes.pen.grid().rect(cell).center();
+        let ticks = (point.tick - lanes.arr.scroll_tick) as f32;
+        let x = lanes.x(ticks / lanes.arr.ticks_per_col.max(1) as f32);
+        let y = f32::from(graph.y) + f32::from(point.down) / UNITS;
+        let centre = Pos2::new(x, lanes.pen.grid().at(0.0, y).y);
         if point.held {
             let square = Rect::from_center_size(centre, Vec2::splat(POINT * 2.0));
             lanes.pen.block(square, colour);

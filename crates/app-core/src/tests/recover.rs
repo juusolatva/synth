@@ -468,6 +468,7 @@ fn the_question_takes_all_keys_and_ignores_the_mouse() {
             alt: false,
             shift: false,
         },
+        within: None,
     });
     assert_eq!(asked(&desk), view);
     assert_eq!(desk.app.project, project);

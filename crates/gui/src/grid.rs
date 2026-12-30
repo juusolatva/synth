@@ -3,7 +3,8 @@
 //! line high. What is drawn inside a cell is free to be finer.
 
 use app_core::{
-    ArrGeom, CellPos, CellRect, InstGeom, LANE_ROWS, MixerViewport, RollGeom, Viewport,
+    ArrGeom, CellPos, CellRect, InstGeom, LANE_ROWS, MixerViewport, RollGeom, Spot, Viewport,
+    Within,
 };
 use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
 
@@ -95,6 +96,25 @@ impl Grid {
         )
     }
 
+    /// The cell under `pos` and the place in it. Outside the grid it is the
+    /// nearest place inside.
+    #[must_use]
+    pub fn spot_at(&self, pos: Pos2) -> Spot {
+        let cell = self.cell_at(pos);
+        // The cast saturates, and NaN gives 0.
+        let part = |at: f32, cell: u16, size: f32| {
+            ((at / size.max(1.0) - f32::from(cell)) * 256.0).floor() as u8
+        };
+        Spot {
+            col: cell.x,
+            row: cell.y,
+            within: Some(Within {
+                x: part(pos.x, cell.x, self.cell.x),
+                y: part(pos.y, cell.y, self.cell.y),
+            }),
+        }
+    }
+
     /// The help overlay with its border.
     #[must_use]
     pub fn help(&self) -> CellRect {
@@ -180,6 +200,19 @@ mod tests {
         let grid = grid();
         assert_eq!(grid.cell_at(pos2(-40.0, 9_000.0)), CellPos::new(0, 29));
         assert_eq!(grid.cell_at(pos2(804.0, -1.0)), CellPos::new(99, 0));
+    }
+
+    #[test]
+    fn a_place_in_a_cell_is_told_in_256ths() {
+        let grid = grid();
+        let place = |x: f32, y: f32| {
+            let spot = grid.spot_at(pos2(x, y));
+            let within = spot.within.unwrap();
+            (spot.col, spot.row, within.x, within.y)
+        };
+        assert_eq!(place(8.0, 36.0), (1, 2, 0, 0));
+        assert_eq!(place(12.0, 40.5), (1, 2, 128, 64));
+        assert_eq!(place(-40.0, 9_000.0), (0, 29, 0, 255));
     }
 
     #[test]

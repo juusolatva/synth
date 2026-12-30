@@ -21,6 +21,7 @@ use crate::pointer_auto::PointDrag;
 use crate::pointer_inst::{KnobDrag, ParamBarDrag};
 use crate::pointer_mixer::{FaderDrag, PanDrag};
 use crate::pointer_roll::{NoteDrag, RectDrag};
+use crate::spot::Spot;
 use crate::view::Screen;
 
 /// What a drag does.
@@ -99,7 +100,8 @@ pub(crate) struct DragState {
     pub kind: DragKind,
     /// The press, for the absolute targets of later updates.
     pub press: Pointer,
-    /// The pointer left the pressed cell: a release is a drag, not a click.
+    /// The pointer left the place of the press: a release is a drag, not a
+    /// click.
     pub moved: bool,
     /// The project at the press (edit gestures), to detect a net no-op.
     snapshot: Option<Project>,
@@ -211,14 +213,17 @@ impl App {
     }
 
     /// Stores a drag position for the next frame. Whether the pointer left the
-    /// pressed cell is noted at once: a later position may replace this one
-    /// before it is applied.
+    /// place of the press is noted at once: a later position may replace this
+    /// one before it is applied. Until then a pointer finer than a cell drags
+    /// nothing, so that a shaky click stays a click.
     pub(crate) fn drag_to(&mut self, pointer: Pointer) {
         let Some(drag) = self.ui.drag.as_mut() else {
             return;
         };
-        drag.moved |= (pointer.col, pointer.row) != (drag.press.col, drag.press.row);
-        self.ui.pending_drag = Some(pointer);
+        drag.moved |= Spot::from(pointer).left(drag.press.into());
+        if drag.moved || pointer.within.is_none() {
+            self.ui.pending_drag = Some(pointer);
+        }
     }
 
     /// Applies the stored drag position, once. Every entry that must see the

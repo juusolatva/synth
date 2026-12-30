@@ -4,8 +4,9 @@
 //! Every target is absolute: computed from the press (the cell of the
 //! column's first row, the stored value) and the pointer, never accumulated.
 //! The value at the press row or cell is the stored one, so a press on the
-//! cap changes nothing and a drag back to it restores the exact value. The
-//! gesture scope of the history makes the whole drag one undo step.
+//! cap changes nothing and a drag back to it restores the exact value. A
+//! pointer finer than a cell slides the value instead ([`Slide`]). The gesture
+//! scope of the history makes the whole drag one undo step.
 
 use project::ids::StripId;
 
@@ -20,6 +21,7 @@ use crate::mixer_layout::{
 use crate::mixer_pan::PanThumb;
 use crate::mixer_ui::Area;
 use crate::pointer::Pointer;
+use crate::spot::{Slide, Spot, UNITS};
 
 /// A fader drag, frozen at the press.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,6 +33,7 @@ pub(crate) struct FaderDrag {
     pub rows: u8,
     /// The stored level at the press.
     pub start_db: f32,
+    slide: Option<Slide>,
 }
 
 /// A pan drag, frozen at the press.
@@ -41,13 +44,28 @@ pub(crate) struct PanDrag {
     pub left: u16,
     /// The stored pan at the press.
     pub start_pan: f32,
+    slide: Option<Slide>,
+}
+
+/// A level at `fill` of the fader scale: the scale's ends exactly, between them
+/// rounded like the keys.
+pub(crate) fn level_at_fill(fill: f32) -> f32 {
+    let db = SCALE_MIN_DB + fill * (SCALE_MAX_DB - SCALE_MIN_DB);
+    rounded(db, DB_SCALE).clamp(SCALE_MIN_DB, SCALE_MAX_DB)
 }
 
 impl FaderDrag {
+    fn level_at(self, pointer: Pointer) -> f32 {
+        match (self.slide, Spot::from(pointer).y()) {
+            (Some(slide), Some(y)) => slide.fill_at(y).map_or(self.start_db, level_at_fill),
+            _ => self.level_at_row(pointer.row),
+        }
+    }
+
     /// The level for the pointer at `row`: the stored one on the row that
     /// holds its cap, the scale's ends on the top and bottom rows, else the
     /// centre of the row's bucket, rounded like the keys.
-    fn level_at(self, row: u16) -> f32 {
+    fn level_at_row(self, row: u16) -> f32 {
         let last = self.rows.saturating_sub(1);
         let at = u8::try_from(row.saturating_sub(self.top)).unwrap_or(u8::MAX);
         let at = at.min(last);
@@ -63,9 +81,19 @@ impl FaderDrag {
 }
 
 impl PanDrag {
+    fn pan_at(self, pointer: Pointer) -> f32 {
+        match (self.slide, Spot::from(pointer).x()) {
+            (Some(slide), Some(x)) => {
+                let pan = slide.fill_at(x).map(|fill| fill * 2.0 - 1.0);
+                pan.unwrap_or(self.start_pan)
+            }
+            _ => self.pan_at_col(pointer.col),
+        }
+    }
+
     /// The pan for the pointer at `col`: the stored one on the thumb's cell,
     /// else the cell's value (steps of 0.2).
-    fn pan_at(self, col: u16) -> f32 {
+    fn pan_at_col(self, col: u16) -> f32 {
         let cell = u8::try_from(col.saturating_sub(self.left)).unwrap_or(u8::MAX);
         let cell = cell.min(PanThumb::LAST);
         if cell == PanThumb::of(self.start_pan).0 {
@@ -85,7 +113,7 @@ impl App {
             return None;
         }
         let view = self.mixer_view();
-        match hit_mixer(self.ui.viewport.body, &view, (pointer.col, pointer.row))? {
+        match hit_mixer(self.ui.viewport.body, &view, pointer)? {
             Target::Mixer { strip, hit } => Some((strip, hit)),
             _ => None,
         }
@@ -111,11 +139,20 @@ impl App {
     }
 
     fn fader_drag(&self, strip: StripId, pointer: Pointer, row: u8) -> DragKind {
+        let (top, rows) = (
+            pointer.row - u16::from(row),
+            self.mixer_view().layout.fader_rows(),
+        );
+        let start_db = self.strip_fader_db(strip);
+        let up = i64::from(top) * UNITS;
+        let line = (up + i64::from(rows) * UNITS, up);
+        let slide = Spot::from(pointer).y();
         DragKind::Fader(FaderDrag {
             strip,
-            top: pointer.row - u16::from(row),
-            rows: self.mixer_view().layout.fader_rows(),
-            start_db: self.strip_fader_db(strip),
+            top,
+            rows,
+            start_db,
+            slide: slide.map(|y| Slide::new(line, y, scale_fill(start_db))),
         })
     }
 
@@ -125,19 +162,26 @@ impl App {
             self.set_status(NO_TRIM_PAN);
             return None;
         };
+        let left = pointer.col - u16::from(cell);
+        // From the middle of the first cell to the middle of the last.
+        let start = i64::from(left) * UNITS + UNITS / 2;
+        let line = (start, start + i64::from(PanThumb::LAST) * UNITS);
+        let fill = (start_pan.clamp(-1.0, 1.0) + 1.0) / 2.0;
+        let slide = Spot::from(pointer).x();
         Some(DragKind::Pan(PanDrag {
             strip,
-            left: pointer.col - u16::from(cell),
+            left,
             start_pan,
+            slide: slide.map(|x| Slide::new(line, x, fill)),
         }))
     }
 
     pub(crate) fn mixer_fader_update(&mut self, drag: FaderDrag, pointer: Pointer) {
-        self.mixer_set_fader_db(drag.strip, drag.level_at(pointer.row), false);
+        self.mixer_set_fader_db(drag.strip, drag.level_at(pointer), false);
     }
 
     pub(crate) fn mixer_pan_update(&mut self, drag: PanDrag, pointer: Pointer) {
-        let pan = drag.pan_at(pointer.col);
+        let pan = drag.pan_at(pointer);
         // The stored value goes back as it was; others are rounded like keys.
         if pan == drag.start_pan {
             self.mixer_put_pan(drag.strip, pan, false);

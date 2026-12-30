@@ -43,6 +43,7 @@ pub fn map_mouse(event: &MouseEvent) -> Option<Pointer> {
         col: event.column,
         row: event.row,
         mods: modifiers(event.modifiers),
+        within: None,
     })
 }
 

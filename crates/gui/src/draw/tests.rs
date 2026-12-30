@@ -399,6 +399,7 @@ fn the_automation_panel_is_drawn_when_open() {
     assert!(Picture::of(&view, grid).shows(title));
 }
 
+mod arrangement;
 mod instrument;
 mod mixer;
 mod pattern;

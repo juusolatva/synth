@@ -301,46 +301,95 @@ pub fn shape(params: AdsrParams, hold_s: f32, points: &mut [f32]) -> ShapeInfo {
 /// envelopes can share one axis. [`ShapeInfo::total_s`] is still the curve's
 /// own length.
 pub fn shape_to(params: AdsrParams, hold_s: f32, axis_end_s: f32, points: &mut [f32]) -> ShapeInfo {
-    let max_steps = (MAX_STAGE_S * SHAPE_RATE_HZ) as usize;
-    let mut env = Adsr::new(params, SHAPE_RATE_HZ);
-    let mut levels = vec![0.0f32];
-    env.note_on();
-    while matches!(env.stage(), Stage::Attack | Stage::Decay) && levels.len() <= max_steps {
-        levels.push(env.next_value());
-    }
-    let hold_start = levels.len() - 1;
-    let hold_steps = (hold_s.max(0.0) * SHAPE_RATE_HZ) as usize; // NaN gives 0
-    let release_start = if env.is_idle() {
-        hold_start
-    } else {
-        hold_start.saturating_add(hold_steps).min(max_steps)
-    };
-    while !env.is_idle() && levels.len() <= release_start {
-        levels.push(env.next_value());
-    }
-    env.note_off();
-    while !env.is_idle() && levels.len() <= max_steps {
-        levels.push(env.next_value());
-    }
-    let steps = levels.len() - 1;
-    let total_s = steps as f32 / SHAPE_RATE_HZ;
-    fill_log_axis(&levels, total_s.max(axis_end_s), points);
-    ShapeInfo {
-        total_s,
-        hold_start_s: hold_start as f32 / SHAPE_RATE_HZ,
-        release_start_s: release_start.min(steps) as f32 / SHAPE_RATE_HZ,
-        steps,
-    }
+    let span = ShapeSpan { hold_s, axis_end_s };
+    let steps = Steps::of_note(params, span);
+    steps.fill_log_axis(span, points, Steps::nearest);
+    steps.info
 }
 
-/// Samples `levels` (one per `1 / SHAPE_RATE_HZ`) at log-spaced times.
-fn fill_log_axis(levels: &[f32], axis_end_s: f32, points: &mut [f32]) {
-    let last = points.len().saturating_sub(1).max(1) as f32;
-    let span = (axis_end_s / SHAPE_MIN_T_S).max(1.0);
-    for (i, p) in points.iter_mut().enumerate() {
-        let t = SHAPE_MIN_T_S * span.powf(i as f32 / last);
-        let idx = (t * SHAPE_RATE_HZ).round() as usize;
-        *p = levels[idx.min(levels.len() - 1)];
+/// Like [`shape_to`], but straight between the steps of the envelope: near
+/// 1 ms the points of a log axis are closer together than those.
+pub fn shape_smooth_to(params: AdsrParams, span: ShapeSpan, points: &mut [f32]) -> ShapeInfo {
+    let steps = Steps::of_note(params, span);
+    steps.fill_log_axis(span, points, Steps::between);
+    steps.info
+}
+
+/// The times of a drawn envelope.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShapeSpan {
+    /// How long the sustain is held before the note-off.
+    pub hold_s: f32,
+    /// Where the axis ends, if the curve is not longer.
+    pub axis_end_s: f32,
+}
+
+/// The envelope of one note, one level per `1 / SHAPE_RATE_HZ` from the
+/// note-on; there is at least one.
+struct Steps {
+    levels: Vec<f32>,
+    info: ShapeInfo,
+}
+
+impl Steps {
+    fn of_note(params: AdsrParams, span: ShapeSpan) -> Self {
+        let hold_s = span.hold_s;
+        let max_steps = (MAX_STAGE_S * SHAPE_RATE_HZ) as usize;
+        let mut env = Adsr::new(params, SHAPE_RATE_HZ);
+        let mut levels = vec![0.0f32];
+        env.note_on();
+        while matches!(env.stage(), Stage::Attack | Stage::Decay) && levels.len() <= max_steps {
+            levels.push(env.next_value());
+        }
+        let hold_start = levels.len() - 1;
+        let hold_steps = (hold_s.max(0.0) * SHAPE_RATE_HZ) as usize; // NaN gives 0
+        let release_start = if env.is_idle() {
+            hold_start
+        } else {
+            hold_start.saturating_add(hold_steps).min(max_steps)
+        };
+        while !env.is_idle() && levels.len() <= release_start {
+            levels.push(env.next_value());
+        }
+        env.note_off();
+        while !env.is_idle() && levels.len() <= max_steps {
+            levels.push(env.next_value());
+        }
+        let steps = levels.len() - 1;
+        let info = ShapeInfo {
+            total_s: steps as f32 / SHAPE_RATE_HZ,
+            hold_start_s: hold_start as f32 / SHAPE_RATE_HZ,
+            release_start_s: release_start.min(steps) as f32 / SHAPE_RATE_HZ,
+            steps,
+        };
+        Self { levels, info }
+    }
+
+    /// The level at the step nearest to `at`, counted in steps.
+    fn nearest(&self, at: f32) -> f32 {
+        self.levels[(at.round() as usize).min(self.levels.len() - 1)]
+    }
+
+    /// The level at `at`, on the line between the steps around it.
+    fn between(&self, at: f32) -> f32 {
+        let last = self.levels.len() - 1;
+        // Held to the last step first: the axis may end at infinity.
+        let at = at.min(last as f32);
+        let step = at as usize;
+        let (from, to) = (self.levels[step], self.levels[(step + 1).min(last)]);
+        from + (to - from) * at.fract()
+    }
+
+    /// Samples the levels at log-spaced times, up to the later one of
+    /// `span.axis_end_s` and the end of the curve.
+    fn fill_log_axis(&self, span: ShapeSpan, points: &mut [f32], sample: fn(&Self, f32) -> f32) {
+        let last = points.len().saturating_sub(1).max(1) as f32;
+        let end_s = self.info.total_s.max(span.axis_end_s);
+        let ratio = (end_s / SHAPE_MIN_T_S).max(1.0);
+        for (i, p) in points.iter_mut().enumerate() {
+            let t = SHAPE_MIN_T_S * ratio.powf(i as f32 / last);
+            *p = sample(self, t * SHAPE_RATE_HZ);
+        }
     }
 }
 
@@ -724,6 +773,28 @@ mod tests {
         let mut one = [9.0];
         shape(p, 0.1, &mut one);
         assert!(one[0] <= 1.0);
+    }
+
+    #[test]
+    fn a_smooth_shape_has_no_stairs() {
+        // Eight steps of attack, over most of the axis.
+        let p = params(0.008, 0.002, 1.0, 0.001);
+        let mut stairs = [0.0; 200];
+        let info = shape(p, 0.0, &mut stairs);
+        let mut smooth = [0.0; 200];
+        let span = |hold_s, axis_end_s| ShapeSpan { hold_s, axis_end_s };
+        assert_eq!(shape_smooth_to(p, span(0.0, 0.0), &mut smooth), info);
+        let flat = |points: &[f32]| {
+            let rising = points[..100].windows(2);
+            rising.filter(|w| w[0] == w[1]).count()
+        };
+        assert!(flat(&stairs) > 50, "{}", flat(&stairs));
+        assert_eq!(flat(&smooth), 0);
+        for (a, b) in stairs.iter().zip(&smooth).take(100) {
+            assert!((a - b).abs() < 0.3, "{a} {b}");
+        }
+        shape_smooth_to(p, span(f32::NAN, f32::INFINITY), &mut smooth);
+        assert!(smooth.iter().all(|v| v.is_finite()));
     }
 
     #[test]

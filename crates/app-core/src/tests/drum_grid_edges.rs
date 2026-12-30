@@ -184,6 +184,7 @@ fn the_pads_never_move_the_piano_rolls_scroll() {
             col: 20,
             row: 10,
             mods: PLAIN,
+            within: None,
         });
     }
     for action in [Action::ViewScrollUp, Action::ViewScrollDown] {

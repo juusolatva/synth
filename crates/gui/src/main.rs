@@ -37,6 +37,7 @@ fn run(args: &frontend::args::RunArgs) -> Result<(), String> {
     frontend::prepare(&mut app, args);
     app.set_mouse(!args.no_mouse);
     app.set_key_releases(true);
+    app.set_in_window();
     app.check_recovery();
     let shell = Shell::new(&mut app, &mut io, stop);
     let result = eframe::run_native(

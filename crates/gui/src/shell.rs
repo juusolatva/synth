@@ -3,8 +3,10 @@
 
 use std::time::{Duration, Instant};
 
-use app_core::{Action, App, AudioView, Button, Mode, Pointer, PointerKind, Screen, ViewSnapshot};
-use eframe::egui::{self, Context, Event, Ui, ViewportCommand};
+use app_core::{
+    Action, App, AudioView, Button, Mode, Pointer, PointerKind, PointerShape, Screen, ViewSnapshot,
+};
+use eframe::egui::{self, Context, CursorIcon, Event, Ui, ViewportCommand};
 use frontend::Devices;
 use frontend::signals::StopFlag;
 
@@ -99,6 +101,14 @@ impl<'a> Shell<'a> {
         }
     }
 
+    /// The mouse pointer's look, by what a press would take where it is.
+    fn cursor(&self, view: &ViewSnapshot, grid: &Grid) -> CursorIcon {
+        match self.app.pointer_shape(view, self.translator.spot(grid)) {
+            PointerShape::Arrow => CursorIcon::Default,
+            PointerShape::ResizeSideways => CursorIcon::ResizeHorizontal,
+        }
+    }
+
     /// The close button is `q`: it does not close over unsaved changes.
     fn close_requested(&mut self, ctx: &Context) {
         if !self.app.should_quit() {
@@ -187,6 +197,7 @@ impl eframe::App for Shell<'_> {
         };
         let view = self.app.view();
         draw::draw(ui.painter(), &grid, &view);
+        ui.ctx().set_cursor_icon(self.cursor(&view, &grid));
         self.set_title(ui.ctx(), &view.title);
         ui.ctx().request_repaint_after(self.frame_interval(&view));
     }

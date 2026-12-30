@@ -1,6 +1,8 @@
 //! The Mixer's picture against app-core's layout and hit-test.
 
-use app_core::{CellPos, EditorGeom, MixerHit, MixerSlot, MixerView};
+use app_core::{
+    Button, CellPos, EditorGeom, MixerHit, MixerSlot, MixerView, Modifiers, Pointer, PointerKind,
+};
 
 use super::*;
 
@@ -43,19 +45,43 @@ fn names_are_drawn_where_they_are_pressed() {
     }
 }
 
-/// Every corner of `mark`, a little inside it, must be the part `wanted`.
-fn all_hits(mixer: &MixerView, grid: &Grid, mark: Rect, wanted: (MixerSlot, MixerHit)) {
+/// Every corner of `mark`, a little inside it, takes `strip`'s fader or pan
+/// without changing it, and the pointer drags it from there.
+fn all_take(app: &mut App, grid: &Grid, mark: Rect, drag: Vec2) {
+    let levels = |app: &App| {
+        let (_, strip) = selected(app.view().mixer.as_ref().unwrap());
+        (strip.fader_db, strip.pan)
+    };
+    let before = levels(app);
     let mark = mark.shrink(0.1);
     for corner in [mark.left_top(), mark.right_top(), mark.left_bottom()] {
-        let point = Rect::from_center_size(corner, Vec2::ZERO);
-        assert_eq!(hit(mixer, grid, point), (Some(wanted.0), wanted.1));
+        mouse(app, grid, PointerKind::Down(Button::Left), corner);
+        assert_eq!(levels(app), before, "a press at {corner}");
+        mouse(app, grid, PointerKind::Drag(Button::Left), corner + drag);
+        assert_ne!(levels(app), before, "a drag from {corner}");
+        mouse(app, grid, PointerKind::Drag(Button::Left), corner);
+        assert_eq!(levels(app), before, "back at {corner}");
+        mouse(app, grid, PointerKind::Up(Button::Left), corner);
     }
 }
 
+fn mouse(app: &mut App, grid: &Grid, kind: PointerKind, at: Pos2) {
+    let spot = grid.spot_at(at);
+    app.dispatch_pointer(Pointer {
+        kind,
+        col: spot.col,
+        row: spot.row,
+        mods: Modifiers::default(),
+        within: spot.within,
+    });
+    app.tick(0);
+}
+
 /// The strip under the cursor and its index.
-fn selected(mixer: &MixerView) -> (usize, &app_core::StripView) {
+fn selected(mixer: &MixerView) -> (usize, app_core::StripView) {
     let found = mixer.strips.iter().enumerate().find(|(_, s)| s.selected);
-    found.expect("a selected strip")
+    let (at, strip) = found.expect("a selected strip");
+    (at, strip.clone())
 }
 
 /// The caps are the blocks of their size, one per strip and the master last.
@@ -77,9 +103,9 @@ fn a_fader_cap_is_drawn_where_it_is_taken() {
             let caps = caps(&Picture::of(&view, grid), &grid);
             assert_eq!(caps.len(), mixer.strips.len() + 1);
             let (at, strip) = selected(mixer);
-            let row = app_core::fader_cap_row(strip.fader_fill, mixer.layout.fader_rows());
-            let wanted = (MixerSlot::Strip(at), MixerHit::Fader(row));
-            all_hits(mixer, &grid, caps[at], wanted);
+            // Away from the end of the scale it may be at.
+            let way = if strip.fader_fill > 0.5 { 12.0 } else { -12.0 };
+            all_take(&mut app, &grid, caps[at], vec2(0.0, way));
             type_keys(&mut app, "j");
         }
     }
@@ -89,20 +115,21 @@ fn a_fader_cap_is_drawn_where_it_is_taken() {
 fn a_pan_thumb_is_drawn_where_it_is_taken() {
     let (mut app, grid) = mixer(100, 30);
     type_keys(&mut app, &"H".repeat(30));
-    let mut seen = std::collections::BTreeSet::new();
+    let mut last = f32::MIN;
     for _ in 0..60 {
         let view = app.view();
         let mixer = view.mixer.as_ref().unwrap();
         let thumbs = Picture::of(&view, grid).discs(theme::BRIGHT);
         assert_eq!(thumbs.len(), mixer.strips.len());
         let (at, strip) = selected(mixer);
-        let cell = app_core::PanThumb::of(strip.pan).0;
-        let wanted = (MixerSlot::Strip(at), MixerHit::Pan(cell));
-        all_hits(mixer, &grid, thumbs[at], wanted);
-        seen.insert(cell);
+        // It is where the pan is, not in the middle of the nearest cell.
+        let x = thumbs[at].center().x;
+        assert!(x > last || strip.pan >= 1.0, "{x} after {last}");
+        last = x;
+        let way = if strip.pan > 0.0 { -8.0 } else { 8.0 };
+        all_take(&mut app, &grid, thumbs[at], vec2(way, 0.0));
         type_keys(&mut app, "L");
     }
-    assert_eq!(seen.len(), 11, "every cell from left to right");
 }
 
 /// The cell at a place of the first strip.

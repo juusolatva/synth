@@ -215,6 +215,7 @@ fn a_click_on_a_drawn_picker_item_chooses_it() {
                 alt: false,
                 shift: false,
             },
+            within: None,
         });
         assert_eq!(app.view().picker, None);
         let out = render_view(&app.view(), w, h);

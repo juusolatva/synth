@@ -13,6 +13,7 @@ use crate::auto_edit::NO_LANE;
 use crate::auto_names::{cut, long_name, short_name};
 use crate::auto_value::{as_stored, value_text};
 use crate::geom_arr::HEADER_WIDTH;
+use crate::spot::UNITS;
 use crate::view_roll::Columns;
 
 /// Cells of a lane name: the header column less its marker and a blank.
@@ -20,6 +21,9 @@ const NAME_CELLS: usize = HEADER_WIDTH as usize - 2;
 /// Dots of one graph cell, across and down.
 const DOT_COLS: i64 = 2;
 const DOT_ROWS: u16 = 4;
+
+/// Heights of [`AutomationView::fine_line`] in one graph column.
+pub const LINE_STEPS: u16 = 8;
 
 /// One line of the lane list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +42,9 @@ pub struct AutoPointView {
     pub tick: Tick,
     pub col: u16,
     pub row: u16,
+    /// How far below the top of the graph it is, in 1/256 of a row, for a
+    /// frontend finer than a cell.
+    pub down: u16,
     /// Its value stays until the next point.
     pub held: bool,
 }
@@ -56,6 +63,10 @@ pub struct AutomationView {
     /// The line, one dot row for each of the two dot columns of every graph
     /// column, counted from the top (four to a cell row).
     pub line: Vec<u16>,
+    /// The same line for a frontend finer than a cell: [`LINE_STEPS`] heights
+    /// for each graph column, at its left edge and on, in 1/256 of a row from
+    /// the top.
+    pub fine_line: Vec<u16>,
     pub points: Vec<AutoPointView>,
     /// The graph of a lane that is muted or drives nothing.
     pub dim: bool,
@@ -90,8 +101,35 @@ impl Axis {
         as_stored(target, self.param.from_pos(pos))
     }
 
+    /// The value a share of the way down from the top stands for: the ends
+    /// exactly.
+    pub(crate) fn value_at_depth(self, depth: f32, target: &LaneTarget) -> f32 {
+        if depth <= 0.0 {
+            return self.param.max;
+        }
+        if depth >= 1.0 {
+            return self.param.min;
+        }
+        let low = self.param.to_pos(self.param.min);
+        let high = self.param.to_pos(self.param.max);
+        as_stored(target, self.param.from_pos(high - depth * (high - low)))
+    }
+
+    /// The heights of the top and of the bottom of the scale, the middles of
+    /// the first and the last row, in units from the top of the graph.
+    pub(crate) fn ends(self) -> (i64, i64) {
+        let rows = i64::from(self.rows.saturating_sub(1));
+        (UNITS / 2, UNITS / 2 + rows * UNITS)
+    }
+
+    /// The height of a value in units from the top of the graph.
+    fn down(self, value: f32) -> u16 {
+        let (top, bottom) = self.ends();
+        (top as f32 + self.depth(value) * (bottom - top) as f32).round() as u16
+    }
+
     /// How far down from the top a stored value lies, 0..=1.
-    fn depth(self, value: f32) -> f32 {
+    pub(crate) fn depth(self, value: f32) -> f32 {
         let low = self.param.to_pos(self.param.min);
         let high = self.param.to_pos(self.param.max);
         let span = (high - low).max(f32::MIN_POSITIVE);
@@ -121,6 +159,17 @@ fn line(lane: &ScoreLane, axis: Axis, columns: Columns) -> Vec<u16> {
         .collect()
 }
 
+/// The heights of `lane` over the columns, [`LINE_STEPS`] to a column.
+fn fine_line(lane: &ScoreLane, axis: Axis, columns: Columns) -> Vec<u16> {
+    let steps = i64::from(LINE_STEPS);
+    (0..i64::from(columns.cols) * steps)
+        .map(|step| {
+            let ticks = step as f64 * columns.ticks_per_col as f64 / steps as f64;
+            axis.down(lane.stored_at(columns.scroll_tick as f64 + ticks))
+        })
+        .collect()
+}
+
 /// The points of `lane` in the window.
 fn points(lane: &ScoreLane, axis: Axis, columns: Columns) -> Vec<AutoPointView> {
     let shown = columns.shown();
@@ -132,6 +181,7 @@ fn points(lane: &ScoreLane, axis: Axis, columns: Columns) -> Vec<AutoPointView> 
             tick: p.tick,
             col: columns.col(p.tick),
             row: axis.row(p.value),
+            down: axis.down(p.value),
             held: p.hold,
         })
         .collect()
@@ -180,6 +230,7 @@ impl App {
                 NO_LANE.to_owned()
             }),
             line: Vec::new(),
+            fine_line: Vec::new(),
             points: Vec::new(),
             dim: false,
         };
@@ -204,6 +255,7 @@ impl App {
                 rows: panel.rows(),
             };
             view.line = line(&curve, axis, columns);
+            view.fine_line = fine_line(&curve, axis, columns);
             view.points = points(&curve, axis, columns);
         }
         Some(view)

@@ -76,6 +76,8 @@ pub struct ArrangementView {
     /// The loop as window columns `(start, end)`, end exclusive. Not
     /// clamped: a start below 0 or an end past `cols` is off screen.
     pub loop_cols: Option<(i32, i32)>,
+    /// The loop as it is, in song ticks, wherever the window is.
+    pub loop_ticks: Option<(Tick, Tick)>,
     /// `clip: Lead 1 (bar 3.1, 2 bars)` for the clip under the cursor, or
     /// `no clip`.
     pub clip_status: String,
@@ -259,6 +261,7 @@ impl App {
                 .project
                 .loop_region
                 .and_then(|l| loop_cols(columns, l.start, l.end)),
+            loop_ticks: self.project.loop_region.map(|l| (l.start, l.end)),
             clip_status: self.clip_status(),
             follow: self.ui.follow,
             automation: self.automation_view(columns),

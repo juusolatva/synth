@@ -5,7 +5,9 @@
 //! two are put together here, and the character is remembered so that the
 //! release names the same one.
 
-use app_core::{Button, Key, KeyChord, KeyInput, KeyPhase, Modifiers, Pointer, PointerKind, Wheel};
+use app_core::{
+    Button, Key, KeyChord, KeyInput, KeyPhase, Modifiers, Pointer, PointerKind, Spot, Wheel,
+};
 use eframe::egui::{self, Event, MouseWheelUnit, PointerButton, Pos2, Vec2};
 
 use crate::grid::Grid;
@@ -56,8 +58,8 @@ pub struct Translator {
     waiting: Option<Waiting>,
     /// The character of the key just handled: its `Text` event says nothing new.
     handled: Option<char>,
-    /// The button that is down and the cell it was last seen on.
-    drag: Option<(Button, u16, u16)>,
+    /// The button that is down and where it was last seen.
+    drag: Option<(Button, Spot)>,
     /// Where the pointer is; wheel events do not say.
     pos: Pos2,
     /// Scrolling that does not make a notch yet.
@@ -88,11 +90,8 @@ impl Translator {
                 // The releases of the keys and the button go to another window.
                 self.held.clear();
                 self.waiting = None;
-                let up = self.drag.take().map(|(button, col, row)| Pointer {
-                    kind: PointerKind::Up(button),
-                    col,
-                    row,
-                    mods: Modifiers::default(),
+                let up = self.drag.take().map(|(button, spot)| {
+                    pointer_at(PointerKind::Up(button), spot, Modifiers::default())
                 });
                 let up = up.map(Input::Pointer).into_iter();
                 up.chain([Input::FocusLost]).collect()
@@ -195,33 +194,31 @@ impl Translator {
         }
     }
 
-    /// The pointer on the cell under it.
-    fn at(&self, kind: PointerKind, grid: &Grid, mods: Modifiers) -> Input {
-        let cell = grid.cell_at(self.pos);
-        Input::Pointer(Pointer {
-            kind,
-            col: cell.x,
-            row: cell.y,
-            mods,
-        })
+    /// Where the pointer is.
+    pub fn spot(&self, grid: &Grid) -> Spot {
+        grid.spot_at(self.pos)
     }
 
-    /// A drag, once per cell it comes to.
+    /// An event of the pointer where it is.
+    fn at(&self, kind: PointerKind, grid: &Grid, mods: Modifiers) -> Input {
+        Input::Pointer(pointer_at(kind, self.spot(grid), mods))
+    }
+
+    /// A drag, once per place it comes to.
     fn moved(&mut self, grid: &Grid) -> Option<Input> {
-        let (button, col, row) = self.drag?;
-        let cell = grid.cell_at(self.pos);
-        if (cell.x, cell.y) == (col, row) {
+        let (button, last) = self.drag?;
+        let spot = self.spot(grid);
+        if spot == last {
             return None;
         }
-        self.drag = Some((button, cell.x, cell.y));
+        self.drag = Some((button, spot));
         Some(self.at(PointerKind::Drag(button), grid, Modifiers::default()))
     }
 
     fn click(&mut self, click: Click, grid: &Grid) -> Option<Input> {
         let button = click.button;
         if click.pressed {
-            let cell = grid.cell_at(self.pos);
-            self.drag = Some((button, cell.x, cell.y));
+            self.drag = Some((button, self.spot(grid)));
             return Some(self.at(PointerKind::Down(button), grid, click.mods));
         }
         // Not the button of the drag: its press was replaced by a later one.
@@ -243,6 +240,16 @@ impl Translator {
                 std::iter::repeat_n(input, count.abs().min(MAX_NOTCHES) as usize)
             })
             .collect()
+    }
+}
+
+fn pointer_at(kind: PointerKind, spot: Spot, mods: Modifiers) -> Pointer {
+    Pointer {
+        kind,
+        col: spot.col,
+        row: spot.row,
+        mods,
+        within: spot.within,
     }
 }
 

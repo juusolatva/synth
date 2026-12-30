@@ -152,6 +152,7 @@ fn a_lost_focus_ends_a_drag_where_it_was() {
         col: 9,
         row: 5,
         mods: Modifiers::default(),
+        within: Some(app_core::Within { x: 128, y: 128 }),
     };
     let lost = give(Event::WindowFocused(false));
     assert_eq!(lost, [Input::Pointer(up), Input::FocusLost]);
@@ -195,7 +196,7 @@ fn pointers(events: &[Event]) -> Vec<(PointerKind, u16, u16)> {
 }
 
 #[test]
-fn a_drag_steps_by_cells() {
+fn a_drag_steps_by_places() {
     let left = PointerButton::Primary;
     let events = [
         Event::PointerMoved(mid(1, 1)),
@@ -210,6 +211,8 @@ fn a_drag_steps_by_cells() {
         pointers(&events),
         [
             (PointerKind::Down(Button::Left), 20, 6),
+            // Two points on, in the same cell.
+            (PointerKind::Drag(Button::Left), 20, 6),
             (PointerKind::Drag(Button::Left), 22, 6),
             (PointerKind::Drag(Button::Left), 0, 5),
             (PointerKind::Up(Button::Left), 0, 5),

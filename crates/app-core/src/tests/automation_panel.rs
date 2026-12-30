@@ -219,6 +219,7 @@ fn a_press_outside_the_graph_and_the_names_leaves_the_panel() {
                     col,
                     row,
                     mods,
+                    within: None,
                 });
             }
             assert!(!app.auto_focused(), "{what} {button:?}");

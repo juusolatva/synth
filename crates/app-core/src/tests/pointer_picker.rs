@@ -44,6 +44,7 @@ fn send(app: &mut App, kind: PointerKind, (col, row): (u16, u16)) {
         col,
         row,
         mods: NO_MODS,
+        within: None,
     });
 }
 
@@ -109,6 +110,7 @@ fn other_pointer_input_leaves_the_list_as_it_is() {
             ctrl: true,
             ..NO_MODS
         },
+        within: None,
     });
     assert_eq!(app.view(), before);
     app.set_mouse(false);

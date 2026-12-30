@@ -22,6 +22,7 @@ fn send(app: &mut App, kind: PointerKind, (col, row): (u16, u16), mods: Modifier
         col,
         row,
         mods,
+        within: None,
     });
 }
 
