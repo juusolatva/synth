@@ -42,6 +42,7 @@ Guidance for coding agents working in this repository.
 ## Dependencies
 
 - Before adding or using a crate API, check its current docs (Context7 or docs.rs). PLAN.md section 8 marks which crates are still unverified.
+- A dependency with a licence that `about.toml` does not list stops the release build: read the licence before adding it there.
 - Avoid on the audio path: `tokio`, `rand`, `arc-swap`, `triple_buffer`, general audio-graph crates.
 
 ## Style
@@ -82,7 +83,7 @@ WSL2 cannot verify everything. Listening and real audio devices need a real Linu
 3. The workflow builds, tests and checks the packages, then drafts the release with a `.sha256` file per package (never one `SHA256SUMS` for all) and generated notes. v0 versions are pre-releases. A failure drafts nothing: fix it, delete the tag (`git push --delete origin vX.Y.Z`, `git tag -d vX.Y.Z`) and tag again.
 4. Look at the draft, try a package, and publish it.
 
-Pull requests that touch the code build and check the packages too, and keep them as workflow artifacts for 14 days. `scripts/package.sh` makes one locally in `dist/`; on a system newer than the glibc it allows, set `GLIBC_BASELINE`.
+Pull requests that touch the code build and check the packages too, and keep them as workflow artifacts for 14 days. `scripts/package.sh` makes one locally in `dist/` (it needs `cargo install --locked cargo-about --features cli`); on a system newer than the glibc it allows, set `GLIBC_BASELINE`.
 
 ## CodeScene
 

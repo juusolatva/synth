@@ -76,7 +76,7 @@ songs/       the demo song (*.song.ron)
 
 ## Installing
 
-Packages for Linux on x86_64 and aarch64 are on the [Releases](https://github.com/juusolatva/synth/releases) page once a version is released, each with a `.sha256` file of its own. A package holds both programs, `synth` (terminal) and `synth-gui` (window):
+Packages for Linux on x86_64 and aarch64 are on the [Releases](https://github.com/juusolatva/synth/releases) page once a version is released, each with a `.sha256` file of its own. A package holds both programs, `synth` (terminal) and `synth-gui` (window), and in `licenses/` the licences of the libraries and fonts built into them:
 
 ```sh
 sha256sum -c synth-*.tar.gz.sha256

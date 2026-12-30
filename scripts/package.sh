@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the package of a release (.github/workflows/release.yml): both programs
 # for this machine in dist/synth-VERSION-TARGET.tar.gz, with a .sha256 file in
-# the format of `sha256sum -c` beside it.
+# the format of `sha256sum -c` beside it. Needs cargo-about.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -34,6 +34,23 @@ for program in synth synth-gui; do
     cp "$file" "dist/$name/"
 done
 cp README.md LICENSE "dist/$name/"
+
+# The licences of what is built in: the crates (about.toml says which licences
+# are accepted; another one stops here), the fonts of the window version, whose
+# files name their authors, and Rust's standard library.
+licenses=dist/$name/licenses
+mkdir -p "$licenses/fonts"
+cargo about generate --workspace --locked --fail --target "$target" \
+    -o "$licenses/crates.txt" scripts/licenses.hbs
+fonts=$(cargo metadata --format-version 1 --locked | python3 -c '
+import json, os, sys
+for package in json.load(sys.stdin)["packages"]:
+    if package["name"] == "epaint_default_fonts":
+        print(os.path.dirname(package["manifest_path"]))')
+cp "$fonts"/fonts/*.txt "$licenses/fonts/"
+cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" \
+    "$licenses/rust-standard-library.html"
+chmod -R u=rwX,go=rX "dist/$name"
 
 cd dist
 tar --sort=name --owner=0 --group=0 --numeric-owner -czf "$name.tar.gz" "$name"

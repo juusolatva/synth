@@ -27,6 +27,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
+      - 'about.toml'
       - 'crates/**'
       - 'presets/**'
       - 'songs/**'
@@ -86,6 +87,13 @@ jobs:
             exit 1
           fi
 
+      # For the licences of the crates in the package.
+      - name: Install cargo-about
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        with:
+          tool: cargo-about@0.9.3
+          fallback: none
+
       - name: Test
         if: matrix.test
         run: cargo test --workspace --locked
@@ -140,7 +148,10 @@ jobs:
           cd download
           sha256sum -c "$package.tar.gz.sha256"
           tar -xzf "$package.tar.gz"
-          ls -l "$package"
+          ls -lR "$package"
+          for file in crates.txt rust-standard-library.html fonts/OFL.txt fonts/UFL.txt; do
+            test -s "$package/licenses/$file"
+          done
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "PACKAGE=$PWD/$package" >> "$GITHUB_ENV"
 

@@ -1,0 +1,22 @@
+# cargo-about: the licences of the crates built into the programs, for
+# licenses/crates.txt in the release packages (scripts/package.sh).
+# A crate that offers a choice gets the first one here that it has. A licence
+# that is not here stops the package: read it before adding it.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "WTFPL",
+    # Of the fonts in epaint_default_fonts, whose own files are added whole.
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+private = { ignore = true }
