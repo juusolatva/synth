@@ -74,6 +74,28 @@ impl Picture {
             .1
     }
 
+    /// The colour of the text `wanted` that starts in `cell`.
+    pub(crate) fn ink(&self, wanted: &str, cell: Rect) -> Option<Color32> {
+        self.shapes.iter().find_map(|shape| match &shape.shape {
+            Shape::Text(t) if t.galley.text() == wanted && cell.contains(t.pos) => {
+                Some(t.galley.job.sections[0].format.color)
+            }
+            _ => None,
+        })
+    }
+
+    /// The boxes of the discs of `colour`.
+    pub(crate) fn discs(&self, colour: Color32) -> Vec<Rect> {
+        let disc = |shape: &ClippedShape| match &shape.shape {
+            Shape::Circle(c) if c.fill == colour => Some(Rect::from_center_size(
+                c.center,
+                Vec2::splat(c.radius * 2.0),
+            )),
+            _ => None,
+        };
+        self.shapes.iter().filter_map(disc).collect()
+    }
+
     /// The filled rectangles of `colour`.
     pub(crate) fn blocks(&self, colour: Color32) -> Vec<Rect> {
         let block = |shape: &ClippedShape| match &shape.shape {
@@ -184,7 +206,13 @@ fn nothing_is_written_outside_the_window() {
     for (cols, rows) in SIZES {
         let (mut app, grid) = demo(cols, rows);
         let window = grid.rect(grid.area()).expand(0.5);
-        for action in [None, Some(Action::ScreenPattern), Some(Action::HelpToggle)] {
+        let mixer = Some(Action::ScreenMixer);
+        for action in [
+            None,
+            mixer,
+            Some(Action::ScreenPattern),
+            Some(Action::HelpToggle),
+        ] {
             if let Some(action) = action {
                 app.dispatch(action);
             }
@@ -292,3 +320,5 @@ fn the_automation_panel_is_drawn_when_open() {
     let title = &auto.expect("the panel").title;
     assert!(Picture::of(&view, grid).shows(title));
 }
+
+mod mixer;

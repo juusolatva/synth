@@ -10,7 +10,7 @@ SHIFT = "Shift_L"
 # Characters whose X key name is not the character itself.
 KEYSYMS = {
     ":": "colon", " ": "space", "/": "slash", ".": "period", "-": "minus",
-    "_": "underscore", "!": "exclam", "\n": "Return",
+    "_": "underscore", "!": "exclam", "\n": "Return", "?": "question",
 }
 CLIENT_MESSAGE = 33
 
@@ -118,7 +118,7 @@ class Display:
 
     def type(self, text):
         for char in text:
-            shifted = char.isupper() or char in ":_!"
+            shifted = char.isupper() or char in ":_!?"
             name = KEYSYMS.get(char, char)
             if shifted:
                 self._key(SHIFT, 1)

@@ -3,8 +3,11 @@
 
 mod arrangement;
 mod automation;
+mod editor;
+mod mixer;
 mod overlay;
 mod pen;
+mod strip;
 mod theme;
 mod transport;
 
@@ -48,7 +51,7 @@ pub fn cell_size(ctx: &Context) -> Vec2 {
 
 /// Whether the GUI draws `screen`; the others are the terminal's for now.
 pub fn is_drawn(screen: Screen) -> bool {
-    screen == Screen::Arrangement
+    matches!(screen, Screen::Arrangement | Screen::Mixer)
 }
 
 /// The screen of the tab at column `col` of the tab row.
@@ -68,6 +71,7 @@ pub fn draw(painter: &Painter, grid: &Grid, view: &ViewSnapshot) {
     draw_tabs(&pen, areas.tabs, view.screen);
     match view.screen {
         Screen::Arrangement => arrangement::draw(&pen, areas.body, view),
+        Screen::Mixer => mixer::draw(&pen, areas.body, view),
         other => draw_missing(&pen, areas.body, other),
     }
     draw_status(&pen, areas.status, view);

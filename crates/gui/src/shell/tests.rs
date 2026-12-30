@@ -228,6 +228,23 @@ fn as_terminal(step: &Step, app: &mut App) {
     }
 }
 
+/// Where a fader's cap is and a place `rows` above it, on the Mixer.
+fn fader_drag(grid: &Grid, rows: u16) -> Step {
+    let (mut app, _) = demo(120, 36);
+    app.dispatch(Action::ScreenMixer);
+    app.set_viewport(grid.viewport());
+    let view = app.view();
+    let mixer = view.mixer.as_ref().unwrap();
+    let layout = &mixer.layout;
+    let (x, y) = layout.absolute_origin(grid.areas().body);
+    let cap = app_core::fader_cap_row(mixer.strips[0].fader_fill, layout.fader_rows());
+    let at = (
+        x + u16::from(layout.fader_col),
+        y + layout.rows.meter_top + 1 + u16::from(cap),
+    );
+    Step::Drag(at, (at.0, at.1 + rows))
+}
+
 /// The milestone's criterion: one session on one song gives the same file from
 /// both frontends.
 #[test]
@@ -244,6 +261,10 @@ fn both_frontends_edit_a_song_alike() {
             Step::Drag((lanes.x + 2, lanes.y + 2), (lanes.x + 34, lanes.y + 2)),
             Step::Type("+Ms"),
             Step::Type("u"),
+            // On the Mixer a fader dragged down, and the other track panned.
+            Step::Type("4"),
+            fader_drag(&grid, 4),
+            Step::Type("lL"),
             Step::Save(dir.join(name)),
         ]
     };
@@ -259,6 +280,11 @@ fn both_frontends_edit_a_song_alike() {
         as_terminal(step, &mut terminal);
         terminal.tick(now_ms);
     }
+    // The session did change what it is about.
+    let strips = terminal.view().mixer.expect("the Mixer").strips;
+    assert!(strips.iter().any(|s| s.fader_db < -1.0), "no fader moved");
+    assert!(strips.iter().any(|s| s.pan > 0.0), "nothing panned");
+    terminal.dispatch(Action::ScreenArrangement);
     assert_ne!(terminal.view().arrangement, original.arrangement);
 
     let (mut app, _) = demo(120, 36);

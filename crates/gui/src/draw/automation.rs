@@ -22,10 +22,10 @@ pub(super) fn draw(lanes: &Lanes, geom: AutoGeom, view: &ViewSnapshot) {
     draw_names(pen, geom.lanes(), auto);
     let graph = pen.grid().rect(geom.graph());
     pen.block(graph, theme::BACKGROUND);
+    draw_cursor(lanes, graph);
     if let Some(text) = &auto.empty {
         pen.line(geom.graph(), text, theme::TEXT);
     }
-    draw_cursor(lanes, graph);
     draw_line(lanes, graph, auto);
     draw_points(lanes, geom.graph(), auto);
     draw_playhead(lanes, view, graph);

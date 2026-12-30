@@ -26,6 +26,9 @@ TITLE = " - synth"
 # The start of the demo song's loop on the ruler, and a place a bar later.
 LOOP_START = (631, 100)
 LATER = (881, 100)
+# The cap of the first strip's fader on the Mixer, and a place lower down.
+FADER = (43, 326)
+LOWER = (43, 450)
 # A place on the demo song's first clip, beside its name, and the clip's colour.
 CLIP = (300, 118)
 CLIP_COLOUR = (116, 156, 240)
@@ -133,17 +136,27 @@ def keys(session):
     return "M muted a track, :w saved it, q quit"
 
 
-def mouse(session):
+def drag_and_undo(session, start, end):
     before = session.save()
-    session.display.drag(LOOP_START, LATER)
+    session.display.drag(start, end)
     session.wait_changed(True)
-    assert session.save() != before, "the loop was not moved"
+    assert session.save() != before, "the drag changed nothing"
     session.display.type("u")
     session.wait_changed(True)
     assert session.save() == before, "u did not take the drag back"
     session.display.type("q")
     session.wait_exit()
+
+
+def mouse(session):
+    drag_and_undo(session, LOOP_START, LATER)
     return "a drag moved the start of the loop and one u took it back"
+
+
+def mixer(session):
+    session.display.type("4")
+    drag_and_undo(session, FADER, LOWER)
+    return "a drag moved a fader and one u took it back"
 
 
 def close_button(session):
@@ -207,7 +220,7 @@ def main():
     check_refusals(binary)
     server, name = start_server()
     try:
-        for case in [picture, keys, mouse, close_button, terminate]:
+        for case in [picture, keys, mouse, mixer, close_button, terminate]:
             with tempfile.TemporaryDirectory() as folder:
                 session = Session(binary, name, folder)
                 try:

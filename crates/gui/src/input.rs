@@ -140,7 +140,14 @@ impl Translator {
 
     fn text(&mut self, text: &str) -> Vec<Input> {
         let handled = self.handled.take();
-        if handled.is_some_and(|c| text.eq_ignore_ascii_case(c.encode_utf8(&mut [0; 4]))) {
+        // The text of a chord may be another character of the same key, as `>`
+        // for Alt-Shift-`.`; that of a space is a space, or an accent that
+        // waited for it.
+        let own = match handled {
+            Some(' ') => text == " ",
+            handled => handled.is_some(),
+        };
+        if own {
             return Vec::new();
         }
         if let (Some(waiting), Some(c)) = (self.waiting.take(), only_char(text)) {
