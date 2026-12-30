@@ -31,6 +31,33 @@ fn roll_view_windows_notes_to_visible_range() {
     );
 }
 
+/// For a frontend that draws finer than a column.
+#[test]
+fn roll_view_has_exact_note_ends_and_playhead() {
+    let notes = vec![note(1, 30, 100, 60), note(2, 2160, 1000, 60)];
+    let kept = app_with_notes(notes, 20);
+    let ends: Vec<_> = kept.view().roll.notes.iter().map(|n| n.end_ticks).collect();
+    assert_eq!(ends, [130, 3160], "also past the window's edge");
+
+    let (mut app, mut engine) = super::running(kept.project.clone());
+    app.ui.viewport.roll_cols = 20;
+    press(&mut app, "space");
+    let mut between = 0;
+    for ms in 1..=20 {
+        super::render(&mut engine, 1_111);
+        app.tick(ms * 20);
+        let roll = app.view().roll;
+        let col = roll.playhead_tick.map(|tick| {
+            let ticks = tick - roll.scroll_tick;
+            between += u32::from(ticks % roll.ticks_per_col != 0);
+            u16::try_from(ticks / roll.ticks_per_col).unwrap()
+        });
+        assert_eq!(col, roll.playhead_col);
+        assert!(col.is_some());
+    }
+    assert!(between > 0, "never between two columns");
+}
+
 #[test]
 fn roll_view_ignores_notes_past_the_pattern_end() {
     let app = app_with_notes(vec![note(1, 15_360, 240, 60), note(2, 0, 240, 60)], 255);

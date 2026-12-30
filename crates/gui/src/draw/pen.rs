@@ -1,7 +1,7 @@
 //! Drawing in cells: text on the grid, and shapes at fractions of a cell.
 
 use app_core::{CellPos, CellRect};
-use eframe::egui::{Align2, Color32, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{Align2, Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 
 use super::{LEADING, font, theme};
 use crate::grid::Grid;
@@ -45,6 +45,19 @@ impl<'a> Pen<'a> {
     /// A filled block with round corners.
     pub(super) fn round_block(&self, rect: Rect, colour: Color32) {
         self.painter.rect_filled(rect, ROUND, colour);
+    }
+
+    /// A block that goes on out of sight at its left or right: no round
+    /// corners there.
+    pub(super) fn cut_block(&self, rect: Rect, (left, right): (bool, bool), colour: Color32) {
+        let round = |cut: bool| if cut { 0 } else { ROUND as u8 };
+        let corners = CornerRadius {
+            nw: round(left),
+            sw: round(left),
+            ne: round(right),
+            se: round(right),
+        };
+        self.painter.rect_filled(rect, corners, colour);
     }
 
     /// A value as a bar over `cells`, `fill` of it lit.

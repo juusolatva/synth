@@ -53,6 +53,8 @@ pub struct RollNote {
     /// Where the note starts, in pattern ticks (a column may hold several
     /// starts at a coarse zoom).
     pub start_ticks: Tick,
+    /// Where it ends, in pattern ticks, for a frontend finer than a column.
+    pub end_ticks: Tick,
     pub col: u16,
     /// At least 1, and never past the right edge.
     pub width_cols: u16,
@@ -136,6 +138,8 @@ pub struct RollView {
     /// The playhead's column, when it is inside a clip of the edited pattern
     /// on the edited track and inside the window.
     pub playhead_col: Option<u16>,
+    /// The pattern tick it is at, while `playhead_col` is there.
+    pub playhead_tick: Option<Tick>,
     pub follow: bool,
     /// Set on a drum track: the view is the step grid.
     pub drum: Option<DrumGrid>,
@@ -223,6 +227,9 @@ impl App {
         let selection = self.selection_rect();
         let cursor_note = self.note_under_cursor();
         let row_list = self.row_list(rows);
+        let playhead = self
+            .roll_playhead_tick()
+            .filter(|tick| columns.shown().contains(tick));
         let mut notes = pattern.map_or_else(Vec::new, |p| {
             roll_notes(p, columns, &row_list, &|n| self.is_selected(n, selection))
         });
@@ -257,10 +264,8 @@ impl App {
                     cursor_note.map(|n| n.start),
                 )
             },
-            playhead_col: self.roll_playhead_tick().and_then(|tick| {
-                let shown = visible_range(ui.scroll_tick, window);
-                shown.contains(&tick).then(|| columns.col(tick))
-            }),
+            playhead_col: playhead.map(|tick| columns.col(tick)),
+            playhead_tick: playhead,
             follow: self.ui.follow,
             drum,
         }
@@ -327,6 +332,7 @@ fn roll_notes(
             Some(RollNote {
                 id: n.id,
                 start_ticks: n.start,
+                end_ticks: n.start + n.length,
                 col,
                 width_cols: end - col,
                 row,

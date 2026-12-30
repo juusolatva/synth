@@ -96,6 +96,36 @@ impl Picture {
         self.shapes.iter().filter_map(disc).collect()
     }
 
+    /// The x of the upright lines of `colour`.
+    pub(crate) fn uprights(&self, colour: Color32) -> Vec<f32> {
+        let line = |shape: &ClippedShape| match &shape.shape {
+            Shape::LineSegment { points, stroke } if stroke.color == colour => {
+                (points[0].x == points[1].x).then_some(points[0].x)
+            }
+            _ => None,
+        };
+        self.shapes.iter().filter_map(line).collect()
+    }
+
+    /// The outlines of `colour`.
+    pub(crate) fn outlines(&self, colour: Color32) -> Vec<Rect> {
+        let outline = |shape: &ClippedShape| match &shape.shape {
+            Shape::Rect(r) if r.stroke.color == colour && r.stroke.width > 0.0 => Some(r.rect),
+            _ => None,
+        };
+        self.shapes.iter().filter_map(outline).collect()
+    }
+
+    /// Whether the left and the right corners of the block `rect` are round.
+    pub(crate) fn round_ends(&self, rect: Rect) -> (bool, bool) {
+        let corners = |shape: &ClippedShape| match &shape.shape {
+            Shape::Rect(r) if r.rect == rect => Some(r.corner_radius),
+            _ => None,
+        };
+        let corners = self.shapes.iter().find_map(corners).expect("the block");
+        (corners.nw > 0, corners.ne > 0)
+    }
+
     /// The filled rectangles of `colour`.
     pub(crate) fn blocks(&self, colour: Color32) -> Vec<Rect> {
         let block = |shape: &ClippedShape| match &shape.shape {
@@ -176,6 +206,50 @@ fn every_clip_is_drawn_over_the_cells_that_take_its_clicks() {
             }
         }
         assert!(seen >= 3, "{seen} clips at {cols}x{rows}");
+    }
+}
+
+/// Every number that is drawn starts at its column of `row`.
+pub(crate) fn assert_ruler(picture: &Picture, row: Rect, marks: &[app_core::RulerMark]) {
+    let cell = font_cell();
+    let texts = picture.texts();
+    let numbers: Vec<_> = texts
+        .iter()
+        .filter(|(text, rect, _)| row.contains(rect.min) && text.parse::<u32>().is_ok())
+        .collect();
+    assert!(numbers.len() >= 3, "{numbers:?}");
+    for (text, rect, _) in &numbers {
+        let at_mark = |m: &&app_core::RulerMark| {
+            (row.left() + f32::from(m.col) * cell.x - rect.left()).abs() < 0.5
+        };
+        let mark = marks.iter().find(at_mark).expect("a mark at the number");
+        assert_eq!(&mark.label, text);
+    }
+}
+
+#[test]
+fn the_ruler_numbers_the_columns_that_seek_there() {
+    for (cols, rows) in SIZES {
+        let (app, grid) = demo(cols, rows);
+        let view = app.view();
+        let arr = view.arrangement.as_ref().unwrap();
+        let geom = ArrGeom::new(grid.areas().body);
+        let row = CellRect {
+            y: geom.ruler_row().y,
+            h: 1,
+            ..geom.lanes()
+        };
+        let picture = Picture::of(&view, grid);
+        assert_ruler(&picture, grid.rect(row), &arr.ruler);
+        let headers = CellRect {
+            x: 1,
+            w: row.x - 1,
+            ..row
+        };
+        let headers = grid.rect(headers).shrink(1.0);
+        let texts = picture.texts();
+        let stray = texts.iter().find(|(_, rect, _)| headers.contains(rect.min));
+        assert!(stray.is_none(), "{stray:?} in {headers:?}");
     }
 }
 
@@ -322,3 +396,4 @@ fn the_automation_panel_is_drawn_when_open() {
 }
 
 mod mixer;
+mod pattern;

@@ -19,7 +19,7 @@ A self-contained music-making app written in Rust:
 - **Distortion and cabinet**: overdrive, distortion, fuzz and octave fuzz modes on the Drive effect, and a guitar amp and speaker cabinet made of filters.
 - **Mixer**: one channel strip per track (gain, pan, mute/solo, insert effects, sends), return buses, and a master chain ending in a limiter, with metering.
 
-The main frontend is a terminal UI (ratatui + crossterm). `synth-gui` shows the Arrangement and the Mixer in a window (egui), on the same engine, songs and keys; its Pattern and Instrument screens are not drawn yet.
+The main frontend is a terminal UI (ratatui + crossterm). `synth-gui` shows the Arrangement, the Pattern and the Mixer in a window (egui), on the same engine, songs and keys; its Instrument screen is not drawn yet.
 
 ## Status
 
