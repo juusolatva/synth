@@ -74,6 +74,28 @@ impl Picture {
             .1
     }
 
+    /// The colour of the text `wanted` that starts in `cell`.
+    pub(crate) fn ink(&self, wanted: &str, cell: Rect) -> Option<Color32> {
+        self.shapes.iter().find_map(|shape| match &shape.shape {
+            Shape::Text(t) if t.galley.text() == wanted && cell.contains(t.pos) => {
+                Some(t.galley.job.sections[0].format.color)
+            }
+            _ => None,
+        })
+    }
+
+    /// The boxes of the discs of `colour`.
+    pub(crate) fn discs(&self, colour: Color32) -> Vec<Rect> {
+        let disc = |shape: &ClippedShape| match &shape.shape {
+            Shape::Circle(c) if c.fill == colour => Some(Rect::from_center_size(
+                c.center,
+                Vec2::splat(c.radius * 2.0),
+            )),
+            _ => None,
+        };
+        self.shapes.iter().filter_map(disc).collect()
+    }
+
     /// The filled rectangles of `colour`.
     pub(crate) fn blocks(&self, colour: Color32) -> Vec<Rect> {
         let block = |shape: &ClippedShape| match &shape.shape {

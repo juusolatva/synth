@@ -22,7 +22,7 @@ fn hit(mixer: &MixerView, grid: &Grid, rect: Rect) -> (Option<MixerSlot>, MixerH
 }
 
 #[test]
-fn names_and_pans_are_drawn_where_they_are_pressed() {
+fn names_are_drawn_where_they_are_pressed() {
     for (cols, rows) in SIZES {
         let (app, grid) = mixer(cols, rows);
         let view = app.view();
@@ -43,36 +43,145 @@ fn names_and_pans_are_drawn_where_they_are_pressed() {
     }
 }
 
+/// Every corner of `mark`, a little inside it, must be the part `wanted`.
+fn all_hits(mixer: &MixerView, grid: &Grid, mark: Rect, wanted: (MixerSlot, MixerHit)) {
+    let mark = mark.shrink(0.1);
+    for corner in [mark.left_top(), mark.right_top(), mark.left_bottom()] {
+        let point = Rect::from_center_size(corner, Vec2::ZERO);
+        assert_eq!(hit(mixer, grid, point), (Some(wanted.0), wanted.1));
+    }
+}
+
+/// The strip under the cursor and its index.
+fn selected(mixer: &MixerView) -> (usize, &app_core::StripView) {
+    let found = mixer.strips.iter().enumerate().find(|(_, s)| s.selected);
+    found.expect("a selected strip")
+}
+
 /// The caps are the blocks of their size, one per strip and the master last.
-fn caps(picture: &Picture) -> Vec<Rect> {
+fn caps(picture: &Picture, grid: &Grid) -> Vec<Rect> {
+    let size = vec2(grid.cell.x, strip::CAP);
     let mut caps = picture.blocks(theme::BRIGHT);
-    caps.retain(|r| (r.width(), r.height()) == (18.0, 8.0));
+    caps.retain(|r| (r.size() - size).length() < 0.1);
     caps
 }
 
 #[test]
 fn a_fader_cap_is_drawn_where_it_is_taken() {
+    // The first height has its 0 dB on the boundary of two rows.
     for (cols, rows) in SIZES {
         let (mut app, grid) = mixer(cols, rows);
-        for _ in 0..12 {
+        for _ in 0..30 {
             let view = app.view();
             let mixer = view.mixer.as_ref().unwrap();
-            let caps = caps(&Picture::of(&view, grid));
+            let caps = caps(&Picture::of(&view, grid), &grid);
             assert_eq!(caps.len(), mixer.strips.len() + 1);
-            let selected = mixer.strips.iter().position(|s| s.selected).unwrap();
-            let (slot, part) = hit(mixer, &grid, caps[selected]);
-            let rows = mixer.layout.fader_rows();
-            let fill = mixer.strips[selected].fader_fill;
-            assert_eq!(slot, Some(MixerSlot::Strip(selected)));
-            let MixerHit::Fader(row) = part else {
-                panic!("{part:?}");
-            };
-            // On the boundary of two cells either may be the one drawn on.
-            let cap = app_core::fader_cap_row(fill, rows);
-            assert!(row.abs_diff(cap) <= 1, "{row} {cap} at {fill}");
-            type_keys(&mut app, "jjj");
+            let (at, strip) = selected(mixer);
+            let row = app_core::fader_cap_row(strip.fader_fill, mixer.layout.fader_rows());
+            let wanted = (MixerSlot::Strip(at), MixerHit::Fader(row));
+            all_hits(mixer, &grid, caps[at], wanted);
+            type_keys(&mut app, "j");
         }
     }
+}
+
+#[test]
+fn a_pan_thumb_is_drawn_where_it_is_taken() {
+    let (mut app, grid) = mixer(100, 30);
+    type_keys(&mut app, &"H".repeat(30));
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..60 {
+        let view = app.view();
+        let mixer = view.mixer.as_ref().unwrap();
+        let thumbs = Picture::of(&view, grid).discs(theme::BRIGHT);
+        assert_eq!(thumbs.len(), mixer.strips.len());
+        let (at, strip) = selected(mixer);
+        let cell = app_core::PanThumb::of(strip.pan).0;
+        let wanted = (MixerSlot::Strip(at), MixerHit::Pan(cell));
+        all_hits(mixer, &grid, thumbs[at], wanted);
+        seen.insert(cell);
+        type_keys(&mut app, "L");
+    }
+    assert_eq!(seen.len(), 11, "every cell from left to right");
+}
+
+/// The cell at a place of the first strip.
+fn cell_of(mixer: &MixerView, grid: &Grid, col: u16, row: u16) -> Rect {
+    let (x, y) = mixer.layout.absolute_origin(grid.areas().body);
+    grid.rect(CellRect::new(x + col, y + row, 1, 1))
+}
+
+#[test]
+fn the_marks_of_a_fader_and_a_pan_do_not_meet() {
+    let (app, grid) = mixer(100, 30);
+    let mut view = app.view();
+    let strip = &mut view.mixer.as_mut().unwrap().strips[0];
+    strip.fader_text = "-12.0".to_owned();
+    strip.pan_text = "R100".to_owned();
+    strip.fader_mark = Some(app_core::AutoMark::On);
+    strip.pan_mark = Some(app_core::AutoMark::Off);
+    let picture = Picture::of(&view, grid);
+    let mixer = view.mixer.as_ref().unwrap();
+    let ink = |col| picture.ink("A", cell_of(mixer, &grid, col, mixer.layout.rows.db));
+    assert_eq!(ink(5), Some(theme::mark(app_core::AutoMark::On)));
+    assert_eq!(ink(6), Some(theme::mark(app_core::AutoMark::Off)));
+}
+
+#[test]
+fn a_solo_that_does_nothing_is_dim() {
+    let (app, grid) = mixer(100, 30);
+    let mut view = app.view();
+    view.mixer.as_mut().unwrap().strips[1].solo_disabled = true;
+    let picture = Picture::of(&view, grid);
+    let mixer = view.mixer.as_ref().unwrap();
+    let col = u16::from(mixer.layout.flag_cells.solo);
+    let row = mixer.layout.rows.flags;
+    let ink = |col| picture.ink("S", cell_of(mixer, &grid, col, row));
+    assert_eq!(ink(col), Some(theme::TEXT));
+    assert_eq!(ink(col + mixer.layout.strip_pitch), Some(theme::DIM));
+}
+
+#[test]
+fn inserts_sends_and_gain_reduction_are_drawn_in_their_rows() {
+    let (app, grid) = mixer(100, 30);
+    let mut view = app.view();
+    let rows = view.mixer.as_ref().unwrap().layout.rows;
+    let strip = &mut view.mixer.as_mut().unwrap().strips[0];
+    strip.inserts = vec![app_core::InsertSlotView {
+        kind_label: "CP",
+        bypassed: true,
+        selected: false,
+        key: Some("Kick".to_owned()),
+        listen: false,
+    }];
+    strip.sends = vec![app_core::SendView {
+        name: "Rev".to_owned(),
+        level_text: " -12".to_owned(),
+        fill: 0.5,
+        pre: false,
+        selected: false,
+        mark: None,
+    }];
+    strip.meter.gr_eighths = 12;
+    let picture = Picture::of(&view, grid);
+    let mixer = view.mixer.as_ref().unwrap();
+    let at = |col, row| cell_of(mixer, &grid, col, row);
+    let insert = picture.ink("[CP]<Kick", at(0, rows.insert_first));
+    assert_eq!(insert, Some(theme::DIM));
+    let empty = picture.ink("\u{b7}", at(0, rows.insert_first + 1));
+    assert_eq!(empty, Some(theme::DIM));
+    assert!(picture.ink("Rev", at(0, rows.send_first)).is_some());
+    assert!(picture.ink(" -12", at(3, rows.send_first)).is_some());
+    let in_cell = |colour, cell: Rect| {
+        let blocks = picture.blocks(colour);
+        blocks.into_iter().find(|b| cell.contains(b.min))
+    };
+    let bar = in_cell(theme::CYAN, at(7, rows.send_first)).expect("the send's bar");
+    let room = f32::from(mixer.layout.strip_width - 7) * grid.cell.x;
+    assert!((bar.width() - room / 2.0).abs() < 0.1);
+    let gr = at(u16::from(mixer.layout.gr_col), rows.meter_top + 1);
+    let gr = in_cell(theme::RED, gr).expect("the gain reduction");
+    assert!((gr.height() - 1.5 * grid.cell.y).abs() < 0.1);
 }
 
 #[test]
@@ -124,4 +233,6 @@ fn the_effect_editor_draws_its_rows_where_they_are_pressed() {
         seen += 1;
     }
     assert_eq!(seen, geom.visible().len());
+    let bars = picture.blocks(theme::CYAN);
+    assert_eq!(bars.len(), geom.visible().len(), "a bar in every row");
 }

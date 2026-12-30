@@ -1,10 +1,10 @@
 //! One Mixer strip, at the cells that `MixerLayout` gives.
 
 use app_core::{
-    Area, AutoMark, CellRect, InsertSlotView, MeterView, MixerLayout, PanThumb, SendView,
-    StripKind, StripView,
+    Area, CellRect, InsertSlotView, MeterView, MixerLayout, PanThumb, SendView, StripKind,
+    StripView, fader_cap_row,
 };
-use eframe::egui::{Color32, Rect, Stroke, Vec2, pos2, vec2};
+use eframe::egui::{Color32, Rangef, Rect, Stroke, pos2, vec2};
 
 use super::{pen::Pen, theme};
 
@@ -12,8 +12,21 @@ use super::{pen::Pen, theme};
 const SEND_BAR: u16 = 7;
 /// Eighths of a cell, the unit of the meters.
 const EIGHTHS: f32 = 8.0;
-/// The size of a fader cap, in points.
-const CAP: Vec2 = vec2(18.0, 8.0);
+/// The height of a fader cap and the radius of a pan thumb, in points. They are
+/// smaller than a cell, so that all of them is in the cell that takes them.
+pub(super) const CAP: f32 = 8.0;
+pub(super) const THUMB: f32 = 3.0;
+/// The column of an automated fader's mark, after its value.
+const FADER_MARK: u16 = 5;
+
+/// How the letter of a switch is drawn.
+enum Flag {
+    /// On a block of this colour.
+    Lit(Color32),
+    Off,
+    /// It does nothing on this strip.
+    Disabled,
+}
 
 /// A strip being drawn.
 struct Strip<'a> {
@@ -79,26 +92,30 @@ impl Strip<'_> {
     fn flags(&self) {
         let (view, cells) = (self.view, self.layout.flag_cells);
         if view.kind != StripKind::Master {
-            self.flag(cells.mute, "M", view.muted.then_some(theme::RED));
-            let solo = view.soloed && !view.solo_disabled;
-            self.flag(cells.solo, "S", solo.then_some(theme::YELLOW));
+            let on = |on: bool, colour| if on { Flag::Lit(colour) } else { Flag::Off };
+            self.flag(cells.mute, "M", on(view.muted, theme::RED));
+            let solo = if view.solo_disabled {
+                Flag::Disabled
+            } else {
+                on(view.soloed, theme::YELLOW)
+            };
+            self.flag(cells.solo, "S", solo);
         }
         if view.key_only {
-            self.flag(cells.key_only, "K", Some(theme::CYAN));
+            self.flag(cells.key_only, "K", Flag::Lit(theme::CYAN));
         }
     }
 
-    /// A letter, on a block of `lit` when it is on.
-    fn flag(&self, col: u8, letter: &str, lit: Option<Color32>) {
+    fn flag(&self, col: u8, letter: &str, flag: Flag) {
         let cell = self.at(u16::from(col), self.layout.rows.flags, 1);
-        if let Some(colour) = lit {
-            let block = self.pen.grid().rect(cell).expand2(vec2(3.0, -1.0));
-            self.pen.round_block(block, colour);
-        }
-        let ink = if lit.is_some() {
-            theme::LABEL
-        } else {
-            theme::DIM
+        let ink = match flag {
+            Flag::Lit(colour) => {
+                let block = self.pen.grid().rect(cell).expand2(vec2(3.0, -1.0));
+                self.pen.round_block(block, colour);
+                theme::LABEL
+            }
+            Flag::Off => theme::TEXT,
+            Flag::Disabled => theme::DIM,
         };
         self.pen.line(cell, letter, ink);
     }
@@ -119,7 +136,13 @@ impl Strip<'_> {
         let tick = y - 4.0..=y + 4.0;
         painter.vline(line.center().x, tick, Stroke::new(1.0, theme::DIM));
         let x = line.center().x + self.view.pan.clamp(-1.0, 1.0) * line.width() / 2.0;
-        painter.circle_filled(pos2(x, y), 4.0, theme::BRIGHT);
+        let thumb = u16::from(first) + u16::from(PanThumb::of(self.view.pan).0);
+        let cell = self
+            .pen
+            .grid()
+            .rect(self.at(thumb, self.layout.rows.pan, 1));
+        let x = within(Rangef::point(x).expand(THUMB), cell.x_range());
+        painter.circle_filled(pos2(x, y), THUMB, theme::BRIGHT);
         debug_assert_eq!(width, u16::from(PanThumb::LAST) + 1);
     }
 
@@ -135,14 +158,15 @@ impl Strip<'_> {
         } else {
             theme::BRIGHT
         };
-        let fader_mark = mark_span(view.fader_mark);
-        self.pen
-            .spans(self.row(row), &[(&view.fader_text, colour), fader_mark]);
+        self.pen.line(self.row(row), &view.fader_text, colour);
         self.right(row, &view.pan_text, theme::TEXT);
-        if let Some(mark) = view.pan_mark {
-            let width = u16::try_from(view.pan_text.chars().count()).unwrap_or(0);
-            let col = self.cells.w.saturating_sub(width + 1);
-            self.pen.line(self.at(col, row, 1), "A", theme::mark(mark));
+        // As in the terminal: a blank before the pan where there is room.
+        let width = u16::try_from(view.pan_text.chars().count()).unwrap_or(0);
+        let pan_mark = self.cells.w.saturating_sub(width + 2).max(FADER_MARK + 1);
+        for (mark, col) in [(view.fader_mark, FADER_MARK), (view.pan_mark, pan_mark)] {
+            if let Some(mark) = mark {
+                self.pen.line(self.at(col, row, 1), "A", theme::mark(mark));
+            }
         }
     }
 
@@ -158,6 +182,10 @@ impl Strip<'_> {
                 theme::TEXT
             };
             self.pen.line(self.row(y), &insert_text(slot), colour);
+        }
+        let shown = u16::try_from(self.view.inserts.len()).unwrap_or(u16::MAX);
+        for y in rows.insert_first.saturating_add(shown)..rows.send_first {
+            self.pen.line(self.at(0, y, 1), "\u{b7}", theme::DIM);
         }
         self.more(rows.send_first - 1, self.view.insert_more);
     }
@@ -283,18 +311,20 @@ impl Strip<'_> {
         let y = |fill: f32| column.bottom() - fill.clamp(0.0, 1.0) * column.height();
         let painter = self.pen.painter();
         painter.vline(x, column.y_range(), Stroke::new(2.0, theme::BORDER));
-        let zero = x - CAP.x / 2.0..=x + CAP.x / 2.0;
-        painter.hline(
-            zero,
-            y(self.view.zero_db_fill),
-            Stroke::new(1.0, theme::DIM),
-        );
+        let zero = Stroke::new(1.0, theme::DIM);
+        painter.hline(column.x_range(), y(self.view.zero_db_fill), zero);
         let colour = if self.view.fader_over {
             theme::RED
         } else {
             theme::BRIGHT
         };
-        let cap = Rect::from_center_size(pos2(x, y(self.view.fader_fill)), CAP);
+        let fill = self.view.fader_fill;
+        let row = u16::from(fader_cap_row(fill, self.view.meter.rows));
+        let first = self.layout.rows.meter_top + 1;
+        let cell = self.at(u16::from(self.layout.fader_col), first + row, 1);
+        let cap = Rangef::point(y(fill)).expand(CAP / 2.0);
+        let middle = within(cap, self.pen.grid().rect(cell).y_range());
+        let cap = Rect::from_center_size(pos2(x, middle), vec2(column.width(), CAP));
         self.pen.round_block(cap, colour);
         painter.hline(
             cap.x_range(),
@@ -304,9 +334,12 @@ impl Strip<'_> {
     }
 }
 
-/// `A` after a value whose track automates it.
-fn mark_span(mark: Option<AutoMark>) -> (&'static str, Color32) {
-    mark.map_or(("", theme::DIM), |mark| (" A", theme::mark(mark)))
+/// The middle of `mark` once it is moved into `cell`, by which the mouse takes
+/// it.
+fn within(mark: Rangef, cell: Rangef) -> f32 {
+    let room = ((cell.span() - mark.span()) / 2.0).max(0.0);
+    mark.center()
+        .clamp(cell.center() - room, cell.center() + room)
 }
 
 /// `[CP]<Kick`: the kind and the key, `>` while the key is listened to.

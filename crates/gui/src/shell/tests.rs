@@ -280,6 +280,10 @@ fn both_frontends_edit_a_song_alike() {
         as_terminal(step, &mut terminal);
         terminal.tick(now_ms);
     }
+    // The session did change what it is about.
+    let strips = terminal.view().mixer.expect("the Mixer").strips;
+    assert!(strips.iter().any(|s| s.fader_db < -1.0), "no fader moved");
+    assert!(strips.iter().any(|s| s.pan > 0.0), "nothing panned");
     terminal.dispatch(Action::ScreenArrangement);
     assert_ne!(terminal.view().arrangement, original.arrangement);
 

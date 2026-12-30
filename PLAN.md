@@ -939,8 +939,8 @@ tmux and screen can swallow the kitty protocol, so detect it at runtime and degr
 - **Proof**: a test plays one session (a new track and clip, a clip dragged and resized, mute, solo, undo, a fader and a pan) as egui events in the GUI and as keys and cell pointers in a bare `App`, and the two saved songs are the same byte for byte. `engine`, `project` and `app-core` have no change.
 
 **What the spike found.** The boundary holds. Three things need work in `app-core` before a GUI can be better than the terminal, not only equal to it:
-- `Pointer` holds a cell, so drags step by cells although the picture is finer: a fader moves by the row and a clip edge by the column. A position inside the cell, which the TUI would leave at the middle, would fix that.
-- The view gives some values already rounded for a terminal (a meter's and a fader's eighths, two dots of an automation line per column). They look fine at this size and coarse on a taller window.
+- `Pointer` holds a cell, so drags step by cells although the picture is finer: a fader moves by the row and a clip edge by the column. What the mouse can take is a cell too, so a fader's cap is only one character wide. A position inside the cell, which the TUI would leave at the middle, would fix that.
+- The view gives some values already rounded for a terminal (a meter's eighths, two dots of an automation line per column). They look fine at this size and coarse on a taller window.
 - Messages and help name terminal things (mouse capture, "kitty").
 
 ### 6.9 Terminal application vs GUI application

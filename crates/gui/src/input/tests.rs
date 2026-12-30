@@ -125,6 +125,8 @@ fn punctuation_keeps_its_ctrl_and_alt() {
     let alt = [key(egui::Key::Period, true, ALT), text(".")];
     assert_eq!(fresh(&alt), ["alt-."]);
     assert_eq!(fresh(&[key(egui::Key::Minus, true, CTRL)]), ["ctrl--"]);
+    let shifted = [key(egui::Key::Period, true, ALT | SHIFT), text(">")];
+    assert_eq!(fresh(&shifted).len(), 1, "no plain > beside the chord");
 }
 
 #[test]
