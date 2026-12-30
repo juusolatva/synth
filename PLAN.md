@@ -934,7 +934,7 @@ tmux and screen can swallow the kitty protocol, so detect it at runtime and degr
 - **Frames**: every 16 ms while playing, sounding or within 2 s of input, else every 100 ms.
 - **Closing the window** is `q`, which refuses over unsaved changes.
 - **Drawn**: the Arrangement with its automation panel, the Mixer with the effect editor, and every list, prompt and help page.
-- **Not drawn**: the Pattern and Instrument screens say that they are only in the terminal version. Their keys work, their clicks do nothing.
+- **Not drawn** (until M18b): the Pattern and Instrument screens.
 - **Renderer**: eframe with `glow` (OpenGL) on X11 and Wayland, without the default `wgpu`.
 - **Proof**: a test plays one session (a new track and clip, a clip dragged and resized, mute, solo, undo, a fader and a pan) as egui events in the GUI and as keys and cell pointers in a bare `App`, and the two saved songs are the same byte for byte. `engine`, `project` and `app-core` have no change.
 
@@ -946,9 +946,11 @@ tmux and screen can swallow the kitty protocol, so detect it at runtime and degr
 **Next (M18b).** M18 was only the spike, so M18b finishes the GUI, before the sampler, whose editor can then go into both frontends:
 - **Pattern and Instrument** are drawn from the views and geometry the TUI uses, which also brings their clicks and drags. `app-core` only adds view fields (exact note ends and playhead).
 - **A finer mouse.** `Pointer` gets an optional position inside its cell. The terminal gives none and keeps today's behaviour exactly; an assumed middle, as proposed above, would not do that, because the end rows of a fader and the cell of its cap have rules of their own. With a position, drags follow the pointer continuously, and notes and clips are taken where they are drawn.
-- The coarse automation line and the terminal wording above are fixed with it. Meters keep their eighths.
+- The coarse automation line and the terminal wording above are fixed with it, and so are the curves of the Instrument screen: an envelope is sampled in steps of 1 ms, which a window shows as stairs in the first milliseconds, and the edge of a square wave leans. Meters keep their eighths.
 
 **As built (M18b, Pattern).** `gui/src/draw/pattern.rs`, `velocity_lane.rs` and `ruler.rs` (shared with the Arrangement). Notes lie at their exact start and end (`RollNote::end_ticks`), at least 3 points wide, and the playhead at `RollView::playhead_tick`; both fields are new and the TUI does not use them. Drum hits, the cursor, the selection and the velocity bars are on whole columns, as their hit-tests are. The mouse is the terminal's, in cells. The session of M18's proof now also adds a note and moves it.
+
+**As built (M18b, Instrument).** `gui/src/draw/instrument.rs` (header, page names, lists), `matrix.rs` (the Mod page), `plot.rs` and `param_row.rs`; `editor.rs` is one panel for the Mixer and the Channel page. The curves are lines through all their points, broken where a value is not finite, and a plot with no curve is left out. While the effect editor is open its effect has an outline in the list, where the terminal has a `>`. `app-core` has no change. Every screen is now drawn, so every click is the app's, and `synth-gui` starts on the Pattern as `synth` does. The session of M18's proof now also drags a parameter and a mod amount, and adds and changes an effect.
 
 ### 6.9 Terminal application vs GUI application
 | | **Terminal UI (ratatui)** | **GUI (egui)** |

@@ -4,10 +4,14 @@
 mod arrangement;
 mod automation;
 mod editor;
+mod instrument;
+mod matrix;
 mod mixer;
 mod overlay;
+mod param_row;
 mod pattern;
 mod pen;
+mod plot;
 mod ruler;
 mod strip;
 mod theme;
@@ -52,14 +56,6 @@ pub fn cell_size(ctx: &Context) -> Vec2 {
     })
 }
 
-/// Whether the GUI draws `screen`; the others are the terminal's for now.
-pub fn is_drawn(screen: Screen) -> bool {
-    matches!(
-        screen,
-        Screen::Arrangement | Screen::Pattern | Screen::Mixer
-    )
-}
-
 /// The screen of the tab at column `col` of the tab row.
 pub fn tab_at(col: u16) -> Option<Screen> {
     Screen::ALL.get(usize::from(col / TAB_COLS)).copied()
@@ -78,8 +74,8 @@ pub fn draw(painter: &Painter, grid: &Grid, view: &ViewSnapshot) {
     match view.screen {
         Screen::Arrangement => arrangement::draw(&pen, areas.body, view),
         Screen::Pattern => pattern::draw(&pen, areas.body, view),
+        Screen::Instrument => instrument::draw(&pen, areas.body, view),
         Screen::Mixer => mixer::draw(&pen, areas.body, view),
-        other => draw_missing(&pen, areas.body, other),
     }
     draw_status(&pen, areas.status, view);
     if let Some(picker) = &view.picker {
@@ -107,20 +103,6 @@ fn draw_tabs(pen: &Pen, area: CellRect, shown: Screen) {
             theme::DIM
         };
         pen.line(tab, &format!(" {number} {}", screen.label()), colour);
-    }
-}
-
-/// The body of a screen the GUI does not have.
-fn draw_missing(pen: &Pen, area: CellRect, screen: Screen) {
-    pen.panel(area, screen.label());
-    let lines = [
-        "This screen is only in the terminal version so far.",
-        "Save with :w and open the song with `synth` to see it.",
-        "The keys work here as they do there; clicks do nothing.",
-    ];
-    for (y, line) in (area.y + 2..).zip(lines) {
-        let row = CellRect::new(area.x + 2, y, area.w.saturating_sub(4), 1);
-        pen.line(row, line, theme::TEXT);
     }
 }
 

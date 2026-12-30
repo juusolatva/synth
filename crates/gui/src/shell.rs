@@ -84,8 +84,7 @@ impl<'a> Shell<'a> {
         }
     }
 
-    /// A pointer event, unless it is on a screen that is not drawn: nobody
-    /// should change what they cannot see.
+    /// A pointer event: a press on a tab, or whatever the app makes of it.
     fn point(&mut self, pointer: Pointer, grid: &Grid) {
         if grid.too_small() {
             // Nothing is drawn; the app cancels a drag.
@@ -93,10 +92,9 @@ impl<'a> Shell<'a> {
             return;
         }
         let view = self.app.view();
-        let overlay = view.picker.is_some() || view.help.is_some();
         if let Some(screen) = tab_press(pointer, &view, grid).filter(|_| self.app.mouse_enabled()) {
             self.app.dispatch(screen);
-        } else if overlay || draw::is_drawn(view.screen) {
+        } else {
             self.app.dispatch_pointer(pointer);
         }
     }

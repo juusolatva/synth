@@ -3,8 +3,9 @@
 
 use app_core::{Action, App, ArrGeom, KeyChord, ViewSnapshot};
 use eframe::egui::{
-    Color32, Event, Key, Modifiers, RawInput, Rect, Shape, Ui, ViewportCommand,
-    epaint::ClippedShape,
+    Color32, Event, Key, Modifiers, Pos2, RawInput, Rect, Shape, Ui, ViewportCommand,
+    epaint::{ClippedShape, ColorMode},
+    pos2,
 };
 
 use super::*;
@@ -105,6 +106,15 @@ impl Picture {
             _ => None,
         };
         self.shapes.iter().filter_map(line).collect()
+    }
+
+    /// The points of the bent lines of `colour`.
+    pub(crate) fn curves(&self, colour: Color32) -> Vec<Vec<Pos2>> {
+        let curve = |shape: &ClippedShape| match &shape.shape {
+            Shape::Path(p) if p.stroke.color == ColorMode::Solid(colour) => Some(p.points.clone()),
+            _ => None,
+        };
+        self.shapes.iter().filter_map(curve).collect()
     }
 
     /// The outlines of `colour`.
@@ -285,6 +295,8 @@ fn nothing_is_written_outside_the_window() {
             None,
             mixer,
             Some(Action::ScreenPattern),
+            Some(Action::ScreenInstrument),
+            Some(Action::InstrumentModPage),
             Some(Action::HelpToggle),
         ] {
             if let Some(action) = action {
@@ -368,14 +380,6 @@ fn the_help_shows_its_page() {
 }
 
 #[test]
-fn a_screen_that_is_not_drawn_says_so() {
-    let (mut app, grid) = demo(100, 30);
-    app.dispatch(Action::ScreenInstrument);
-    let picture = Picture::of(&app.view(), grid);
-    assert!(picture.shows("only in the terminal version"));
-}
-
-#[test]
 fn a_small_window_says_what_it_needs() {
     let (mut app, _) = demo(100, 30);
     let grid = grid_of(60, 20);
@@ -395,5 +399,6 @@ fn the_automation_panel_is_drawn_when_open() {
     assert!(Picture::of(&view, grid).shows(title));
 }
 
+mod instrument;
 mod mixer;
 mod pattern;

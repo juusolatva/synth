@@ -12,7 +12,7 @@ fn pattern(size: (u16, u16)) -> (App, Grid) {
 }
 
 /// The default song's track as a drum track, with a kick on the first step.
-fn drums(grid: Grid) -> App {
+pub(super) fn drums(grid: Grid) -> App {
     let mut app = App::new();
     app.set_viewport(grid.viewport());
     app.dispatch(Action::ScreenPattern);

@@ -98,18 +98,16 @@ fn a_key_pressed_as_the_window_hides_counts_once() {
 }
 
 #[test]
-fn clicks_on_a_screen_that_is_not_drawn_do_nothing() {
+fn a_press_on_a_bar_sets_its_parameter() {
     with_shell(|shell, grid| {
         shell.app.dispatch(Action::ScreenInstrument);
-        let before = shell.app.view().instrument;
-        // A bar of the parameter list, which a press sets in the terminal.
+        // The first parameter, below the heading of its section.
         let bar = InstGeom::new(grid.areas().body).bar(1);
-        let at = grid.at(f32::from(bar.x) + 1.5, f32::from(bar.y) + 0.5);
-        for _ in 0..2 {
-            frame(shell, grid, vec![button(at, true), button(at, false)]);
-        }
-        assert!(!shell.app.is_dirty());
-        assert_eq!(shell.app.view().instrument, before);
+        let at = grid.at(f32::from(bar.x) + 7.5, f32::from(bar.y) + 0.5);
+        frame(shell, grid, vec![button(at, true), button(at, false)]);
+        assert!(shell.app.is_dirty());
+        let rows = shell.app.view().instrument.unwrap().rows;
+        assert!((rows[1].fill - 1.0).abs() < 1e-6, "{:?}", rows[1]);
     });
 }
 
@@ -173,6 +171,7 @@ enum Step {
     /// A press, a move and a release, between cells.
     Drag((u16, u16), (u16, u16)),
     DoubleClick((u16, u16)),
+    Enter,
     Save(std::path::PathBuf),
 }
 
@@ -191,6 +190,7 @@ fn as_events(step: &Step, grid: &Grid) -> Vec<Event> {
         Step::DoubleClick(at) => [true, false, true, false]
             .map(|pressed| button(mid(*at), pressed))
             .to_vec(),
+        Step::Enter => vec![enter()],
         Step::Save(path) => {
             let line = format!(":w {}", path.display());
             let mut events: Vec<Event> = line.chars().flat_map(typed).collect();
@@ -210,6 +210,7 @@ fn as_terminal(step: &Step, app: &mut App) {
     };
     match step {
         Step::Type(text) => text.chars().map(KeyChord::char).for_each(press),
+        Step::Enter => press(KeyChord::plain(app_core::Key::Enter)),
         Step::Save(path) => {
             let line = format!(":w {}", path.display());
             line.chars().map(KeyChord::char).for_each(&mut press);
@@ -254,6 +255,29 @@ fn fader_drag(grid: &Grid, rows: u16) -> Step {
     Step::Drag(at, (at.0, at.1 + rows))
 }
 
+/// The session did change what it is about.
+fn assert_session_shows(terminal: &mut App, original: &ViewSnapshot) {
+    let strips = terminal.view().mixer.expect("the Mixer").strips;
+    assert!(strips.iter().any(|s| s.fader_db < -1.0), "no fader moved");
+    assert!(strips.iter().any(|s| s.pan > 0.0), "nothing panned");
+    let notes = terminal.view().roll.notes;
+    let moved = notes.iter().max_by_key(|n| n.id).expect("the new note");
+    assert_eq!((moved.col, u16::from(moved.row)), (16, 4));
+    terminal.dispatch(Action::ScreenInstrument);
+    as_terminal(&Step::Enter, terminal);
+    let sound = |app: &App| app.view().instrument.expect("the sound");
+    let editor = sound(terminal).editor.expect("the effect editor");
+    assert!(!editor.rows[1].is_default, "{:?}", editor.rows[1]);
+    terminal.dispatch(Action::InstrumentPage);
+    let voices = sound(terminal).rows[1].fill;
+    assert!(voices > 0.7, "{voices}");
+    terminal.dispatch(Action::InstrumentModPage);
+    let slot = &sound(terminal).matrix.expect("the mod slots").slots[0];
+    assert!(!slot.changed[..3].contains(&false), "{slot:?}");
+    terminal.dispatch(Action::ScreenArrangement);
+    assert_ne!(terminal.view().arrangement, original.arrangement);
+}
+
 /// The milestone's criterion: one session on one song gives the same file from
 /// both frontends.
 #[test]
@@ -264,6 +288,9 @@ fn both_frontends_edit_a_song_alike() {
     let lanes = ArrGeom::new(grid.areas().body).lanes();
     let roll = RollGeom::new(grid.areas().body, LANE_ROWS).grid();
     let note = (roll.x + 8, roll.y + 6);
+    let inst = InstGeom::new(grid.areas().body);
+    let voices = inst.bar(1);
+    let amount = inst.matrix().bar(0);
     let steps = |name: &str| {
         [
             // A new track with a clip, which is dragged and resized; the track
@@ -276,6 +303,16 @@ fn both_frontends_edit_a_song_alike() {
             Step::Type("2"),
             Step::DoubleClick(note),
             Step::Drag(note, (note.0 + 8, note.1 - 2)),
+            // Its sound: a parameter's bar dragged, a mod slot set by keys and
+            // its amount by a drag, and an effect added and changed.
+            Step::Type("3"),
+            Step::Drag((voices.x + 1, voices.y), (voices.x + 6, voices.y)),
+            Step::Type("mll]ll"),
+            Step::Drag((amount.x + 4, amount.y), (amount.x + 7, amount.y)),
+            Step::Type("fi"),
+            Step::Enter,
+            Step::Enter,
+            Step::Type("jhh"),
             // On the Mixer a fader dragged down, and the other track panned.
             Step::Type("4"),
             fader_drag(&grid, 4),
@@ -295,15 +332,7 @@ fn both_frontends_edit_a_song_alike() {
         as_terminal(step, &mut terminal);
         terminal.tick(now_ms);
     }
-    // The session did change what it is about.
-    let strips = terminal.view().mixer.expect("the Mixer").strips;
-    assert!(strips.iter().any(|s| s.fader_db < -1.0), "no fader moved");
-    assert!(strips.iter().any(|s| s.pan > 0.0), "nothing panned");
-    let notes = terminal.view().roll.notes;
-    let moved = notes.iter().max_by_key(|n| n.id).expect("the new note");
-    assert_eq!((moved.col, u16::from(moved.row)), (16, 4));
-    terminal.dispatch(Action::ScreenArrangement);
-    assert_ne!(terminal.view().arrangement, original.arrangement);
+    assert_session_shows(&mut terminal, &original);
 
     let (mut app, _) = demo(120, 36);
     let mut io = devices();

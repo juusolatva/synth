@@ -182,9 +182,9 @@ With any saved song that has drums, for example the one from R.
 
 ## W The window version
 
-Build it with `cargo build --release -p gui` and start it with `./target/release/synth-gui SONG`, on a copy of a song with a few tracks. It has the Arrangement, the Pattern and the Mixer; the keys are those of the terminal version.
+Build it with `cargo build --release -p gui` and start it with `./target/release/synth-gui SONG`, on a copy of a song with a few tracks. It has all four screens; the keys are those of the terminal version.
 
-**Wait with this part until M18b is merged.** Without the Pattern and Instrument screens you cannot make a song in the window, so most of this would have to be tested again. W7 (CPU) can be done now.
+**W1 and W3 to W7 can be done now.** Wait with W2 until the last part of M18b is merged: it makes the mouse finer, so you would have to test it again.
 
 1. [ ] **W1 The same song.** Play the song in the window and then in the terminal version → it sounds the same, and the playhead and meters follow the music smoothly.
 2. [ ] **W2 Editing.** Move and resize clips, change the loop, draw an automation line, mix with faders and pans, and add an effect and change it; use the mouse for some and the keys for the rest → all of it is heard, and undo takes back one drag at a time. Save, open the song in the terminal version → everything is there. **Write down** where the mouse feels coarse.

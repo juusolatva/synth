@@ -1,21 +1,15 @@
-//! The effect editor: a panel right of the master with the parameters of one
-//! insert.
+//! The effect editor: a panel with the parameters of one insert, right of the
+//! Mixer's master or over the plots of the Instrument screen's Channel page.
 
 use app_core::{
-    BAR_CELLS, CellRect, EditorGeom, InsertEditorView, LABEL_CHARS, MixerView, ParamRowView,
-    VALUE_CHARS,
+    CLOSE_MARK, CellRect, EditorGeom, InsertEditorView, LABEL_CHARS, MixerView, VALUE_CHARS,
 };
 
-use super::{pen::Pen, theme};
+use super::{param_row, pen::Pen, theme};
 
-/// The columns of a parameter's row, as app-core hit-tests its bar.
-const VALUE_COL: u16 = LABEL_CHARS as u16 + 1;
-const BAR_COL: u16 = VALUE_COL + VALUE_CHARS as u16 + 1;
-const MARK_COL: u16 = BAR_COL + BAR_CELLS as u16 + 1;
-
-/// The panel inside `area`, the screen's block, if the editor is open and has
-/// room. It stops above the detail line.
-fn panel(area: CellRect, mixer: &MixerView) -> Option<CellRect> {
+/// The Mixer's panel inside `area`, the screen's block, if the editor is open
+/// and has room. It stops above the detail line.
+fn beside_master(area: CellRect, mixer: &MixerView) -> Option<CellRect> {
     let layout = &mixer.layout;
     let x = area.x + layout.origin.0 + layout.editor_x?;
     let right = area.x + area.w.saturating_sub(1);
@@ -23,59 +17,52 @@ fn panel(area: CellRect, mixer: &MixerView) -> Option<CellRect> {
     (x < right).then(|| CellRect::new(x, area.y + 1, layout.editor_width.min(right - x), height))
 }
 
+/// The Mixer's editor, if it is open.
 pub(super) fn draw(pen: &Pen, area: CellRect, mixer: &MixerView) {
-    let (Some(editor), Some(cells)) = (&mixer.editor, panel(area, mixer)) else {
-        return;
+    if let (Some(editor), Some(cells)) = (&mixer.editor, beside_master(area, mixer)) {
+        panel(pen, &EditorGeom::new(cells, editor), editor);
+    }
+}
+
+/// The editor where `geom` has it.
+pub(super) fn panel(pen: &Pen, geom: &EditorGeom, editor: &InsertEditorView) {
+    let cells = geom.panel();
+    // The Channel page says `bypassed` on a line of its own.
+    let flag = if editor.bypassed && editor.state.is_none() {
+        "  [bypassed]"
+    } else {
+        ""
     };
-    let flag = if editor.bypassed { "  [bypassed]" } else { "" };
     pen.fill(cells, theme::BACKGROUND);
     pen.panel(cells, &format!("{}{flag}", editor.title));
-    let inner = cells.inner();
-    let line = |y: u16| CellRect::new(inner.x, inner.y + y, inner.w, 1);
-    if let Some(key) = &editor.key {
-        pen.line(line(0), &format!("key: {key}"), theme::CYAN);
+    if let Some(close) = geom.close() {
+        pen.fill(close, theme::PANEL);
+        pen.line(close, CLOSE_MARK, theme::BRIGHT);
     }
-    draw_rows(pen, &EditorGeom::new(cells, editor), editor);
+    if let (Some(state), Some(line)) = (editor.state, geom.state_line()) {
+        let text = format!("{:<LABEL_CHARS$} {state:>VALUE_CHARS$}", "state");
+        pen.line(line, &text, theme::BRIGHT);
+    }
+    draw_rows(pen, geom, editor);
+    let inner = cells.inner();
     if let Some(entry) = &editor.entry {
-        pen.typed(line(inner.h.saturating_sub(1)), entry, "");
+        let last = inner.y + inner.h.saturating_sub(1);
+        pen.typed(CellRect::new(inner.x, last, inner.w, 1), entry, "");
     }
 }
 
+/// The parameters in view and, above them, the sidechain key.
 fn draw_rows(pen: &Pen, geom: &EditorGeom, editor: &InsertEditorView) {
     let inner = geom.panel().inner();
-    let visible = geom.visible();
+    let line = |y: u16| CellRect::new(inner.x, y, inner.w, 1);
     // The rows that take clicks are the rows to draw on.
-    let rows = (inner.y..inner.y + inner.h)
-        .filter_map(|y| geom.row_cell((inner.x, y)).map(|(index, _)| (y, index)));
-    for (y, index) in rows.filter(|(_, index)| visible.contains(index)) {
-        let cells = CellRect::new(inner.x, y, inner.w, 1);
-        draw_row(pen, cells, &editor.rows[index], index == editor.selected);
+    let mut rows = (inner.y..inner.y + inner.h)
+        .filter_map(|y| geom.row_cell((inner.x, y)).map(|(index, _)| (y, index)))
+        .peekable();
+    if let (Some(key), Some((first, _))) = (&editor.key, rows.peek()) {
+        pen.line(line(first - 1), &format!("key: {key}"), theme::CYAN);
     }
-}
-
-fn draw_row(pen: &Pen, cells: CellRect, row: &ParamRowView, selected: bool) {
-    let at = |col: u16, width: usize| {
-        let width = u16::try_from(width).unwrap_or(u16::MAX);
-        let room = cells.w.saturating_sub(col);
-        CellRect::new(cells.x + col, cells.y, width.min(room), 1)
-    };
-    if row.header {
-        pen.line(cells, &row.label, theme::CYAN);
-        return;
-    }
-    if selected {
-        pen.fill(cells, theme::TAB);
-    }
-    let colour = if selected || !row.is_default {
-        theme::BRIGHT
-    } else {
-        theme::TEXT
-    };
-    pen.line(at(0, LABEL_CHARS), &row.label, colour);
-    let value = format!("{:>VALUE_CHARS$.VALUE_CHARS$}", row.value_text);
-    pen.line(at(VALUE_COL, VALUE_CHARS), &value, colour);
-    pen.bar(at(BAR_COL, BAR_CELLS), row.fill);
-    if let Some(mark) = row.mark {
-        pen.line(at(MARK_COL, 1), "A", theme::mark(mark));
+    for (y, index) in rows {
+        param_row::draw(pen, line(y), &editor.rows[index], index == editor.selected);
     }
 }

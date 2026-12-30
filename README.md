@@ -19,7 +19,7 @@ A self-contained music-making app written in Rust:
 - **Distortion and cabinet**: overdrive, distortion, fuzz and octave fuzz modes on the Drive effect, and a guitar amp and speaker cabinet made of filters.
 - **Mixer**: one channel strip per track (gain, pan, mute/solo, insert effects, sends), return buses, and a master chain ending in a limiter, with metering.
 
-The main frontend is a terminal UI (ratatui + crossterm). `synth-gui` shows the Arrangement, the Pattern and the Mixer in a window (egui), on the same engine, songs and keys; its Instrument screen is not drawn yet.
+The main frontend is a terminal UI (ratatui + crossterm). `synth-gui` shows the same four screens in a window (egui), on the same engine, songs and keys.
 
 ## Status
 
@@ -48,7 +48,7 @@ M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b
 - M17c: a plucked string as a second sound source, and the Clean, Crunch and Lead String presets.
 - M17d: your own sounds and effect chains, saved as files that every song can use.
 - M17e: a crash cymbal of its own in place of the crash made of oscillators, and a new snare.
-- M18: `synth-gui`, a first window version with the Arrangement and the Mixer.
+- M18: `synth-gui`, a first window version with the Arrangement and the Mixer. M18b adds the Pattern and the Instrument screen; a finer mouse is next.
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 
@@ -162,7 +162,7 @@ The wheel's scrolling also has keys: `Ctrl-y` and `Ctrl-e` scroll up and down, `
 cargo run --release -p gui -- songs/demo.song.ron   # the `synth-gui` binary; the same options
 ```
 
-It needs OpenGL and X11 or Wayland. It draws the Arrangement (with the automation panel) and the Mixer (with the effect editor), and the keys, the `:` commands and the mouse work as in the terminal; a click on a screen's tab opens it. Notes in piano mode last as long as you hold the key. The Pattern and Instrument screens say that they are only in the terminal version: their keys work, but to see them save the song and open it with `synth`. The close button is `q`, so it waits for unsaved changes to be saved.
+It needs OpenGL and X11 or Wayland. It draws all four screens, and the keys, the `:` commands and the mouse work as in the terminal; a click on a screen's tab opens it. Notes in piano mode last as long as you hold the key. The close button is `q`, so it waits for unsaved changes to be saved.
 
 ### Unison, tempo sync and pink noise
 
