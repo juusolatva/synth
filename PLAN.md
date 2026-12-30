@@ -18,7 +18,7 @@ Context7 was queried during the subsystem designs and was not re-queried for thi
 | `hound` 3.5.1 | Used in `engine` since M6: `WavWriter::new(writer, WavSpec)`/`create`, `write_sample` (`f32`, `i16`, `i32` for 24-bit), `finalize()` reports errors, and `Drop` still updates the header (errors ignored). `WavWriter` is not `Debug`, so `WavSink` implements it by hand, and `hound::Error` is mapped to `io::Error`. |
 | `arc-swap` | Verified, but deliberately not used on the audio path. |
 | `midir` 0.11.2 | Verified by reading its source; in use since M14 (section 8). Devices are unchecked on hardware. |
-| `symphonia`, `egui`/`eframe`, `assert_no_alloc`, `arrayvec`, `proptest`, `rustfft`, `tracing`, `libm` | **Unverified.** Context7 had no match or was not queried. Check docs.rs and crates.io before depending on them. |
+| `symphonia`, `assert_no_alloc`, `arrayvec`, `proptest`, `rustfft`, `tracing`, `libm` | **Unverified.** Context7 had no match or was not queried. Check docs.rs and crates.io before depending on them. |
 
 ---
 
@@ -70,8 +70,9 @@ workspace/
                 # command/event types, offline render. Depends on dsp + project. No cpal, no UI.
     audio-io/   # the ONLY crate that touches cpal and midir: device enumeration, stream build, EngineHandle creation, MIDI device manager.
     app-core/   # App, Action, Mode, UiModel, Keymap, ViewSnapshot, Outbox, file IO, the export thread, the `AudioBackend` trait and the audio supervisor (loss detection, rebuild, backoff). No ratatui/crossterm/egui/cpal.
-    tui/        # (bin) ratatui + crossterm frontend
-    gui/        # (bin, later) egui frontend
+    frontend/   # what the two binaries share outside app-core: arguments, audio and MIDI backends, folders, signals, start and end of a session (M18). Uses audio-io; no UI crate.
+    tui/        # (bin `synth`) ratatui + crossterm frontend
+    gui/        # (bin `synth-gui`) egui frontend (M18: Arrangement and Mixer)
   presets/      # factory *.ron patches
 ```
 Rules, checkable with `cargo tree`:
@@ -923,7 +924,17 @@ tmux and screen can swallow the kitty protocol, so detect it at runtime and degr
 - **M14 part B manual checklist (open; what needs the MIDI keyboard, items 1 and 2 first of all, waits until the maintainer has it at hand and does not block merging; piano mode in kitty serves for the rest).** In a real terminal with audio, 100x30: (1) take from the keyboard: `r` in a new song, play a few bars, `r`, and hear them back where they were played; (2) latency by ear: play on the click and see and hear whether the notes sit on the beat; try `:latency`; (3) click level against the song, and `Ctrl-t` off, rec and on; (4) count-in: `COUNT`, the accent on the bar, the song's first beat right after it, `:countin 2` and `0`; (5) drum overdub in a loop: each round is heard on the next; (6) `u` takes back one round at a time and `Ctrl-r` puts it back; (7) punch in and out with `r` while the song plays, and `Space` stops both; (8) `:export`, then open the file in a player: it plays to the end of the tails, and `:export` again, `:export!` and `:export-cancel` behave.
 
 ### 6.8 Path to the GUI (egui)
-`gui` implements `eframe::App`. `update()` calls `app.tick()`, translates `egui::Event`s to the same `Action`s (real key-up events remove the gate fallback), and draws from `ViewSnapshot` with `egui::Painter` (rects, polylines, a custom fader). It calls `request_repaint_after(~16 ms)` while playing. The `project`, `engine`, `audio-io`, undo, keymap and live-input code are unchanged, and only drawing and native-input translation are duplicated. Milestone M18 is a spike (arrangement plus mixer) to prove the boundary. The egui API is **unverified**, so check it then.
+`gui` implements `eframe::App`. `logic()` translates `egui::Event`s to the same keys and pointers (real key-up events remove the gate fallback) and calls `app.tick()`, and `ui()` draws from `ViewSnapshot` with `egui::Painter` (rects, polylines, a custom fader). It calls `request_repaint_after(~16 ms)` while playing. The `project`, `engine`, `audio-io`, undo, keymap and live-input code are unchanged, and only drawing and native-input translation are duplicated. Milestone M18 is a spike (arrangement plus mixer) to prove the boundary.
+
+**As built (M18).**
+- **Cells.** The window is a grid of cells, one monospace character wide and one line high, and `app-core` gets it as its viewport. Geometry, hit-tests, scrolling and every gesture are therefore the terminal's. Drawing is not bound to cells: clip edges, notes, playhead, meters and lines are at their own positions.
+- **`frontend` crate.** The parts of `tui` that are not about a terminal moved there unchanged, so that the GUI does not copy them. This adds a crate to 2.1.
+- **Keys.** A printable key is an egui `Key` event, which has the press and the release, and a `Text` event, which has the character of the keyboard layout. `gui/src/input.rs` joins them and remembers the character for the release. egui's clipboard shortcuts and zoom keys are off, so Ctrl chords reach the keymap.
+- **Events** are taken in `raw_input_hook`, not in `logic`: for a hidden window egui repeats the last frame's events there.
+- **Frames**: every 16 ms while playing, sounding or within 2 s of input, else every 100 ms.
+- **Closing the window** is `q`, which refuses over unsaved changes.
+- **Not drawn**: the Pattern and Instrument screens say that they are only in the terminal version. Their keys work, their clicks do nothing.
+- **Renderer**: eframe with `glow` (OpenGL) on X11 and Wayland, without the default `wgpu`.
 
 ### 6.9 Terminal application vs GUI application
 | | **Terminal UI (ratatui)** | **GUI (egui)** |
@@ -1194,7 +1205,7 @@ Since M12 the example uses real effect keys, a Drive on the bass, a Delay on the
 | `unicode-width` 0.2 | `tui` only: display width of text for layout and clipping (`UnicodeWidthChar`, `UnicodeWidthStr`) | verified (Context7) |
 | `toml` | keymap and config files | verified (M7, Context7) |
 | `midir` 0.11.2 | MIDI input (`audio-io` only; ALSA sequencer, the same `alsa` crate as cpal) | verified (its source), in use since M14; not yet tried with hardware |
-| `eframe`/`egui` | GUI (M18) | **unverified** |
+| `eframe`/`egui` 0.38 | GUI (M18), with `glow` | verified on 2026-12-30 against the tagged source |
 | `arrayvec` | fixed-capacity vectors on the audio path (or hand-roll) | unverified |
 | `directories` | config/preset paths | not used: two environment variables are read by hand (7.1, M17d) |
 | `tracing` + file appender | logging off the audio thread | unverified |

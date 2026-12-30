@@ -39,6 +39,9 @@ forbid app-core "cpal|midir|$ui|audio-io"   # the binary opens audio and hands a
 forbid frontend "$ui"                 # shared by the TUI and the GUI
 forbid_direct frontend "cpal|midir"   # a frontend reaches them only through audio-io
 forbid_direct tui "cpal|midir"
+forbid_direct gui "cpal|midir"
+forbid tui "egui|egui-.*|eframe|winit"
+forbid gui "ratatui|ratatui-.*|crossterm"
 
 if [[ $fail -ne 0 ]]; then exit 1; fi
 echo "crate boundaries OK"
