@@ -21,6 +21,19 @@ pub(super) const GREEN: Color32 = Color32::from_rgb(112, 200, 120);
 pub(super) const CYAN: Color32 = Color32::from_rgb(96, 196, 212);
 pub(super) const MUTED: Color32 = Color32::from_rgb(92, 98, 110);
 
+pub(super) const WHITE_KEY: Color32 = Color32::from_rgb(206, 210, 218);
+pub(super) const BLACK_KEY: Color32 = Color32::from_rgb(20, 22, 26);
+/// The rows of the black keys.
+pub(super) const BLACK_ROW: Color32 = Color32::from_rgb(25, 27, 33);
+/// The softest and the loudest note.
+const SOFT: Color32 = Color32::from_rgb(58, 86, 140);
+const LOUD: Color32 = Color32::from_rgb(130, 232, 246);
+
+/// Brighter for louder notes.
+pub(super) fn velocity(velocity: u8) -> Color32 {
+    SOFT.lerp_to_gamma(LOUD, f32::from(velocity.min(127)) / 127.0)
+}
+
 /// In the order of the terminal's palette.
 const TRACKS: [Color32; 8] = [
     CYAN,

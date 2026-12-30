@@ -29,6 +29,10 @@ LATER = (881, 100)
 # The cap of the first strip's fader on the Mixer, and a place lower down.
 FADER = (43, 326)
 LOWER = (43, 450)
+# The first G5 of the demo song's edited pattern, and a place a beat later and
+# two semitones up.
+NOTE = (215, 333)
+MOVED = (278, 297)
 # A place on the demo song's first clip, beside its name, and the clip's colour.
 CLIP = (300, 118)
 CLIP_COLOUR = (116, 156, 240)
@@ -153,6 +157,12 @@ def mouse(session):
     return "a drag moved the start of the loop and one u took it back"
 
 
+def pattern(session):
+    session.display.type("2")
+    drag_and_undo(session, NOTE, MOVED)
+    return "a drag moved a note and one u took it back"
+
+
 def mixer(session):
     session.display.type("4")
     drag_and_undo(session, FADER, LOWER)
@@ -220,7 +230,7 @@ def main():
     check_refusals(binary)
     server, name = start_server()
     try:
-        for case in [picture, keys, mouse, mixer, close_button, terminate]:
+        for case in [picture, keys, mouse, pattern, mixer, close_button, terminate]:
             with tempfile.TemporaryDirectory() as folder:
                 session = Session(binary, name, folder)
                 try:

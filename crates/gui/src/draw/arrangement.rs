@@ -6,7 +6,7 @@ use app_core::{
 };
 use eframe::egui::{Color32, Rect, Stroke, pos2, vec2};
 
-use super::{automation, pen::Pen, theme};
+use super::{automation, pen::Pen, ruler, theme};
 
 /// Bit of the dot at (half column, row) in a preview mask, as in braille.
 const DOT_BITS: [[u8; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
@@ -28,7 +28,13 @@ pub(super) fn draw(pen: &Pen, area: CellRect, view: &ViewSnapshot) {
     }
     let lanes = Lanes::new(pen, &geom, arr);
     draw_loop(&lanes);
-    draw_ruler(&lanes);
+    // Over the lanes: the geometry's row starts at the track headers.
+    let ruler = CellRect {
+        x: lanes.cells.x,
+        w: lanes.cells.w,
+        ..geom.ruler_row()
+    };
+    ruler::draw(pen, ruler, &arr.ruler);
     for (row, track) in (0..geom.lane_rows()).zip(&arr.tracks) {
         draw_header(pen, geom.header(row), track);
         draw_track(&lanes, row, track);
@@ -106,29 +112,6 @@ fn draw_loop(lanes: &Lanes) {
         lanes
             .pen
             .round_block(cell.shrink2(vec2(1.0, 2.0)), theme::CYAN);
-    }
-}
-
-/// The bar and beat numbers; one that would touch the number before it is left
-/// out, beats before bars.
-fn draw_ruler(lanes: &Lanes) {
-    let mut taken: Vec<(u16, u16)> = Vec::new();
-    for (kind, colour) in [
-        (RulerKind::Bar, theme::BRIGHT),
-        (RulerKind::Beat, theme::DIM),
-    ] {
-        for mark in lanes.arr.ruler.iter().filter(|m| m.kind == kind) {
-            let width = u16::try_from(mark.label.chars().count()).unwrap_or(u16::MAX);
-            let (from, to) = (mark.col, mark.col.saturating_add(width));
-            let touches = taken.iter().any(|(a, b)| from <= *b && *a <= to);
-            if touches || to > lanes.cells.w {
-                continue;
-            }
-            taken.push((from, to));
-            let y = lanes.geom.ruler_row().y;
-            let cells = CellRect::new(lanes.cells.x + mark.col, y, width, 1);
-            lanes.pen.line(cells, &mark.label, colour);
-        }
     }
 }
 

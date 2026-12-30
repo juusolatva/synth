@@ -1,6 +1,6 @@
 //! The shell without a window: events in, the app's state out.
 
-use app_core::{ArrGeom, KeyChord, KeyInput, KeyPhase, Modifiers};
+use app_core::{ArrGeom, InstGeom, KeyChord, KeyInput, KeyPhase, LANE_ROWS, Modifiers, RollGeom};
 use eframe::egui::{Key, PointerButton, Pos2};
 use frontend::args::RunArgs;
 
@@ -100,15 +100,16 @@ fn a_key_pressed_as_the_window_hides_counts_once() {
 #[test]
 fn clicks_on_a_screen_that_is_not_drawn_do_nothing() {
     with_shell(|shell, grid| {
-        shell.app.dispatch(Action::ScreenPattern);
-        let before = shell.app.view().roll;
-        let at = grid.at(40.5, 12.5);
-        // A double click adds a note in the terminal.
+        shell.app.dispatch(Action::ScreenInstrument);
+        let before = shell.app.view().instrument;
+        // A bar of the parameter list, which a press sets in the terminal.
+        let bar = InstGeom::new(grid.areas().body).bar(1);
+        let at = grid.at(f32::from(bar.x) + 1.5, f32::from(bar.y) + 0.5);
         for _ in 0..2 {
             frame(shell, grid, vec![button(at, true), button(at, false)]);
         }
         assert!(!shell.app.is_dirty());
-        assert_eq!(shell.app.view().roll, before);
+        assert_eq!(shell.app.view().instrument, before);
     });
 }
 
@@ -171,6 +172,7 @@ enum Step {
     Type(&'static str),
     /// A press, a move and a release, between cells.
     Drag((u16, u16), (u16, u16)),
+    DoubleClick((u16, u16)),
     Save(std::path::PathBuf),
 }
 
@@ -186,6 +188,9 @@ fn as_events(step: &Step, grid: &Grid) -> Vec<Event> {
             Event::PointerMoved(mid(*to)),
             button(mid(*to), false),
         ],
+        Step::DoubleClick(at) => [true, false, true, false]
+            .map(|pressed| button(mid(*at), pressed))
+            .to_vec(),
         Step::Save(path) => {
             let line = format!(":w {}", path.display());
             let mut events: Vec<Event> = line.chars().flat_map(typed).collect();
@@ -210,21 +215,25 @@ fn as_terminal(step: &Step, app: &mut App) {
             line.chars().map(KeyChord::char).for_each(&mut press);
             press(KeyChord::plain(app_core::Key::Enter));
         }
-        Step::Drag(from, to) => {
-            let left = Button::Left;
-            for (kind, (col, row)) in [
-                (PointerKind::Down(left), *from),
-                (PointerKind::Drag(left), *to),
-                (PointerKind::Up(left), *to),
-            ] {
-                app.dispatch_pointer(Pointer {
-                    kind,
-                    col,
-                    row,
-                    mods: Modifiers::default(),
-                });
-            }
+        Step::Drag(from, to) => point(app, &[(DOWN, *from), (DRAG, *to), (UP, *to)]),
+        Step::DoubleClick(at) => {
+            point(app, &[(DOWN, *at), (UP, *at), (DOWN, *at), (UP, *at)]);
         }
+    }
+}
+
+const DOWN: PointerKind = PointerKind::Down(Button::Left);
+const DRAG: PointerKind = PointerKind::Drag(Button::Left);
+const UP: PointerKind = PointerKind::Up(Button::Left);
+
+fn point(app: &mut App, events: &[(PointerKind, (u16, u16))]) {
+    for &(kind, (col, row)) in events {
+        app.dispatch_pointer(Pointer {
+            kind,
+            col,
+            row,
+            mods: Modifiers::default(),
+        });
     }
 }
 
@@ -253,6 +262,8 @@ fn both_frontends_edit_a_song_alike() {
     std::fs::create_dir_all(&dir).unwrap();
     let grid = grid_of(120, 36);
     let lanes = ArrGeom::new(grid.areas().body).lanes();
+    let roll = RollGeom::new(grid.areas().body, LANE_ROWS).grid();
+    let note = (roll.x + 8, roll.y + 6);
     let steps = |name: &str| {
         [
             // A new track with a clip, which is dragged and resized; the track
@@ -261,6 +272,10 @@ fn both_frontends_edit_a_song_alike() {
             Step::Drag((lanes.x + 2, lanes.y + 2), (lanes.x + 34, lanes.y + 2)),
             Step::Type("+Ms"),
             Step::Type("u"),
+            // In its pattern a note, moved in time and pitch.
+            Step::Type("2"),
+            Step::DoubleClick(note),
+            Step::Drag(note, (note.0 + 8, note.1 - 2)),
             // On the Mixer a fader dragged down, and the other track panned.
             Step::Type("4"),
             fader_drag(&grid, 4),
@@ -284,6 +299,9 @@ fn both_frontends_edit_a_song_alike() {
     let strips = terminal.view().mixer.expect("the Mixer").strips;
     assert!(strips.iter().any(|s| s.fader_db < -1.0), "no fader moved");
     assert!(strips.iter().any(|s| s.pan > 0.0), "nothing panned");
+    let notes = terminal.view().roll.notes;
+    let moved = notes.iter().max_by_key(|n| n.id).expect("the new note");
+    assert_eq!((moved.col, u16::from(moved.row)), (16, 4));
     terminal.dispatch(Action::ScreenArrangement);
     assert_ne!(terminal.view().arrangement, original.arrangement);
 
