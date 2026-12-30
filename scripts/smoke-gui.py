@@ -33,6 +33,10 @@ LOWER = (43, 450)
 # two semitones up.
 NOTE = (215, 333)
 MOVED = (278, 297)
+# The bar of the first parameter on the Instrument screen, and a place further
+# right on it.
+BAR = (270, 135)
+FULLER = (310, 135)
 # A place on the demo song's first clip, beside its name, and the clip's colour.
 CLIP = (300, 118)
 CLIP_COLOUR = (116, 156, 240)
@@ -66,6 +70,8 @@ class Session:
         try:
             self.window = wait_for("the window", self.find_window)
             self.display.focus(self.window)
+            # From the Pattern, where it starts as the terminal version does.
+            self.display.type("1")
         except BaseException:
             self.end()
             raise
@@ -163,6 +169,12 @@ def pattern(session):
     return "a drag moved a note and one u took it back"
 
 
+def instrument(session):
+    session.display.type("3")
+    drag_and_undo(session, BAR, FULLER)
+    return "a drag moved a parameter's bar and one u took it back"
+
+
 def mixer(session):
     session.display.type("4")
     drag_and_undo(session, FADER, LOWER)
@@ -230,7 +242,7 @@ def main():
     check_refusals(binary)
     server, name = start_server()
     try:
-        for case in [picture, keys, mouse, pattern, mixer, close_button, terminate]:
+        for case in [picture, keys, mouse, pattern, instrument, mixer, close_button, terminate]:
             with tempfile.TemporaryDirectory() as folder:
                 session = Session(binary, name, folder)
                 try:

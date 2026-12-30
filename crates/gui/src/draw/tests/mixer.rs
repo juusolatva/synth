@@ -204,25 +204,35 @@ fn a_meter_shows_its_bands_and_its_clip_light() {
     assert_eq!(red(&Picture::of(&view, grid)), before + 2);
 }
 
-#[test]
-fn the_effect_editor_draws_its_rows_where_they_are_pressed() {
+/// The view with an effect in the editor.
+fn with_editor() -> (ViewSnapshot, Grid) {
     let (mut app, grid) = mixer(120, 36);
     app.dispatch(Action::MixerAdd);
     app.dispatch_key(KeyChord::plain(app_core::Key::Enter));
     app.dispatch(Action::MixerEdit);
-    let view = app.view();
+    (app.view(), grid)
+}
+
+fn editor_geom(view: &ViewSnapshot, grid: &Grid) -> EditorGeom {
     let mixer = view.mixer.as_ref().unwrap();
-    let editor = mixer.editor.as_ref().expect("the editor");
-    let picture = Picture::of(&view, grid);
-    let x = grid.areas().body.x + mixer.layout.origin.0 + mixer.layout.editor_x.unwrap();
-    let height = mixer.layout.rows.meter_top + mixer.layout.rows.meter_rows;
+    let body = grid.areas().body;
     let panel = CellRect::new(
-        x,
-        grid.areas().body.y + 1,
+        body.x + mixer.layout.origin.0 + mixer.layout.editor_x.unwrap(),
+        body.y + 1,
         mixer.layout.editor_width,
-        height,
+        mixer.layout.rows.meter_top + mixer.layout.rows.meter_rows,
     );
-    let geom = EditorGeom::new(panel, editor);
+    EditorGeom::new(panel, mixer.editor.as_ref().expect("the editor"))
+}
+
+/// Each parameter in view is on the row that takes its clicks, with a bar, and
+/// the selected one is lit.
+#[track_caller]
+fn assert_editor_rows(view: &ViewSnapshot, grid: &Grid) {
+    let editor = view.mixer.as_ref().unwrap().editor.as_ref().unwrap();
+    let geom = editor_geom(view, grid);
+    let picture = Picture::of(view, *grid);
+    let lit = picture.blocks(theme::TAB);
     let mut seen = 0;
     for (text, rect, _) in picture.texts() {
         let cell = grid.cell_at(rect.left_center() + vec2(1.0, 0.0));
@@ -230,9 +240,43 @@ fn the_effect_editor_draws_its_rows_where_they_are_pressed() {
             continue;
         };
         assert_eq!(text, editor.rows[index].label);
+        let is_lit = lit.iter().any(|b| b.contains(rect.center()));
+        assert_eq!(is_lit, index == editor.selected, "{text}");
         seen += 1;
     }
     assert_eq!(seen, geom.visible().len());
     let bars = picture.blocks(theme::CYAN);
     assert_eq!(bars.len(), geom.visible().len(), "a bar in every row");
+}
+
+#[test]
+fn the_effect_editor_draws_its_rows_where_they_are_pressed() {
+    let (mut view, grid) = with_editor();
+    assert_editor_rows(&view, &grid);
+
+    // More rows than there is room for, below the line of a sidechain key.
+    let editor = view.mixer.as_mut().unwrap().editor.as_mut().unwrap();
+    let row = editor.rows[0].clone();
+    editor.rows = (0..80).map(|_| row.clone()).collect();
+    for (i, row) in editor.rows.iter_mut().enumerate() {
+        row.label = format!("Row {i}");
+    }
+    editor.selected = 60;
+    editor.key = Some("Kick post".to_owned());
+    assert_editor_rows(&view, &grid);
+    let geom = editor_geom(&view, &grid);
+    assert!(geom.visible().start > 0);
+    let picture = Picture::of(&view, grid);
+    let inner = geom.panel().inner();
+    let key = grid.cell_at(picture.find("key: Kick post").left_center() + vec2(1.0, 0.0));
+    assert_eq!((key.x, key.y), (inner.x, inner.y));
+}
+
+#[test]
+fn the_effect_editor_says_that_its_effect_is_bypassed() {
+    let (mut view, grid) = with_editor();
+    assert!(!Picture::of(&view, grid).shows("[bypassed]"));
+    let editor = view.mixer.as_mut().unwrap().editor.as_mut().unwrap();
+    editor.bypassed = true;
+    assert!(Picture::of(&view, grid).shows("[bypassed]"));
 }

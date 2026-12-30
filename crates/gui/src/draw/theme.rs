@@ -19,6 +19,7 @@ pub(super) const RED: Color32 = Color32::from_rgb(232, 92, 92);
 pub(super) const YELLOW: Color32 = Color32::from_rgb(232, 200, 96);
 pub(super) const GREEN: Color32 = Color32::from_rgb(112, 200, 120);
 pub(super) const CYAN: Color32 = Color32::from_rgb(96, 196, 212);
+pub(super) const MAGENTA: Color32 = Color32::from_rgb(208, 128, 216);
 pub(super) const MUTED: Color32 = Color32::from_rgb(92, 98, 110);
 
 pub(super) const WHITE_KEY: Color32 = Color32::from_rgb(206, 210, 218);
@@ -39,7 +40,7 @@ const TRACKS: [Color32; 8] = [
     CYAN,
     GREEN,
     YELLOW,
-    Color32::from_rgb(208, 128, 216),
+    MAGENTA,
     Color32::from_rgb(116, 156, 240),
     Color32::from_rgb(240, 140, 128),
     Color32::from_rgb(150, 222, 226),
