@@ -68,6 +68,7 @@ fn wheel(app: &mut App, wheel: Wheel, mods: Modifiers) {
         col: 10,
         row: 10,
         mods,
+        within: None,
     });
 }
 
@@ -423,6 +424,7 @@ fn the_help_ignores_every_other_pointer_input() {
             col: 10,
             row: 10,
             mods: PLAIN,
+            within: None,
         });
     }
     assert_eq!(app.view(), before);

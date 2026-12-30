@@ -573,6 +573,7 @@ fn roll_quick_drag_out_and_back_keeps_the_selection() {
             col,
             row: from.1,
             mods: crate::Modifiers::default(),
+            within: None,
         });
     }
     up(&mut app, from);

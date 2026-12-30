@@ -13,6 +13,7 @@ use crate::piano::{self, PlayMode};
 use crate::pointer::{GESTURE_HELP, MOUSE_HELP};
 use crate::roll_state::Viewport;
 use crate::view::{HelpEntry, HelpGroup, HelpView};
+use crate::window;
 
 /// The most columns a page flows over. The page "here" may use them all at any
 /// width and cuts what is too long; the others only as many as fit uncut.
@@ -273,6 +274,14 @@ impl App {
     }
 
     fn help_page(&self, body: Body) -> Vec<HelpGroup> {
+        let mut groups = self.help_rows(body);
+        if self.ui.in_window {
+            window::reword(&mut groups);
+        }
+        groups
+    }
+
+    fn help_rows(&self, body: Body) -> Vec<HelpGroup> {
         match body {
             Body::Here => self.here_groups(),
             Body::Tables(tables) => self.table_groups(tables),

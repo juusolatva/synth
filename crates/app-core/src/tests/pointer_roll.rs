@@ -87,6 +87,7 @@ fn wheel(app: &mut App, wheel: Wheel, mods: Modifiers, col: u16) {
         col,
         row: 10,
         mods,
+        within: None,
     });
 }
 

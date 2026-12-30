@@ -17,6 +17,7 @@ use crate::geom_arr::TRACK_ROWS;
 use crate::hit::{ClipPart, LoopEnd, Target};
 use crate::hit_arr::hit_arr;
 use crate::pointer::Pointer;
+use crate::spot::{Spot, TimeCols};
 
 /// The Arrangement's cells and scroll, frozen at the press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +40,13 @@ impl ArrMap {
         self.scroll_tick + Tick::from(dx) * self.ticks_per_col
     }
 
+    fn time(&self) -> TimeCols {
+        TimeCols {
+            cells: self.lanes,
+            ticks_per_col: self.ticks_per_col,
+        }
+    }
+
     /// The track under `row`, clamped to the visible rows and the tracks.
     fn track_at(&self, row: u16) -> usize {
         let last = self.lanes.y + self.lanes.h.saturating_sub(1);
@@ -55,8 +63,7 @@ pub(crate) struct ClipDrag {
     pub id: ClipId,
     /// The track (index) the clip was pressed on.
     row0: usize,
-    /// The tick under the press column.
-    press_tick: Tick,
+    press: Spot,
     start0: Tick,
     length0: Tick,
     /// The cursor at the press.
@@ -75,6 +82,9 @@ pub(crate) struct LoopDrag {
     /// The tick of the pressed ruler cell, where a click without movement
     /// seeks to.
     pub tick: Tick,
+    press: Spot,
+    /// The edge as it was.
+    edge0: Tick,
 }
 
 impl ClipDrag {
@@ -111,7 +121,7 @@ impl App {
     pub(crate) fn arr_press(&mut self, pointer: Pointer) -> Option<DragKind> {
         let geom = self.arr_geom();
         let view = self.arrangement_view();
-        let target = hit_arr(&geom, &view, (pointer.col, pointer.row))?;
+        let target = hit_arr(&geom, &view, pointer)?;
         let map = self.arr_map();
         match target {
             Target::ArrCell { row, tick } => self.arr_set_cursor(row, tick),
@@ -132,7 +142,17 @@ impl App {
             }
             Target::ArrLoopMarker(end) => {
                 let tick = map.tick_at(pointer.col);
-                return Some(DragKind::LoopMarker(LoopDrag { map, end, tick }));
+                let (start, last) = view.loop_ticks?;
+                return Some(DragKind::LoopMarker(LoopDrag {
+                    map,
+                    end,
+                    tick,
+                    press: pointer.into(),
+                    edge0: match end {
+                        LoopEnd::Start => start,
+                        LoopEnd::End => last,
+                    },
+                }));
             }
             _ => {}
         }
@@ -160,7 +180,7 @@ impl App {
             map,
             id,
             row0: row,
-            press_tick: map.tick_at(pointer.col),
+            press: pointer.into(),
             start0: clip.start,
             length0: clip.length,
             cursor0: self.ui.arr.cursor_tick,
@@ -171,7 +191,7 @@ impl App {
 
     /// The pointer's time offset from the press, in ticks.
     fn drag_dt(drag: &ClipDrag, pointer: Pointer) -> Tick {
-        drag.map.tick_at(pointer.col) - drag.press_tick
+        drag.map.time().moved(drag.press, pointer.into())
     }
 
     /// The clip follows the pointer: its start snaps to the grid, its track
@@ -216,8 +236,18 @@ impl App {
     }
 
     /// The marker follows the pointer column, as `[` and `]` at that cell
-    /// would set the edge.
+    /// would set the edge. For a pointer finer than a cell the edge moves as
+    /// far as the pointer, to the nearest snap.
     pub(crate) fn loop_marker_update(&mut self, drag: LoopDrag, pointer: Pointer) {
+        if pointer.within.is_some() {
+            let dt = drag.map.time().moved(drag.press, pointer.into());
+            if ClipDrag::is_still(dt) {
+                self.loop_edge_back(drag.end, drag.edge0);
+            } else {
+                self.loop_edge_to(drag.end, snap_nearest(drag.edge0 + dt, drag.map.snap));
+            }
+            return;
+        }
         let first = drag.map.tick_at(pointer.col);
         let tick = match drag.end {
             LoopEnd::Start => first,

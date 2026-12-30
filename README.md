@@ -48,7 +48,7 @@ M0 to M13 and M15 (autosave and recovery, and the help pages) are done, and M13b
 - M17c: a plucked string as a second sound source, and the Clean, Crunch and Lead String presets.
 - M17d: your own sounds and effect chains, saved as files that every song can use.
 - M17e: a crash cymbal of its own in place of the crash made of oscillators, and a new snare.
-- M18: `synth-gui`, a first window version with the Arrangement and the Mixer. M18b adds the Pattern and the Instrument screen; a finer mouse is next.
+- M18: `synth-gui`, a first window version with the Arrangement and the Mixer. M18b adds the Pattern and the Instrument screen, and a mouse finer than a character cell.
 
 See [PLAN.md](PLAN.md) for the architecture, design decisions and milestones (M0 to M19).
 

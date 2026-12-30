@@ -27,6 +27,8 @@ mod editing;
 mod export;
 mod fake_backend;
 mod file_ops;
+mod fine_hits;
+mod fine_mouse;
 mod gaps;
 mod gestures;
 mod help;

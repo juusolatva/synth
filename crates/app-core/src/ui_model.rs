@@ -24,6 +24,7 @@ use crate::question::Question;
 use crate::recover::Offers;
 use crate::roll_state::{RollUi, Viewport};
 use crate::row_map::{RowMap, RowWindow};
+use crate::spot::Spot;
 use crate::view::{InstPage, ModCell, Screen};
 
 /// How long a status message stays, in milliseconds.
@@ -175,12 +176,14 @@ pub(crate) struct UiModel {
     pub status_error: bool,
     /// Pointer input is handled (the frontend captures the mouse).
     pub mouse: bool,
+    /// The frontend is a window, not a terminal.
+    pub in_window: bool,
     /// The open pointer drag.
     pub drag: Option<DragState>,
     /// The newest drag position not applied yet (one edit per frame).
     pub pending_drag: Option<Pointer>,
-    /// The last left press: column, row and time (ms), for double clicks.
-    pub last_click: Option<(u16, u16, u64)>,
+    /// The last left press and its time (ms), for double clicks.
+    pub last_click: Option<(Spot, u64)>,
     /// The last left press opened or closed a picker.
     pub click_switched: bool,
     /// A wheel scrolled the view: edits and playback leave it alone until
@@ -215,6 +218,7 @@ impl UiModel {
             status: None,
             status_error: false,
             mouse: true,
+            in_window: false,
             drag: None,
             pending_drag: None,
             last_click: None,

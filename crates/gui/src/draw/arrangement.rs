@@ -99,19 +99,21 @@ impl<'a> Lanes<'a> {
 }
 
 fn draw_loop(lanes: &Lanes) {
-    let Some((start, end)) = lanes.arr.loop_cols else {
+    let arr = lanes.arr;
+    let (Some(_), Some((start, end))) = (arr.loop_cols, arr.loop_ticks) else {
         return;
     };
-    let rect = lanes.ruler((start as f32, end as f32));
+    let col = |tick: i64| (tick - arr.scroll_tick) as f32 / arr.ticks_per_col.max(1) as f32;
+    let rect = lanes.ruler((col(start), col(end)));
     lanes.pen.block(rect, theme::TAB);
-    // The two cells that a drag can take.
-    let markers = app_core::loop_marker_cols(lanes.arr);
-    for col in [markers.start, markers.end].into_iter().flatten() {
-        let col = f32::from(col);
-        let cell = lanes.ruler((col, col + 1.0));
+    // The two marks that a drag can take.
+    let markers = app_core::loop_marker_units(lanes.arr);
+    for (from, to) in markers.into_iter().flatten() {
+        let col = |units: i64| units as f32 / 256.0;
+        let mark = lanes.ruler((col(from), col(to)));
         lanes
             .pen
-            .round_block(cell.shrink2(vec2(1.0, 2.0)), theme::CYAN);
+            .round_block(mark.shrink2(vec2(0.0, 2.0)), theme::CYAN);
     }
 }
 

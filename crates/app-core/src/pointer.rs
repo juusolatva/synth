@@ -2,7 +2,8 @@
 //! translates its mouse events into, and [`App::dispatch_pointer`], the one
 //! entry beside `dispatch_key`.
 //!
-//! Positions are absolute 0-based terminal cells. `Moved` events have no kind:
+//! Positions are absolute 0-based cells; a window also says where in the cell
+//! (`spot.rs`). `Moved` events have no kind:
 //! a frontend drops them. A drag only stores its latest position
 //! (`ui.pending_drag`); the next press, release, wheel, key or `tick` applies
 //! it, so a burst of drag events costs one edit and one compile per frame.
@@ -10,6 +11,7 @@
 use crate::app::App;
 use crate::key::{Key, KeyChord, Modifiers};
 use crate::keymap::{Mode, Scope};
+use crate::spot::{Spot, Within};
 
 /// A mouse button. Only [`Button::Left`] and [`Button::Right`] have gestures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,9 +48,11 @@ pub struct Pointer {
     /// Absolute 0-based terminal row.
     pub row: u16,
     pub mods: Modifiers,
+    /// Where in the cell, if the frontend can tell; a terminal cannot.
+    pub within: Option<Within>,
 }
 
-/// A second left press on the same cell within this many ms is a double click.
+/// A second left press at the same place within this many ms is a double click.
 pub(crate) const DOUBLE_CLICK_MS: u64 = 350;
 
 /// The help overlay's `Mouse` group: `(gesture, effect)` rows, in order.
@@ -190,7 +194,7 @@ impl App {
             self.set_mouse(on);
         }
         let text = match (on, self.ui.mouse) {
-            (Some(false), _) => MOUSE_OFF_SET,
+            (Some(false), _) if !self.ui.in_window => MOUSE_OFF_SET,
             (_, true) => MOUSE_ON,
             (_, false) => MOUSE_OFF,
         };
@@ -199,7 +203,7 @@ impl App {
 
     /// Whether pointer events act now: capture on, a terminal big enough for
     /// the layout, no overlay and no Command or Text entry.
-    fn pointer_active(&self) -> bool {
+    pub(crate) fn pointer_active(&self) -> bool {
         self.ui.mouse
             && !self.ui.viewport.too_small
             && !self.ui.overlay_open()
@@ -258,13 +262,13 @@ impl App {
     }
 
     /// Records a left press and tells whether it completes a double click
-    /// (the same cell within [`DOUBLE_CLICK_MS`] of the last press).
+    /// (the same place within [`DOUBLE_CLICK_MS`] of the last press).
     pub(crate) fn note_click(&mut self, pointer: Pointer) -> bool {
-        let at = (pointer.col, pointer.row);
-        let double = self.ui.last_click.is_some_and(|(col, row, ms)| {
-            (col, row) == at && self.now_ms.saturating_sub(ms) <= DOUBLE_CLICK_MS
+        let at = Spot::from(pointer);
+        let double = self.ui.last_click.is_some_and(|(last, ms)| {
+            !at.left(last) && self.now_ms.saturating_sub(ms) <= DOUBLE_CLICK_MS
         });
-        self.ui.last_click = (!double).then_some((at.0, at.1, self.now_ms));
+        self.ui.last_click = (!double).then_some((at, self.now_ms));
         double
     }
 

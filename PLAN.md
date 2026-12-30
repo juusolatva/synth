@@ -943,7 +943,7 @@ tmux and screen can swallow the kitty protocol, so detect it at runtime and degr
 - The view gives some values already rounded for a terminal (a meter's eighths, two dots of an automation line per column). They look fine at this size and coarse on a taller window.
 - Messages and help name terminal things (mouse capture, "kitty").
 
-**Next (M18b).** M18 was only the spike, so M18b finishes the GUI, before the sampler, whose editor can then go into both frontends:
+**Plan of M18b.** M18 was only the spike, so M18b finishes the GUI, before the sampler, whose editor can then go into both frontends:
 - **Pattern and Instrument** are drawn from the views and geometry the TUI uses, which also brings their clicks and drags. `app-core` only adds view fields (exact note ends and playhead).
 - **A finer mouse.** `Pointer` gets an optional position inside its cell. The terminal gives none and keeps today's behaviour exactly; an assumed middle, as proposed above, would not do that, because the end rows of a fader and the cell of its cap have rules of their own. With a position, drags follow the pointer continuously, and notes and clips are taken where they are drawn.
 - The coarse automation line and the terminal wording above are fixed with it, and so are the curves of the Instrument screen: an envelope is sampled in steps of 1 ms, which a window shows as stairs in the first milliseconds, and the edge of a square wave leans. Meters keep their eighths.
@@ -951,6 +951,16 @@ tmux and screen can swallow the kitty protocol, so detect it at runtime and degr
 **As built (M18b, Pattern).** `gui/src/draw/pattern.rs`, `velocity_lane.rs` and `ruler.rs` (shared with the Arrangement). Notes lie at their exact start and end (`RollNote::end_ticks`), at least 3 points wide, and the playhead at `RollView::playhead_tick`; both fields are new and the TUI does not use them. Drum hits, the cursor, the selection and the velocity bars are on whole columns, as their hit-tests are. The mouse is the terminal's, in cells. The session of M18's proof now also adds a note and moves it.
 
 **As built (M18b, Instrument).** `gui/src/draw/instrument.rs` (header, page names, lists), `matrix.rs` (the Mod page), `plot.rs` and `param_row.rs`; `editor.rs` is one panel for the Mixer and the Channel page. The curves are lines through all their points, broken where a value is not finite, and a plot with no curve is left out. While the effect editor is open its effect has an outline in the list, where the terminal has a `>`. `app-core` has no change. Every screen is now drawn, so every click is the app's, and `synth-gui` starts on the Pattern as `synth` does. The session of M18's proof now also drags a parameter and a mod amount, and adds and changes an effect.
+
+**As built (M18b, mouse).**
+- **Position.** `Pointer.within` is where in its cell the pointer is, in 1/256 of the cell. The terminal gives `None` and keeps every rule of 6.7; its tests pass unedited. The GUI always gives it. `spot.rs` has what the gestures share: a `Spot` is a cell with that position.
+- **Values** (fader, pan, bars, mod amounts, the height of an automation point). A press within half a cell of the mark takes hold of it and changes nothing; elsewhere on the track the value jumps to the pointer. Then it follows the pointer, rounded as the keys round. Past an end it is exactly the end, and back at the press exactly the old value. A fader's cap can also be taken from the blank cells beside it.
+- **Times** (notes, clips, loop markers, automation points) move as far as the pointer and snap as before. Within half a column of the press the time is unchanged, so that something off the grid does not jump onto it when it goes to another row.
+- **Clicks.** A drag starts half a column or a quarter of a row from the press, and a double click may be as far apart.
+- **Hits.** Notes and clips are taken where they are drawn, by the end in its last 3/4 of a column, at most a third of the length. One narrower than a column is also taken from the free space after it, which moves it. The mouse pointer is a resize arrow over an end or a loop marker (`App::pointer_shape`, by the hit-test of a press). The cursor and the drum grid still work in steps.
+- **Picture.** The loop, its markers, automation lines and points are at their exact places (`loop_ticks`, `fine_line`, `AutoPointView::down`). `App::set_in_window` gives the plots of the Instrument screen more points; `adsr::shape_smooth_to` samples an envelope between its 1 ms steps, which only the picture uses.
+- **Texts.** In a window the help and the `:mouse` messages do not speak of the terminal (`window.rs`).
+- The session of M18's proof gives the bare `App` the window's positions, since its values are now meant to differ from the terminal's.
 
 ### 6.9 Terminal application vs GUI application
 | | **Terminal UI (ratatui)** | **GUI (egui)** |

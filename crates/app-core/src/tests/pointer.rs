@@ -12,6 +12,7 @@ fn at(kind: PointerKind, col: u16) -> Pointer {
         col,
         row: 5,
         mods: Modifiers::default(),
+        within: None,
     }
 }
 

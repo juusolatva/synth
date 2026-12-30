@@ -107,6 +107,7 @@ mod row_map;
 mod snap;
 mod snapshot;
 mod song;
+mod spot;
 mod take;
 mod take_place;
 mod track_ops;
@@ -117,6 +118,7 @@ mod view;
 mod view_arr;
 mod view_roll;
 mod wheel;
+mod window;
 
 #[cfg(test)]
 mod tests;
@@ -127,7 +129,7 @@ pub use arr_state::ArrUi;
 pub use audio_backend::{AudioBackend, Fallback, OpenedAudio};
 pub use audio_supervisor::{LossReason, RecoveryPolicy, Resume};
 pub use auto_marks::AutoMark;
-pub use auto_view::{AutoLaneView, AutoPointView, AutomationView};
+pub use auto_view::{AutoLaneView, AutoPointView, AutomationView, LINE_STEPS};
 pub use autosave::AutosaveConfig;
 pub use channel_page::ChannelRow;
 pub use channel_view::{ChannelRowView, ChannelView};
@@ -145,7 +147,7 @@ pub use geom_roll::{BORDER_COLS, CHROME_ROWS, KEY_WIDTH, LANE_ROWS, RollGeom};
 pub use grid::{DEFAULT_PITCH, STEP_TICKS};
 pub use help::HELP_GUTTER;
 pub use hit::{ClipPart, LoopEnd, NotePart, RowPart, Target};
-pub use hit_arr::{LoopMarkers, hit_arr, loop_marker_cols};
+pub use hit_arr::{LoopMarkers, hit_arr, loop_marker_cols, loop_marker_units};
 pub use hit_auto::hit_auto;
 pub use hit_inst::hit_inst;
 pub use hit_mixer::hit_mixer;
@@ -176,6 +178,7 @@ pub use snap::{
     DEFAULT_ROLL_ZOOM_INDEX, DEFAULT_SNAP_INDEX, ROLL_ZOOMS_TICKS_PER_COL, SNAPS, SnapDiv,
 };
 pub use song::{INIT_PATCH_NAME, default_song, load_song};
+pub use spot::{Spot, Within};
 pub use view::{
     AudioView, Curve, HelpEntry, HelpGroup, HelpView, InstPage, InstrumentView, MatrixView,
     ModCell, ModSlotView, PadHeader, ParamRowView, PickerView, PromptView, QuestionView, Screen,
@@ -186,6 +189,7 @@ pub use view_roll::{
     CursorView, DrumGrid, LaneView, RollNote, RollRow, RollView, RulerKind, RulerMark,
     SelectionView,
 };
+pub use window::PointerShape;
 
 /// Scientific pitch name, e.g. 69 -> "A4", 61 -> "C#4".
 #[must_use]

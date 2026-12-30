@@ -144,6 +144,7 @@ fn roll_double_click_draws_the_new_note_under_the_pointer() {
                 col: dot.0,
                 row: dot.1,
                 mods: Modifiers::default(),
+                within: None,
             });
         }
     }

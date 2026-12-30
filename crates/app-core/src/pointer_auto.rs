@@ -18,6 +18,7 @@ use crate::geom::CellRect;
 use crate::hit::Target;
 use crate::hit_auto::hit_auto;
 use crate::pointer::{Button, Pointer};
+use crate::spot::{Slide, Spot, TimeCols, UNITS};
 
 /// A point drag, frozen at the press.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -25,8 +26,10 @@ pub(crate) struct PointDrag {
     press: Pointer,
     /// The graph, in absolute cells.
     graph: CellRect,
+    time: TimeCols,
     axis: Axis,
-    ticks_per_col: Tick,
+    /// The value, for a pointer finer than a cell.
+    slide: Option<Slide>,
     snap: Tick,
     /// The track and where the lane is among its lanes.
     lane: (TrackId, usize),
@@ -38,12 +41,9 @@ pub(crate) struct PointDrag {
 }
 
 impl PointDrag {
-    /// The tick of the dragged point with the pointer in screen column `col`,
-    /// clamped to the graph.
-    fn tick_at(&self, col: u16) -> Tick {
-        let last = self.graph.x + self.graph.w.saturating_sub(1);
-        let col = col.clamp(self.graph.x, last);
-        let dt = (Tick::from(col) - Tick::from(self.press.col)) * self.ticks_per_col;
+    /// The tick of the dragged point for the pointer, clamped to the graph.
+    fn tick_at(&self, pointer: Pointer) -> Tick {
+        let dt = self.time.moved(self.press.into(), pointer.into());
         if dt == 0 {
             return self.point.tick;
         }
@@ -62,7 +62,7 @@ impl App {
         double: bool,
     ) -> Option<DragKind> {
         let view = self.arrangement_view();
-        let target = hit_auto(&self.arr_geom(), &view, (pointer.col, pointer.row))?;
+        let target = hit_auto(&self.arr_geom(), &view, pointer)?;
         match (button, target) {
             (Button::Left, Target::AutoLane { index }) => self.auto_select_lane(index),
             (Button::Left, Target::AutoPoint { tick }) => {
@@ -72,7 +72,7 @@ impl App {
             (Button::Left, Target::AutoGraph { tick, row }) => {
                 self.auto_focus_at(snap_floor(tick, self.auto_snap().ticks));
                 if double {
-                    self.auto_add_in_row(row);
+                    self.auto_add_in_row(row, pointer);
                 }
             }
             (Button::Right, Target::AutoPoint { tick }) => {
@@ -102,16 +102,24 @@ impl App {
         self.auto_pick_lane(found);
     }
 
-    /// The double click: a point at the cursor with the value of graph row
-    /// `row`.
-    fn auto_add_in_row(&mut self, row: u16) {
+    /// The double click: a point at the cursor with the value of the pointer's
+    /// height, or of graph row `row` if that is all there is.
+    fn auto_add_in_row(&mut self, row: u16, pointer: Pointer) {
+        let graph = self.arr_geom().automation().map(|panel| panel.graph());
+        let height = graph.zip(Spot::from(pointer).y());
+        let down = height.map(|(graph, y)| y - i64::from(graph.y) * UNITS);
         let lane = self
             .auto_track()
             .and_then(|track| self.shown_lane(track))
             .map(|(target, _)| target);
-        let value = lane
-            .zip(self.auto_axis())
-            .map(|(target, axis)| axis.value_at(row, &target));
+        let value = lane.zip(self.auto_axis()).map(|(target, axis)| match down {
+            Some(down) => {
+                let (top, bottom) = axis.ends();
+                let depth = (down - top) as f32 / (bottom - top).max(1) as f32;
+                axis.value_at_depth(depth, &target)
+            }
+            None => axis.value_at(row, &target),
+        });
         if let Some(value) = value {
             self.auto_add_valued(value);
         }
@@ -123,11 +131,23 @@ impl App {
         let (_, lane) = self.shown_lane(track)?;
         let tick = self.ui.arr.cursor_tick;
         let index = lane.points.binary_search_by_key(&tick, |p| p.tick).ok()?;
+        let graph = self.arr_geom().automation()?.graph();
+        let axis = self.auto_axis()?;
+        let slide = Spot::from(press).y().map(|y| {
+            let y0 = i64::from(graph.y) * UNITS;
+            let (top, bottom) = axis.ends();
+            let fill = 1.0 - axis.depth(lane.points[index].value);
+            Slide::holding((y0 + bottom, y0 + top), y, fill)
+        });
         Some(PointDrag {
             press,
-            graph: self.arr_geom().automation()?.graph(),
-            axis: self.auto_axis()?,
-            ticks_per_col: self.ui.arr.ticks_per_col(),
+            graph,
+            time: TimeCols {
+                cells: graph,
+                ticks_per_col: self.ui.arr.ticks_per_col(),
+            },
+            axis,
+            slide,
             snap: self.auto_snap().ticks,
             lane: (track.id, self.selected_lane(track)),
             index,
@@ -138,11 +158,12 @@ impl App {
 
     /// The point follows the pointer: the time snaps to the panel's grid and
     /// stays between its neighbours, the value is that of the pointer's row.
-    /// In the column or row of the press it keeps its own, exactly.
+    /// In the column or row of the press it keeps its own, exactly. For a
+    /// pointer finer than a cell the value slides with it instead.
     pub(crate) fn auto_point_update(&mut self, drag: PointDrag, pointer: Pointer) {
         let point = AutoPoint {
-            tick: drag.tick_at(pointer.col),
-            value: self.dragged_value(&drag, pointer.row),
+            tick: drag.tick_at(pointer),
+            value: self.dragged_value(&drag, pointer),
             hold: drag.point.hold,
         };
         if self.auto_replace_point(drag.lane, drag.index, point) {
@@ -150,18 +171,23 @@ impl App {
         }
     }
 
-    /// The value of the dragged point with the pointer on screen row `row`,
-    /// clamped to the graph.
-    fn dragged_value(&self, drag: &PointDrag, row: u16) -> f32 {
+    /// The value of the dragged point for the pointer, clamped to the graph.
+    fn dragged_value(&self, drag: &PointDrag, pointer: Pointer) -> f32 {
+        let shown = self.auto_track().and_then(|track| self.shown_lane(track));
+        let Some((target, _)) = shown else {
+            return drag.point.value;
+        };
+        if let (Some(slide), Some(y)) = (drag.slide, Spot::from(pointer).y()) {
+            let depth = slide.fill_at(y).map(|fill| 1.0 - fill);
+            return depth.map_or(drag.point.value, |d| drag.axis.value_at_depth(d, &target));
+        }
+        let row = pointer.row;
         if row == drag.press.row {
             return drag.point.value;
         }
         let graph = drag.graph;
         let last = graph.y + graph.h.saturating_sub(1);
-        let row = row.clamp(graph.y, last) - graph.y;
-        let shown = self.auto_track().and_then(|track| self.shown_lane(track));
-        shown.map_or(drag.point.value, |(target, _)| {
-            drag.axis.value_at(row, &target)
-        })
+        drag.axis
+            .value_at(row.clamp(graph.y, last) - graph.y, &target)
     }
 }

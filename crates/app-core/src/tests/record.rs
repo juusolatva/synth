@@ -540,6 +540,7 @@ fn nothing_is_written_during_a_drag_and_a_take_does_not_scroll_the_view() {
         col: 10,
         row: 5,
         mods: Modifiers::default(),
+        within: None,
     });
     s.hit(67, 1920, 2040);
     s.run(10);

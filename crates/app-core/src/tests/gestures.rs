@@ -564,6 +564,7 @@ fn perform_help() -> (Option<Gesture>, usize) {
             alt: false,
             shift: false,
         },
+        within: None,
     });
     for _ in 0..3 {
         super::press(&mut keyed, "j");

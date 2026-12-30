@@ -26,6 +26,7 @@ use crate::keymap::Mode;
 use crate::pointer::{Button, Pointer};
 use crate::roll_math::{moved, placement_blocked, room_after};
 use crate::row_map::RowMap;
+use crate::spot::{Spot, TimeCols};
 
 /// The Pattern grid and scroll, frozen at the press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +50,13 @@ impl RollMap {
         self.scroll_tick + Tick::from(dx) * self.ticks_per_col
     }
 
+    fn time(&self) -> TimeCols {
+        TimeCols {
+            cells: self.grid,
+            ticks_per_col: self.ticks_per_col,
+        }
+    }
+
     /// The pitch under `row`, clamped to the shown rows.
     fn pitch_at(&self, row: u16) -> u8 {
         let last = self.grid.y + self.grid.h.saturating_sub(1);
@@ -69,8 +77,8 @@ pub(crate) struct NoteDrag {
     /// The empty cell of the selection rectangle that was pressed, if no note
     /// was: a release there without a drag is a plain click.
     empty_cell: Option<(Tick, u8)>,
-    /// The tick under the press column and the pitch under the press row.
-    press_tick: Tick,
+    /// The press and the pitch under its row.
+    press: Spot,
     press_pitch: u8,
     start0: Tick,
     length0: Tick,
@@ -110,7 +118,7 @@ impl App {
     fn roll_target(&self, pointer: Pointer) -> Option<Target> {
         let viewport = &self.ui.viewport;
         let geom = RollGeom::new(viewport.body, viewport.lane_rows);
-        hit_roll(&geom, &self.roll_view(), (pointer.col, pointer.row))
+        hit_roll(&geom, &self.roll_view(), pointer)
     }
 
     /// The grid and scroll as they are now.
@@ -275,7 +283,7 @@ impl App {
             grabbed: id,
             selection,
             empty_cell: None,
-            press_tick: map.tick_at(pointer.col),
+            press: pointer.into(),
             press_pitch: pitch,
             start0: note.start,
             length0: note.length,
@@ -323,7 +331,7 @@ impl App {
     /// grid and every note shifts by the same ticks and semitones, all or
     /// nothing (one that would leave the pattern keeps the last position).
     pub(crate) fn note_move_update(&mut self, drag: NoteDrag, pointer: Pointer) {
-        let pointer_dt = drag.map.tick_at(pointer.col) - drag.press_tick;
+        let pointer_dt = drag.map.time().moved(drag.press, pointer.into());
         // Back at the press column the notes keep their exact span, even off
         // the snap grid: dragging away and back is a net no-op.
         let dt = if pointer_dt == 0 {
@@ -369,7 +377,7 @@ impl App {
     /// note).
     pub(crate) fn note_resize_update(&mut self, drag: NoteDrag, pointer: Pointer) {
         let snap = drag.map.snap;
-        let pointer_dt = drag.map.tick_at(pointer.col) - drag.press_tick;
+        let pointer_dt = drag.map.time().moved(drag.press, pointer.into());
         // Back at the press column every note keeps its exact length.
         let delta = if pointer_dt == 0 {
             0

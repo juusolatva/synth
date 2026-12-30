@@ -8,9 +8,10 @@
 //!
 //! The bar is coarse: its first cell is the minimum and its last the maximum.
 //! A press on the cell that already holds the stored value changes nothing
-//! (a grab), and a drag back to it restores that exact value. The history
-//! gesture makes a whole drag one undo step; `h l H L` and typed entry stay
-//! the precise ways in.
+//! (a grab), and a drag back to it restores that exact value. A pointer finer
+//! than a cell slides the value instead ([`Slide`]). The history gesture makes
+//! a whole drag one undo step; `h l H L` and typed entry stay the precise ways
+//! in.
 
 use project::ids::synth::ModField;
 use project::ids::{PatchId, StripId};
@@ -19,15 +20,16 @@ use crate::action::Action;
 use crate::app::App;
 use crate::channel_page::{ChannelRow, PAN_ROW};
 use crate::drag::DragKind;
-use crate::geom_inst::{InstGeom, LAST_BAR_CELL};
+use crate::geom_inst::{BAR_CELLS, InstGeom, LAST_BAR_CELL};
 use crate::hit::{RowPart, Target};
 use crate::hit_inst::hit_inst;
-use crate::mixer_edit::{DB_SCALE, rounded};
 use crate::mixer_inserts::ParamTarget;
-use crate::mixer_layout::{SCALE_MAX_DB, SCALE_MIN_DB, scale_fill};
+use crate::mixer_layout::scale_fill;
 use crate::mixer_sends::SendRef;
 use crate::param_list::{ParamRow, fill, value_at_fill};
 use crate::pointer::Pointer;
+use crate::pointer_mixer::level_at_fill;
+use crate::spot::{Slide, Spot, UNITS};
 use crate::view::{InstPage, ModCell};
 
 /// Which patch parameter a bar belongs to.
@@ -94,6 +96,7 @@ struct Grab {
     start_cell: u8,
     /// The stored value at the press.
     start_value: f32,
+    slide: Option<Slide>,
 }
 
 /// The bar cell a stored value lies in, the one a pointer must be on for a
@@ -103,27 +106,28 @@ fn cell_of(fill: f32) -> u8 {
     cell.clamp(0.0, f32::from(LAST_BAR_CELL)) as u8
 }
 
-/// A level at `fill` of the Mixer's fader scale: the scale's ends exactly,
-/// between them rounded like the keys.
-fn level_at_fill(fill: f32) -> f32 {
-    let db = SCALE_MIN_DB + fill * (SCALE_MAX_DB - SCALE_MIN_DB);
-    rounded(db, DB_SCALE).clamp(SCALE_MIN_DB, SCALE_MAX_DB)
-}
-
 impl Grab {
     /// `press` on a value of `value` that fills `filled` of its bar.
     fn new(press: BarPress, value: f32, filled: f32) -> Self {
+        let left = press.pointer.col.saturating_sub(u16::from(press.cell));
+        let start = i64::from(left) * UNITS;
+        let line = (start, start + BAR_CELLS as i64 * UNITS);
+        let slide = Spot::from(press.pointer).x();
         Self {
-            left: press.pointer.col.saturating_sub(u16::from(press.cell)),
+            left,
             start_cell: cell_of(filled),
             start_value: value,
+            slide: slide.map(|x| Slide::new(line, x, filled)),
         }
     }
 
-    /// `None` with the pointer on the grab cell (the stored value), else how
-    /// much of the bar the pointer's cell stands for. The pointer is clamped
-    /// to the bar.
+    /// `None` with the pointer where it took the stored value (for a pointer
+    /// in cells the cell that holds it), else how much of the bar the pointer
+    /// stands for. The pointer is clamped to the bar.
     fn moved_to(self, pointer: Pointer) -> Option<f32> {
+        if let (Some(slide), Some(x)) = (self.slide, Spot::from(pointer).x()) {
+            return slide.fill_at(x);
+        }
         let cell = pointer
             .col
             .saturating_sub(self.left)

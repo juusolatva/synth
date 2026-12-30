@@ -436,6 +436,7 @@ fn the_wheel_has_no_pads_to_scroll_to() {
             col: 20,
             row: 10,
             mods: super::pointer_roll::PLAIN,
+            within: None,
         });
         assert_eq!(app.view().roll.row_list, rows);
     }

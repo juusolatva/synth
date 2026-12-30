@@ -1,6 +1,8 @@
 //! The shell without a window: events in, the app's state out.
 
-use app_core::{ArrGeom, InstGeom, KeyChord, KeyInput, KeyPhase, LANE_ROWS, Modifiers, RollGeom};
+use app_core::{
+    ArrGeom, InstGeom, KeyChord, KeyInput, KeyPhase, LANE_ROWS, Modifiers, RollGeom, Within,
+};
 use eframe::egui::{Key, PointerButton, Pos2};
 use frontend::args::RunArgs;
 
@@ -101,13 +103,32 @@ fn a_key_pressed_as_the_window_hides_counts_once() {
 fn a_press_on_a_bar_sets_its_parameter() {
     with_shell(|shell, grid| {
         shell.app.dispatch(Action::ScreenInstrument);
-        // The first parameter, below the heading of its section.
+        // The first parameter, below the heading of its section: 1 to 16
+        // voices, so that three fifths of the bar are 10 of them.
         let bar = InstGeom::new(grid.areas().body).bar(1);
-        let at = grid.at(f32::from(bar.x) + 7.5, f32::from(bar.y) + 0.5);
+        let place = f32::from(bar.x) + f32::from(bar.w) * 0.6;
+        let at = grid.at(place, f32::from(bar.y) + 0.5);
         frame(shell, grid, vec![button(at, true), button(at, false)]);
         assert!(shell.app.is_dirty());
         let rows = shell.app.view().instrument.unwrap().rows;
-        assert!((rows[1].fill - 1.0).abs() < 1e-6, "{:?}", rows[1]);
+        assert_eq!(rows[1].value_text, "10", "{:?}", rows[1]);
+    });
+}
+
+#[test]
+fn the_mouse_pointer_shows_what_it_can_resize() {
+    with_shell(|shell, grid| {
+        let view = shell.app.view();
+        let clip = &view.arrangement.as_ref().unwrap().tracks[0].clips[0];
+        let lanes = ArrGeom::new(grid.areas().body).lanes();
+        let end = f32::from(lanes.x) + clip.end_eighths as f32 / 8.0;
+        let mut look = |col: f32| {
+            let at = grid.at(col, f32::from(lanes.y) + 0.5);
+            frame(shell, grid, vec![Event::PointerMoved(at)]);
+            shell.cursor(&shell.app.view(), &grid)
+        };
+        assert_eq!(look(end - 0.2), CursorIcon::ResizeHorizontal);
+        assert_eq!(look(end - 2.0), CursorIcon::Default);
     });
 }
 
@@ -200,7 +221,8 @@ fn as_events(step: &Step, grid: &Grid) -> Vec<Event> {
     }
 }
 
-/// The step as the terminal gives it: chords and cells.
+/// The step as a bare app gets it: chords, cells and the place in them. A
+/// terminal has no such place, and its drags are as coarse as its cells.
 fn as_terminal(step: &Step, app: &mut App) {
     let mut press = |chord| {
         app.dispatch_input(KeyInput {
@@ -227,6 +249,9 @@ const DOWN: PointerKind = PointerKind::Down(Button::Left);
 const DRAG: PointerKind = PointerKind::Drag(Button::Left);
 const UP: PointerKind = PointerKind::Up(Button::Left);
 
+/// The place in a cell of `as_events`, as the grid tells it.
+const PLACE: Within = Within { x: 76, y: 179 };
+
 fn point(app: &mut App, events: &[(PointerKind, (u16, u16))]) {
     for &(kind, (col, row)) in events {
         app.dispatch_pointer(Pointer {
@@ -234,6 +259,7 @@ fn point(app: &mut App, events: &[(PointerKind, (u16, u16))]) {
             col,
             row,
             mods: Modifiers::default(),
+            within: Some(PLACE),
         });
     }
 }

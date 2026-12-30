@@ -2,9 +2,9 @@
 
 use app_core::{
     Area, CellRect, InsertSlotView, MeterView, MixerLayout, PanThumb, SendView, StripKind,
-    StripView, fader_cap_row,
+    StripView,
 };
-use eframe::egui::{Color32, Rangef, Rect, Stroke, pos2, vec2};
+use eframe::egui::{Color32, Rect, Stroke, pos2, vec2};
 
 use super::{pen::Pen, theme};
 
@@ -12,8 +12,8 @@ use super::{pen::Pen, theme};
 const SEND_BAR: u16 = 7;
 /// Eighths of a cell, the unit of the meters.
 const EIGHTHS: f32 = 8.0;
-/// The height of a fader cap and the radius of a pan thumb, in points. They are
-/// smaller than a cell, so that all of them is in the cell that takes them.
+/// The height of a fader cap and the radius of a pan thumb, in points. A press
+/// up to half a cell from their middle takes them.
 pub(super) const CAP: f32 = 8.0;
 pub(super) const THUMB: f32 = 3.0;
 /// The column of an automated fader's mark, after its value.
@@ -136,12 +136,6 @@ impl Strip<'_> {
         let tick = y - 4.0..=y + 4.0;
         painter.vline(line.center().x, tick, Stroke::new(1.0, theme::DIM));
         let x = line.center().x + self.view.pan.clamp(-1.0, 1.0) * line.width() / 2.0;
-        let thumb = u16::from(first) + u16::from(PanThumb::of(self.view.pan).0);
-        let cell = self
-            .pen
-            .grid()
-            .rect(self.at(thumb, self.layout.rows.pan, 1));
-        let x = within(Rangef::point(x).expand(THUMB), cell.x_range());
         painter.circle_filled(pos2(x, y), THUMB, theme::BRIGHT);
         debug_assert_eq!(width, u16::from(PanThumb::LAST) + 1);
     }
@@ -319,27 +313,23 @@ impl Strip<'_> {
             theme::BRIGHT
         };
         let fill = self.view.fader_fill;
-        let row = u16::from(fader_cap_row(fill, self.view.meter.rows));
-        let first = self.layout.rows.meter_top + 1;
-        let cell = self.at(u16::from(self.layout.fader_col), first + row, 1);
-        let cap = Rangef::point(y(fill)).expand(CAP / 2.0);
-        let middle = within(cap, self.pen.grid().rect(cell).y_range());
-        let cap = Rect::from_center_size(pos2(x, middle), vec2(column.width(), CAP));
+        // At an end of the scale all of it is still in the column.
+        let room = column.y_range().shrink(CAP / 2.0);
+        let middle = y(fill).clamp(room.min, room.max);
+        self.cap(
+            Rect::from_center_size(pos2(x, middle), vec2(column.width(), CAP)),
+            colour,
+        );
+    }
+
+    fn cap(&self, cap: Rect, colour: Color32) {
         self.pen.round_block(cap, colour);
-        painter.hline(
+        self.pen.painter().hline(
             cap.x_range(),
             cap.center().y,
             Stroke::new(1.0, theme::LABEL),
         );
     }
-}
-
-/// The middle of `mark` once it is moved into `cell`, by which the mouse takes
-/// it.
-fn within(mark: Rangef, cell: Rangef) -> f32 {
-    let room = ((cell.span() - mark.span()) / 2.0).max(0.0);
-    mark.center()
-        .clamp(cell.center() - room, cell.center() + room)
 }
 
 /// `[CP]<Kick`: the kind and the key, `>` while the key is listened to.

@@ -409,6 +409,7 @@ fn the_wheel_moves_nothing_on_the_channel_page_or_editor() {
                 col: at.x + 2,
                 row: at.y + 4,
                 mods: Default::default(),
+                within: None,
             });
         }
         assert_eq!(app.view().instrument.unwrap(), before);

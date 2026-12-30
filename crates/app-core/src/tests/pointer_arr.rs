@@ -79,6 +79,7 @@ pub(super) fn mouse(app: &mut App, kind: PointerKind, (col, row): (u16, u16)) {
         col,
         row,
         mods,
+        within: None,
     });
 }
 
