@@ -121,6 +121,13 @@ fn composed_text_is_pressed_and_released() {
 }
 
 #[test]
+fn punctuation_keeps_its_ctrl_and_alt() {
+    let alt = [key(egui::Key::Period, true, ALT), text(".")];
+    assert_eq!(fresh(&alt), ["alt-."]);
+    assert_eq!(fresh(&[key(egui::Key::Minus, true, CTRL)]), ["ctrl--"]);
+}
+
+#[test]
 fn a_lost_focus_forgets_the_keys() {
     let mut translator = Translator::default();
     let down = [key(egui::Key::J, true, NONE), text("j")];
@@ -130,6 +137,23 @@ fn a_lost_focus_forgets_the_keys() {
     let up = [key(egui::Key::J, false, NONE)];
     assert_eq!(keys(&mut translator, &up), [""; 0], "already released");
     assert_eq!(keys(&mut translator, &down), ["j"], "a press, not a repeat");
+}
+
+#[test]
+fn a_lost_focus_ends_a_drag_where_it_was() {
+    let mut translator = Translator::default();
+    let mut give = |event| translator.translate(&event, &grid());
+    give(button(mid(5, 5), PointerButton::Primary, true));
+    give(Event::PointerMoved(mid(9, 5)));
+    let up = Pointer {
+        kind: PointerKind::Up(Button::Left),
+        col: 9,
+        row: 5,
+        mods: Modifiers::default(),
+    };
+    let lost = give(Event::WindowFocused(false));
+    assert_eq!(lost, [Input::Pointer(up), Input::FocusLost]);
+    assert_eq!(give(Event::PointerMoved(mid(20, 5))), []);
 }
 
 /// The middle of a cell.

@@ -25,8 +25,11 @@ const ENTRY_HINT: &str = "  enter:set esc:cancel";
 
 /// Once, before the first frame.
 pub fn set_up(ctx: &Context) {
-    // Ctrl and `+` or `-` belong to the keymap.
-    ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    // Ctrl chords belong to the keymap, also Ctrl with `+`, `-` or `q`.
+    ctx.options_mut(|o| {
+        o.zoom_with_keyboard = false;
+        o.quit_shortcuts.clear();
+    });
 }
 
 fn font() -> FontId {

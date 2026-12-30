@@ -164,10 +164,11 @@ fn tab_press(pointer: Pointer, view: &ViewSnapshot, grid: &Grid) -> Option<Actio
 }
 
 impl eframe::App for Shell<'_> {
-    /// Keeps the events of each frame. They are not read in `logic`: while the
-    /// window is hidden egui shows it those of the last frame again.
+    /// Takes the events of each frame away from egui, which has no use for them
+    /// here. While the window is hidden eframe keeps what this leaves and gives
+    /// it again with the next frame, so anything left would be handled twice.
     fn raw_input_hook(&mut self, _ctx: &Context, raw_input: &mut egui::RawInput) {
-        self.events.extend(raw_input.events.iter().cloned());
+        self.events.append(&mut raw_input.events);
     }
 
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
