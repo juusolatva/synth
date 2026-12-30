@@ -15,6 +15,7 @@ project = { path = "crates/project" }
 engine = { path = "crates/engine" }
 audio-io = { path = "crates/audio-io" }
 app-core = { path = "crates/app-core" }
+frontend = { path = "crates/frontend" }
 
 [workspace.lints.rust]
 # deny, not forbid: the few places that need unsafe (FtzGuard in dsp, the

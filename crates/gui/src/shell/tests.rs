@@ -1,0 +1,276 @@
+//! The shell without a window: events in, the app's state out.
+
+use app_core::{ArrGeom, KeyChord, KeyInput, KeyPhase, Modifiers};
+use eframe::egui::{Key, PointerButton, Pos2};
+use frontend::args::RunArgs;
+
+use super::*;
+use crate::draw::tests::{demo, grid_of};
+
+fn devices() -> Devices {
+    Devices::new(&RunArgs {
+        no_audio: true,
+        no_midi: true,
+        ..RunArgs::default()
+    })
+}
+
+fn no_signal() -> StopFlag {
+    StopFlag::default()
+}
+
+/// Runs `check` on a shell over the demo song.
+fn with_shell(check: impl FnOnce(&mut Shell, Grid)) {
+    let (mut app, grid) = demo(100, 30);
+    let mut io = devices();
+    check(&mut Shell::new(&mut app, &mut io, no_signal()), grid);
+}
+
+fn key(key: Key, pressed: bool, modifiers: egui::Modifiers) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    }
+}
+
+/// The events of typing `c`.
+fn typed(c: char) -> Vec<Event> {
+    let name = c.to_ascii_uppercase().to_string();
+    let native = Key::from_name(&name).unwrap_or(Key::Slash);
+    let none = egui::Modifiers::NONE;
+    vec![
+        key(native, true, none),
+        Event::Text(c.to_string()),
+        key(native, false, none),
+    ]
+}
+
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// One frame with `events`.
+fn frame(shell: &mut Shell, grid: Grid, events: Vec<Event>) {
+    let now_ms = shell.last_input_ms + 20;
+    shell.events.extend(events);
+    shell.step(grid, now_ms);
+}
+
+#[test]
+fn a_tab_click_changes_the_screen_but_not_under_an_overlay() {
+    with_shell(|shell, grid| {
+        let mixer = grid.at(29.5, 3.5);
+        frame(shell, grid, vec![button(mixer, true), button(mixer, false)]);
+        assert_eq!(shell.app.view().screen, Screen::Mixer);
+        frame(shell, grid, typed('?'));
+        assert!(shell.app.view().help.is_some());
+        let first = grid.at(2.5, 3.5);
+        frame(shell, grid, vec![button(first, true), button(first, false)]);
+        assert_eq!(shell.app.view().screen, Screen::Mixer);
+    });
+}
+
+/// eframe keeps the input of a hidden window's frame and gives it again, with
+/// what is new, to the next one.
+#[test]
+fn a_key_pressed_as_the_window_hides_counts_once() {
+    with_shell(|shell, grid| {
+        let ctx = Context::default();
+        let muted = |shell: &Shell| shell.app.view().arrangement.unwrap().tracks[0].muted;
+        let mut kept = egui::RawInput {
+            events: typed('M'),
+            ..Default::default()
+        };
+        for now_ms in (100..).step_by(100).take(4) {
+            eframe::App::raw_input_hook(shell, &ctx, &mut kept);
+            shell.step(grid, now_ms);
+            assert!(muted(shell), "at {now_ms}");
+        }
+    });
+}
+
+#[test]
+fn clicks_on_a_screen_that_is_not_drawn_do_nothing() {
+    with_shell(|shell, grid| {
+        shell.app.dispatch(Action::ScreenPattern);
+        let before = shell.app.view().roll;
+        let at = grid.at(40.5, 12.5);
+        // A double click adds a note in the terminal.
+        for _ in 0..2 {
+            frame(shell, grid, vec![button(at, true), button(at, false)]);
+        }
+        assert!(!shell.app.is_dirty());
+        assert_eq!(shell.app.view().roll, before);
+    });
+}
+
+#[test]
+fn a_signal_ends_the_session() {
+    with_shell(|shell, grid| {
+        let stop = signal_that_came();
+        shell.stop = stop;
+        frame(shell, grid, Vec::new());
+        assert!(shell.app.should_quit());
+    });
+}
+
+/// A flag that a signal has set.
+fn signal_that_came() -> StopFlag {
+    let flag = frontend::signals::register_signals(&[USR1]).unwrap();
+    let pid = std::process::id().to_string();
+    let sent = std::process::Command::new("kill")
+        .args(["-USR1", &pid])
+        .status();
+    assert!(sent.unwrap().success());
+    let start = Instant::now();
+    while !flag.is_set() && start.elapsed() < Duration::from_secs(5) {
+        std::thread::yield_now();
+    }
+    flag
+}
+
+/// SIGUSR1 on Linux.
+const USR1: i32 = 10;
+
+#[test]
+fn nothing_after_a_quit_is_handled() {
+    with_shell(|shell, grid| {
+        let ctrl_c = key(Key::C, true, egui::Modifiers::CTRL);
+        let events = [vec![ctrl_c], typed('4')].concat();
+        frame(shell, grid, events);
+        assert!(shell.app.should_quit());
+        assert_eq!(shell.app.view().screen, Screen::Arrangement);
+    });
+}
+
+#[test]
+fn frames_are_fast_after_input_and_slow_when_nothing_moves() {
+    with_shell(|shell, _| {
+        let view = shell.app.view();
+        assert_eq!(shell.frame_interval(&view), BUSY);
+        shell.start = Instant::now()
+            .checked_sub(Duration::from_millis(BUSY_AFTER_INPUT_MS + 1_000))
+            .unwrap();
+        assert_eq!(shell.frame_interval(&view), IDLE);
+        let mut playing = view;
+        playing.transport.playing = true;
+        assert_eq!(shell.frame_interval(&playing), BUSY);
+    });
+}
+
+/// One step of a session, as both frontends get it.
+enum Step {
+    Type(&'static str),
+    /// A press, a move and a release, between cells.
+    Drag((u16, u16), (u16, u16)),
+    Save(std::path::PathBuf),
+}
+
+/// The step as the events of a window.
+fn as_events(step: &Step, grid: &Grid) -> Vec<Event> {
+    let mid = |(col, row): (u16, u16)| grid.at(f32::from(col) + 0.3, f32::from(row) + 0.7);
+    let enter = || key(Key::Enter, true, egui::Modifiers::NONE);
+    match step {
+        Step::Type(text) => text.chars().flat_map(typed).collect(),
+        Step::Drag(from, to) => vec![
+            Event::PointerMoved(mid(*from)),
+            button(mid(*from), true),
+            Event::PointerMoved(mid(*to)),
+            button(mid(*to), false),
+        ],
+        Step::Save(path) => {
+            let line = format!(":w {}", path.display());
+            let mut events: Vec<Event> = line.chars().flat_map(typed).collect();
+            events.push(enter());
+            events
+        }
+    }
+}
+
+/// The step as the terminal gives it: chords and cells.
+fn as_terminal(step: &Step, app: &mut App) {
+    let mut press = |chord| {
+        app.dispatch_input(KeyInput {
+            chord,
+            phase: KeyPhase::Press,
+        });
+    };
+    match step {
+        Step::Type(text) => text.chars().map(KeyChord::char).for_each(press),
+        Step::Save(path) => {
+            let line = format!(":w {}", path.display());
+            line.chars().map(KeyChord::char).for_each(&mut press);
+            press(KeyChord::plain(app_core::Key::Enter));
+        }
+        Step::Drag(from, to) => {
+            let left = Button::Left;
+            for (kind, (col, row)) in [
+                (PointerKind::Down(left), *from),
+                (PointerKind::Drag(left), *to),
+                (PointerKind::Up(left), *to),
+            ] {
+                app.dispatch_pointer(Pointer {
+                    kind,
+                    col,
+                    row,
+                    mods: Modifiers::default(),
+                });
+            }
+        }
+    }
+}
+
+/// The milestone's criterion: one session on one song gives the same file from
+/// both frontends.
+#[test]
+fn both_frontends_edit_a_song_alike() {
+    let dir = std::env::temp_dir().join(format!("synth-gui-parity-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let grid = grid_of(120, 36);
+    let lanes = ArrGeom::new(grid.areas().body).lanes();
+    let steps = |name: &str| {
+        [
+            // A new track with a clip, which is dragged and resized; the track
+            // muted and soloed, and the solo undone.
+            Step::Type("Tn"),
+            Step::Drag((lanes.x + 2, lanes.y + 2), (lanes.x + 34, lanes.y + 2)),
+            Step::Type("+Ms"),
+            Step::Type("u"),
+            Step::Save(dir.join(name)),
+        ]
+    };
+
+    let (mut terminal, _) = demo(120, 36);
+    terminal.set_viewport(grid.viewport());
+    let original = terminal.view();
+    for (step, now_ms) in steps("terminal.song.ron")
+        .iter()
+        .zip((1000..).step_by(1000))
+    {
+        terminal.set_now_ms(now_ms);
+        as_terminal(step, &mut terminal);
+        terminal.tick(now_ms);
+    }
+    assert_ne!(terminal.view().arrangement, original.arrangement);
+
+    let (mut app, _) = demo(120, 36);
+    let mut io = devices();
+    let mut shell = Shell::new(&mut app, &mut io, no_signal());
+    for (step, now_ms) in steps("gui.song.ron").iter().zip((1000..).step_by(1000)) {
+        shell.events = as_events(step, &grid);
+        shell.step(grid, now_ms);
+    }
+
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let (gui, terminal) = (read("gui.song.ron"), read("terminal.song.ron"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(gui == terminal, "the two files differ");
+}

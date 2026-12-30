@@ -53,7 +53,7 @@ CURSOR_NOT_SHOWN_BEFORE_PANIC = "cursor not shown before the panic message"
 NOTE_BLOCK = "\u2588"  # a note start in the piano roll
 CURSOR_ON_NOTE = "\u2592"  # a hit under the cursor
 TRACK1_ROW = "1 Track 1"  # the first track row of the Arrangement
-# The debug null device succeeds again on its 5th open (crates/tui/src/null_audio.rs).
+# The debug null device succeeds again on its 5th open (crates/frontend/src/null_audio.rs).
 REBUILT_LABEL = "null device (open #5)"
 RESTORED_OK = f"Audio restored on {REBUILT_LABEL}"
 # A null device that renders the engine and is not lost within the test.

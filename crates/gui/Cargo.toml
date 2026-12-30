@@ -1,0 +1,27 @@
+[package]
+name = "gui"
+description = "Graphical frontend (egui)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "synth-gui"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+app-core.workspace = true
+frontend.workspace = true
+# glow (OpenGL) in place of the default wgpu: fewer dependencies, and it runs on
+# old laptops and under WSLg.
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+# Only to turn on a feature eframe leaves out: window borders under GNOME on
+# Wayland. Their title is left out, as its text needs the unmaintained
+# ttf-parser; the window's first line shows the song. The version must be the one
+# eframe uses.
+winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita-notitle"] }

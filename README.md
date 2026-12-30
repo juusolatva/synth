@@ -57,7 +57,7 @@ The engine has a strip per track (trim, fader, pan with four pan laws, mute, sol
 
 ## Layout
 
-`gui/` does not exist yet. `presets/` holds the factory presets and `songs/` the demo song (RON, both embedded into the build).
+`presets/` holds the factory presets and `songs/` the demo song (RON, both embedded into the build).
 
 ```
 crates/
@@ -67,7 +67,8 @@ crates/
   audio-io/  cpal and midir device I/O (the only crate that touches them)
   app-core/  frontend-independent application logic
   tui/       terminal frontend (binary)
-  gui/       egui frontend (binary, later)
+  frontend/  what the two frontends share (arguments, devices, folders)
+  gui/       egui frontend (binary synth-gui, in progress)
 presets/     factory patches (*.ron)
 songs/       the demo song (*.song.ron)
 ```

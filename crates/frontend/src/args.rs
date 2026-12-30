@@ -2,8 +2,8 @@
 
 use audio_io::OutputOptions;
 
-pub const USAGE: &str = "\
-usage: synth [SONG.song.ron] [options]
+const USAGE: &str = "\
+usage: PROGRAM [SONG.song.ron] [options]
 
   SONG.song.ron      the song to open (default: a new empty song)
 
@@ -27,6 +27,12 @@ Notes:
     With --device or --host it only ever reconnects to that output; otherwise
     it may fall back to the default output after a few failed tries.
 ";
+
+/// The help text of the binary `program`.
+#[must_use]
+pub fn usage(program: &str) -> String {
+    USAGE.replacen("PROGRAM", program, 1)
+}
 
 /// Smallest and largest `--buffer` value.
 pub const BUFFER_RANGE: std::ops::RangeInclusive<u32> = 16..=8192;
@@ -119,6 +125,12 @@ mod tests {
 
     fn parse_strs(a: &[&str]) -> Result<Command, String> {
         parse(a.iter().map(|s| (*s).to_owned()), fake_hosts)
+    }
+
+    #[test]
+    fn the_usage_names_the_program() {
+        assert!(usage("synth-gui").starts_with("usage: synth-gui [SONG"));
+        assert!(!usage("synth").contains("PROGRAM"));
     }
 
     #[test]
