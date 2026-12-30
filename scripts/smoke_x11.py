@@ -46,6 +46,8 @@ class Display:
         x.XStringToKeysym.restype = window
         x.XInternAtom.argtypes = [pointer, ctypes.c_char_p, ctypes.c_int]
         x.XInternAtom.restype = window
+        x.XGetImage.restype = pointer
+        x.XGetPixel.restype = window
         self.dpy = pointer(x.XOpenDisplay(name.encode()))
         if not self.dpy:
             raise RuntimeError(f"no X display {name}")
@@ -88,6 +90,19 @@ class Display:
                 return window
             waiting.extend(self._children(window))
         return None
+
+    def pixel(self, x, y):
+        """The red, green and blue on the display at `x`, `y`."""
+        all_planes, z_pixmap = ctypes.c_ulong(-1), 2
+        image = self.x.XGetImage(
+            self.dpy, ctypes.c_ulong(self.root), x, y, 1, 1, all_planes, z_pixmap
+        )
+        if not image:
+            raise RuntimeError(f"no picture at {x}, {y}")
+        image = ctypes.c_void_p(image)
+        value = self.x.XGetPixel(image, 0, 0)
+        self.x.XDestroyImage(image)
+        return (value >> 16 & 255, value >> 8 & 255, value & 255)
 
     def focus(self, window):
         """Gives the keyboard to `window`: there is no window manager."""

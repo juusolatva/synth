@@ -190,15 +190,16 @@ fn draw_clip(lanes: &Lanes, top: u16, clip: &ClipView, colour: Color32) {
     if inside.is_positive() {
         pen.text(inside, inside.left(), (&clip.label, theme::LABEL));
     }
-    draw_notes(lanes, top + 1, clip);
+    draw_notes(lanes, (top + 1, rect), clip);
     if clip.selected {
         pen.outline(rect, 2.0, theme::BRIGHT);
     }
 }
 
 /// The notes in the lower row of the clip, from the preview's dots: each run
-/// of dots in a line is one bar.
-fn draw_notes(lanes: &Lanes, y: u16, clip: &ClipView) {
+/// of dots in a line is one bar. A dot is coarser than the clip's edges, so the
+/// bars are cut off at its `block`.
+fn draw_notes(lanes: &Lanes, (y, block): (u16, Rect), clip: &ClipView) {
     let first = clip.start_eighths / 8;
     let row = lanes.span((0.0, 1.0), y, 1).shrink2(vec2(0.0, 2.0));
     let height = row.height() / 4.0;
@@ -206,7 +207,10 @@ fn draw_notes(lanes: &Lanes, y: u16, clip: &ClipView) {
         for (from, to) in runs(&clip.preview, usize::from(line)) {
             let x = |dot: usize| lanes.x(first as f32 + dot as f32 / 2.0);
             let bar = Rect::from_min_max(pos2(x(from), top), pos2(x(to) - 1.0, top + height - 1.0));
-            lanes.pen.block(bar, theme::LABEL);
+            let bar = bar.intersect(block);
+            if bar.is_positive() {
+                lanes.pen.block(bar, theme::LABEL);
+            }
         }
     }
 }
