@@ -2,7 +2,7 @@
 """Smoke test: start the TUI in a pseudo-terminal, quit it, and check that it
 exits cleanly and restores the terminal (PLAN.md M0 "done when").
 
-usage: scripts/smoke-tui.py [--with-audio] [--unplug] [path/to/synth]   (default: target/debug/synth); runs from any directory
+usage: scripts/smoke-tui.py [--with-audio] [--unplug] [--release] [path/to/synth]   (default: target/debug/synth); runs from any directory
 
 By default the app runs with --no-audio so the test works without a sound
 device (CI). --with-audio opens the real default device (nothing is played).
@@ -15,7 +15,8 @@ because ratatui redraws only changed cells and moves the cursor over unchanged
 ones, so words are not contiguous in the raw byte stream. Checks about escape
 sequences and their order stay on the raw bytes.
 Needs a debug build: the panic check uses SYNTH_SMOKE_PANIC and the unplug check
-SYNTH_SMOKE_AUDIO_LOSS_MS, which release builds ignore.
+SYNTH_SMOKE_AUDIO_LOSS_MS, which release builds ignore. --release leaves out the
+checks that need one, for the binary of a release.
 """
 import os
 import re
@@ -43,7 +44,8 @@ from smoke_common import (  # noqa: E402
 ARGS = sys.argv[1:]
 WITH_AUDIO = "--with-audio" in ARGS
 UNPLUG = "--unplug" in ARGS
-ARGS = [a for a in ARGS if a not in ("--with-audio", "--unplug")]
+RELEASE = "--release" in ARGS
+ARGS = [a for a in ARGS if a not in ("--with-audio", "--unplug", "--release")]
 smoke_common.configure(smoke_common.resolve_bin(ARGS[0] if ARGS else None, "target/debug/synth"), [] if WITH_AUDIO else ["--no-audio"])
 NOT_RESTORED_BEFORE_PANIC = "terminal not restored before the panic message"
 MOUSE_NOT_DISABLED_BEFORE_PANIC = "mouse capture not switched off before the panic message"
@@ -617,6 +619,12 @@ def run_no_device(label):
     print(f"[{label}] an unopenable device shows NO AUDIO, quit with exit 0, terminal restored")
 
 
+def debug_only(case, *args):
+    """Runs a case that needs what only a debug build has."""
+    if not RELEASE:
+        case(*args)
+
+
 if UNPLUG:
     run_unplug("unplug")
     run_mixer_unplug("mixer-unplug")
@@ -634,42 +642,42 @@ run_quit(b"\rq", "edit-q-refuses", refusal=("Unsaved changes", b"\x03"))
 run_demo_song("demo-song")
 run_refuses_bad_song("bad-song")
 run_no_device("no-device")
-run_panic("panic")
+debug_only(run_panic, "panic")
 run_sigterm("sigterm", signal.SIGTERM, "SIGTERM")
 run_sigterm("sighup", signal.SIGHUP, "SIGHUP")
 run_terminal_closed("terminal-closed")
 run_not_a_tty("not-a-tty")
 run_instrument("instrument")
 run_too_small("too-small")
-run_instrument_panic("instrument-panic")
+debug_only(run_instrument_panic, "instrument-panic")
 run_arrangement("arrangement")
-run_arrangement_panic("arrangement-panic")
+debug_only(run_arrangement_panic, "arrangement-panic")
 run_compose_save_reload("compose-save-reload")
 run_open_in_app("open-in-app")
 run_dirty_guard("dirty-guard")
-run_mixer("mixer")
-run_mixer_panic("mixer-panic")
+debug_only(run_mixer, "mixer")
+debug_only(run_mixer_panic, "mixer-panic")
 run_mixer_save_reload("mixer-save-reload")
 run_arrangement_mute_solo("arrangement-mute-solo")
 run_drums("drums")
 run_ride("ride")
 run_channel("channel")
 run_help("help")
-smoke_piano.run_piano_kitty("piano-kitty")
-smoke_piano.run_piano_plain("piano-plain")
-smoke_piano.run_piano_queued("piano-queued")
-run_piano_panic("piano-panic")
-smoke_midi.run_midi("midi")
-smoke_record.run_record("record")
+debug_only(smoke_piano.run_piano_kitty, "piano-kitty")
+debug_only(smoke_piano.run_piano_plain, "piano-plain")
+debug_only(smoke_piano.run_piano_queued, "piano-queued")
+debug_only(run_piano_panic, "piano-panic")
+debug_only(smoke_midi.run_midi, "midi")
+debug_only(smoke_record.run_record, "record")
 smoke_record.run_export("export")
-smoke_automation.run_automation("automation")
+debug_only(smoke_automation.run_automation, "automation")
 run_matrix("matrix")
 smoke_presets.run_presets("presets")
-smoke_recover.run_lost_write("lost-write")
-smoke_recover.run_loop_error("loop-error")
-smoke_recover.run_kill("kill-saved", True)
-smoke_recover.run_kill("kill-untitled", False)
-smoke_recover.run_term_then_discard("term-discard")
+debug_only(smoke_recover.run_lost_write, "lost-write")
+debug_only(smoke_recover.run_loop_error, "loop-error")
+debug_only(smoke_recover.run_kill, "kill-saved", True)
+debug_only(smoke_recover.run_kill, "kill-untitled", False)
+debug_only(smoke_recover.run_term_then_discard, "term-discard")
 smoke_mouse.run_mouse_capture("mouse-capture")
 smoke_mouse.run_no_mouse("no-mouse")
 smoke_mouse.run_mouse_mixer("mouse-mixer")

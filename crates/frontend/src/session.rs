@@ -13,14 +13,18 @@ use crate::{audio, autosave, devices, dirs, midi, plain};
 pub struct Program(pub &'static str);
 
 impl Program {
-    /// The arguments to run with; `None` when they asked for a listing or the
-    /// help, which is then printed. Bad arguments exit 2.
+    /// The arguments to run with; `None` when they asked for a listing, the
+    /// version or the help, which is then printed. Bad arguments exit 2.
     #[must_use]
     pub fn parse_args(self) -> Option<RunArgs> {
         match args::parse(std::env::args().skip(1), audio_io::available_hosts) {
             Ok(Command::Run(args)) => Some(args),
             Ok(Command::ListDevices) => {
                 devices::print_devices();
+                None
+            }
+            Ok(Command::Version) => {
+                println!("{}", args::version(self.0));
                 None
             }
             Ok(Command::Help) => {

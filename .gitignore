@@ -1,4 +1,5 @@
 /target
+/dist
 *.autosave-*
 
 # Coverage report from cargo llvm-cov (CI SonarQube job)

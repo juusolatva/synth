@@ -74,6 +74,25 @@ presets/     factory patches (*.ron)
 songs/       the demo song (*.song.ron)
 ```
 
+## Installing
+
+Packages for Linux on x86_64 and aarch64 are on the [Releases](https://github.com/juusolatva/synth/releases) page once a version is released, each with a `.sha256` file of its own. A package holds both programs, `synth` (terminal) and `synth-gui` (window):
+
+```sh
+sha256sum -c synth-*.tar.gz.sha256
+tar -xzf synth-*.tar.gz
+./synth-*/synth
+```
+
+They need glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 and later) and the ALSA and PipeWire libraries, which most desktops have:
+
+```sh
+sudo dnf install alsa-lib pipewire-libs                    # Fedora
+sudo apt install libasound2t64 libpipewire-0.3-0t64        # Debian/Ubuntu
+```
+
+`gh attestation verify FILE --repo juusolatva/synth` checks that this repository's release workflow built a package. On other systems, build from source.
+
 ## Building and running
 
 Linux only. You need a stable Rust toolchain (edition 2024, so Rust 1.95 or newer); `rust-toolchain.toml` selects stable with rustfmt and clippy. cpal needs the ALSA headers, and its native PipeWire backend needs the PipeWire headers and libclang:
