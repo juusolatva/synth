@@ -170,8 +170,11 @@ def check_refusals(binary):
 def start_server():
     """An X server on a free display: its process and its name."""
     read, write = os.pipe()
+    # Without -noreset it starts again when a case ends and its last client goes,
+    # and refuses the next one that comes too early.
     server = subprocess.Popen(
-        ["Xvfb", "-displayfd", str(write), "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
+        ["Xvfb", "-displayfd", str(write), "-screen", "0", "1280x800x24", "-nolisten", "tcp",
+         "-noreset"],
         pass_fds=[write], stderr=subprocess.DEVNULL,
     )
     os.close(write)
